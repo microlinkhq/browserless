@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [14.6.0](https://github.com/microlinkhq/browserless/compare/v14.5.0...v14.6.0) (2026-11-29)
+
+### Features
+
+* **capture:** add the frames mode, stepped on a virtual clock ([#1052](https://github.com/microlinkhq/browserless/issues/1052)) ([4498676](https://github.com/microlinkhq/browserless/commit/4498676ee33fa34c388170f1b2c65ab0630b163e)), references [timesnap#64](https://github.com/timesnap/issues/64) [timesnap#41](https://github.com/timesnap/issues/41)
+
 ## [14.5.0](https://github.com/microlinkhq/browserless/compare/v14.4.0...v14.5.0) (2026-11-27)
 
 ### Features
