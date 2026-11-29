@@ -23,12 +23,17 @@ debug.continue = require('debug-logfmt')('browserless:goto:continue')
 debug.abort = require('debug-logfmt')('browserless:goto:abort')
 debug.stub = require('debug-logfmt')('browserless:goto:stub')
 
-const EMPTY_STYLESHEET = {
+const corsHeaders = ({ origin }) =>
+  origin
+    ? { 'access-control-allow-origin': origin, 'access-control-allow-credentials': 'true' }
+    : { 'access-control-allow-origin': '*' }
+
+const emptyStylesheet = req => ({
   status: 200,
   contentType: 'text/css',
-  headers: { 'access-control-allow-origin': '*' },
+  headers: corsHeaders(req.headers()),
   body: ''
-}
+})
 
 const truncate = (str, n = 80) => (str.length > n ? str.substr(0, n - 1) + '…' : str)
 
@@ -484,7 +489,7 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
         }
         if (stubStylesheets && resourceType === 'stylesheet') {
           debug.stub({ url, resourceType })
-          return req.respond(EMPTY_STYLESHEET, DEFAULT_INTERCEPT_RESOLUTION_PRIORITY)
+          return req.respond(emptyStylesheet(req), DEFAULT_INTERCEPT_RESOLUTION_PRIORITY)
         }
 
         debug.abort({ url, resourceType })
