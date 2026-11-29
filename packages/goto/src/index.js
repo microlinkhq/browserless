@@ -21,6 +21,14 @@ const { getScreen } = require('./screen')
 const debug = require('debug-logfmt')('browserless:goto')
 debug.continue = require('debug-logfmt')('browserless:goto:continue')
 debug.abort = require('debug-logfmt')('browserless:goto:abort')
+debug.stub = require('debug-logfmt')('browserless:goto:stub')
+
+const EMPTY_STYLESHEET = {
+  status: 200,
+  contentType: 'text/css',
+  headers: { 'access-control-allow-origin': '*' },
+  body: ''
+}
 
 const truncate = (str, n = 80) => (str.length > n ? str.substr(0, n - 1) + '…' : str)
 
@@ -404,6 +412,7 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
       notifications = false,
       scripts,
       scroll,
+      stubStylesheets = false,
       styles,
       timeout,
       timezone,
@@ -473,6 +482,11 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
           debug.continue({ url, resourceType })
           return req.continue(req.continueRequestOverrides(), DEFAULT_INTERCEPT_RESOLUTION_PRIORITY)
         }
+        if (stubStylesheets && resourceType === 'stylesheet') {
+          debug.stub({ url, resourceType })
+          return req.respond(EMPTY_STYLESHEET, DEFAULT_INTERCEPT_RESOLUTION_PRIORITY)
+        }
+
         debug.abort({ url, resourceType })
         return req.abort('blockedbyclient', DEFAULT_INTERCEPT_RESOLUTION_PRIORITY)
       }
