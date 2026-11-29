@@ -1118,6 +1118,81 @@ test('waiting for the next document ends with the capture', async t => {
   t.true(marks - attempts <= 1, String(marks - attempts))
 })
 
+test('a page can navigate ten times and still finish', async t => {
+  let drops = 0
+  const page = createPage({
+    onFrame: () => {
+      if (drops < 10) {
+        drops += 1
+        page.dropDocument()
+      }
+    }
+  })
+  const capture = createFramesCapture({ goto: createGoto() })
+  const stream = await capture(page)('https://example.com', {
+    duration: 100,
+    fps: 30,
+    ffmpegPath: test.ffmpegPath
+  })
+  t.is(drops, 10)
+  t.true(stream.length > 0)
+})
+
+test('a frame whose document goes away is taken again', async t => {
+  let thrown = false
+  const page = createPage({
+    onFrame: () => {
+      if (thrown) return
+      thrown = true
+      page.dropDocument()
+      throw new Error('Execution context was destroyed')
+    }
+  })
+  const capture = createFramesCapture({ goto: createGoto() })
+  await capture(page)('https://example.com', {
+    duration: 100,
+    fps: 30,
+    ffmpegPath: test.ffmpegPath
+  })
+  t.true(thrown)
+  t.deepEqual(page.virtualTimes.map(Math.round), [0, 0, 33, 67])
+})
+
+test('an abort while the next document is settling rejects and stops marking', async t => {
+  const controller = new AbortController()
+  const reason = new Error('over budget')
+  let marks = 0
+  const page = createPage({
+    onFrame: () => page.dropDocument()
+  })
+  const frame = page.mainFrame()
+  const evaluate = frame.evaluate
+  frame.evaluate = async (fn, arg) => {
+    if (typeof arg === 'string') {
+      marks += 1
+      if (marks > 1) controller.abort(reason)
+    }
+    return evaluate.call(frame, fn, arg)
+  }
+  const capture = createFramesCapture({ goto: createGoto() })
+  const listeners = getEventListeners(controller.signal, 'abort').length
+  const error = await t.throwsAsync(() =>
+    capture(page)('https://example.com', {
+      duration: 100,
+      fps: 30,
+      signal: controller.signal,
+      frameTimeout: 5000,
+      ffmpegPath: test.ffmpegPath
+    })
+  )
+  t.is(error, reason)
+  t.is(getEventListeners(controller.signal, 'abort').length, listeners)
+  await new Promise(resolve => setTimeout(resolve, 50))
+  const marked = marks
+  await new Promise(resolve => setTimeout(resolve, 200))
+  t.is(marks, marked)
+})
+
 test('a page that never stops navigating rejects', async t => {
   const page = createPage({ onFrame: () => page.dropDocument() })
   const capture = createFramesCapture({ goto: createGoto() })
@@ -1134,17 +1209,24 @@ test('a timeweb patch that no longer matches exactly once throws', t => {
   t.throws(() => patchTimeweb(TIMEWEB), { message: /matches [0-9]+ times instead of once/ })
 })
 
-test('a detached child frame does not fail the capture', async t => {
-  const page = createPage({
-    childFrames: [createChildFrame({ fails: true, error: new Error('Frame was detached') })]
-  })
-  const capture = createFramesCapture({ goto: createGoto() })
-  const result = await capture(page)('https://example.com', {
-    duration: 100,
-    fps: 30,
-    ffmpegPath: test.ffmpegPath
-  })
-  t.deepEqual(result, expectedStream({ frames: 3, fps: 30 }))
+test('a child frame that is gone does not fail the capture', async t => {
+  for (const message of [
+    'Execution context was destroyed',
+    'Execution context is not available in detached frame or worker "https://example.com"',
+    'Frame was detached',
+    "Attempted to use detached Frame 'abc'"
+  ]) {
+    const page = createPage({
+      childFrames: [createChildFrame({ fails: true, error: new Error(message) })]
+    })
+    const capture = createFramesCapture({ goto: createGoto() })
+    const result = await capture(page)('https://example.com', {
+      duration: 100,
+      fps: 30,
+      ffmpegPath: test.ffmpegPath
+    })
+    t.deepEqual(result, expectedStream({ frames: 3, fps: 30 }))
+  }
 })
 
 test('an error in a child frame fails the capture', async t => {

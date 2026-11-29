@@ -37,7 +37,10 @@ const goToVirtualTime = (frame, ms, mark) =>
 const frameIsGone = error => {
   const message = String(error && error.message)
   return (
-    message.includes('Execution context was destroyed') || message.includes('Frame was detached')
+    message.includes('Execution context was destroyed') ||
+    message.includes('Execution context is not available in detached frame') ||
+    message.includes('Frame was detached') ||
+    message.includes('Attempted to use detached Frame')
   )
 }
 
@@ -263,10 +266,21 @@ const stepFrames = async ({
           throw new Error(`The page navigated away more than ${MAX_NAVIGATIONS} times.`)
         }
         const waiting = new AbortController()
-        await Promise.race([
-          withFrameTimeout(markNextDocument(page, waiting.signal), { frame, frameTimeout }),
-          encoderFailed
-        ]).finally(() => waiting.abort())
+        const onAbort = signal ? () => waiting.abort(signal.reason) : undefined
+        if (onAbort) {
+          if (signal.aborted) onAbort()
+          else signal.addEventListener('abort', onAbort)
+        }
+        try {
+          await Promise.race([
+            withFrameTimeout(markNextDocument(page, waiting.signal), { frame, frameTimeout }),
+            encoderFailed
+          ])
+        } finally {
+          if (onAbort) signal.removeEventListener('abort', onAbort)
+          waiting.abort()
+        }
+        if (signal?.aborted) throw signal.reason
         clockStart = -frameTime(frame, fps)
       }
     } while (screenshot === NAVIGATED)
