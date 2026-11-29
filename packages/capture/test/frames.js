@@ -2215,6 +2215,67 @@ test('a play announced before a new load does not resolve the next one', async t
   t.is(state.second, 'pending')
 })
 
+test('a play announced before load() does not play the next one early', async t => {
+  const audio = silentWav({ seconds: 5 })
+  const { state } = await captureInChrome(t, {
+    duration: 1500,
+    routes: {
+      '/': html(`<video muted></video><script>
+        const video = document.querySelector('video')
+        video.src = '/clip.wav'
+        video.oncanplay = () => {
+          if (window.started) return
+          window.started = true
+          window.ready = video.readyState
+          window.trace = []
+          const note = label => window.trace.push(label + ':' + video.readyState)
+          video.addEventListener('playing', () => note('playing'))
+          const first = video.play()
+          first.then(() => note('first-ok'), error => note('first-' + error.name))
+          video.load()
+          const second = video.play()
+          second.then(() => note('second-ok'), error => note('second-' + error.name))
+        }
+      </script>`),
+      '/clip.wav': serveAudio(audio)
+    },
+    inspect: () => ({ ready: window.ready, trace: window.trace })
+  })
+  t.true(state.ready >= 3, String(state.ready))
+  t.true(state.trace.some(item => item.startsWith('first-AbortError')))
+  t.false(state.trace.some(item => item.startsWith('playing')))
+  t.true(state.trace.some(item => Number(item.split(':')[1]) >= 3 && item.startsWith('second-ok')))
+})
+
+test('a play after a cancelled announcement still resolves once the new source can play', async t => {
+  const { state } = await captureInChrome(t, {
+    duration: 1500,
+    routes: {
+      '/': html(`<video muted src="${WAV}"></video><script>
+        const video = document.querySelector('video')
+        ${whenLoaded(`
+          window.ready = video.readyState
+          const first = video.play()
+          first.then(() => { window.first = 'ok' }, error => { window.first = error.name })
+          video.src = '${WAV}#next'
+          const second = video.play()
+          second.then(() => { window.second = 'ok' }, error => { window.second = error.name })
+        `)}
+      </script>`)
+    },
+    inspect: () => ({
+      ready: window.ready,
+      first: window.first,
+      second: window.second || 'pending',
+      time: document.querySelector('video').currentTime
+    })
+  })
+  t.true(state.ready >= 3, String(state.ready))
+  t.is(state.first, 'AbortError')
+  t.is(state.second, 'ok')
+  t.true(state.time > 0.4, JSON.stringify(state))
+})
+
 test('a video moved in the page keeps playing', async t => {
   const { state } = await captureInChrome(t, {
     duration: 1500,
@@ -2442,6 +2503,25 @@ test('a scroll-driven animation keeps a playback rate of zero', async t => {
   t.is(state.engaged, 1)
   t.is(state.nativeRate, 0)
   t.is(state.after, state.before)
+})
+
+test('a playback rate outside scroll mode leaves the native rate alone', async t => {
+  const { state } = await captureInChrome(t, {
+    duration: 800,
+    routes: {
+      '/': html(`<style>
+        @keyframes fade { from { opacity: 1 } to { opacity: 0 } }
+        .fade { animation: fade 5s linear }
+      </style><div id="box" class="fade">a</div>
+      <script>${whenLoaded(`
+        const animation = box.getAnimations()[0]
+        animation.playbackRate = 2
+        window.nativeRate = animation._timeweb_oldPlaybackRate
+      `)}</script>`)
+    },
+    inspect: () => window.nativeRate
+  })
+  t.is(state, 0)
 })
 
 test('delays, dates and unknown elements work as in a browser', async t => {
