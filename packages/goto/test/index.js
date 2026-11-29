@@ -371,6 +371,8 @@ const createPreloadedRoute = async (t, { crossOrigin = '' } = {}) => {
   })
 
   const stylesheetUrl = new URL('/route.css', stylesheetOrigin).href
+  const crossOriginLine =
+    crossOrigin === false ? '' : `link.crossOrigin = ${JSON.stringify(crossOrigin)}`
 
   const url = await runServer(t, ({ res }) => {
     res.setHeader('content-type', 'text/html')
@@ -378,7 +380,7 @@ const createPreloadedRoute = async (t, { crossOrigin = '' } = {}) => {
       const render = html => { document.getElementById('root').innerHTML = html }
       const link = document.createElement('link')
       link.rel = 'stylesheet'
-      link.crossOrigin = '${crossOrigin}'
+      ${crossOriginLine}
       link.href = '${stylesheetUrl}'
       link.addEventListener('load', () => render('<h1>route</h1>'))
       link.addEventListener('error', () => render('<h1>error boundary</h1>'))
@@ -423,6 +425,40 @@ test('stubStylesheets only applies to stylesheets in `abortTypes`', async t => {
   const opts = { adblock: false, abortTypes: ['image'], stubStylesheets: true }
   t.is(await getHeading(t, url, opts), 'route')
   t.deepEqual(requests, ['/route.css'])
+})
+
+test('stubStylesheets answers a no-cors stylesheet with an empty text/css response', async t => {
+  const browserless = await getBrowserContext(t)
+  const { url, requests } = await createPreloadedRoute(t, { crossOrigin: false })
+  const run = browserless.withPage((page, goto) => async () => {
+    let stylesheet
+    page.on('response', response => {
+      if (response.request().resourceType() === 'stylesheet') stylesheet = response
+    })
+    await goto(page, {
+      url,
+      adblock: false,
+      abortTypes: ['image', 'stylesheet', 'font'],
+      stubStylesheets: true,
+      waitUntil: 'load'
+    })
+    return {
+      text: await page.$eval('h1', el => el.textContent),
+      origin: stylesheet.request().headers().origin || null,
+      status: stylesheet.status(),
+      headers: stylesheet.headers(),
+      body: await stylesheet.text()
+    }
+  })
+  const result = await run()
+  t.is(result.text, 'route')
+  t.deepEqual(requests, [])
+  t.is(result.origin, null)
+  t.is(result.status, 200)
+  t.is(result.headers['access-control-allow-origin'], '*')
+  t.falsy(result.headers['access-control-allow-credentials'])
+  t.is(result.headers['content-type'], 'text/css')
+  t.is(result.body, '')
 })
 
 test('stubStylesheets never overrides a request `onPageRequest` aborts', async t => {
