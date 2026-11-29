@@ -104,7 +104,8 @@ test('Windows and Linux user agents send matching client hints', async t => {
         waitUntil: 'load',
         adblock: false
       })
-      states[name] = { headers: requests[0], ...(await readHints(page)) }
+      const headers = requests.find(request => request['sec-fetch-dest'] === 'document')
+      states[name] = { headers, ...(await readHints(page)) }
     }
     return states
   })
