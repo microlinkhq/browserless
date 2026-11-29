@@ -1,8 +1,6 @@
 'use strict'
 
 const { EventEmitter, getEventListeners } = require('events')
-const { execFile } = require('child_process')
-const { promisify } = require('util')
 const fs = require('fs/promises')
 const path = require('path')
 const os = require('os')
@@ -1333,13 +1331,26 @@ for (const [name, video] of [
   })
 }
 
+const silentWav = ({ seconds, sampleRate = 8000 }) => {
+  const samples = Buffer.alloc(seconds * sampleRate, 128)
+  const header = Buffer.alloc(44)
+  header.write('RIFF', 0, 'latin1')
+  header.writeUInt32LE(36 + samples.length, 4)
+  header.write('WAVEfmt ', 8, 'latin1')
+  header.writeUInt32LE(16, 16)
+  header.writeUInt16LE(1, 20)
+  header.writeUInt16LE(1, 22)
+  header.writeUInt32LE(sampleRate, 24)
+  header.writeUInt32LE(sampleRate, 28)
+  header.writeUInt16LE(1, 32)
+  header.writeUInt16LE(8, 34)
+  header.write('data', 36, 'latin1')
+  header.writeUInt32LE(samples.length, 40)
+  return Buffer.concat([header, samples])
+}
+
 test('a video whose seeks never finish holds the clock once', async t => {
-  const file = path.join(path.dirname(test.ffmpegPath), 'video.webm')
-  await promisify(execFile)('ffmpeg', [
-    ...['-y', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=64x64:rate=10:duration=5'],
-    ...['-c:v', 'libvpx', file]
-  ])
-  const source = `data:video/webm;base64,${(await fs.readFile(file)).toString('base64')}`
+  const source = `data:audio/wav;base64,${silentWav({ seconds: 5 }).toString('base64')}`
   const { frames, elapsed, state } = await captureInChrome(t, {
     routes: {
       '/': html(`<script>
