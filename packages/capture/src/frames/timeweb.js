@@ -7,6 +7,13 @@ const SEEK_TIMEOUT = 500
 const HELPERS = `
   var exportReportError = exportObject.reportError.bind(exportObject);
   var exportScrollTimeline = exportObject.ScrollTimeline;
+  var ExportPromise = exportObject.Promise;
+  var ExportDOMException = exportObject.DOMException;
+  var isNativelyPaused = Object.getOwnPropertyDescriptor(
+    exportObject.HTMLMediaElement.prototype,
+    'paused'
+  ).get;
+  var HAVE_FUTURE_DATA = 3;
 
   function runPageCallback(callback) {
     try {
@@ -16,10 +23,107 @@ const HELPERS = `
     }
   }
 
+  function runClockStep(step) {
+    try {
+      return step();
+    } catch (_) {}
+  }
+
+  function callableDate(VirtualDate) {
+    var date = new Proxy(VirtualDate, {
+      apply: function () {
+        return new VirtualDate().toString();
+      }
+    });
+    VirtualDate.prototype.constructor = date;
+    return date;
+  }
+
   function isScrollDriven(animation) {
     return Boolean(exportScrollTimeline) && animation.timeline instanceof exportScrollTimeline;
   }
 `
+
+const MEDIA_HELPERS = `var pendingSeeked;
+    var seekTimedOut = false;
+    var clockPauses = 0;
+    var pendingPlays = [];
+
+    function pauseForClock() {
+      if (!isNativelyPaused.call(node)) clockPauses++;
+      node._timeweb_oldPause();
+    }
+
+    function settlePlays(settle) {
+      var plays = pendingPlays;
+      pendingPlays = [];
+      plays.forEach(settle);
+    }
+
+    function rejectPlays(name, message) {
+      settlePlays(function (play) {
+        play.reject(new ExportDOMException(message, name));
+      });
+    }
+
+    function notifyPlaying() {
+      node.dispatchEvent(new CustomEvent('playing', { detail: timewebEventDetail }));
+    }
+
+    function startPlaying() {
+      return new ExportPromise(function (resolve, reject) {
+        pendingPlays.push({ resolve: resolve, reject: reject });
+        if (node.error) {
+          rejectPlays('NotSupportedError', 'The element has no supported sources.');
+        } else if (node.readyState >= HAVE_FUTURE_DATA) {
+          settlePlays(function (play) { play.resolve(); });
+          notifyPlaying();
+        } else if (node.preload === 'none') {
+          node.preload = 'auto';
+        }
+      });
+    }
+
+    node.addEventListener('canplay', function () {
+      if (pendingPlays.length === 0) return;
+      settlePlays(function (play) { play.resolve(); });
+      notifyPlaying();
+    });
+    node.addEventListener('error', function () {
+      rejectPlays('NotSupportedError', 'The element has no supported sources.');
+    });
+    node.addEventListener('emptied', function () {
+      precisionTime = 0;
+      lastUpdated = virtualNow();
+      ended = false;
+      clockPauses = 0;
+      seekTimedOut = false;
+      if (pendingSeeked) {
+        pendingSeeked();
+        pendingSeeked = null;
+      }
+    });`
+
+const FOLLOW_SCROLL = `var anticipatedEndingTimeout;
+    var isFollowingScroll = false;
+
+    function followsScroll() {
+      var shouldFollow = isScrollDriven(animation);
+      if (shouldFollow === isFollowingScroll) return shouldFollow;
+      isFollowingScroll = shouldFollow;
+      if (shouldFollow) {
+        virtualClearTimeout(anticipatedEndingTimeout);
+        animation._timeweb_oldPlaybackRate = playbackRate;
+        return true;
+      }
+      animation._timeweb_oldPlaybackRate = 0;
+      currentTime = typeof animation._timeweb_oldCurrentTime === 'number'
+        ? animation._timeweb_oldCurrentTime
+        : 0;
+      lastUpdated = virtualNow();
+      anticipateEnding();
+      return true;
+    }`
 
 const EXPORT_OBJECT = "var exportObject = typeof window !== 'undefined' ? window : self;"
 const INTERVAL_STRING = `though it's not recommended
@@ -29,6 +133,14 @@ const MEDIA_ELAPSED = `var elapsedTime = virtualNow() - lastUpdated;
 const MEDIA_SEEK = `p = new Promise(function (resolve) {
               pendingSeeked = resolve;
             });`
+
+const MEDIA_PLAY = `node.play = function () {
+      lastUpdated = virtualNow();
+      paused = false;
+      node.dispatchEvent(new CustomEvent('play', { detail: timewebEventDetail }));`
+const MEDIA_PAUSE = `media.goToTime(virtualNow());
+      paused = true;
+      node.dispatchEvent(new CustomEvent('pause', { detail: timewebEventDetail }));`
 
 const PATCHES = {
   helpers: [EXPORT_OBJECT, `${EXPORT_OBJECT}\n${HELPERS}`],
@@ -52,9 +164,26 @@ const PATCHES = {
     'if (!shouldBeProcessed(animation)) {',
     'if (!shouldBeProcessed(animation) || isScrollDriven(animation)) {'
   ],
+  scrollAnimationState: ['var anticipatedEndingTimeout;', FOLLOW_SCROLL],
   scrollAnimationStep: [
     "if (animation.playState !== 'paused') {",
-    "if (animation.playState !== 'paused' && !isScrollDriven(animation)) {"
+    "if (animation.playState !== 'paused' && !followsScroll()) {"
+  ],
+  animationStep: ['return animation.goToTime();', 'return runClockStep(animation.goToTime);'],
+  animationDiscovery: [
+    'getDocumentAnimations().forEach(processAnimation);',
+    'getDocumentAnimations().forEach(function (animation) {\n      runClockStep(function () { processAnimation(animation); });\n    });'
+  ],
+  svgStep: ['node.goToTime();', 'runClockStep(node.goToTime);'],
+  mediaStep: ['return media.goToTime();', 'return runClockStep(media.goToTime);'],
+  delay: [
+    'if (isNaN(timeout) || timeout < minimumTimeout) {',
+    'timeout = Number(timeout);\n    if (isNaN(timeout) || timeout < minimumTimeout) {'
+  ],
+  date: ['exportObject.Date = VirtualDate;', 'exportObject.Date = callableDate(VirtualDate);'],
+  svgElement: [
+    'var currentTime = node.getCurrentTime();',
+    "if (typeof node.getCurrentTime !== 'function') return;\n    var currentTime = node.getCurrentTime();"
   ],
   mediaWithoutData: [
     MEDIA_ELAPSED,
@@ -68,7 +197,24 @@ const PATCHES = {
         seekTimedOut = false;
         ${MEDIA_ELAPSED}`
   ],
-  mediaState: ['var pendingSeeked;', 'var pendingSeeked;\n    var seekTimedOut = false;'],
+  mediaState: ['var pendingSeeked;', MEDIA_HELPERS],
+  mediaFirstPause: [
+    'mediaList.push(media);\n    node._timeweb_oldPause();',
+    'mediaList.push(media);\n    pauseForClock();'
+  ],
+  mediaNativePlay: [
+    'paused = false;\n        node._timeweb_oldPause();',
+    'paused = false;\n        pauseForClock();'
+  ],
+  mediaNativePause: [
+    '// e.isTrusted checks whether the event is user generated\n      if (e.isTrusted) {',
+    'if (e.isTrusted && clockPauses > 0) {\n        clockPauses--;\n        e.stopImmediatePropagation();\n      } else if (e.isTrusted) {'
+  ],
+  mediaPlay: [MEDIA_PLAY, `${MEDIA_PLAY}\n      return startPlaying();`],
+  mediaPause: [
+    MEDIA_PAUSE,
+    `${MEDIA_PAUSE}\n      rejectPlays('AbortError', 'The play() request was interrupted by a call to pause().');`
+  ],
   mediaSeek: [
     MEDIA_SEEK,
     `p = new Promise(function (resolve) {
