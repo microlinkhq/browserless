@@ -4,6 +4,7 @@ const { EventEmitter, getEventListeners } = require('events')
 const fs = require('fs/promises')
 const path = require('path')
 const os = require('os')
+const { getBrowserContext, runServer } = require('@browserless/test')
 const { default: test } = require('ava')
 
 const createFramesCapture = require('../src/frames')
@@ -40,7 +41,6 @@ const createPage = ({
   onDocumentCheck,
   childFrames = [],
   renders = () => true,
-  detachFails = false,
   removeFails = false,
   goToError = null
 } = {}) => {
@@ -104,7 +104,6 @@ const createPage = ({
     },
     detach: async () => {
       events.push(['detach'])
-      if (detachFails) throw new Error('detach failed')
     }
   }
   const page = {
@@ -122,7 +121,7 @@ const createPage = ({
     },
     mainFrame: () => mainFrame,
     frames: () => [mainFrame, ...childFrames],
-    createCDPSession: async () => client,
+    _client: () => client,
     dropDocument: () => {
       mark = undefined
     }
@@ -322,7 +321,8 @@ test('a frame that never renders rejects after `frameTimeout`', async t => {
       }),
     { message: 'Frame 1 did not render within 50ms.' }
   )
-  t.deepEqual(page.events.slice(-2), [['detach'], ['remove', 'timeweb-script']])
+  t.deepEqual(page.events.at(-1), ['remove', 'timeweb-script'])
+  t.false(page.events.some(([name]) => name === 'detach'))
 })
 
 test('rejects when `video` is disabled', async t => {
@@ -416,7 +416,9 @@ test('uses the default duration, frame rate, jpeg quality, and mp4 encoder', asy
     page.events.find(([name]) => name === 'Page.captureScreenshot'),
     ['Page.captureScreenshot', { format: 'jpeg', quality: 90, optimizeForSpeed: true }]
   )
-  t.true((await fs.readFile(test.argsFile, 'utf8')).includes('libx264'))
+  const args = await fs.readFile(test.argsFile, 'utf8')
+  t.true(args.includes('libx264'))
+  t.true(args.includes('out_color_matrix=bt709:out_range=pc'))
   t.is(pendingTimeouts(), timers)
 })
 
@@ -462,15 +464,15 @@ test('a main frame that goes away rejects and still removes the script', async t
   t.deepEqual(page.events.at(-1), ['remove', 'timeweb-script'])
 })
 
-test('detaching the CDP session can fail without losing the video', async t => {
-  const page = createPage({ detachFails: true })
+test("the page's own session is never detached", async t => {
+  const page = createPage()
   const capture = createFramesCapture({ goto: createGoto() })
-  const result = await capture(page)('https://example.com', {
+  await capture(page)('https://example.com', {
     duration: 40,
     fps: 50,
     ffmpegPath: test.ffmpegPath
   })
-  t.deepEqual(result, expectedStream({ frames: 2, fps: 50 }))
+  t.false(page.events.some(([name]) => name === 'detach'))
 })
 
 test('removing the injected script can fail without losing the video', async t => {
@@ -555,7 +557,7 @@ test('sizes the video at device pixels', async t => {
     ffmpegPath: test.ffmpegPath,
     viewport: { width: 640, height: 400, deviceScaleFactor: 0.5 }
   })
-  t.true(startsWithHeader(fractional, 640, 400))
+  t.true(startsWithHeader(fractional, 320, 200))
 })
 
 test('a document that is still navigating does not fail the clock pump', async t => {
@@ -822,10 +824,10 @@ test('a goto that settles between clock steps leaves no timer behind', async t =
   const page = createPage({ onFrame: () => setImmediate(settle) })
   const timers = pendingTimeouts()
   let timersAfterGoto
-  page.createCDPSession = (createCDPSession => async () => {
+  page._client = (getClient => () => {
     timersAfterGoto = pendingTimeouts()
-    return createCDPSession()
-  })(page.createCDPSession)
+    return getClient()
+  })(page._client)
   const capture = createFramesCapture({ goto: createGoto(() => navigation) })
   await capture(page)('https://example.com', {
     duration: 40,
@@ -1059,3 +1061,59 @@ test('frame muxer `writeFrame` emits a frame on the slot it is given', t => {
     Buffer.from('b')
   ])
 })
+
+const JPEG_START = Buffer.from([0xff, 0xd8, 0xff])
+
+const jpegSizeAt = (buffer, start) => {
+  let offset = start + 2
+  while (buffer[offset + 1] < 0xc0 || buffer[offset + 1] > 0xc3) {
+    offset += 2 + buffer.readUInt16BE(offset + 2)
+  }
+  return [buffer.readUInt16BE(offset + 7), buffer.readUInt16BE(offset + 5)]
+}
+
+const jpegSizes = stream => {
+  const sizes = []
+  let start = stream.indexOf(JPEG_START)
+  while (start !== -1) {
+    sizes.push(jpegSizeAt(stream, start))
+    start = stream.indexOf(JPEG_START, start + JPEG_START.length)
+  }
+  return sizes
+}
+
+for (const [viewport, size] of [
+  [{ width: 640, height: 400, deviceScaleFactor: 0.5 }, [320, 200]],
+  [{ width: 640, height: 400, deviceScaleFactor: 0.75 }, [480, 300]],
+  [{ width: 320, height: 240, deviceScaleFactor: 1 }, [320, 240]],
+  [{ width: 320, height: 240, deviceScaleFactor: 1.5 }, [480, 360]],
+  [{ width: 320, height: 240, deviceScaleFactor: 2 }, [640, 480]],
+  [{ width: 320, height: 240, deviceScaleFactor: 3 }, [960, 720]],
+  [{ width: 320, height: 240, deviceScaleFactor: 3, isMobile: true }, [960, 720]]
+]) {
+  const { width, height, deviceScaleFactor, isMobile } = viewport
+  const name = `${width}x${height} at ${deviceScaleFactor}x${isMobile ? ' on mobile' : ''}`
+
+  test(`chrome takes every frame of ${name} at the size of the video`, async t => {
+    const browserless = await getBrowserContext(t)
+    const url = await runServer(t, ({ res }) => {
+      res.setHeader('content-type', 'text/html')
+      res.end(
+        '<!doctype html><meta name="viewport" content="width=device-width"><body><h1>frames</h1></body>'
+      )
+    })
+    const run = browserless.withPage((page, goto) => async () => {
+      const stream = await createFramesCapture({ goto })(page)(url, {
+        duration: 100,
+        fps: 30,
+        viewport,
+        ffmpegPath: test.ffmpegPath
+      })
+      return { stream, pageScale: await page.evaluate(() => window.devicePixelRatio) }
+    })
+    const { stream, pageScale } = await run()
+    t.deepEqual(jpegSizes(stream), [size, size, size])
+    t.true(startsWithHeader(stream, ...size))
+    t.is(pageScale, deviceScaleFactor)
+  })
+}

@@ -7,7 +7,7 @@ const { setTimeout: delay } = require('timers/promises')
 const debug = require('debug-logfmt')('browserless:capture')
 
 const createCapture = require('../create-capture')
-const { getDeviceSize, createFrameMuxer } = require('../recorder')
+const { even, createFrameMuxer } = require('../recorder')
 const { writeHeader } = require('../recorder/ebml')
 const { getOutputArgs, spawnFfmpeg } = require('../recorder/ffmpeg')
 const { DEFAULT, NOOP } = require('../constants')
@@ -161,6 +161,11 @@ const renderFrame = async ({ page, client, quality, timing }, ms) => {
   return screenshot
 }
 
+const getScreenshotSize = ({ width, height, deviceScaleFactor }) => {
+  const scale = deviceScaleFactor > 0 ? deviceScaleFactor : 1
+  return { width: even(width * scale), height: even(height * scale) }
+}
+
 const averagePerFrame = (timing, frames) => ({
   advanceMs: Math.round(timing.advanceMs / frames),
   captureMs: Math.round(timing.captureMs / frames),
@@ -179,27 +184,23 @@ const stepFrames = async ({
   assertSameDocument,
   encoderFailed
 }) => {
-  const client = await page.createCDPSession()
+  const client = page._client()
   const timing = { advanceMs: 0, captureMs: 0, bytes: 0 }
-  try {
-    for (let frame = 0; frame < frames; frame++) {
-      signal?.throwIfAborted()
-      const screenshot = await Promise.race([
-        withFrameTimeout(
-          renderFrame({ page, client, quality, timing }, origin + frameTime(frame, fps)),
-          { frame, frameTimeout }
-        ),
-        encoderFailed
-      ])
-      signal?.throwIfAborted()
-      await assertSameDocument()
-      await muxer.writeFrame(screenshot, frame)
-    }
+  for (let frame = 0; frame < frames; frame++) {
     signal?.throwIfAborted()
-    return averagePerFrame(timing, frames)
-  } finally {
-    await client.detach().catch(NOOP)
+    const screenshot = await Promise.race([
+      withFrameTimeout(
+        renderFrame({ page, client, quality, timing }, origin + frameTime(frame, fps)),
+        { frame, frameTimeout }
+      ),
+      encoderFailed
+    ])
+    signal?.throwIfAborted()
+    await assertSameDocument()
+    await muxer.writeFrame(screenshot, frame)
   }
+  signal?.throwIfAborted()
+  return averagePerFrame(timing, frames)
 }
 
 const runFrames = async (page, opts, viewport, { onStarted } = {}) => {
@@ -230,10 +231,10 @@ const runFrames = async (page, opts, viewport, { onStarted } = {}) => {
       throw new Error('The page navigated away mid-capture.')
     }
 
-    const { width, height } = getDeviceSize(viewport)
+    const { width, height } = getScreenshotSize(viewport)
     const { stdin, output } = spawnFfmpeg({
       ffmpegPath,
-      args: getOutputArgs({ type, width, height, fps, encoder }),
+      args: getOutputArgs({ type, width, height, fps, encoder, pageColors: true }),
       timeout
     })
     const encoderFailed = new Promise((_resolve, reject) => {

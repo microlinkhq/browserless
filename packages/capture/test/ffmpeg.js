@@ -96,10 +96,10 @@ const averageColor = (video, crop) =>
     ).subarray(0, 3)
   )
 
-const encodeFrames = async ({ frame, width, height }) => {
+const encodeFrames = async ({ frame, width, height, ...opts }) => {
   const fps = 30
   const { stdin, output } = spawnFfmpeg({
-    args: getOutputArgs({ type: 'mp4', width, height, fps }),
+    args: getOutputArgs({ type: 'mp4', width, height, fps, ...opts }),
     timeout: 20000
   })
   const muxer = createFrameMuxer({ stdin, fps, durationMs: (FRAMES * 1000) / fps })
@@ -180,6 +180,94 @@ testWithFfmpeg('a larger frame keeps the pixels at its top-left corner', async t
   const video = await encodeFrames({ frame, width: 320, height: 240 })
   t.true(averageColor(video, 'crop=32:2:40:0').every(channel => channel > 180))
   t.true(averageColor(video, 'crop=2:32:0:40').every(channel => channel > 180))
+})
+
+const PAGE_COLORS = [
+  ['0x14A05A', [20, 160, 90]],
+  ['0x1E3CDC', [30, 60, 220]],
+  ['0xC81E3C', [200, 30, 60]],
+  ['0x808080', [128, 128, 128]]
+]
+const COLOR_TOLERANCE = 5
+
+const colorFrame = () =>
+  execFileSync('ffmpeg', [
+    '-loglevel',
+    'error',
+    '-filter_complex',
+    [
+      ...PAGE_COLORS.map(([hex], i) => `color=c=${hex}:s=64x64,format=rgb24[c${i}]`),
+      `${PAGE_COLORS.map((_, i) => `[c${i}]`).join('')}hstack=${PAGE_COLORS.length},` +
+        'scale=out_color_matrix=bt601:out_range=pc,format=yuvj420p'
+    ].join(';'),
+    '-frames:v',
+    '1',
+    '-q:v',
+    '1',
+    '-f',
+    'mjpeg',
+    '-'
+  ])
+
+const colorTags = video =>
+  execFileSync(
+    'ffprobe',
+    [
+      '-v',
+      'error',
+      '-show_entries',
+      'stream=color_range,color_space,color_transfer,color_primaries',
+      '-of',
+      'json',
+      '-'
+    ],
+    { input: video, encoding: 'utf8' }
+  )
+
+testWithFfmpeg("`pageColors` writes the page's colors as full-range bt709", async t => {
+  const width = 64 * PAGE_COLORS.length
+  const video = await encodeFrames({ frame: colorFrame(), width, height: 64, pageColors: true })
+  t.deepEqual(JSON.parse(colorTags(video)).streams[0], {
+    color_range: 'pc',
+    color_space: 'bt709',
+    color_transfer: 'iec61966-2-1',
+    color_primaries: 'bt709'
+  })
+  t.deepEqual(describe(video), [width, 64, FRAMES])
+  PAGE_COLORS.forEach(([hex, expected], index) => {
+    const actual = averageColor(video, `crop=32:32:${64 * index + 16}:16`)
+    const worst = Math.max(...actual.map((value, i) => Math.abs(value - expected[i])))
+    t.true(worst <= COLOR_TOLERANCE, `${hex}: ${actual}`)
+  })
+})
+
+const PAGE_COLOR_ARGS = [
+  'format=rgb24',
+  'scale=out_color_matrix=bt709:out_range=pc',
+  'format=yuvj420p',
+  'setparams=colorspace=bt709:color_primaries=bt709:color_trc=iec61966-2-1',
+  '-pix_fmt yuvj420p',
+  '-color_range pc',
+  '-colorspace bt709',
+  '-color_primaries bt709',
+  '-color_trc iec61966-2-1'
+]
+
+test('only H.264 takes `pageColors`, and no mode gets it by default', t => {
+  const plain = argsFor({ type: 'mp4' }).join(' ')
+  t.true(plain.includes('-pix_fmt yuv420p'))
+  t.false(plain.includes('bt709'))
+  t.deepEqual(argsFor({ type: 'mp4', pageColors: false }), argsFor({ type: 'mp4' }))
+  const colored = argsFor({ type: 'mp4', pageColors: true }).join(' ')
+  for (const piece of PAGE_COLOR_ARGS) t.true(colored.includes(piece), piece)
+  for (const opts of [
+    { type: 'webm' },
+    { type: 'webm', encoder: 'vp9' },
+    { type: 'mp4', encoder: 'h265' },
+    { type: 'mp4', encoder: 'av1' }
+  ]) {
+    t.deepEqual(argsFor({ ...opts, pageColors: true }), argsFor(opts))
+  }
 })
 
 test('spawnFfmpeg kills the process and rejects when it exceeds the timeout', async t => {
