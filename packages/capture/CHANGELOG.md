@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [14.6.2](https://github.com/microlinkhq/browserless/compare/v14.6.1...v14.6.2) (2026-11-29)
+
+### Bug Fixes
+
+* **capture:** encode frames whose width or height is odd ([#1056](https://github.com/microlinkhq/browserless/issues/1056)) ([ffad980](https://github.com/microlinkhq/browserless/commit/ffad98026aa4babcd534a08d55d9614331a304fe))
+
 ## [14.6.1](https://github.com/microlinkhq/browserless/compare/v14.6.0...v14.6.1) (2026-11-29)
 
 ### Bug Fixes
