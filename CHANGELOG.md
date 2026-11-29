@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [14.6.1](https://github.com/microlinkhq/browserless/compare/v14.6.0...v14.6.1) (2026-11-29)
+
+### Bug Fixes
+
+* **capture:** keep the frames clock from outrunning real time during goto ([#1055](https://github.com/microlinkhq/browserless/issues/1055)) ([99d61b0](https://github.com/microlinkhq/browserless/commit/99d61b0c8fa85bd4839d9e91131958eef75233f8))
+
 ## [14.6.0](https://github.com/microlinkhq/browserless/compare/v14.5.0...v14.6.0) (2026-11-29)
 
 ### Features
