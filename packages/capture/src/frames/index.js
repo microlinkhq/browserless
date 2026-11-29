@@ -7,7 +7,7 @@ const { setTimeout: delay } = require('timers/promises')
 const debug = require('debug-logfmt')('browserless:capture')
 
 const createCapture = require('../create-capture')
-const { getDeviceSize, createFrameMuxer } = require('../recorder')
+const { even, createFrameMuxer } = require('../recorder')
 const { writeHeader } = require('../recorder/ebml')
 const { getOutputArgs, spawnFfmpeg } = require('../recorder/ffmpeg')
 const { DEFAULT, NOOP } = require('../constants')
@@ -161,6 +161,11 @@ const renderFrame = async ({ page, client, quality, timing }, ms) => {
   return screenshot
 }
 
+const getScreenshotSize = ({ width, height, deviceScaleFactor }) => {
+  const scale = deviceScaleFactor > 0 ? deviceScaleFactor : 1
+  return { width: even(width * scale), height: even(height * scale) }
+}
+
 const averagePerFrame = (timing, frames) => ({
   advanceMs: Math.round(timing.advanceMs / frames),
   captureMs: Math.round(timing.captureMs / frames),
@@ -226,7 +231,7 @@ const runFrames = async (page, opts, viewport, { onStarted } = {}) => {
       throw new Error('The page navigated away mid-capture.')
     }
 
-    const { width, height } = getDeviceSize(viewport)
+    const { width, height } = getScreenshotSize(viewport)
     const { stdin, output } = spawnFfmpeg({
       ffmpegPath,
       args: getOutputArgs({ type, width, height, fps, encoder, pageColors: true }),

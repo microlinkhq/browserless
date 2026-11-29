@@ -557,7 +557,7 @@ test('sizes the video at device pixels', async t => {
     ffmpegPath: test.ffmpegPath,
     viewport: { width: 640, height: 400, deviceScaleFactor: 0.5 }
   })
-  t.true(startsWithHeader(fractional, 640, 400))
+  t.true(startsWithHeader(fractional, 320, 200))
 })
 
 test('a document that is still navigating does not fail the clock pump', async t => {
@@ -1082,25 +1082,38 @@ const jpegSizes = stream => {
   return sizes
 }
 
-for (const deviceScaleFactor of [1, 2, 3]) {
-  test(`chrome takes every frame at ${deviceScaleFactor}x and keeps the page there`, async t => {
+for (const [viewport, size] of [
+  [{ width: 640, height: 400, deviceScaleFactor: 0.5 }, [320, 200]],
+  [{ width: 640, height: 400, deviceScaleFactor: 0.75 }, [480, 300]],
+  [{ width: 320, height: 240, deviceScaleFactor: 1 }, [320, 240]],
+  [{ width: 320, height: 240, deviceScaleFactor: 1.5 }, [480, 360]],
+  [{ width: 320, height: 240, deviceScaleFactor: 2 }, [640, 480]],
+  [{ width: 320, height: 240, deviceScaleFactor: 3 }, [960, 720]],
+  [{ width: 320, height: 240, deviceScaleFactor: 3, isMobile: true }, [960, 720]]
+]) {
+  const { width, height, deviceScaleFactor, isMobile } = viewport
+  const name = `${width}x${height} at ${deviceScaleFactor}x${isMobile ? ' on mobile' : ''}`
+
+  test(`chrome takes every frame of ${name} at the size of the video`, async t => {
     const browserless = await getBrowserContext(t)
     const url = await runServer(t, ({ res }) => {
       res.setHeader('content-type', 'text/html')
-      res.end('<!doctype html><body><h1>frames</h1></body>')
+      res.end(
+        '<!doctype html><meta name="viewport" content="width=device-width"><body><h1>frames</h1></body>'
+      )
     })
     const run = browserless.withPage((page, goto) => async () => {
       const stream = await createFramesCapture({ goto })(page)(url, {
         duration: 100,
         fps: 30,
-        viewport: { width: 320, height: 240, deviceScaleFactor },
+        viewport,
         ffmpegPath: test.ffmpegPath
       })
       return { stream, pageScale: await page.evaluate(() => window.devicePixelRatio) }
     })
     const { stream, pageScale } = await run()
-    const size = [320 * deviceScaleFactor, 240 * deviceScaleFactor]
     t.deepEqual(jpegSizes(stream), [size, size, size])
+    t.true(startsWithHeader(stream, ...size))
     t.is(pageScale, deviceScaleFactor)
   })
 }

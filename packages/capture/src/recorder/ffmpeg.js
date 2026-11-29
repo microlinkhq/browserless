@@ -55,10 +55,11 @@ const CONTAINER_ARGS = {
   webm: ['-f', 'webm', 'pipe:1']
 }
 
-// Chrome's JPEGs are bt601. Left that way, Chrome plays the clip as bt709 and a
-// 20,160,90 green shows as 9,141,89. This is the format `page.record()` writes,
-// and plays within 2 levels; limited range loses 8 in blue. `setparams` is for
-// ffmpeg 8, which drops the primaries and transfer given as output options.
+// Chrome's JPEGs are bt601, and Chrome plays a clip left that way as bt709 (up
+// to 28 levels off). Full-range bt709 with an sRGB transfer, the labels of a
+// `page.record()` clip, plays flat colors within 3; limited range is up to 14
+// off. ffmpeg 8 drops the primaries and transfer given as output options, so
+// `setparams` sets them. A JPEG made from the clip has to go back to bt601.
 const PAGE_COLORS = {
   filter: [
     'format=rgb24',
