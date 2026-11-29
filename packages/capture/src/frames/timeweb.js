@@ -66,34 +66,45 @@ const MEDIA_HELPERS = `var pendingSeeked;
       });
     }
 
+    var isStarting = false;
+
     function notifyPlaying() {
-      node.dispatchEvent(new CustomEvent('playing', { detail: timewebEventDetail }));
+      if (!isStarting) return;
+      isStarting = false;
+      realtimeSetTimeout(function () {
+        if (paused) return;
+        node.dispatchEvent(new CustomEvent('playing', { detail: timewebEventDetail }));
+      }, 0);
     }
 
-    function startPlaying() {
+    function restart() {
+      ended = false;
+      precisionTime = 0;
+      node._timeweb_oldCurrentTime = 0;
+    }
+
+    function queuePlay() {
       return new ExportPromise(function (resolve, reject) {
         pendingPlays.push({ resolve: resolve, reject: reject });
-        if (node.error) {
-          rejectPlays('NotSupportedError', 'The element has no supported sources.');
-        } else if (node.readyState >= HAVE_FUTURE_DATA) {
-          settlePlays(function (play) { play.resolve(); });
-          notifyPlaying();
-        } else if (node.preload === 'none') {
-          node.preload = 'auto';
-        }
       });
     }
 
-    node.addEventListener('canplay', function () {
+    function continuePlays() {
       if (pendingPlays.length === 0) return;
-      settlePlays(function (play) { play.resolve(); });
-      notifyPlaying();
-    });
-    node.addEventListener('error', function () {
-      rejectPlays('NotSupportedError', 'The element has no supported sources.');
-    });
+      if (node.error) {
+        rejectPlays('NotSupportedError', 'The element has no supported sources.');
+      } else if (node.readyState >= HAVE_FUTURE_DATA) {
+        settlePlays(function (play) { play.resolve(); });
+        notifyPlaying();
+      } else {
+        node.preload = 'auto';
+      }
+    }
+
+    node.addEventListener('canplay', continuePlays);
+    node.addEventListener('error', continuePlays);
     node.addEventListener('emptied', function () {
-      precisionTime = 0;
+      precisionTime = node._timeweb_oldCurrentTime * 1000;
       lastUpdated = virtualNow();
       ended = false;
       clockPauses = 0;
@@ -116,6 +127,7 @@ const FOLLOW_SCROLL = `var anticipatedEndingTimeout;
         animation._timeweb_oldPlaybackRate = playbackRate;
         return true;
       }
+      ended = false;
       animation._timeweb_oldPlaybackRate = 0;
       currentTime = typeof animation._timeweb_oldCurrentTime === 'number'
         ? animation._timeweb_oldCurrentTime
@@ -169,16 +181,26 @@ const PATCHES = {
     "if (animation.playState !== 'paused') {",
     "if (animation.playState !== 'paused' && !followsScroll()) {"
   ],
+  scrollAnimationFinish: [
+    "animation.addEventListener('finish', remove);",
+    `animation.addEventListener('finish', function () {
+      if (!isFollowingScroll && animation.playState === 'finished') remove();
+    });`
+  ],
   animationStep: ['return animation.goToTime();', 'return runClockStep(animation.goToTime);'],
   animationDiscovery: [
     'getDocumentAnimations().forEach(processAnimation);',
     'getDocumentAnimations().forEach(function (animation) {\n      runClockStep(function () { processAnimation(animation); });\n    });'
   ],
   svgStep: ['node.goToTime();', 'runClockStep(node.goToTime);'],
+  mediaRemoval: [
+    'function removeMediaNode(node) {',
+    'function removeMediaNode(node) {\n    if (node.isConnected) return;'
+  ],
   mediaStep: ['return media.goToTime();', 'return runClockStep(media.goToTime);'],
   delay: [
     'if (isNaN(timeout) || timeout < minimumTimeout) {',
-    'timeout = Number(timeout);\n    if (isNaN(timeout) || timeout < minimumTimeout) {'
+    'timeout = +timeout;\n    if (isNaN(timeout) || timeout < minimumTimeout) {'
   ],
   date: ['exportObject.Date = VirtualDate;', 'exportObject.Date = callableDate(VirtualDate);'],
   svgElement: [
@@ -210,10 +232,29 @@ const PATCHES = {
     '// e.isTrusted checks whether the event is user generated\n      if (e.isTrusted) {',
     'if (e.isTrusted && clockPauses > 0) {\n        clockPauses--;\n        e.stopImmediatePropagation();\n      } else if (e.isTrusted) {'
   ],
-  mediaPlay: [MEDIA_PLAY, `${MEDIA_PLAY}\n      return startPlaying();`],
+  mediaPlay: [
+    MEDIA_PLAY,
+    `node.play = function () {
+      var played = queuePlay();
+      if (paused || ended) {
+        if (ended) restart();
+        lastUpdated = virtualNow();
+        paused = false;
+        isStarting = true;
+        node.dispatchEvent(new CustomEvent('play', { detail: timewebEventDetail }));
+      }
+      continuePlays();
+      return played;`
+  ],
   mediaPause: [
     MEDIA_PAUSE,
-    `${MEDIA_PAUSE}\n      rejectPlays('AbortError', 'The play() request was interrupted by a call to pause().');`
+    MEDIA_PAUSE.replace(
+      'paused = true;',
+      `paused = true;
+      isStarting = false;
+      pauseForClock();
+      rejectPlays('AbortError', 'The play() request was interrupted by a call to pause().');`
+    )
   ],
   mediaSeek: [
     MEDIA_SEEK,

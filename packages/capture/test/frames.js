@@ -1779,6 +1779,295 @@ test('pausing a video that has not started rejects its `play()`', async t => {
   t.is(state, 'AbortError')
 })
 
+test('a `play` listener that pauses rejects that `play()`', async t => {
+  const { state } = await captureInChrome(t, {
+    routes: {
+      '/': html(`<video muted src="/hang"></video><script>
+        const video = document.querySelector('video')
+        video.addEventListener('play', () => video.pause(), { once: true })
+        video.play().catch(error => { window.reason = error.name })
+      </script>`),
+      '/hang': () => {}
+    },
+    inspect: () => window.reason
+  })
+  t.is(state, 'AbortError')
+})
+
+test('a `pause` listener that plays again keeps the new `play()`', async t => {
+  const { state } = await captureInChrome(t, {
+    routes: {
+      '/': html(`<video muted src="/hang"></video><script>
+        window.results = []
+        const video = document.querySelector('video')
+        const play = name => video.play().catch(error => results.push(name + ':' + error.name))
+        video.addEventListener('pause', () => play('second'), { once: true })
+        play('first')
+        video.pause()
+      </script>`),
+      '/hang': () => {}
+    },
+    inspect: () => window.results
+  })
+  t.deepEqual(state, ['first:AbortError'])
+})
+
+const serveAudio =
+  (audio, delay = 0) =>
+    ({ req, res }) => {
+      const [, from = '0'] = (req.headers.range || '').match(/bytes=(\d+)-/) || []
+      const body = audio.subarray(Number(from))
+      setTimeout(() => {
+        res.writeHead(req.headers.range ? 206 : 200, {
+          'content-type': 'audio/wav',
+          'accept-ranges': 'bytes',
+          'content-length': body.length,
+          'content-range': `bytes ${from}-${audio.length - 1}/${audio.length}`
+        })
+        res.end(body)
+      }, delay)
+    }
+
+for (const preload of ['none', 'metadata']) {
+  test(`\`play()\` loads a video that preloads ${preload}`, async t => {
+    const audio = silentWav({ seconds: 600 })
+    const { state } = await captureInChrome(t, {
+      duration: 1500,
+      routes: {
+        '/': html(`<video muted preload="${preload}" src="/audio.wav"></video><script>
+          ${whenLoaded(
+            "document.querySelector('video').play().then(() => { window.played = true })"
+          )}
+        </script>`),
+        '/audio.wav': serveAudio(audio)
+      },
+      inspect: () => window.played
+    })
+    t.true(state)
+  })
+}
+
+for (const [name, script] of [
+  ['right after its `src`', `video.src = '${WAV}'; video.pause()`],
+  [
+    'after adding a `source`',
+    `const source = document.createElement('source'); source.src = '${WAV}'; video.append(source); video.load(); video.pause()`
+  ],
+  [
+    'when its metadata loads',
+    `video.addEventListener('loadedmetadata', () => video.pause()); video.src = '${WAV}'`
+  ],
+  [
+    'after a new `src` while it plays',
+    `video.src = '${WAV}'; ${whenLoaded(`video.src = '${WAV}#again'; video.pause()`)}`
+  ]
+]) {
+  test(`an autoplay video paused ${name} stays paused`, async t => {
+    const { state } = await captureInChrome(t, {
+      duration: 1000,
+      routes: {
+        '/': html(
+          `<video autoplay muted></video><script>const video = document.querySelector('video'); ${script}</script>`
+        )
+      },
+      inspect: () => {
+        const video = document.querySelector('video')
+        return { paused: video.paused, time: video.currentTime }
+      }
+    })
+    t.true(state.paused)
+    t.true(state.time < 0.2, String(state.time))
+  })
+}
+
+test('a video keeps the position set right after its new source', async t => {
+  const { state } = await captureInChrome(t, {
+    duration: 1500,
+    routes: {
+      '/': html(`<video muted src="${WAV}"></video><script>
+        const video = document.querySelector('video')
+        ${whenLoaded("video.src = '/slow.wav'; video.currentTime = 2; video.play()")}
+      </script>`),
+      '/slow.wav': serveAudio(silentWav({ seconds: 5 }), 300)
+    },
+    inspect: () => document.querySelector('video').currentTime
+  })
+  t.true(state >= 2, String(state))
+})
+
+test('playing a video that already plays sends no event and loses no time', async t => {
+  const { state } = await captureInChrome(t, {
+    duration: 1500,
+    routes: {
+      '/': html(`<video muted src="${WAV}"></video><script>
+        const video = document.querySelector('video')
+        window.events = { play: 0, playing: 0 }
+        video.addEventListener('play', () => { events.play++ })
+        video.addEventListener('playing', () => { events.playing++; video.play() })
+        ${whenLoaded(
+          'video.play(); window.early = events.playing; setInterval(() => video.play(), 10)'
+        )}
+      </script>`)
+    },
+    inspect: () => ({
+      ...window.events,
+      early: window.early,
+      time: document.querySelector('video').currentTime
+    })
+  })
+  t.true(state.time > 1, String(state.time))
+  t.deepEqual({ ...state, time: 0 }, { play: 1, playing: 1, early: 0, time: 0 })
+})
+
+test('playing a video that ended starts it again', async t => {
+  const short = `data:audio/wav;base64,${silentWav({ seconds: 1 }).toString('base64')}`
+  const { state } = await captureInChrome(t, {
+    duration: 1500,
+    routes: {
+      '/': html(`<video autoplay muted src="${short}"></video><script>
+        window.ends = 0
+        const video = document.querySelector('video')
+        video.onended = () => { ends++; video.play() }
+      </script>`)
+    },
+    inspect: () => {
+      const { currentTime, ended } = document.querySelector('video')
+      return { ends: window.ends, currentTime, ended }
+    }
+  })
+  t.true(state.ends >= 1)
+  t.false(state.ended)
+  t.true(state.currentTime < 1, String(state.currentTime))
+})
+
+test('a video moved in the page keeps playing', async t => {
+  const { state } = await captureInChrome(t, {
+    duration: 1500,
+    routes: {
+      '/': html(`<div id="to"></div><video autoplay muted src="${WAV}"></video><script>
+        const video = document.querySelector('video')
+        ${whenLoaded('window.movedAt = video.currentTime; to.append(video)', 300)}
+      </script>`)
+    },
+    inspect: () => document.querySelector('video').currentTime - window.movedAt
+  })
+  t.true(state > 0.5, String(state))
+})
+
+test('a caller that handles dialogs decides what to answer', async t => {
+  const browserless = await getBrowserContext(t)
+  const url = await runServer(t, ({ res }) => {
+    res.setHeader('content-type', 'text/html')
+    res.end(html(`<script>${whenLoaded("window.answer = confirm('sure?')")}</script>`))
+  })
+  const run = browserless.withPage((page, goto) => async () => {
+    const loadedGoto = Object.assign(async (...args) => {
+      const result = await goto(...args)
+      page.on('dialog', async dialog => {
+        await new Promise(resolve => setTimeout(resolve, 20))
+        await dialog.accept()
+      })
+      await page.evaluate(() => {
+        window.loaded = true
+      })
+      return result
+    }, goto)
+    await createFramesCapture({ goto: loadedGoto })(page)(url, {
+      duration: 500,
+      fps: 30,
+      viewport: { width: 320, height: 240, deviceScaleFactor: 1 },
+      ffmpegPath: test.ffmpegPath
+    })
+    return page.evaluate(() => window.answer)
+  })
+  t.true(await run())
+})
+
+test('an abort wins while the page does not answer and goto waits', async t => {
+  const controller = new AbortController()
+  const reason = new Error('over budget')
+  const page = createPage()
+  page.mainFrame().evaluate = () => {
+    setImmediate(() => controller.abort(reason))
+    return new Promise(() => {})
+  }
+  const capture = createFramesCapture({ goto: createGoto(() => new Promise(() => {})) })
+  const error = await t.throwsAsync(() =>
+    rejectIfRunning(
+      capture(page)('https://example.com', {
+        duration: 100,
+        fps: 30,
+        signal: controller.signal,
+        ffmpegPath: test.ffmpegPath
+      }),
+      1000
+    )
+  )
+  t.is(error, reason)
+})
+
+test('a video that changes its source starts the new one at zero', async t => {
+  const { state } = await captureInChrome(t, {
+    duration: 1500,
+    routes: {
+      '/': html(`<video autoplay muted src="${WAV}"></video><script>
+        const video = document.querySelector('video')
+        ${whenLoaded(`video.src = '${WAV}#again'; window.changedAt = performance.now()`, 800)}
+      </script>`)
+    },
+    inspect: () => ({
+      time: document.querySelector('video').currentTime * 1000,
+      elapsed: performance.now() - window.changedAt
+    })
+  })
+  t.true(state.time > 0 && state.time <= state.elapsed + 50, JSON.stringify(state))
+})
+
+test.serial('an abort leaves no frame timer behind', async t => {
+  const frameTimeout = 54321
+  const timers = new Set()
+  const { setTimeout: realSetTimeout, clearTimeout: realClearTimeout } = globalThis
+  globalThis.setTimeout = (callback, ms, ...args) => {
+    const timer = realSetTimeout(callback, ms, ...args)
+    if (ms === frameTimeout) timers.add(timer)
+    return timer
+  }
+  globalThis.clearTimeout = timer => {
+    timers.delete(timer)
+    return realClearTimeout(timer)
+  }
+  t.teardown(() => {
+    Object.assign(globalThis, {
+      setTimeout: realSetTimeout,
+      clearTimeout: realClearTimeout
+    })
+    for (const timer of timers) realClearTimeout(timer)
+  })
+  const controller = new AbortController()
+  const reason = new Error('over budget')
+  const page = createPage({
+    renders: () => {
+      setImmediate(() => controller.abort(reason))
+      return false
+    }
+  })
+  const capture = createFramesCapture({ goto: createGoto() })
+  const error = await t.throwsAsync(() =>
+    rejectIfRunning(
+      capture(page)('https://example.com', {
+        duration: 100,
+        fps: 30,
+        frameTimeout,
+        signal: controller.signal,
+        ffmpegPath: test.ffmpegPath
+      }),
+      2000
+    )
+  )
+  t.is(error, reason)
+  t.is(timers.size, 0)
+})
+
 for (const [name, script] of [
   ['`src` set later', `addEventListener('DOMContentLoaded', () => { video.src = '${WAV}' })`],
   [
@@ -1835,13 +2124,15 @@ test('an animation that becomes driven by scroll follows it, and back', async t 
     inspect: () => ({
       opacity: window.getComputedStyle(document.querySelector('#stays')).opacity,
       before: window.before,
-      after: document.querySelector('#returns').getAnimations()[0]?.currentTime
+      after: document.querySelector('#returns').getAnimations()[0]?.currentTime,
+      nativeRate: document.querySelector('#returns').getAnimations()[0]?._timeweb_oldPlaybackRate
     })
   })
   t.is(frames, 45)
   t.is(state.opacity, '0')
   t.true(typeof state.before === 'number')
-  t.true(state.after === undefined || state.after - state.before > 300, JSON.stringify(state))
+  t.true(state.after - state.before > 300, JSON.stringify(state))
+  t.is(state.nativeRate, 0)
 })
 
 test('delays, dates and unknown elements work as in a browser', async t => {

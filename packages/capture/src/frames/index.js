@@ -122,7 +122,7 @@ const readyOrNextTick = ready => {
 // the clock moves until navigation settles, and the clip starts there. It never
 // outruns real time, and a slow step is not caught up: when timers cost more
 // than they advance, catching up makes every step longer than the last.
-const pumpVirtualTime = async (page, navigation, { signal, frameTimeout, busyFrames }) => {
+const pumpVirtualTime = async (page, navigation, { signal, aborted, frameTimeout, busyFrames }) => {
   const ready = navigation.then(() => 'ready')
   if ((await Promise.race([ready, delay(0).then(() => 'tick')])) === 'ready') return 0
 
@@ -138,7 +138,7 @@ const pumpVirtualTime = async (page, navigation, { signal, frameTimeout, busyFra
       }
     )
     stepDone.catch(NOOP)
-    const winner = await Promise.race([ready, stepDone])
+    const winner = await Promise.race([ready, stepDone, aborted])
     if (winner === 'ready') {
       await settleStep(stepDone, signal, frameTimeout)
       return virtual
@@ -177,7 +177,7 @@ const markNextDocument = async (page, signal) => {
 const sameDocument = (frame, mark) =>
   frame.evaluate(expected => window.__browserlessFrames === expected.mark, { mark })
 
-const withFrameTimeout = (work, { frame, frameTimeout }) => {
+const withFrameTimeout = (work, { frame, frameTimeout, interrupted }) => {
   let timer
   const expired = new Promise((resolve, reject) => {
     timer = setTimeout(
@@ -185,7 +185,7 @@ const withFrameTimeout = (work, { frame, frameTimeout }) => {
       frameTimeout
     )
   })
-  return Promise.race([work, expired]).finally(() => clearTimeout(timer))
+  return Promise.race([work, expired, ...interrupted]).finally(() => clearTimeout(timer))
 }
 
 const captureScreenshot = async (client, quality) => {
@@ -247,10 +247,11 @@ const renderUnlessNavigated = async (context, ms) => {
 
 const waitForDocument = (page, { frame, frameTimeout, interrupted }) => {
   const waiting = new AbortController()
-  return Promise.race([
-    withFrameTimeout(markNextDocument(page, waiting.signal), { frame, frameTimeout }),
-    ...interrupted
-  ]).finally(() => waiting.abort())
+  return withFrameTimeout(markNextDocument(page, waiting.signal), {
+    frame,
+    frameTimeout,
+    interrupted
+  }).finally(() => waiting.abort())
 }
 
 const createFrameTaker = ({
@@ -271,10 +272,7 @@ const createFrameTaker = ({
     for (;;) {
       const context = { page, client: page._client(), quality, timing, mark, busyFrames }
       const render = renderUnlessNavigated(context, clockStart + frameTime(frame, fps))
-      const screenshot = await Promise.race([
-        withFrameTimeout(render, { frame, frameTimeout }),
-        ...interrupted
-      ])
+      const screenshot = await withFrameTimeout(render, { frame, frameTimeout, interrupted })
       if (screenshot !== NAVIGATED) return screenshot
       if (++navigations > MAX_NAVIGATIONS) {
         throw new StuckPageError(`The page navigated away more than ${MAX_NAVIGATIONS} times.`)
@@ -306,7 +304,9 @@ const stepFrames = async ({ takeFrame, muxer, frames, signal }) => {
   signal?.throwIfAborted()
 }
 
-const dismissDialog = dialog => dialog.dismiss().catch(NOOP)
+const createDialogDismisser = page => dialog => {
+  if (page.listenerCount('dialog') === 1) dialog.dismiss().catch(NOOP)
+}
 
 const runFrames = async (page, opts, viewport, { onStarted } = {}) => {
   if (opts.video === false) {
@@ -328,11 +328,17 @@ const runFrames = async (page, opts, viewport, { onStarted } = {}) => {
 
   const { identifier } = await page.evaluateOnNewDocument(TIMEWEB)
   const { aborted, stop } = watchAbort(signal)
+  const dismissDialog = createDialogDismisser(page)
   page.on('dialog', dismissDialog)
   try {
     const navigation = Promise.resolve(onStarted?.())
     const busyFrames = new Set()
-    const pumped = await pumpVirtualTime(page, navigation, { signal, frameTimeout, busyFrames })
+    const pumped = await pumpVirtualTime(page, navigation, {
+      signal,
+      aborted,
+      frameTimeout,
+      busyFrames
+    })
     const { mark, hasNavigated } = await waitForDocument(page, {
       frame: 0,
       frameTimeout,
