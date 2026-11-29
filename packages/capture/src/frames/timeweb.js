@@ -67,13 +67,21 @@ const MEDIA_HELPERS = `var pendingSeeked;
     }
 
     var isStarting = false;
+    var isAnnouncing = false;
 
-    function notifyPlaying() {
-      if (!isStarting) return;
+    function resolvePlays() {
+      settlePlays(function (play) { play.resolve(); });
+    }
+
+    function announcePlaying() {
       isStarting = false;
+      isAnnouncing = true;
       realtimeSetTimeout(function () {
-        if (paused) return;
-        node.dispatchEvent(new CustomEvent('playing', { detail: timewebEventDetail }));
+        isAnnouncing = false;
+        if (!paused) {
+          node.dispatchEvent(new CustomEvent('playing', { detail: timewebEventDetail }));
+        }
+        resolvePlays();
       }, 0);
     }
 
@@ -94,8 +102,8 @@ const MEDIA_HELPERS = `var pendingSeeked;
       if (node.error) {
         rejectPlays('NotSupportedError', 'The element has no supported sources.');
       } else if (node.readyState >= HAVE_FUTURE_DATA) {
-        settlePlays(function (play) { play.resolve(); });
-        notifyPlaying();
+        if (isStarting) announcePlaying();
+        else if (!isAnnouncing) resolvePlays();
       } else {
         node.preload = 'auto';
       }
@@ -184,7 +192,7 @@ const PATCHES = {
   scrollAnimationFinish: [
     "animation.addEventListener('finish', remove);",
     `animation.addEventListener('finish', function () {
-      if (!isFollowingScroll && animation.playState === 'finished') remove();
+      if (!isFollowingScroll && animation._timeweb_oldPlaybackRate !== 0) remove();
     });`
   ],
   animationStep: ['return animation.goToTime();', 'return runClockStep(animation.goToTime);'],
@@ -226,7 +234,7 @@ const PATCHES = {
   ],
   mediaNativePlay: [
     'paused = false;\n        node._timeweb_oldPause();',
-    'paused = false;\n        pauseForClock();'
+    'if (!isNativelyPaused.call(node)) paused = false;\n        pauseForClock();'
   ],
   mediaNativePause: [
     '// e.isTrusted checks whether the event is user generated\n      if (e.isTrusted) {',
@@ -237,7 +245,8 @@ const PATCHES = {
     `node.play = function () {
       var played = queuePlay();
       if (paused || ended) {
-        if (ended) restart();
+        if (ended && precisionTime / 1000 >= node.duration) restart();
+        ended = false;
         lastUpdated = virtualNow();
         paused = false;
         isStarting = true;

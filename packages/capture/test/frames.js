@@ -1323,6 +1323,32 @@ test('a screenshot of a document that has already changed is taken again', async
   t.deepEqual(page.virtualTimes.map(Math.round), [0, 0, 33, 67])
 })
 
+test('a page replaced as the capture starts begins at zero', async t => {
+  const page = createPage()
+  const mainFrame = page.mainFrame()
+  const { evaluate } = mainFrame
+  let marks = 0
+  mainFrame.evaluate = async (fn, arg) => {
+    if (typeof arg === 'string' && marks++ === 0) {
+      throw new Error('Execution context was destroyed')
+    }
+    return evaluate(fn, arg)
+  }
+  const capture = createFramesCapture({
+    goto: createGoto(() => new Promise(resolve => setTimeout(resolve, 150)))
+  })
+  await capture(page)('https://example.com', {
+    duration: 100,
+    fps: 30,
+    ffmpegPath: test.ffmpegPath
+  })
+  t.true(page.clockMoves.some(({ ms }) => ms > 0))
+  t.deepEqual(
+    page.clockMoves.slice(-3).map(({ ms }) => Math.round(ms)),
+    [0, 33, 67]
+  )
+})
+
 test('a page that never stops navigating rejects', async t => {
   const page = createPage({ onFrame: () => page.dropDocument() })
   const capture = createFramesCapture({ goto: createGoto() })
@@ -1939,6 +1965,119 @@ test('playing a video that ended starts it again', async t => {
   t.false(state.ended)
   t.true(state.currentTime < 1, String(state.currentTime))
 })
+
+for (const [name, script] of [
+  ['seeks and plays', 'video.currentTime = 2; video.play()'],
+  ['seeks and plays later', 'video.currentTime = 2; setTimeout(() => video.play(), 100)'],
+  [
+    'sets a new source, seeks and plays',
+    `video.src = '${WAV}#next'; video.currentTime = 2; video.play()`
+  ]
+]) {
+  test(`a video that ${name} when it ends keeps that position`, async t => {
+    const { state } = await captureInChrome(t, {
+      duration: 1500,
+      routes: {
+        '/': html(`<video muted src="${WAV}"></video><script>
+          const video = document.querySelector('video')
+          video.addEventListener('ended', () => { window.ended = true; ${script} }, { once: true })
+          ${whenLoaded('video.currentTime = 4.8; video.play()')}
+        </script>`)
+      },
+      inspect: () => ({
+        ended: window.ended,
+        time: document.querySelector('video').currentTime
+      })
+    })
+    t.true(state.ended)
+    t.true(state.time > 2.2 && state.time < 4, String(state.time))
+  })
+}
+
+test('a pause that beats the event of a native autoplay wins', async t => {
+  const { state } = await captureInChrome(t, {
+    duration: 1000,
+    routes: {
+      '/': html(`<video autoplay muted></video><script>
+        const video = document.querySelector('video')
+        const isPaused = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'paused').get
+        const { port1, port2 } = new MessageChannel()
+        port1.onmessage = () => {
+          if (isPaused.call(video)) return port2.postMessage(0)
+          video.pause()
+          window.forced = true
+        }
+        addEventListener('DOMContentLoaded', () => {
+          video.src = '${WAV}'
+          port2.postMessage(0)
+        })
+      </script>`)
+    },
+    inspect: () => {
+      const { paused, currentTime } = document.querySelector('video')
+      return { forced: window.forced, paused, currentTime }
+    }
+  })
+  t.true(state.forced)
+  t.true(state.paused)
+  t.true(state.currentTime < 0.2, String(state.currentTime))
+})
+
+test('`playing` comes before `play()` resolves', async t => {
+  const { state } = await captureInChrome(t, {
+    duration: 1000,
+    routes: {
+      '/': html(`<video muted src="${WAV}"></video><script>
+        window.order = []
+        const video = document.querySelector('video')
+        video.addEventListener('playing', () => order.push('playing'))
+        ${whenLoaded("video.play().then(() => { order.push('resolved'); video.pause() })")}
+      </script>`)
+    },
+    inspect: () => window.order
+  })
+  t.deepEqual(state, ['playing', 'resolved'])
+})
+
+for (const [name, restart, expected] of [
+  ['reverses', 'animation.reverse()', 1],
+  ['plays again', 'animation.play()', 0]
+]) {
+  test(`an animation that ${name} once it finished moves again`, async t => {
+    const { state } = await captureInChrome(t, {
+      duration: 1500,
+      routes: {
+        '/': html(`${BOX}<script>
+          window.finishes = 0
+          window.samples = []
+          const animation = box.animate([{ opacity: 1 }, { opacity: 0 }], {
+            duration: 400,
+            fill: 'both'
+          })
+          animation.pause()
+          animation.addEventListener('finish', () => { finishes++ })
+          animation.finished.then(() => {
+            ${restart}
+            const sample = () => {
+              samples.push(Number(getComputedStyle(box).opacity))
+              requestAnimationFrame(sample)
+            }
+            requestAnimationFrame(sample)
+          })
+          ${whenLoaded('animation.play()', 0)}
+        </script>`)
+      },
+      inspect: () => ({
+        finishes: window.finishes,
+        moved: window.samples.some(value => value > 0.1 && value < 0.9),
+        opacity: Number(window.getComputedStyle(document.querySelector('#box')).opacity)
+      })
+    })
+    t.true(state.moved, JSON.stringify(state))
+    t.true(state.finishes <= 3, String(state.finishes))
+    t.true(Math.abs(state.opacity - expected) < 0.05, String(state.opacity))
+  })
+}
 
 test('a video moved in the page keeps playing', async t => {
   const { state } = await captureInChrome(t, {
