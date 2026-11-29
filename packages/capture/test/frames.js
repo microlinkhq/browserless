@@ -1793,16 +1793,27 @@ test('`video.play()` answers a promise, as in a browser', async t => {
 test('pausing a video that has not started rejects its `play()`', async t => {
   const { state } = await captureInChrome(t, {
     routes: {
-      '/': html(`<video muted src="/hang"></video><script>
+      '/': html(`<video muted src="${WAV}"></video><script>
         const video = document.querySelector('video')
-        video.play().catch(error => { window.reason = error.name })
-        video.pause()
-      </script>`),
-      '/hang': () => {}
+        window.playing = 0
+        video.addEventListener('playing', () => { window.playing++ })
+        ${whenLoaded(`
+          window.ready = video.readyState
+          const played = video.play()
+          video.pause()
+          played.catch(error => { window.reason = error.name })
+        `)}
+      </script>`)
     },
-    inspect: () => window.reason
+    inspect: () => ({
+      reason: window.reason,
+      playing: window.playing,
+      ready: window.ready
+    })
   })
-  t.is(state, 'AbortError')
+  t.true(state.ready >= 3, String(state.ready))
+  t.is(state.reason, 'AbortError')
+  t.is(state.playing, 0)
 })
 
 test('a `play` listener that pauses rejects that `play()`', async t => {
@@ -2079,6 +2090,81 @@ for (const [name, restart, expected] of [
   })
 }
 
+test('a video taken out of the page stops where it was', async t => {
+  const { state } = await captureInChrome(t, {
+    duration: 1500,
+    routes: {
+      '/': html(`<video autoplay muted src="${WAV}"></video><script>
+        const video = document.querySelector('video')
+        window.video = video
+        ${whenLoaded('window.atRemoval = video.currentTime; video.remove()', 300)}
+      </script>`)
+    },
+    inspect: () => ({ atRemoval: window.atRemoval, time: window.video.currentTime })
+  })
+  t.true(state.atRemoval > 0.2, JSON.stringify(state))
+  t.true(state.time - state.atRemoval < 0.3, JSON.stringify(state))
+})
+
+test('loading again rejects the `play()` that was waiting', async t => {
+  const { state } = await captureInChrome(t, {
+    duration: 1500,
+    routes: {
+      '/': html(`<video muted preload="none" src="/slow.wav"></video><script>
+        const video = document.querySelector('video')
+        ${whenLoaded(`
+          const played = video.play()
+          played.then(() => { window.reason = 'ok' }, error => { window.reason = error.name })
+          video.load()
+        `)}
+      </script>`),
+      '/slow.wav': serveAudio(silentWav({ seconds: 5 }), 5000)
+    },
+    inspect: () => window.reason
+  })
+  t.is(state, 'AbortError')
+})
+
+test('a new source rejects the `play()` that was waiting', async t => {
+  const { state } = await captureInChrome(t, {
+    duration: 1500,
+    routes: {
+      '/': html(`<video muted preload="none" src="/slow.wav"></video><script>
+        const video = document.querySelector('video')
+        ${whenLoaded(`
+          const played = video.play()
+          played.then(() => { window.reason = 'ok' }, error => { window.reason = error.name })
+          video.src = '${WAV}'
+        `)}
+      </script>`),
+      '/slow.wav': serveAudio(silentWav({ seconds: 5 }), 5000)
+    },
+    inspect: () => window.reason
+  })
+  t.is(state, 'AbortError')
+})
+
+test('a `play()` after the new source is the one that runs', async t => {
+  const { state } = await captureInChrome(t, {
+    duration: 1500,
+    routes: {
+      '/': html(`<video muted src="${WAV}"></video><script>
+        const video = document.querySelector('video')
+        ${whenLoaded(`
+          video.src = '${WAV}#next'
+          video.play().then(() => { window.reason = 'ok' }, error => { window.reason = error.name })
+        `)}
+      </script>`)
+    },
+    inspect: () => ({
+      reason: window.reason,
+      time: document.querySelector('video').currentTime
+    })
+  })
+  t.is(state.reason, 'ok')
+  t.true(state.time > 0.4, JSON.stringify(state))
+})
+
 test('a video moved in the page keeps playing', async t => {
   const { state } = await captureInChrome(t, {
     duration: 1500,
@@ -2295,18 +2381,19 @@ test('delays, dates and unknown elements work as in a browser', async t => {
   t.deepEqual({ ...state, ticks: 0 }, { ticks: 0, text: 'string', isDate: true, finished: true })
 })
 
-for (const [name, code] of [
-  ['alert', 'alert(1)'],
-  ['confirm', 'window.answer = confirm("sure?")'],
-  ['prompt', 'window.answer = prompt("name?")']
+for (const [name, code, answer] of [
+  ['alert', 'alert(1)', undefined],
+  ['confirm', 'window.answer = confirm("sure?")', false],
+  ['prompt', 'window.answer = prompt("name?")', null]
 ]) {
   test(`a page that calls ${name} goes on`, async t => {
     const { frames, elapsed, state } = await captureInChrome(t, {
       routes: { '/': html(`<script>${whenLoaded(`${code}; window.after = true`)}</script>`) },
-      inspect: () => window.after
+      inspect: () => ({ after: window.after, answer: window.answer })
     })
     t.is(frames, 15)
-    t.true(state)
+    t.true(state.after)
+    t.is(state.answer, answer)
     t.true(elapsed < 5000, String(elapsed))
   })
 }

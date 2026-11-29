@@ -121,7 +121,13 @@ const MEDIA_HELPERS = `var pendingSeeked;
         pendingSeeked();
         pendingSeeked = null;
       }
-    });`
+    });
+
+    var nativeLoad = node.load;
+    node.load = function () {
+      rejectPlays('AbortError', 'The play() request was interrupted by a new load request.');
+      return nativeLoad.call(node);
+    };`
 
 const FOLLOW_SCROLL = `var anticipatedEndingTimeout;
     var isFollowingScroll = false;
@@ -239,6 +245,12 @@ const PATCHES = {
   mediaNativePause: [
     '// e.isTrusted checks whether the event is user generated\n      if (e.isTrusted) {',
     'if (e.isTrusted && clockPauses > 0) {\n        clockPauses--;\n        e.stopImmediatePropagation();\n      } else if (e.isTrusted) {'
+  ],
+  mediaLoad: [
+    'set: function (src) {\n        node._timeweb_oldSrc = src;',
+    `set: function (src) {
+        rejectPlays('AbortError', 'The play() request was interrupted by a new load request.');
+        node._timeweb_oldSrc = src;`
   ],
   mediaPlay: [
     MEDIA_PLAY,
