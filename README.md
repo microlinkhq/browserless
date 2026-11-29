@@ -747,6 +747,15 @@ type: `string`
 
 Scrolls to the DOM element matching the [CSS selector](https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_Selectors).
 
+##### stubStylesheets
+
+type: `boolean`<br/>
+default: `false`
+
+Answers the stylesheets listed in [abortTypes](#aborttypes) with an empty `200` instead of aborting them. Nothing is downloaded, but the page gets a `load` event instead of an `error` one. Use it for pages that wait for their CSS before rendering, such as Vite apps with lazy routes.
+
+A stylesheet with an `integrity` attribute still fails, because the empty body does not match its hash.
+
 ##### styles
 
 type: `string` | `string[]`</br>
