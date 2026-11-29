@@ -360,6 +360,78 @@ test('abortTypes is scoped per goto call on the same page', async t => {
   t.is(listenersAfterThird, listenersBefore)
 })
 
+const createPreloadedRoute = async t => {
+  const requests = []
+
+  const stylesheetOrigin = await runServer(t, ({ req, res }) => {
+    requests.push(req.url)
+    res.setHeader('access-control-allow-origin', '*')
+    res.setHeader('content-type', 'text/css')
+    res.end('h1 { color: red }')
+  })
+
+  const stylesheetUrl = new URL('/route.css', stylesheetOrigin).href
+
+  const url = await runServer(t, ({ res }) => {
+    res.setHeader('content-type', 'text/html')
+    res.end(`<html><body><div id="root"></div><script>
+      const render = html => { document.getElementById('root').innerHTML = html }
+      const link = document.createElement('link')
+      link.rel = 'stylesheet'
+      link.crossOrigin = ''
+      link.href = '${stylesheetUrl}'
+      link.addEventListener('load', () => render('<h1>route</h1>'))
+      link.addEventListener('error', () => render('<h1>error boundary</h1>'))
+      document.head.appendChild(link)
+    </script></body></html>`)
+  })
+
+  return { url, requests }
+}
+
+const getHeading = async (t, url, opts) => {
+  const browserless = await getBrowserContext(t)
+  const run = browserless.evaluate(async page => {
+    await page.waitForSelector('h1')
+    return page.$eval('h1', el => el.textContent)
+  })
+  return run(url, { abortTypes: ['image', 'stylesheet', 'font'], ...opts })
+}
+
+for (const adblock of [true, false]) {
+  test(`stubStylesheets loads an aborted stylesheet as empty (adblock: ${adblock})`, async t => {
+    const { url, requests } = await createPreloadedRoute(t)
+    t.is(await getHeading(t, url, { adblock, stubStylesheets: true }), 'route')
+    t.deepEqual(requests, [])
+  })
+}
+
+test('stubStylesheets is disabled by default', async t => {
+  const { url, requests } = await createPreloadedRoute(t)
+  t.is(await getHeading(t, url, { adblock: false }), 'error boundary')
+  t.deepEqual(requests, [])
+})
+
+test('stubStylesheets only applies to stylesheets in `abortTypes`', async t => {
+  const { url, requests } = await createPreloadedRoute(t)
+  const opts = { adblock: false, abortTypes: ['image'], stubStylesheets: true }
+  t.is(await getHeading(t, url, opts), 'route')
+  t.deepEqual(requests, ['/route.css'])
+})
+
+test('stubStylesheets never overrides a request `onPageRequest` aborts', async t => {
+  const { url, requests } = await createPreloadedRoute(t)
+  const onPageRequest = req =>
+    req.resourceType() === 'stylesheet' ? req.abort('failed', 0) : req.continue({}, 0)
+  const heading = await getHeading(t, url, {
+    adblock: false,
+    onPageRequest,
+    stubStylesheets: true
+  })
+  t.is(heading, 'error boundary')
+  t.deepEqual(requests, [])
+})
+
 test('waits interception setup before starting navigation', async t => {
   const browserless = await getBrowserContext(t)
   const imageData =
