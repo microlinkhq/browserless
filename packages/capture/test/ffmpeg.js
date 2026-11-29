@@ -56,20 +56,45 @@ test('exports the encoder profile names', t => {
 
 const FRAMES = 30
 
-const jpegFrame = (width, height) =>
+const lavfiFrame = input =>
   execFileSync('ffmpeg', [
     '-loglevel',
     'error',
     '-f',
     'lavfi',
     '-i',
-    `testsrc=size=${width}x${height},format=yuvj420p`,
+    input,
     '-frames:v',
     '1',
     '-f',
     'mjpeg',
     '-'
   ])
+
+const jpegFrame = (width, height) => lavfiFrame(`testsrc=size=${width}x${height},format=yuvj420p`)
+
+const averageColor = (video, crop) =>
+  Array.from(
+    execFileSync(
+      'ffmpeg',
+      [
+        '-loglevel',
+        'error',
+        '-i',
+        'pipe:0',
+        '-vf',
+        `${crop},scale=1:1:flags=area`,
+        '-frames:v',
+        '1',
+        '-f',
+        'rawvideo',
+        '-pix_fmt',
+        'rgb24',
+        '-'
+      ],
+      { input: video }
+    ).subarray(0, 3)
+  )
 
 const encodeFrames = async ({ frame, width, height }) => {
   const fps = 30
@@ -130,6 +155,32 @@ for (const [name, frame] of [
     t.deepEqual(describe(video).slice(0, 2), [320, 240])
   })
 }
+
+testWithFfmpeg('a smaller frame sits at the top left on gray', async t => {
+  const video = await encodeFrames({
+    frame: lavfiFrame('color=c=red:s=160x120,format=yuvj420p'),
+    width: 320,
+    height: 240
+  })
+  const [red, green, blue] = averageColor(video, 'crop=2:2:0:0')
+  t.true(red > 200 && green < 40 && blue < 40)
+  t.true(averageColor(video, 'crop=2:2:318:238').every(channel => Math.abs(channel - 128) < 16))
+})
+
+testWithFfmpeg('a larger frame keeps the pixels at its top-left corner', async t => {
+  const frame = lavfiFrame(
+    [
+      'color=c=black:s=400x300,format=yuvj420p[base]',
+      'color=c=white:s=400x2,format=yuvj420p[top]',
+      'color=c=white:s=2x300,format=yuvj420p[left]',
+      '[base][top]overlay=0:0[withTop]',
+      '[withTop][left]overlay=0:0'
+    ].join(';')
+  )
+  const video = await encodeFrames({ frame, width: 320, height: 240 })
+  t.true(averageColor(video, 'crop=32:2:40:0').every(channel => channel > 180))
+  t.true(averageColor(video, 'crop=2:32:0:40').every(channel => channel > 180))
+})
 
 test('spawnFfmpeg kills the process and rejects when it exceeds the timeout', async t => {
   // `sleep` stands in for a hung encoder that never exits on its own.
