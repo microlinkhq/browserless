@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [14.7.1](https://github.com/microlinkhq/browserless/compare/v14.7.0...v14.7.1) (2026-11-29)
+
+### Bug Fixes
+
+* **capture:** match the page's scale and colors in the frames mode ([#1058](https://github.com/microlinkhq/browserless/issues/1058)) ([69a607b](https://github.com/microlinkhq/browserless/commit/69a607b3c27bb47c701917a17caba6d6a19b76bf))
+
 ## [14.7.0](https://github.com/microlinkhq/browserless/compare/v14.6.2...v14.7.0) (2026-11-29)
 
 **Note:** Version bump only for package @browserless/capture
