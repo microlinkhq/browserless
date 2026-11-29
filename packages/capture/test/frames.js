@@ -807,6 +807,135 @@ test('virtual time advances while goto is still waiting', async t => {
   }
 })
 
+test('a goto that settles between clock steps leaves no timer behind', async t => {
+  let settle
+  const navigation = new Promise(resolve => {
+    settle = resolve
+  })
+  const page = createPage({ onFrame: () => setImmediate(settle) })
+  const timers = pendingTimeouts()
+  let timersAfterGoto
+  page.createCDPSession = (createCDPSession => async () => {
+    timersAfterGoto = pendingTimeouts()
+    return createCDPSession()
+  })(page.createCDPSession)
+  const capture = createFramesCapture({ goto: createGoto(() => navigation) })
+  await capture(page)('https://example.com', {
+    duration: 40,
+    fps: 50,
+    ffmpegPath: test.ffmpegPath
+  })
+  t.is(timersAfterGoto, timers)
+})
+
+test('virtual time never runs ahead of real time while goto is waiting', async t => {
+  const GOTO_MS = 300
+  let firstStepAt
+  let gotoSettledAt
+  const page = createPage({
+    onFrame: () => {
+      firstStepAt ??= performance.now()
+    }
+  })
+  const capture = createFramesCapture({
+    goto: createGoto(async () => {
+      await new Promise(resolve => setTimeout(resolve, GOTO_MS))
+      gotoSettledAt = performance.now()
+    })
+  })
+  await capture(page)('https://example.com', {
+    duration: 40,
+    fps: 50,
+    ffmpegPath: test.ffmpegPath
+  })
+  const clipStart = page.virtualTimes.at(-2)
+  t.true(clipStart > 0)
+  t.true(clipStart <= gotoSettledAt - firstStepAt)
+})
+
+test('the clock starts when the document accepts its first step', async t => {
+  const NAVIGATING_MS = 200
+  const startedAt = performance.now()
+  const accepted = []
+  let navigated
+  const navigation = new Promise(resolve => {
+    navigated = resolve
+  })
+  const page = createPage({
+    onFrame: index => {
+      if (performance.now() - startedAt < NAVIGATING_MS) {
+        throw new Error('Execution context was destroyed')
+      }
+      accepted.push({ virtual: page.virtualTimes[index], at: performance.now() })
+      if (accepted.length === 2) navigated()
+    }
+  })
+  const capture = createFramesCapture({ goto: createGoto(() => navigation) })
+  await capture(page)('https://example.com', {
+    duration: 40,
+    fps: 50,
+    ffmpegPath: test.ffmpegPath
+  })
+  const [first, second] = accepted
+  t.is(first.virtual, 0)
+  t.true(second.virtual > 0)
+  t.true(second.virtual <= second.at - first.at)
+})
+
+test('a slow clock step is not caught up by a longer one', async t => {
+  const STEP_MS = 80
+  let settle
+  const navigation = new Promise(resolve => {
+    settle = resolve
+  })
+  const page = createPage({
+    onFrame: async index => {
+      if (index < 4) await new Promise(resolve => setTimeout(resolve, STEP_MS))
+      if (index === 4) settle()
+    }
+  })
+  const capture = createFramesCapture({ goto: createGoto(() => navigation) })
+  await capture(page)('https://example.com', {
+    duration: 40,
+    fps: 1,
+    ffmpegPath: test.ffmpegPath
+  })
+  const steps = page.virtualTimes.slice(0, 5)
+  for (let index = 1; index < steps.length; index++) {
+    t.true(steps[index] > steps[index - 1])
+    t.true(steps[index] - steps[index - 1] < STEP_MS / 2)
+  }
+})
+
+test('time spent navigating to another document does not count', async t => {
+  const REDIRECT_MS = 250
+  const accepted = []
+  let redirectedAt
+  let settle
+  const navigation = new Promise(resolve => {
+    settle = resolve
+  })
+  const page = createPage({
+    onFrame: index => {
+      if (index === 2) redirectedAt = performance.now()
+      if (redirectedAt !== undefined && performance.now() - redirectedAt < REDIRECT_MS) {
+        throw new Error('Execution context was destroyed')
+      }
+      accepted.push({ index, virtual: page.virtualTimes[index] })
+      if (redirectedAt !== undefined) settle()
+    }
+  })
+  const capture = createFramesCapture({ goto: createGoto(() => navigation) })
+  await capture(page)('https://example.com', {
+    duration: 40,
+    fps: 50,
+    ffmpegPath: test.ffmpegPath
+  })
+  const beforeRedirect = accepted.find(({ index }) => index === 1)
+  const afterRedirect = accepted.find(({ index }) => index > 2)
+  t.true(afterRedirect.virtual - beforeRedirect.virtual < 40)
+})
+
 test('an abort during the only frame rejects before the frame is written', async t => {
   const controller = new AbortController()
   const reason = new Error('over budget')

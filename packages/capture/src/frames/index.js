@@ -13,6 +13,8 @@ const { getOutputArgs, spawnFfmpeg } = require('../recorder/ffmpeg')
 const { DEFAULT, NOOP } = require('../constants')
 
 const FRAME_TIMEOUT = 5000
+const CLOCK_INTERVAL = 16
+const MAX_CLOCK_STEP = 1000 / 30
 const DOCUMENT_MARK = 'browserless-frames'
 
 const TIMEWEB = readFileSync(require.resolve('timeweb/dist/timeweb.js'), 'utf8')
@@ -53,11 +55,6 @@ const advanceTime = async (page, ms) => {
 const clockNotReady = error =>
   frameIsGone(error) || String(error && error.message).includes('timeweb runs first')
 
-// Goto can wait on a selector the page reveals from a timer. Timeweb freezes
-// that timer, so step the clock until navigation settles, then keep that
-// virtual time as the clip's origin. A goto that finishes before the first
-// step still starts the clip at 0. While the document is navigating, the main
-// frame has no timeweb yet, so a failed step is retried instead of failing.
 const settleStep = (stepDone, signal, frameTimeout) => {
   const timer = new AbortController()
   const expired = delay(frameTimeout, undefined, { signal: timer.signal }).then(() => {
@@ -81,10 +78,22 @@ const settleStep = (stepDone, signal, frameTimeout) => {
   })
 }
 
-const pumpVirtualTime = async (page, navigation, step, signal, frameTimeout) => {
+const readyOrNextTick = ready => {
+  const timer = new AbortController()
+  const tick = delay(CLOCK_INTERVAL, 'tick', { signal: timer.signal })
+  tick.catch(NOOP)
+  return Promise.race([ready, tick]).finally(() => timer.abort())
+}
+
+// Goto can wait on a selector the page reveals from a timer timeweb freezes, so
+// the clock moves until navigation settles, and the clip starts there. It never
+// outruns real time, and a slow step is not caught up: when timers cost more
+// than they advance, catching up makes every step longer than the last.
+const pumpVirtualTime = async (page, navigation, signal, frameTimeout) => {
   const ready = navigation.then(() => 'ready')
   if ((await Promise.race([ready, delay(0).then(() => 'tick')])) === 'ready') return 0
 
+  let steppedAt
   let virtual = 0
   for (;;) {
     signal?.throwIfAborted()
@@ -101,8 +110,14 @@ const pumpVirtualTime = async (page, navigation, step, signal, frameTimeout) => 
       await settleStep(stepDone, signal, frameTimeout)
       return virtual
     }
-    if (winner === 'step') virtual += step
-    await delay(0)
+    if (winner === 'pending') steppedAt = undefined
+    else steppedAt ??= performance.now()
+    if ((await readyOrNextTick(ready)) === 'ready') return virtual
+    if (steppedAt !== undefined) {
+      const now = performance.now()
+      virtual += Math.min(now - steppedAt, MAX_CLOCK_STEP)
+      steppedAt = now
+    }
   }
 }
 
@@ -209,7 +224,7 @@ const runFrames = async (page, opts, viewport, { onStarted } = {}) => {
   const { identifier } = await page.evaluateOnNewDocument(TIMEWEB)
   try {
     const navigation = Promise.resolve(onStarted?.())
-    const origin = await pumpVirtualTime(page, navigation, 1000 / fps, signal, frameTimeout)
+    const origin = await pumpVirtualTime(page, navigation, signal, frameTimeout)
     const mark = await markDocument(page.mainFrame())
     const assertSameDocument = async () => {
       if (await sameDocument(page.mainFrame(), mark)) return
