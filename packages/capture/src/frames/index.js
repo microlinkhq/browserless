@@ -270,10 +270,17 @@ const stepFrames = async ({
           if (signal.aborted) onAbort()
           else signal.addEventListener('abort', onAbort)
         }
+        const aborted = new Promise((_resolve, reject) => {
+          waiting.signal.addEventListener('abort', () => reject(waiting.signal.reason), {
+            once: true
+          })
+        })
+        aborted.catch(NOOP)
         try {
           await Promise.race([
             withFrameTimeout(markNextDocument(page, waiting.signal), { frame, frameTimeout }),
-            encoderFailed
+            encoderFailed,
+            aborted
           ])
         } finally {
           if (onAbort) signal.removeEventListener('abort', onAbort)

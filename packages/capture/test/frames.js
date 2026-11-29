@@ -1195,6 +1195,76 @@ test('an abort while the next document is settling rejects and stops marking', a
   t.is(marks, marked)
 })
 
+test('an abort during a document check that never returns rejects with its reason', async t => {
+  const controller = new AbortController()
+  const reason = new Error('over budget')
+  let marks = 0
+  const page = createPage({
+    onFrame: () => page.dropDocument()
+  })
+  const frame = page.mainFrame()
+  const evaluate = frame.evaluate
+  frame.evaluate = async (fn, arg) => {
+    if (typeof arg === 'string') {
+      marks += 1
+      if (marks === 1) return evaluate.call(frame, fn, arg)
+      controller.abort(reason)
+      return new Promise(() => {})
+    }
+    return evaluate.call(frame, fn, arg)
+  }
+  const capture = createFramesCapture({ goto: createGoto() })
+  const error = await t.throwsAsync(() =>
+    capture(page)('https://example.com', {
+      duration: 100,
+      fps: 30,
+      signal: controller.signal,
+      frameTimeout: 5000,
+      ffmpegPath: test.ffmpegPath
+    })
+  )
+  t.is(error, reason)
+  const marked = marks
+  await new Promise(resolve => setTimeout(resolve, 50))
+  t.is(marks, marked)
+})
+
+test('an abort that lands before a document check that never returns rejects with its reason', async t => {
+  const controller = new AbortController()
+  const reason = new Error('over budget')
+  let marks = 0
+  const page = createPage({
+    onFrame: () => {
+      page.dropDocument()
+      controller.abort(reason)
+    }
+  })
+  const frame = page.mainFrame()
+  const evaluate = frame.evaluate
+  frame.evaluate = async (fn, arg) => {
+    if (typeof arg === 'string') {
+      marks += 1
+      if (marks === 1) return evaluate.call(frame, fn, arg)
+      return new Promise(() => {})
+    }
+    return evaluate.call(frame, fn, arg)
+  }
+  const capture = createFramesCapture({ goto: createGoto() })
+  const error = await t.throwsAsync(() =>
+    capture(page)('https://example.com', {
+      duration: 100,
+      fps: 30,
+      signal: controller.signal,
+      frameTimeout: 5000,
+      ffmpegPath: test.ffmpegPath
+    })
+  )
+  t.is(error, reason)
+  const marked = marks
+  await new Promise(resolve => setTimeout(resolve, 50))
+  t.is(marks, marked)
+})
+
 test('an abort that lands while the page is navigating rejects and stops marking', async t => {
   const controller = new AbortController()
   const reason = new Error('over budget')
@@ -1267,6 +1337,10 @@ test('a page that never stops navigating rejects', async t => {
 test('a timeweb patch that no longer matches exactly once throws', t => {
   t.throws(() => patchTimeweb(''), { message: /`helpers` matches 0 times/ })
   t.throws(() => patchTimeweb(TIMEWEB), { message: /matches [0-9]+ times instead of once/ })
+})
+
+test('a finished seek does not cancel the seek after it', t => {
+  t.true(TIMEWEB.includes('if (pendingSeeked !== resolve) return;'))
 })
 
 test('a child frame that is gone does not fail the capture', async t => {
