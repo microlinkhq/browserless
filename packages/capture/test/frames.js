@@ -2187,6 +2187,34 @@ test('a `play()` after the new source is the one that runs', async t => {
   t.true(state.time > 0.4, JSON.stringify(state))
 })
 
+test('a play announced before a new load does not resolve the next one', async t => {
+  const { state } = await captureInChrome(t, {
+    duration: 1000,
+    routes: {
+      '/': html(`<video muted src="${WAV}"></video><script>
+        const video = document.querySelector('video')
+        ${whenLoaded(`
+          window.ready = video.readyState
+          const first = video.play()
+          first.then(() => { window.first = 'ok' }, error => { window.first = error.name })
+          video.src = '/hang'
+          const second = video.play()
+          second.then(() => { window.second = 'ok' }, error => { window.second = error.name })
+        `)}
+      </script>`),
+      '/hang': () => {}
+    },
+    inspect: () => ({
+      ready: window.ready,
+      first: window.first,
+      second: window.second || 'pending'
+    })
+  })
+  t.true(state.ready >= 3, String(state.ready))
+  t.is(state.first, 'AbortError')
+  t.is(state.second, 'pending')
+})
+
 test('a video moved in the page keeps playing', async t => {
   const { state } = await captureInChrome(t, {
     duration: 1500,
@@ -2380,6 +2408,40 @@ test('an animation that becomes driven by scroll follows it, and back', async t 
   t.true(typeof state.before === 'number')
   t.true(state.after - state.before > 300, JSON.stringify(state))
   t.is(state.nativeRate, 0)
+})
+
+test('a scroll-driven animation keeps a playback rate of zero', async t => {
+  const { state } = await captureInChrome(t, {
+    duration: 1500,
+    routes: {
+      '/': html(`<style>
+        @keyframes fade { from { opacity: 1 } to { opacity: 0 } }
+        .fade { animation: fade 5s linear }
+        .fade.driven { animation-timeline: scroll() }
+      </style><div id="stays" class="fade">a</div><div style="height:2000px"></div>
+      <script>${whenLoaded(`
+        stays.classList.add('driven')
+        setTimeout(() => {
+          const animation = stays.getAnimations()[0]
+          window.engaged = animation._timeweb_oldPlaybackRate
+          animation.playbackRate = 0
+          window.nativeRate = animation._timeweb_oldPlaybackRate
+          window.before = getComputedStyle(stays).opacity
+          scrollTo(0, document.documentElement.scrollHeight)
+          window.after = getComputedStyle(stays).opacity
+        }, 200)
+      `)}</script>`)
+    },
+    inspect: () => ({
+      engaged: window.engaged,
+      nativeRate: window.nativeRate,
+      before: window.before,
+      after: window.after
+    })
+  })
+  t.is(state.engaged, 1)
+  t.is(state.nativeRate, 0)
+  t.is(state.after, state.before)
 })
 
 test('delays, dates and unknown elements work as in a browser', async t => {

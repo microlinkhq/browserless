@@ -68,6 +68,7 @@ const MEDIA_HELPERS = `var pendingSeeked;
 
     var isStarting = false;
     var isAnnouncing = false;
+    var announcement = 0;
 
     function resolvePlays() {
       settlePlays(function (play) { play.resolve(); });
@@ -76,7 +77,9 @@ const MEDIA_HELPERS = `var pendingSeeked;
     function announcePlaying() {
       isStarting = false;
       isAnnouncing = true;
+      var ticket = ++announcement;
       realtimeSetTimeout(function () {
+        if (ticket !== announcement) return;
         isAnnouncing = false;
         if (paused) return;
         var announcing = pendingPlays;
@@ -84,6 +87,12 @@ const MEDIA_HELPERS = `var pendingSeeked;
         node.dispatchEvent(new CustomEvent('playing', { detail: timewebEventDetail }));
         announcing.forEach(function (play) { play.resolve(); });
       }, 0);
+    }
+
+    function interruptPlays() {
+      announcement++;
+      isAnnouncing = false;
+      rejectPlays('AbortError', 'The play() request was interrupted by a new load request.');
     }
 
     function restart() {
@@ -126,7 +135,7 @@ const MEDIA_HELPERS = `var pendingSeeked;
 
     var nativeLoad = node.load;
     node.load = function () {
-      rejectPlays('AbortError', 'The play() request was interrupted by a new load request.');
+      interruptPlays();
       return nativeLoad.call(node);
     };`
 
@@ -196,6 +205,14 @@ const PATCHES = {
     "if (animation.playState !== 'paused') {",
     "if (animation.playState !== 'paused' && !followsScroll()) {"
   ],
+  scrollPlaybackRate: [
+    'set: function (rate) {\n        goToTime();\n        playbackRate = rate;\n      }',
+    `set: function (rate) {
+        goToTime();
+        playbackRate = rate;
+        if (isFollowingScroll) animation._timeweb_oldPlaybackRate = rate;
+      }`
+  ],
   scrollAnimationFinish: [
     "animation.addEventListener('finish', remove);",
     `animation.addEventListener('finish', function () {
@@ -250,7 +267,7 @@ const PATCHES = {
   mediaLoad: [
     'set: function (src) {\n        node._timeweb_oldSrc = src;',
     `set: function (src) {
-        rejectPlays('AbortError', 'The play() request was interrupted by a new load request.');
+        interruptPlays();
         node._timeweb_oldSrc = src;`
   ],
   mediaPlay: [
