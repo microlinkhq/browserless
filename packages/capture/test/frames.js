@@ -907,7 +907,7 @@ test('a slow clock step is not caught up by a longer one', async t => {
   for (let index = 1; index < steps.length; index++) {
     const delta = steps[index] - steps[index - 1]
     t.true(delta > 0)
-    t.true(delta <= 1000 / 30)
+    t.true(delta <= 1000 / 30 + 1e-6)
     if (index > 1) t.true(Math.abs(delta - 1000 / 30) < 1e-6)
   }
 })
