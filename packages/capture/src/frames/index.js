@@ -280,7 +280,6 @@ const stepFrames = async ({
           if (onAbort) signal.removeEventListener('abort', onAbort)
           waiting.abort()
         }
-        if (signal?.aborted) throw signal.reason
         clockStart = -frameTime(frame, fps)
       }
     } while (screenshot === NAVIGATED)

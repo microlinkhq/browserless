@@ -74,7 +74,6 @@ const PATCHES = {
     `p = new Promise(function (resolve) {
               pendingSeeked = resolve;
               realtimeSetTimeout(function () {
-                if (pendingSeeked !== resolve) return;
                 pendingSeeked = null;
                 seekTimedOut = true;
                 resolve();

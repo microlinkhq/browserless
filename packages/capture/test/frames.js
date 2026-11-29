@@ -1170,7 +1170,9 @@ test('an abort while the next document is settling rejects and stops marking', a
   frame.evaluate = async (fn, arg) => {
     if (typeof arg === 'string') {
       marks += 1
-      if (marks > 1) controller.abort(reason)
+      if (marks === 1) return evaluate.call(frame, fn, arg)
+      controller.abort(reason)
+      throw new Error('Execution context was destroyed')
     }
     return evaluate.call(frame, fn, arg)
   }
@@ -1495,6 +1497,19 @@ const silentWav = ({ seconds, sampleRate = 8000 }) => {
   header.writeUInt32LE(samples.length, 40)
   return Buffer.concat([header, samples])
 }
+
+test('a video that can play keeps the place the clock gives it', async t => {
+  const source = `data:audio/wav;base64,${silentWav({ seconds: 5 }).toString('base64')}`
+  const { frames, state } = await captureInChrome(t, {
+    duration: 1000,
+    routes: {
+      '/': html(`<video autoplay muted src="${source}"></video>`)
+    },
+    inspect: () => document.querySelector('video').currentTime
+  })
+  t.is(frames, 30)
+  t.true(state > 0.5, String(state))
+})
 
 test('a video whose seeks never finish holds the clock once', async t => {
   const source = `data:audio/wav;base64,${silentWav({ seconds: 5 }).toString('base64')}`
