@@ -24,11 +24,15 @@ const frameCount = ({ duration, fps }) => Math.max(1, Math.round((duration * fps
 
 const frameTime = (frame, fps) => (frame * 1000) / fps
 
-const goToVirtualTime = (frame, ms) =>
-  frame.evaluate(ms => {
-    if (!window.timeweb) return false
-    return window.timeweb.goTo(ms).then(() => true)
-  }, ms)
+const goToVirtualTime = (frame, ms, mark) =>
+  frame.evaluate(
+    ({ ms, mark }) => {
+      if (mark && window.__browserlessFrames !== mark) return 'navigated'
+      if (!window.timeweb) return false
+      return window.timeweb.goTo(ms).then(() => true)
+    },
+    { ms, mark }
+  )
 
 const frameIsGone = error => {
   const message = String(error && error.message)
@@ -57,16 +61,16 @@ const advanceChildFrame = (frame, ms, busyFrames) => {
   return settledWithin(step, CHILD_FRAME_TIMEOUT)
 }
 
-const advanceTime = async (page, ms, busyFrames) => {
+const advanceTime = async (page, ms, { busyFrames, mark }) => {
   const mainFrame = page.mainFrame()
   const childFrames = page.frames().filter(frame => frame !== mainFrame)
-  const [hasTimeweb] = await Promise.all([
-    goToVirtualTime(mainFrame, ms),
-    ...childFrames.map(frame => advanceChildFrame(frame, ms, busyFrames))
-  ])
-  if (!hasTimeweb) {
+  const advanced = await goToVirtualTime(mainFrame, ms, mark)
+  if (advanced === 'navigated') return false
+  if (!advanced) {
     throw new Error('The frames mode needs the page loaded by `goto`, so timeweb runs first.')
   }
+  await Promise.all(childFrames.map(frame => advanceChildFrame(frame, ms, busyFrames)))
+  return true
 }
 
 const clockNotReady = error =>
@@ -113,7 +117,7 @@ const pumpVirtualTime = async (page, navigation, { signal, frameTimeout, busyFra
   let virtual = 0
   for (;;) {
     signal?.throwIfAborted()
-    const stepDone = advanceTime(page, virtual, busyFrames).then(
+    const stepDone = advanceTime(page, virtual, { busyFrames }).then(
       () => 'step',
       error => {
         if (!clockNotReady(error)) throw error
@@ -144,8 +148,8 @@ const markDocument = async frame => {
   return DOCUMENT_MARK
 }
 
-const markNextDocument = async page => {
-  for (;;) {
+const markNextDocument = async (page, signal) => {
+  while (!signal.aborted) {
     try {
       return await markDocument(page.mainFrame())
     } catch (error) {
@@ -178,9 +182,9 @@ const captureScreenshot = async (client, quality) => {
   return Buffer.from(data, 'base64')
 }
 
-const renderFrame = async ({ page, client, quality, timing, busyFrames }, ms) => {
+const renderFrame = async ({ page, client, quality, timing, busyFrames, mark }, ms) => {
   const startedAt = performance.now()
-  await advanceTime(page, ms, busyFrames)
+  if (!(await advanceTime(page, ms, { busyFrames, mark }))) return NAVIGATED
   const advancedAt = performance.now()
   const screenshot = await captureScreenshot(client, quality)
   timing.advanceMs += advancedAt - startedAt
@@ -216,6 +220,7 @@ const renderUnlessNavigated = async (context, ms) => {
   const { navigated, stop } = watchNavigation(client)
   const render = async () => {
     const screenshot = await renderFrame(context, ms)
+    if (screenshot === NAVIGATED) return NAVIGATED
     return (await sameDocument(page.mainFrame(), mark)) ? screenshot : NAVIGATED
   }
   const rendered = render().catch(error => {
@@ -257,10 +262,11 @@ const stepFrames = async ({
         if (++navigations > MAX_NAVIGATIONS) {
           throw new Error(`The page navigated away more than ${MAX_NAVIGATIONS} times.`)
         }
+        const waiting = new AbortController()
         await Promise.race([
-          withFrameTimeout(markNextDocument(page), { frame, frameTimeout }),
+          withFrameTimeout(markNextDocument(page, waiting.signal), { frame, frameTimeout }),
           encoderFailed
-        ])
+        ]).finally(() => waiting.abort())
         clockStart = -frameTime(frame, fps)
       }
     } while (screenshot === NAVIGATED)

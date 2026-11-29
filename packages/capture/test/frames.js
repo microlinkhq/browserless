@@ -47,6 +47,7 @@ const createPage = ({
 } = {}) => {
   const events = []
   const virtualTimes = []
+  const clockMoves = []
   let screenshots = 0
   let mark
   const mainFrame = {
@@ -63,7 +64,7 @@ const createPage = ({
           else global.window = previous
         }
       }
-      if (arg && typeof arg === 'object') {
+      if (arg && typeof arg === 'object' && !('ms' in arg)) {
         const previous = global.window
         global.window = { __browserlessFrames: mark }
         try {
@@ -74,7 +75,7 @@ const createPage = ({
           else global.window = previous
         }
       }
-      const ms = arg
+      const ms = typeof arg === 'object' ? arg.ms : arg
       virtualTimes.push(ms)
       await onFrame?.(virtualTimes.length - 1)
       const previous = global.window
@@ -82,13 +83,17 @@ const createPage = ({
       global.window =
         hasTimeweb && armed
           ? {
+              __browserlessFrames: mark,
               timeweb: {
-                goTo: () => (goToError ? Promise.reject(goToError) : Promise.resolve())
+                goTo: ms => {
+                  clockMoves.push({ ms, isMarked: mark !== undefined })
+                  return goToError ? Promise.reject(goToError) : Promise.resolve()
+                }
               }
             }
-          : {}
+          : { __browserlessFrames: mark }
       try {
-        return await fn(ms)
+        return await fn(arg)
       } finally {
         if (previous === undefined) delete global.window
         else global.window = previous
@@ -112,6 +117,7 @@ const createPage = ({
   const page = {
     events,
     virtualTimes,
+    clockMoves,
     setViewport: async viewport => events.push(['setViewport', viewport]),
     viewport: () => VIEWPORT,
     evaluateOnNewDocument: async source => {
@@ -136,9 +142,12 @@ const createChildFrame = ({ fails = false, error } = {}) => {
   const virtualTimes = []
   return {
     virtualTimes,
-    evaluate: async (fn, ms) => {
+    get advances () {
+      return virtualTimes.length
+    },
+    evaluate: async (fn, arg) => {
       if (fails) throw error || new Error('Execution context was destroyed')
-      virtualTimes.push(ms)
+      virtualTimes.push(arg && typeof arg === 'object' ? arg.ms : arg)
       return true
     }
   }
@@ -1051,6 +1060,62 @@ test('a capture stops listening for navigations once it ends', async t => {
     ffmpegPath: test.ffmpegPath
   })
   t.is(listeners.size, 0)
+})
+
+test('a document that arrives between frames never moves on the clock of the last one', async t => {
+  let dropped = false
+  const child = createChildFrame()
+  const page = createPage({
+    childFrames: [child],
+    onFrame: step => {
+      if (step !== 1) return
+      dropped = true
+      page.dropDocument()
+    }
+  })
+  const capture = createFramesCapture({ goto: createGoto() })
+  await capture(page)('https://example.com', {
+    duration: 100,
+    fps: 30,
+    ffmpegPath: test.ffmpegPath
+  })
+  t.true(dropped)
+  t.true(page.clockMoves.every(({ isMarked }) => isMarked))
+  t.deepEqual(
+    page.clockMoves.map(({ ms }) => Math.round(ms)),
+    [0, 0, 33]
+  )
+  t.is(child.advances, 3)
+})
+
+test('waiting for the next document ends with the capture', async t => {
+  let marks = 0
+  const page = createPage({
+    onFrame: () => page.dropDocument()
+  })
+  const mainFrame = page.mainFrame()
+  const { evaluate } = mainFrame
+  mainFrame.evaluate = async (fn, arg) => {
+    if (typeof arg === 'string' && marks++ > 0) {
+      throw new Error('Execution context was destroyed')
+    }
+    return evaluate(fn, arg)
+  }
+  const capture = createFramesCapture({ goto: createGoto() })
+  await t.throwsAsync(
+    () =>
+      capture(page)('https://example.com', {
+        duration: 100,
+        fps: 30,
+        frameTimeout: 100,
+        ffmpegPath: test.ffmpegPath
+      }),
+    { message: 'Frame 0 did not render within 100ms.' }
+  )
+  const attempts = marks
+  await new Promise(resolve => setTimeout(resolve, 100))
+  t.true(attempts > 1)
+  t.true(marks - attempts <= 1, String(marks - attempts))
 })
 
 test('a page that never stops navigating rejects', async t => {
