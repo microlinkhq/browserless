@@ -223,7 +223,6 @@ const renderUnlessNavigated = async (context, ms) => {
   const { navigated, stop } = watchNavigation(client)
   const render = async () => {
     const screenshot = await renderFrame(context, ms)
-    if (screenshot === NAVIGATED) return NAVIGATED
     return (await sameDocument(page.mainFrame(), mark)) ? screenshot : NAVIGATED
   }
   const rendered = render().catch(error => {

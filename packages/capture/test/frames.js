@@ -1195,6 +1195,64 @@ test('an abort while the next document is settling rejects and stops marking', a
   t.is(marks, marked)
 })
 
+test('an abort that lands while the page is navigating rejects and stops marking', async t => {
+  const controller = new AbortController()
+  const reason = new Error('over budget')
+  let marks = 0
+  const page = createPage({
+    onFrame: () => {
+      page.dropDocument()
+      controller.abort(reason)
+    }
+  })
+  const frame = page.mainFrame()
+  const evaluate = frame.evaluate
+  frame.evaluate = async (fn, arg) => {
+    if (typeof arg === 'string') {
+      marks += 1
+      if (marks === 1) return evaluate.call(frame, fn, arg)
+      throw new Error('Execution context was destroyed')
+    }
+    return evaluate.call(frame, fn, arg)
+  }
+  const capture = createFramesCapture({ goto: createGoto() })
+  const listeners = getEventListeners(controller.signal, 'abort').length
+  const error = await t.throwsAsync(() =>
+    capture(page)('https://example.com', {
+      duration: 100,
+      fps: 30,
+      signal: controller.signal,
+      frameTimeout: 5000,
+      ffmpegPath: test.ffmpegPath
+    })
+  )
+  t.is(error, reason)
+  t.is(getEventListeners(controller.signal, 'abort').length, listeners)
+  const marked = marks
+  await new Promise(resolve => setTimeout(resolve, 50))
+  t.is(marks, marked)
+})
+
+test('a screenshot of a document that has already changed is taken again', async t => {
+  let dropped = false
+  const page = createPage({
+    renders: screenshot => {
+      if (screenshot !== 0 || dropped) return true
+      dropped = true
+      page.dropDocument()
+      return true
+    }
+  })
+  const capture = createFramesCapture({ goto: createGoto() })
+  await capture(page)('https://example.com', {
+    duration: 100,
+    fps: 30,
+    ffmpegPath: test.ffmpegPath
+  })
+  t.true(dropped)
+  t.deepEqual(page.virtualTimes.map(Math.round), [0, 0, 33, 67])
+})
+
 test('a page that never stops navigating rejects', async t => {
   const page = createPage({ onFrame: () => page.dropDocument() })
   const capture = createFramesCapture({ goto: createGoto() })
