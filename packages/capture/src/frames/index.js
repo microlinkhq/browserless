@@ -179,27 +179,23 @@ const stepFrames = async ({
   assertSameDocument,
   encoderFailed
 }) => {
-  const client = await page.createCDPSession()
+  const client = page._client()
   const timing = { advanceMs: 0, captureMs: 0, bytes: 0 }
-  try {
-    for (let frame = 0; frame < frames; frame++) {
-      signal?.throwIfAborted()
-      const screenshot = await Promise.race([
-        withFrameTimeout(
-          renderFrame({ page, client, quality, timing }, origin + frameTime(frame, fps)),
-          { frame, frameTimeout }
-        ),
-        encoderFailed
-      ])
-      signal?.throwIfAborted()
-      await assertSameDocument()
-      await muxer.writeFrame(screenshot, frame)
-    }
+  for (let frame = 0; frame < frames; frame++) {
     signal?.throwIfAborted()
-    return averagePerFrame(timing, frames)
-  } finally {
-    await client.detach().catch(NOOP)
+    const screenshot = await Promise.race([
+      withFrameTimeout(
+        renderFrame({ page, client, quality, timing }, origin + frameTime(frame, fps)),
+        { frame, frameTimeout }
+      ),
+      encoderFailed
+    ])
+    signal?.throwIfAborted()
+    await assertSameDocument()
+    await muxer.writeFrame(screenshot, frame)
   }
+  signal?.throwIfAborted()
+  return averagePerFrame(timing, frames)
 }
 
 const runFrames = async (page, opts, viewport, { onStarted } = {}) => {
