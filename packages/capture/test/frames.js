@@ -16,6 +16,14 @@ const VIEWPORT = { width: 640, height: 400, deviceScaleFactor: 1 }
 const pendingTimeouts = () =>
   process.getActiveResourcesInfo().filter(name => name === 'Timeout').length
 
+const rejectIfRunning = (work, ms) => {
+  let watchdog
+  const expired = new Promise((_resolve, reject) => {
+    watchdog = setTimeout(() => reject(new Error('still running')), ms)
+  })
+  return Promise.race([work, expired]).finally(() => clearTimeout(watchdog))
+}
+
 const createGoto = (onCall, fallback = VIEWPORT) => {
   const goto = async (page, opts) => {
     await onCall?.(page, opts)
@@ -164,6 +172,12 @@ test.before(async () => {
   test.ffmpegPath = ffmpegPath
   test.argsFile = argsFile
   test.stdinFile = stdinFile
+})
+
+test('a settled watchdog leaves no timer behind', async t => {
+  const timers = pendingTimeouts()
+  t.is(await rejectIfRunning(Promise.resolve('done'), 500), 'done')
+  t.is(pendingTimeouts(), timers)
 })
 
 test('frames is listed as a mode', t => {
@@ -663,7 +677,7 @@ test('an abort during the in-flight step rejects the capture', async t => {
   const capture = createFramesCapture({ goto: createGoto(() => gate) })
   try {
     const error = await t.throwsAsync(() =>
-      Promise.race([
+      rejectIfRunning(
         capture(page)('https://example.com', {
           duration: 40,
           fps: 50,
@@ -671,8 +685,8 @@ test('an abort during the in-flight step rejects the capture', async t => {
           frameTimeout: 5000,
           ffmpegPath: test.ffmpegPath
         }),
-        new Promise((_resolve, reject) => setTimeout(() => reject(new Error('still running')), 500))
-      ])
+        500
+      )
     )
     t.is(error, reason)
   } finally {
@@ -700,7 +714,7 @@ test('a clock step that never finishes rejects after the frame timeout', async t
   const started = Date.now()
   try {
     const error = await t.throwsAsync(() =>
-      Promise.race([
+      rejectIfRunning(
         capture(page)('https://example.com', {
           duration: 40,
           fps: 50,
@@ -708,10 +722,8 @@ test('a clock step that never finishes rejects after the frame timeout', async t
           signal: controller.signal,
           ffmpegPath: test.ffmpegPath
         }),
-        new Promise((_resolve, reject) =>
-          setTimeout(() => reject(new Error('still running')), 1000)
-        )
-      ])
+        1000
+      )
     )
     t.true(Date.now() - started >= 150)
     t.is(error.message, 'The clock did not advance within 200ms.')
@@ -738,12 +750,7 @@ test('an abort while goto is waiting rejects the capture', async t => {
     })
     await new Promise(resolve => setImmediate(resolve))
     controller.abort(reason)
-    const error = await t.throwsAsync(() =>
-      Promise.race([
-        pending,
-        new Promise((_resolve, reject) => setTimeout(() => reject(new Error('still running')), 500))
-      ])
-    )
+    const error = await t.throwsAsync(() => rejectIfRunning(pending, 500))
     t.is(error, reason)
   } finally {
     release()
@@ -769,14 +776,14 @@ test('a child timer error while goto is waiting fails the capture', async t => {
   const capture = createFramesCapture({ goto: createGoto(() => gate) })
   try {
     const error = await t.throwsAsync(() =>
-      Promise.race([
+      rejectIfRunning(
         capture(page)('https://example.com', {
           duration: 40,
           fps: 50,
           ffmpegPath: test.ffmpegPath
         }),
-        new Promise((_resolve, reject) => setTimeout(() => reject(new Error('still running')), 500))
-      ])
+        500
+      )
     )
     t.is(error.message, 'timer failed')
   } finally {
@@ -805,6 +812,139 @@ test('virtual time advances while goto is still waiting', async t => {
   } finally {
     page.released = true
   }
+})
+
+test('a goto that settles between clock steps leaves no timer behind', async t => {
+  let settle
+  const navigation = new Promise(resolve => {
+    settle = resolve
+  })
+  const page = createPage({ onFrame: () => setImmediate(settle) })
+  const timers = pendingTimeouts()
+  let timersAfterGoto
+  page.createCDPSession = (createCDPSession => async () => {
+    timersAfterGoto = pendingTimeouts()
+    return createCDPSession()
+  })(page.createCDPSession)
+  const capture = createFramesCapture({ goto: createGoto(() => navigation) })
+  await capture(page)('https://example.com', {
+    duration: 40,
+    fps: 50,
+    ffmpegPath: test.ffmpegPath
+  })
+  t.is(timersAfterGoto, timers)
+})
+
+test('virtual time never runs ahead of real time while goto is waiting', async t => {
+  const GOTO_MS = 300
+  let firstStepAt
+  let gotoSettledAt
+  const page = createPage({
+    onFrame: () => {
+      firstStepAt ??= performance.now()
+    }
+  })
+  const capture = createFramesCapture({
+    goto: createGoto(async () => {
+      await new Promise(resolve => setTimeout(resolve, GOTO_MS))
+      gotoSettledAt = performance.now()
+    })
+  })
+  await capture(page)('https://example.com', {
+    duration: 40,
+    fps: 50,
+    ffmpegPath: test.ffmpegPath
+  })
+  const elapsed = gotoSettledAt - firstStepAt
+  const clipStart = page.virtualTimes.at(-2)
+  t.true(clipStart > 0)
+  t.true(clipStart <= elapsed)
+  t.true(page.virtualTimes.length < elapsed / 8)
+})
+
+test('the clock starts when the document accepts its first step', async t => {
+  const NAVIGATING_MS = 200
+  const startedAt = performance.now()
+  const accepted = []
+  let navigated
+  const navigation = new Promise(resolve => {
+    navigated = resolve
+  })
+  const page = createPage({
+    onFrame: index => {
+      if (performance.now() - startedAt < NAVIGATING_MS) {
+        throw new Error('Execution context was destroyed')
+      }
+      accepted.push({ virtual: page.virtualTimes[index], at: performance.now() })
+      if (accepted.length === 2) navigated()
+    }
+  })
+  const capture = createFramesCapture({ goto: createGoto(() => navigation) })
+  await capture(page)('https://example.com', {
+    duration: 40,
+    fps: 50,
+    ffmpegPath: test.ffmpegPath
+  })
+  const [first, second] = accepted
+  t.is(first.virtual, 0)
+  t.true(second.virtual > 0)
+  t.true(second.virtual <= second.at - first.at)
+})
+
+test('a slow clock step is not caught up by a longer one', async t => {
+  const STEP_MS = 80
+  let settle
+  const navigation = new Promise(resolve => {
+    settle = resolve
+  })
+  const page = createPage({
+    onFrame: async index => {
+      if (index < 4) await new Promise(resolve => setTimeout(resolve, STEP_MS))
+      if (index === 4) settle()
+    }
+  })
+  const capture = createFramesCapture({ goto: createGoto(() => navigation) })
+  await capture(page)('https://example.com', {
+    duration: 40,
+    fps: 1,
+    ffmpegPath: test.ffmpegPath
+  })
+  const steps = page.virtualTimes.slice(0, 5)
+  for (let index = 1; index < steps.length; index++) {
+    const delta = steps[index] - steps[index - 1]
+    t.true(delta > 0)
+    t.true(delta <= 1000 / 30 + 1e-6)
+    if (index > 1) t.true(Math.abs(delta - 1000 / 30) < 1e-6)
+  }
+})
+
+test('time spent navigating to another document does not count', async t => {
+  const REDIRECT_MS = 250
+  const accepted = []
+  let redirectedAt
+  let settle
+  const navigation = new Promise(resolve => {
+    settle = resolve
+  })
+  const page = createPage({
+    onFrame: index => {
+      if (index === 2) redirectedAt = performance.now()
+      if (redirectedAt !== undefined && performance.now() - redirectedAt < REDIRECT_MS) {
+        throw new Error('Execution context was destroyed')
+      }
+      accepted.push({ index, virtual: page.virtualTimes[index] })
+      if (redirectedAt !== undefined) settle()
+    }
+  })
+  const capture = createFramesCapture({ goto: createGoto(() => navigation) })
+  await capture(page)('https://example.com', {
+    duration: 40,
+    fps: 50,
+    ffmpegPath: test.ffmpegPath
+  })
+  const beforeRedirect = accepted.find(({ index }) => index === 1)
+  const afterRedirect = accepted.find(({ index }) => index > 2)
+  t.true(afterRedirect.virtual - beforeRedirect.virtual < 40)
 })
 
 test('an abort during the only frame rejects before the frame is written', async t => {
