@@ -241,11 +241,25 @@ testWithFfmpeg("`pageColors` writes the page's colors as full-range bt709", asyn
   })
 })
 
+const PAGE_COLOR_ARGS = [
+  'format=rgb24',
+  'scale=out_color_matrix=bt709:out_range=pc',
+  'format=yuvj420p',
+  'setparams=colorspace=bt709:color_primaries=bt709:color_trc=iec61966-2-1',
+  '-pix_fmt yuvj420p',
+  '-color_range pc',
+  '-colorspace bt709',
+  '-color_primaries bt709',
+  '-color_trc iec61966-2-1'
+]
+
 test('only H.264 takes `pageColors`, and no mode gets it by default', t => {
-  const plain = argsFor({ type: 'mp4' })
-  t.false(plain.join(' ').includes('bt709'))
-  t.deepEqual(argsFor({ type: 'mp4', pageColors: false }), plain)
-  t.true(argsFor({ type: 'mp4', pageColors: true }).join(' ').includes('bt709'))
+  const plain = argsFor({ type: 'mp4' }).join(' ')
+  t.true(plain.includes('-pix_fmt yuv420p'))
+  t.false(plain.includes('bt709'))
+  t.deepEqual(argsFor({ type: 'mp4', pageColors: false }), argsFor({ type: 'mp4' }))
+  const colored = argsFor({ type: 'mp4', pageColors: true }).join(' ')
+  for (const piece of PAGE_COLOR_ARGS) t.true(colored.includes(piece), piece)
   for (const opts of [
     { type: 'webm' },
     { type: 'webm', encoder: 'vp9' },
