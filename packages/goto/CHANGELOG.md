@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [14.7.0](https://github.com/microlinkhq/browserless/compare/v14.6.2...v14.7.0) (2026-11-29)
+
+### Features
+
+* **goto:** stubStylesheets answers aborted stylesheets with an empty 200 ([#1057](https://github.com/microlinkhq/browserless/issues/1057)) ([01a1338](https://github.com/microlinkhq/browserless/commit/01a133882f4d1ca274c6aae61702d16519a0786f))
+
 ## [14.5.0](https://github.com/microlinkhq/browserless/compare/v14.4.0...v14.5.0) (2026-11-27)
 
 ### Features
