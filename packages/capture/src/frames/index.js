@@ -229,7 +229,7 @@ const runFrames = async (page, opts, viewport, { onStarted } = {}) => {
     const { width, height } = getDeviceSize(viewport)
     const { stdin, output } = spawnFfmpeg({
       ffmpegPath,
-      args: getOutputArgs({ type, width, height, fps, encoder }),
+      args: getOutputArgs({ type, width, height, fps, encoder, pageColors: true }),
       timeout
     })
     const encoderFailed = new Promise((_resolve, reject) => {

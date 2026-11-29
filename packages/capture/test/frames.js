@@ -416,7 +416,9 @@ test('uses the default duration, frame rate, jpeg quality, and mp4 encoder', asy
     page.events.find(([name]) => name === 'Page.captureScreenshot'),
     ['Page.captureScreenshot', { format: 'jpeg', quality: 90, optimizeForSpeed: true }]
   )
-  t.true((await fs.readFile(test.argsFile, 'utf8')).includes('libx264'))
+  const args = await fs.readFile(test.argsFile, 'utf8')
+  t.true(args.includes('libx264'))
+  t.true(args.includes('out_color_matrix=bt709:out_range=pc'))
   t.is(pendingTimeouts(), timers)
 })
 

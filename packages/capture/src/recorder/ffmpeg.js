@@ -55,6 +55,33 @@ const CONTAINER_ARGS = {
   webm: ['-f', 'webm', 'pipe:1']
 }
 
+// Chrome's JPEGs are bt601. Left that way, Chrome plays the clip as bt709 and a
+// 20,160,90 green shows as 9,141,89. This is the format `page.record()` writes,
+// and plays within 2 levels; limited range loses 8 in blue. `setparams` is for
+// ffmpeg 8, which drops the primaries and transfer given as output options.
+const PAGE_COLORS = {
+  filter: [
+    'format=rgb24',
+    'scale=out_color_matrix=bt709:out_range=pc',
+    'format=yuvj420p',
+    'setparams=colorspace=bt709:color_primaries=bt709:color_trc=iec61966-2-1'
+  ],
+  args: [
+    '-pix_fmt',
+    'yuvj420p',
+    '-color_range',
+    'pc',
+    '-colorspace',
+    'bt709',
+    '-color_primaries',
+    'bt709',
+    '-color_trc',
+    'iec61966-2-1'
+  ]
+}
+
+const DEFAULT_COLORS = { filter: [], args: ['-pix_fmt', 'yuv420p'] }
+
 const resolveEncoder = (encoder, container) => {
   const profile = ENCODER_PROFILES[encoder]
   // Fall back to the container default for an unknown encoder or one that does
@@ -64,11 +91,12 @@ const resolveEncoder = (encoder, container) => {
     : ENCODER_PROFILES[DEFAULT_ENCODER_BY_CONTAINER[container]]
 }
 
-const getOutputArgs = ({ type, width, height, fps, encoder }) => {
+const getOutputArgs = ({ type, width, height, fps, encoder, pageColors = false }) => {
   // Normalize like the extension mode (trim/lowercase/strip leading dot) so
   // `WEBM` or `.webm` resolve to the webm container rather than defaulting to mp4.
   const container = String(type).trim().toLowerCase().replace(/^\./, '') === 'webm' ? 'webm' : 'mp4'
   const { codec } = resolveEncoder(encoder, container)
+  const colors = pageColors && codec[0] === 'libx264' ? PAGE_COLORS : DEFAULT_COLORS
   // Read frame timing from the Matroska stream we mux (explicit per-frame
   // timestamps) and emit a constant `fps`, duplicating frames as needed.
   return [
@@ -89,13 +117,16 @@ const getOutputArgs = ({ type, width, height, fps, encoder }) => {
     '-r',
     String(fps),
     '-vf',
-    `crop=min(iw\\,${width}):min(ih\\,${height}):0:0,pad=${width}:${height}:0:0:gray`,
+    [
+      `crop=min(iw\\,${width}):min(ih\\,${height}):0:0`,
+      `pad=${width}:${height}:0:0:gray`,
+      ...colors.filter
+    ].join(','),
     '-threads',
     '1',
     '-c:v',
     ...codec,
-    '-pix_fmt',
-    'yuv420p',
+    ...colors.args,
     ...CONTAINER_ARGS[container]
   ]
 }
