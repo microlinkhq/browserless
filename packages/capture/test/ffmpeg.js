@@ -121,7 +121,9 @@ for (const [name, viewport] of [
 
 for (const [name, frame] of [
   ['smaller than the video', [160, 120]],
-  ['wider but shorter than the video', [375, 120]]
+  ['wider but shorter than the video', [375, 120]],
+  // More than one pixel: yuv420 crop already rounds a one-pixel-odd side down.
+  ['taller than the video', [320, 300]]
 ]) {
   testWithFfmpeg(`a frame ${name} keeps the size of the video`, async t => {
     const video = await encodeFrames({ frame: jpegFrame(...frame), width: 320, height: 240 })
