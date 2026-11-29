@@ -2482,14 +2482,25 @@ test('a scroll-driven animation keeps a playback rate of zero', async t => {
       </style><div id="stays" class="fade">a</div><div style="height:2000px"></div>
       <script>${whenLoaded(`
         stays.classList.add('driven')
+        const max = document.documentElement.scrollHeight - innerHeight
         setTimeout(() => {
           const animation = stays.getAnimations()[0]
           window.engaged = animation._timeweb_oldPlaybackRate
-          animation.playbackRate = 0
-          window.nativeRate = animation._timeweb_oldPlaybackRate
-          window.before = getComputedStyle(stays).opacity
-          scrollTo(0, document.documentElement.scrollHeight)
-          window.after = getComputedStyle(stays).opacity
+          scrollTo(0, max / 2)
+          const time = () => {
+            const value = animation.currentTime
+            return value && typeof value.value === 'number' ? value.value : Number(value)
+          }
+          setTimeout(() => {
+            window.before = time()
+            animation.playbackRate = 0
+            window.afterRate = time()
+            window.nativeRate = animation._timeweb_oldPlaybackRate
+            scrollTo(0, max)
+            setTimeout(() => {
+              window.after = time()
+            }, 100)
+          }, 100)
         }, 200)
       `)}</script>`)
     },
@@ -2497,10 +2508,13 @@ test('a scroll-driven animation keeps a playback rate of zero', async t => {
       engaged: window.engaged,
       nativeRate: window.nativeRate,
       before: window.before,
+      afterRate: window.afterRate,
       after: window.after
     })
   })
   t.is(state.engaged, 1)
+  t.true(state.before > 10, JSON.stringify(state))
+  t.is(state.afterRate, state.before)
   t.is(state.nativeRate, 0)
   t.is(state.after, state.before)
 })

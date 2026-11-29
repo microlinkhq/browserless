@@ -208,9 +208,15 @@ const PATCHES = {
   scrollPlaybackRate: [
     'set: function (rate) {\n        goToTime();\n        playbackRate = rate;\n      }',
     `set: function (rate) {
+        if (isFollowingScroll) {
+          var held = animation._timeweb_oldCurrentTime;
+          playbackRate = rate;
+          animation._timeweb_oldPlaybackRate = rate;
+          animation.currentTime = held;
+          return;
+        }
         goToTime();
         playbackRate = rate;
-        if (isFollowingScroll) animation._timeweb_oldPlaybackRate = rate;
       }`
   ],
   scrollAnimationFinish: [
