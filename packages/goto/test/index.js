@@ -360,7 +360,7 @@ test('abortTypes is scoped per goto call on the same page', async t => {
   t.is(listenersAfterThird, listenersBefore)
 })
 
-const createPreloadedRoute = async t => {
+const createPreloadedRoute = async (t, { crossOrigin = '' } = {}) => {
   const requests = []
 
   const stylesheetOrigin = await runServer(t, ({ req, res }) => {
@@ -378,7 +378,7 @@ const createPreloadedRoute = async t => {
       const render = html => { document.getElementById('root').innerHTML = html }
       const link = document.createElement('link')
       link.rel = 'stylesheet'
-      link.crossOrigin = ''
+      link.crossOrigin = '${crossOrigin}'
       link.href = '${stylesheetUrl}'
       link.addEventListener('load', () => render('<h1>route</h1>'))
       link.addEventListener('error', () => render('<h1>error boundary</h1>'))
@@ -405,6 +405,12 @@ for (const adblock of [true, false]) {
     t.deepEqual(requests, [])
   })
 }
+
+test('stubStylesheets loads a cross-origin stylesheet requested with credentials', async t => {
+  const { url, requests } = await createPreloadedRoute(t, { crossOrigin: 'use-credentials' })
+  t.is(await getHeading(t, url, { adblock: false, stubStylesheets: true }), 'route')
+  t.deepEqual(requests, [])
+})
 
 test('stubStylesheets is disabled by default', async t => {
   const { url, requests } = await createPreloadedRoute(t)
