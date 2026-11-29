@@ -174,6 +174,12 @@ test.before(async () => {
   test.stdinFile = stdinFile
 })
 
+test('a settled watchdog leaves no timer behind', async t => {
+  const timers = pendingTimeouts()
+  t.is(await rejectIfRunning(Promise.resolve('done'), 500), 'done')
+  t.is(pendingTimeouts(), timers)
+})
+
 test('frames is listed as a mode', t => {
   t.true(MODES.includes('frames'))
 })
