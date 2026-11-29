@@ -81,7 +81,6 @@ const settleStep = (stepDone, signal, frameTimeout) => {
 const readyOrNextTick = ready => {
   const timer = new AbortController()
   const tick = delay(CLOCK_INTERVAL, 'tick', { signal: timer.signal })
-  tick.catch(NOOP)
   return Promise.race([ready, tick]).finally(() => timer.abort())
 }
 

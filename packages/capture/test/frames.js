@@ -849,9 +849,11 @@ test('virtual time never runs ahead of real time while goto is waiting', async t
     fps: 50,
     ffmpegPath: test.ffmpegPath
   })
+  const elapsed = gotoSettledAt - firstStepAt
   const clipStart = page.virtualTimes.at(-2)
   t.true(clipStart > 0)
-  t.true(clipStart <= gotoSettledAt - firstStepAt)
+  t.true(clipStart <= elapsed)
+  t.true(page.virtualTimes.length < elapsed / 8)
 })
 
 test('the clock starts when the document accepts its first step', async t => {
@@ -903,8 +905,10 @@ test('a slow clock step is not caught up by a longer one', async t => {
   })
   const steps = page.virtualTimes.slice(0, 5)
   for (let index = 1; index < steps.length; index++) {
-    t.true(steps[index] > steps[index - 1])
-    t.true(steps[index] - steps[index - 1] < STEP_MS / 2)
+    const delta = steps[index] - steps[index - 1]
+    t.true(delta > 0)
+    t.true(delta <= 1000 / 30)
+    if (index > 1) t.true(Math.abs(delta - 1000 / 30) < 1e-6)
   }
 })
 
