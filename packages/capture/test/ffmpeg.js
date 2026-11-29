@@ -1,8 +1,11 @@
 'use strict'
 
+const { execFileSync, spawnSync } = require('child_process')
 const { default: test } = require('ava')
 
 const { getOutputArgs, spawnFfmpeg, ENCODERS } = require('../src/recorder/ffmpeg')
+const { createFrameMuxer, getDeviceSize } = require('../src/recorder')
+const { writeHeader } = require('../src/recorder/ebml')
 
 const argsFor = opts => getOutputArgs({ width: 1280, height: 800, fps: 60, ...opts })
 
@@ -50,6 +53,81 @@ test('exports the encoder profile names', t => {
   t.true(ENCODERS.includes('vp8'))
   t.true(ENCODERS.includes('av1'))
 })
+
+const FRAMES = 30
+
+const jpegFrame = (width, height) =>
+  execFileSync('ffmpeg', [
+    '-loglevel',
+    'error',
+    '-f',
+    'lavfi',
+    '-i',
+    `testsrc=size=${width}x${height},format=yuvj420p`,
+    '-frames:v',
+    '1',
+    '-f',
+    'mjpeg',
+    '-'
+  ])
+
+const encodeFrames = async ({ frame, width, height }) => {
+  const fps = 30
+  const { stdin, output } = spawnFfmpeg({
+    args: getOutputArgs({ type: 'mp4', width, height, fps }),
+    timeout: 20000
+  })
+  const muxer = createFrameMuxer({ stdin, fps, durationMs: (FRAMES * 1000) / fps })
+  stdin.write(writeHeader(width, height))
+  for (let index = 0; index < FRAMES; index++) await muxer.writeFrame(frame, index)
+  stdin.end()
+  return output
+}
+
+const describe = video =>
+  execFileSync(
+    'ffprobe',
+    [
+      '-v',
+      'error',
+      '-count_frames',
+      '-show_entries',
+      'stream=width,height,nb_read_frames',
+      '-of',
+      'csv=p=0',
+      '-'
+    ],
+    { input: video, encoding: 'utf8' }
+  )
+    .trim()
+    .split(',')
+    .map(Number)
+
+const testWithFfmpeg = spawnSync('ffprobe', ['-version']).error ? test.skip : test
+
+for (const [name, viewport] of [
+  ['an odd width', { width: 375, height: 240 }],
+  ['an odd height', { width: 320, height: 241 }],
+  ['an odd width and height', { width: 375, height: 667 }],
+  ['an even size', { width: 320, height: 240 }]
+]) {
+  testWithFfmpeg(`encodes every frame of ${name}`, async t => {
+    const { width, height } = getDeviceSize(viewport)
+    const frame = jpegFrame(viewport.width, viewport.height)
+    const video = await encodeFrames({ frame, width, height })
+    t.deepEqual(describe(video), [width, height, FRAMES])
+  })
+}
+
+for (const [name, frame] of [
+  ['smaller than the video', [160, 120]],
+  ['wider but shorter than the video', [375, 120]]
+]) {
+  testWithFfmpeg(`a frame ${name} keeps the size of the video`, async t => {
+    const video = await encodeFrames({ frame: jpegFrame(...frame), width: 320, height: 240 })
+    t.deepEqual(describe(video).slice(0, 2), [320, 240])
+  })
+}
 
 test('spawnFfmpeg kills the process and rejects when it exceeds the timeout', async t => {
   // `sleep` stands in for a hung encoder that never exits on its own.
