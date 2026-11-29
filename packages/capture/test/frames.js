@@ -1357,6 +1357,7 @@ test('a page that never stops navigating rejects', async t => {
       capture(page)('https://example.com', { duration: 100, fps: 30, ffmpegPath: test.ffmpegPath }),
     { message: 'The page navigated away more than 10 times.' }
   )
+  t.is(page.virtualTimes.length, 11)
   t.deepEqual(page.events.at(-1), ['remove', 'timeweb-script'])
 })
 
