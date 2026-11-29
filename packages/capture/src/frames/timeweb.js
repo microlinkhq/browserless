@@ -78,10 +78,11 @@ const MEDIA_HELPERS = `var pendingSeeked;
       isAnnouncing = true;
       realtimeSetTimeout(function () {
         isAnnouncing = false;
-        if (!paused) {
-          node.dispatchEvent(new CustomEvent('playing', { detail: timewebEventDetail }));
-        }
-        resolvePlays();
+        if (paused) return;
+        var announcing = pendingPlays;
+        pendingPlays = [];
+        node.dispatchEvent(new CustomEvent('playing', { detail: timewebEventDetail }));
+        announcing.forEach(function (play) { play.resolve(); });
       }, 0);
     }
 

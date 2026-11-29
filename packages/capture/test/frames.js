@@ -2051,6 +2051,27 @@ test('`playing` comes before `play()` resolves', async t => {
   t.deepEqual(state, ['playing', 'resolved'])
 })
 
+test('a `playing` listener that pauses still resolves that `play()`', async t => {
+  const { state } = await captureInChrome(t, {
+    duration: 1000,
+    routes: {
+      '/': html(`<video muted src="${WAV}"></video><script>
+        const video = document.querySelector('video')
+        video.addEventListener('playing', () => video.pause(), { once: true })
+        ${whenLoaded(
+          "video.play().then(() => { window.reason = 'ok' }, error => { window.reason = error.name })"
+        )}
+      </script>`)
+    },
+    inspect: () => ({
+      reason: window.reason,
+      paused: document.querySelector('video').paused
+    })
+  })
+  t.is(state.reason, 'ok')
+  t.true(state.paused)
+})
+
 for (const [name, restart, expected] of [
   ['reverses', 'animation.reverse()', 1],
   ['plays again', 'animation.play()', 0]
