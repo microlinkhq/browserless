@@ -16,6 +16,14 @@ const VIEWPORT = { width: 640, height: 400, deviceScaleFactor: 1 }
 const pendingTimeouts = () =>
   process.getActiveResourcesInfo().filter(name => name === 'Timeout').length
 
+const rejectIfRunning = (work, ms) => {
+  let watchdog
+  const expired = new Promise((_resolve, reject) => {
+    watchdog = setTimeout(() => reject(new Error('still running')), ms)
+  })
+  return Promise.race([work, expired]).finally(() => clearTimeout(watchdog))
+}
+
 const createGoto = (onCall, fallback = VIEWPORT) => {
   const goto = async (page, opts) => {
     await onCall?.(page, opts)
@@ -663,7 +671,7 @@ test('an abort during the in-flight step rejects the capture', async t => {
   const capture = createFramesCapture({ goto: createGoto(() => gate) })
   try {
     const error = await t.throwsAsync(() =>
-      Promise.race([
+      rejectIfRunning(
         capture(page)('https://example.com', {
           duration: 40,
           fps: 50,
@@ -671,8 +679,8 @@ test('an abort during the in-flight step rejects the capture', async t => {
           frameTimeout: 5000,
           ffmpegPath: test.ffmpegPath
         }),
-        new Promise((_resolve, reject) => setTimeout(() => reject(new Error('still running')), 500))
-      ])
+        500
+      )
     )
     t.is(error, reason)
   } finally {
@@ -700,7 +708,7 @@ test('a clock step that never finishes rejects after the frame timeout', async t
   const started = Date.now()
   try {
     const error = await t.throwsAsync(() =>
-      Promise.race([
+      rejectIfRunning(
         capture(page)('https://example.com', {
           duration: 40,
           fps: 50,
@@ -708,10 +716,8 @@ test('a clock step that never finishes rejects after the frame timeout', async t
           signal: controller.signal,
           ffmpegPath: test.ffmpegPath
         }),
-        new Promise((_resolve, reject) =>
-          setTimeout(() => reject(new Error('still running')), 1000)
-        )
-      ])
+        1000
+      )
     )
     t.true(Date.now() - started >= 150)
     t.is(error.message, 'The clock did not advance within 200ms.')
@@ -738,12 +744,7 @@ test('an abort while goto is waiting rejects the capture', async t => {
     })
     await new Promise(resolve => setImmediate(resolve))
     controller.abort(reason)
-    const error = await t.throwsAsync(() =>
-      Promise.race([
-        pending,
-        new Promise((_resolve, reject) => setTimeout(() => reject(new Error('still running')), 500))
-      ])
-    )
+    const error = await t.throwsAsync(() => rejectIfRunning(pending, 500))
     t.is(error, reason)
   } finally {
     release()
@@ -769,14 +770,14 @@ test('a child timer error while goto is waiting fails the capture', async t => {
   const capture = createFramesCapture({ goto: createGoto(() => gate) })
   try {
     const error = await t.throwsAsync(() =>
-      Promise.race([
+      rejectIfRunning(
         capture(page)('https://example.com', {
           duration: 40,
           fps: 50,
           ffmpegPath: test.ffmpegPath
         }),
-        new Promise((_resolve, reject) => setTimeout(() => reject(new Error('still running')), 500))
-      ])
+        500
+      )
     )
     t.is(error.message, 'timer failed')
   } finally {
