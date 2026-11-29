@@ -1,6 +1,5 @@
 'use strict'
 
-const { readFileSync } = require('fs')
 const fs = require('fs/promises')
 const { performance } = require('perf_hooks')
 const { setTimeout: delay } = require('timers/promises')
@@ -11,45 +10,70 @@ const { even, createFrameMuxer } = require('../recorder')
 const { writeHeader } = require('../recorder/ebml')
 const { getOutputArgs, spawnFfmpeg } = require('../recorder/ffmpeg')
 const { DEFAULT, NOOP } = require('../constants')
+const { TIMEWEB } = require('./timeweb')
 
 const FRAME_TIMEOUT = 5000
+const CHILD_FRAME_TIMEOUT = 1000
+const MAX_NAVIGATIONS = 10
+const NAVIGATED = Symbol('navigated')
 const CLOCK_INTERVAL = 16
 const MAX_CLOCK_STEP = 1000 / 30
 const DOCUMENT_MARK = 'browserless-frames'
-
-const TIMEWEB = readFileSync(require.resolve('timeweb/dist/timeweb.js'), 'utf8')
 
 const frameCount = ({ duration, fps }) => Math.max(1, Math.round((duration * fps) / 1000))
 
 const frameTime = (frame, fps) => (frame * 1000) / fps
 
-const goToVirtualTime = (frame, ms) =>
-  frame.evaluate(ms => {
-    if (!window.timeweb) return false
-    return window.timeweb.goTo(ms).then(() => true)
-  }, ms)
+const goToVirtualTime = (frame, ms, mark) =>
+  frame.evaluate(
+    ({ ms, mark }) => {
+      if (mark && window.__browserlessFrames !== mark) return 'navigated'
+      if (!window.timeweb) return false
+      return window.timeweb.goTo(ms).then(() => true)
+    },
+    { ms, mark }
+  )
 
 const frameIsGone = error => {
   const message = String(error && error.message)
   return (
-    message.includes('Execution context was destroyed') || message.includes('Frame was detached')
+    message.includes('Execution context was destroyed') ||
+    message.includes('Execution context is not available in detached frame') ||
+    message.includes('Frame was detached') ||
+    message.includes('Attempted to use detached Frame')
   )
 }
 
-const advanceTime = async (page, ms) => {
+const settledWithin = (work, ms) => {
+  let timer
+  const expired = new Promise(resolve => {
+    timer = setTimeout(resolve, ms)
+  })
+  return Promise.race([work, expired]).finally(() => clearTimeout(timer))
+}
+
+const advanceChildFrame = (frame, ms, busyFrames) => {
+  if (busyFrames.has(frame)) return
+  busyFrames.add(frame)
+  const step = goToVirtualTime(frame, ms)
+    .catch(error => {
+      if (!frameIsGone(error)) throw error
+    })
+    .finally(() => busyFrames.delete(frame))
+  step.catch(NOOP)
+  return settledWithin(step, CHILD_FRAME_TIMEOUT)
+}
+
+const advanceTime = async (page, ms, { busyFrames, mark }) => {
   const mainFrame = page.mainFrame()
   const childFrames = page.frames().filter(frame => frame !== mainFrame)
-  const [hasTimeweb] = await Promise.all([
-    goToVirtualTime(mainFrame, ms),
-    ...childFrames.map(frame =>
-      goToVirtualTime(frame, ms).catch(error => {
-        if (!frameIsGone(error)) throw error
-      })
-    )
-  ])
-  if (!hasTimeweb) {
+  const advanced = await goToVirtualTime(mainFrame, ms, mark)
+  if (advanced === 'navigated') return false
+  if (!advanced) {
     throw new Error('The frames mode needs the page loaded by `goto`, so timeweb runs first.')
   }
+  await Promise.all(childFrames.map(frame => advanceChildFrame(frame, ms, busyFrames)))
+  return true
 }
 
 const clockNotReady = error =>
@@ -88,7 +112,7 @@ const readyOrNextTick = ready => {
 // the clock moves until navigation settles, and the clip starts there. It never
 // outruns real time, and a slow step is not caught up: when timers cost more
 // than they advance, catching up makes every step longer than the last.
-const pumpVirtualTime = async (page, navigation, signal, frameTimeout) => {
+const pumpVirtualTime = async (page, navigation, { signal, frameTimeout, busyFrames }) => {
   const ready = navigation.then(() => 'ready')
   if ((await Promise.race([ready, delay(0).then(() => 'tick')])) === 'ready') return 0
 
@@ -96,7 +120,7 @@ const pumpVirtualTime = async (page, navigation, signal, frameTimeout) => {
   let virtual = 0
   for (;;) {
     signal?.throwIfAborted()
-    const stepDone = advanceTime(page, virtual).then(
+    const stepDone = advanceTime(page, virtual, { busyFrames }).then(
       () => 'step',
       error => {
         if (!clockNotReady(error)) throw error
@@ -127,6 +151,17 @@ const markDocument = async frame => {
   return DOCUMENT_MARK
 }
 
+const markNextDocument = async (page, signal) => {
+  while (!signal.aborted) {
+    try {
+      return await markDocument(page.mainFrame())
+    } catch (error) {
+      if (!frameIsGone(error)) throw error
+      await delay(CLOCK_INTERVAL)
+    }
+  }
+}
+
 const sameDocument = (frame, mark) =>
   frame.evaluate(expected => window.__browserlessFrames === expected.mark, { mark })
 
@@ -150,9 +185,9 @@ const captureScreenshot = async (client, quality) => {
   return Buffer.from(data, 'base64')
 }
 
-const renderFrame = async ({ page, client, quality, timing }, ms) => {
+const renderFrame = async ({ page, client, quality, timing, busyFrames, mark }, ms) => {
   const startedAt = performance.now()
-  await advanceTime(page, ms)
+  if (!(await advanceTime(page, ms, { busyFrames, mark }))) return NAVIGATED
   const advancedAt = performance.now()
   const screenshot = await captureScreenshot(client, quality)
   timing.advanceMs += advancedAt - startedAt
@@ -172,6 +207,32 @@ const averagePerFrame = (timing, frames) => ({
   frameKb: Math.round(timing.bytes / frames / 1024)
 })
 
+const watchNavigation = client => {
+  let onNavigated
+  const navigated = new Promise(resolve => {
+    onNavigated = ({ frame }) => {
+      if (!frame.parentId) resolve(NAVIGATED)
+    }
+  })
+  client.on('Page.frameNavigated', onNavigated)
+  return { navigated, stop: () => client.off('Page.frameNavigated', onNavigated) }
+}
+
+const renderUnlessNavigated = async (context, ms) => {
+  const { client, page, mark } = context
+  const { navigated, stop } = watchNavigation(client)
+  const render = async () => {
+    const screenshot = await renderFrame(context, ms)
+    return (await sameDocument(page.mainFrame(), mark)) ? screenshot : NAVIGATED
+  }
+  const rendered = render().catch(error => {
+    if (frameIsGone(error)) return NAVIGATED
+    throw error
+  })
+  rendered.catch(NOOP)
+  return Promise.race([rendered, navigated]).finally(stop)
+}
+
 const stepFrames = async ({
   page,
   muxer,
@@ -181,22 +242,54 @@ const stepFrames = async ({
   frameTimeout,
   signal,
   origin,
-  assertSameDocument,
+  mark,
+  busyFrames,
   encoderFailed
 }) => {
-  const client = page._client()
   const timing = { advanceMs: 0, captureMs: 0, bytes: 0 }
+  let clockStart = origin
+  let navigations = 0
+
   for (let frame = 0; frame < frames; frame++) {
+    let screenshot
+    do {
+      signal?.throwIfAborted()
+      const context = { page, client: page._client(), quality, timing, mark, busyFrames }
+      const render = () => renderUnlessNavigated(context, clockStart + frameTime(frame, fps))
+      screenshot = await Promise.race([
+        withFrameTimeout(render(), { frame, frameTimeout }),
+        encoderFailed
+      ])
+      if (screenshot === NAVIGATED) {
+        if (++navigations > MAX_NAVIGATIONS) {
+          throw new Error(`The page navigated away more than ${MAX_NAVIGATIONS} times.`)
+        }
+        const waiting = new AbortController()
+        const onAbort = signal ? () => waiting.abort(signal.reason) : undefined
+        if (onAbort) {
+          if (signal.aborted) onAbort()
+          else signal.addEventListener('abort', onAbort)
+        }
+        const aborted = new Promise((_resolve, reject) => {
+          waiting.signal.addEventListener('abort', () => reject(waiting.signal.reason), {
+            once: true
+          })
+        })
+        aborted.catch(NOOP)
+        try {
+          await Promise.race([
+            withFrameTimeout(markNextDocument(page, waiting.signal), { frame, frameTimeout }),
+            encoderFailed,
+            aborted
+          ])
+        } finally {
+          if (onAbort) signal.removeEventListener('abort', onAbort)
+          waiting.abort()
+        }
+        clockStart = -frameTime(frame, fps)
+      }
+    } while (screenshot === NAVIGATED)
     signal?.throwIfAborted()
-    const screenshot = await Promise.race([
-      withFrameTimeout(
-        renderFrame({ page, client, quality, timing }, origin + frameTime(frame, fps)),
-        { frame, frameTimeout }
-      ),
-      encoderFailed
-    ])
-    signal?.throwIfAborted()
-    await assertSameDocument()
     await muxer.writeFrame(screenshot, frame)
   }
   signal?.throwIfAborted()
@@ -224,12 +317,9 @@ const runFrames = async (page, opts, viewport, { onStarted } = {}) => {
   const { identifier } = await page.evaluateOnNewDocument(TIMEWEB)
   try {
     const navigation = Promise.resolve(onStarted?.())
-    const origin = await pumpVirtualTime(page, navigation, signal, frameTimeout)
+    const busyFrames = new Set()
+    const origin = await pumpVirtualTime(page, navigation, { signal, frameTimeout, busyFrames })
     const mark = await markDocument(page.mainFrame())
-    const assertSameDocument = async () => {
-      if (await sameDocument(page.mainFrame(), mark)) return
-      throw new Error('The page navigated away mid-capture.')
-    }
 
     const { width, height } = getScreenshotSize(viewport)
     const { stdin, output } = spawnFfmpeg({
@@ -257,7 +347,8 @@ const runFrames = async (page, opts, viewport, { onStarted } = {}) => {
         frameTimeout,
         signal,
         origin,
-        assertSameDocument,
+        mark,
+        busyFrames,
         encoderFailed
       })
     } catch (error) {

@@ -8,6 +8,7 @@ const { getBrowserContext, runServer } = require('@browserless/test')
 const { default: test } = require('ava')
 
 const createFramesCapture = require('../src/frames')
+const { TIMEWEB, patchTimeweb } = require('../src/frames/timeweb')
 const { createFrameMuxer } = require('../src/recorder')
 const { writeHeader, writeClusterHeader } = require('../src/recorder/ebml')
 const { MODES } = require('..')
@@ -46,6 +47,7 @@ const createPage = ({
 } = {}) => {
   const events = []
   const virtualTimes = []
+  const clockMoves = []
   let screenshots = 0
   let mark
   const mainFrame = {
@@ -62,7 +64,7 @@ const createPage = ({
           else global.window = previous
         }
       }
-      if (arg && typeof arg === 'object') {
+      if (arg && typeof arg === 'object' && !('ms' in arg)) {
         const previous = global.window
         global.window = { __browserlessFrames: mark }
         try {
@@ -73,7 +75,7 @@ const createPage = ({
           else global.window = previous
         }
       }
-      const ms = arg
+      const ms = typeof arg === 'object' ? arg.ms : arg
       virtualTimes.push(ms)
       await onFrame?.(virtualTimes.length - 1)
       const previous = global.window
@@ -81,13 +83,17 @@ const createPage = ({
       global.window =
         hasTimeweb && armed
           ? {
+              __browserlessFrames: mark,
               timeweb: {
-                goTo: () => (goToError ? Promise.reject(goToError) : Promise.resolve())
+                goTo: ms => {
+                  clockMoves.push({ ms, isMarked: mark !== undefined })
+                  return goToError ? Promise.reject(goToError) : Promise.resolve()
+                }
               }
             }
-          : {}
+          : { __browserlessFrames: mark }
       try {
-        return await fn(ms)
+        return await fn(arg)
       } finally {
         if (previous === undefined) delete global.window
         else global.window = previous
@@ -95,6 +101,8 @@ const createPage = ({
     }
   }
   const client = {
+    on: () => {},
+    off: () => {},
     send: async (method, params) => {
       events.push([method, params])
       const verdict = renders(screenshots)
@@ -109,6 +117,7 @@ const createPage = ({
   const page = {
     events,
     virtualTimes,
+    clockMoves,
     setViewport: async viewport => events.push(['setViewport', viewport]),
     viewport: () => VIEWPORT,
     evaluateOnNewDocument: async source => {
@@ -133,9 +142,12 @@ const createChildFrame = ({ fails = false, error } = {}) => {
   const virtualTimes = []
   return {
     virtualTimes,
-    evaluate: async (fn, ms) => {
+    get advances () {
+      return virtualTimes.length
+    },
+    evaluate: async (fn, arg) => {
       if (fails) throw error || new Error('Execution context was destroyed')
-      virtualTimes.push(ms)
+      virtualTimes.push(arg && typeof arg === 'object' ? arg.ms : arg)
       return true
     }
   }
@@ -989,32 +1001,366 @@ test('an abort during the last write rejects', async t => {
   t.is(error, reason)
 })
 
-test('a navigation mid-capture rejects', async t => {
+test('a page that navigates mid-capture starts its next document at zero', async t => {
   const page = createPage({
-    onFrame: frame => {
-      if (frame === 1) page.dropDocument()
+    onFrame: step => {
+      if (step === 1) page.dropDocument()
     }
   })
   const capture = createFramesCapture({ goto: createGoto() })
-  await t.throwsAsync(
-    () =>
-      capture(page)('https://example.com', { duration: 100, fps: 30, ffmpegPath: test.ffmpegPath }),
-    { message: 'The page navigated away mid-capture.' }
-  )
-  t.deepEqual(page.events.at(-1), ['remove', 'timeweb-script'])
-})
-
-test('a detached child frame does not fail the capture', async t => {
-  const page = createPage({
-    childFrames: [createChildFrame({ fails: true, error: new Error('Frame was detached') })]
-  })
-  const capture = createFramesCapture({ goto: createGoto() })
-  const result = await capture(page)('https://example.com', {
+  await capture(page)('https://example.com', {
     duration: 100,
     fps: 30,
     ffmpegPath: test.ffmpegPath
   })
-  t.deepEqual(result, expectedStream({ frames: 3, fps: 30 }))
+  t.deepEqual(page.virtualTimes.map(Math.round), [0, 33, 0, 33])
+  t.deepEqual(page.events.at(-1), ['remove', 'timeweb-script'])
+})
+
+test('a screenshot that chrome drops when the page navigates is taken again', async t => {
+  let onNavigated
+  let dropped = false
+  const page = createPage({
+    renders: screenshot => {
+      if (screenshot !== 1 || dropped) return true
+      dropped = true
+      page.dropDocument()
+      onNavigated({ frame: { id: 'main' } })
+      return new Promise(() => {})
+    }
+  })
+  Object.assign(page._client(), {
+    on: (event, listener) => {
+      if (event === 'Page.frameNavigated') onNavigated = listener
+    }
+  })
+  const capture = createFramesCapture({ goto: createGoto() })
+  const stream = await capture(page)('https://example.com', {
+    duration: 100,
+    fps: 30,
+    frameTimeout: 1000,
+    ffmpegPath: test.ffmpegPath
+  })
+  t.true(dropped)
+  t.deepEqual(stream, expectedStream({ frames: 3, fps: 30 }))
+  t.deepEqual(page.virtualTimes.map(Math.round), [0, 33, 0, 33])
+})
+
+test('a capture stops listening for navigations once it ends', async t => {
+  const page = createPage()
+  const listeners = new Set()
+  Object.assign(page._client(), {
+    on: (event, listener) => listeners.add(listener),
+    off: (event, listener) => listeners.delete(listener)
+  })
+  const capture = createFramesCapture({ goto: createGoto() })
+  await capture(page)('https://example.com', {
+    duration: 100,
+    fps: 30,
+    ffmpegPath: test.ffmpegPath
+  })
+  t.is(listeners.size, 0)
+})
+
+test('a document that arrives between frames never moves on the clock of the last one', async t => {
+  let dropped = false
+  const child = createChildFrame()
+  const page = createPage({
+    childFrames: [child],
+    onFrame: step => {
+      if (step !== 1) return
+      dropped = true
+      page.dropDocument()
+    }
+  })
+  const capture = createFramesCapture({ goto: createGoto() })
+  await capture(page)('https://example.com', {
+    duration: 100,
+    fps: 30,
+    ffmpegPath: test.ffmpegPath
+  })
+  t.true(dropped)
+  t.true(page.clockMoves.every(({ isMarked }) => isMarked))
+  t.deepEqual(
+    page.clockMoves.map(({ ms }) => Math.round(ms)),
+    [0, 0, 33]
+  )
+  t.is(child.advances, 3)
+})
+
+test('waiting for the next document ends with the capture', async t => {
+  let marks = 0
+  const page = createPage({
+    onFrame: () => page.dropDocument()
+  })
+  const mainFrame = page.mainFrame()
+  const { evaluate } = mainFrame
+  mainFrame.evaluate = async (fn, arg) => {
+    if (typeof arg === 'string' && marks++ > 0) {
+      throw new Error('Execution context was destroyed')
+    }
+    return evaluate(fn, arg)
+  }
+  const capture = createFramesCapture({ goto: createGoto() })
+  await t.throwsAsync(
+    () =>
+      capture(page)('https://example.com', {
+        duration: 100,
+        fps: 30,
+        frameTimeout: 100,
+        ffmpegPath: test.ffmpegPath
+      }),
+    { message: 'Frame 0 did not render within 100ms.' }
+  )
+  const attempts = marks
+  await new Promise(resolve => setTimeout(resolve, 100))
+  t.true(attempts > 1)
+  t.true(marks - attempts <= 1, String(marks - attempts))
+})
+
+test('a page can navigate ten times and still finish', async t => {
+  let drops = 0
+  const page = createPage({
+    onFrame: () => {
+      if (drops < 10) {
+        drops += 1
+        page.dropDocument()
+      }
+    }
+  })
+  const capture = createFramesCapture({ goto: createGoto() })
+  const stream = await capture(page)('https://example.com', {
+    duration: 100,
+    fps: 30,
+    ffmpegPath: test.ffmpegPath
+  })
+  t.is(drops, 10)
+  t.true(stream.length > 0)
+})
+
+test('a frame whose document goes away is taken again', async t => {
+  let thrown = false
+  const page = createPage({
+    onFrame: () => {
+      if (thrown) return
+      thrown = true
+      page.dropDocument()
+      throw new Error('Execution context was destroyed')
+    }
+  })
+  const capture = createFramesCapture({ goto: createGoto() })
+  await capture(page)('https://example.com', {
+    duration: 100,
+    fps: 30,
+    ffmpegPath: test.ffmpegPath
+  })
+  t.true(thrown)
+  t.deepEqual(page.virtualTimes.map(Math.round), [0, 0, 33, 67])
+})
+
+test('an abort while the next document is settling rejects and stops marking', async t => {
+  const controller = new AbortController()
+  const reason = new Error('over budget')
+  let marks = 0
+  const page = createPage({
+    onFrame: () => page.dropDocument()
+  })
+  const frame = page.mainFrame()
+  const evaluate = frame.evaluate
+  frame.evaluate = async (fn, arg) => {
+    if (typeof arg === 'string') {
+      marks += 1
+      if (marks === 1) return evaluate.call(frame, fn, arg)
+      controller.abort(reason)
+      throw new Error('Execution context was destroyed')
+    }
+    return evaluate.call(frame, fn, arg)
+  }
+  const capture = createFramesCapture({ goto: createGoto() })
+  const listeners = getEventListeners(controller.signal, 'abort').length
+  const error = await t.throwsAsync(() =>
+    capture(page)('https://example.com', {
+      duration: 100,
+      fps: 30,
+      signal: controller.signal,
+      frameTimeout: 5000,
+      ffmpegPath: test.ffmpegPath
+    })
+  )
+  t.is(error, reason)
+  t.is(getEventListeners(controller.signal, 'abort').length, listeners)
+  await new Promise(resolve => setTimeout(resolve, 50))
+  const marked = marks
+  await new Promise(resolve => setTimeout(resolve, 200))
+  t.is(marks, marked)
+})
+
+test('an abort during a document check that never returns rejects with its reason', async t => {
+  const controller = new AbortController()
+  const reason = new Error('over budget')
+  let marks = 0
+  const page = createPage({
+    onFrame: () => page.dropDocument()
+  })
+  const frame = page.mainFrame()
+  const evaluate = frame.evaluate
+  frame.evaluate = async (fn, arg) => {
+    if (typeof arg === 'string') {
+      marks += 1
+      if (marks === 1) return evaluate.call(frame, fn, arg)
+      controller.abort(reason)
+      return new Promise(() => {})
+    }
+    return evaluate.call(frame, fn, arg)
+  }
+  const capture = createFramesCapture({ goto: createGoto() })
+  const error = await t.throwsAsync(() =>
+    capture(page)('https://example.com', {
+      duration: 100,
+      fps: 30,
+      signal: controller.signal,
+      frameTimeout: 5000,
+      ffmpegPath: test.ffmpegPath
+    })
+  )
+  t.is(error, reason)
+  const marked = marks
+  await new Promise(resolve => setTimeout(resolve, 50))
+  t.is(marks, marked)
+})
+
+test('an abort that lands before a document check that never returns rejects with its reason', async t => {
+  const controller = new AbortController()
+  const reason = new Error('over budget')
+  let marks = 0
+  const page = createPage({
+    onFrame: () => {
+      page.dropDocument()
+      controller.abort(reason)
+    }
+  })
+  const frame = page.mainFrame()
+  const evaluate = frame.evaluate
+  frame.evaluate = async (fn, arg) => {
+    if (typeof arg === 'string') {
+      marks += 1
+      if (marks === 1) return evaluate.call(frame, fn, arg)
+      return new Promise(() => {})
+    }
+    return evaluate.call(frame, fn, arg)
+  }
+  const capture = createFramesCapture({ goto: createGoto() })
+  const error = await t.throwsAsync(() =>
+    capture(page)('https://example.com', {
+      duration: 100,
+      fps: 30,
+      signal: controller.signal,
+      frameTimeout: 5000,
+      ffmpegPath: test.ffmpegPath
+    })
+  )
+  t.is(error, reason)
+  const marked = marks
+  await new Promise(resolve => setTimeout(resolve, 50))
+  t.is(marks, marked)
+})
+
+test('an abort that lands while the page is navigating rejects and stops marking', async t => {
+  const controller = new AbortController()
+  const reason = new Error('over budget')
+  let marks = 0
+  const page = createPage({
+    onFrame: () => {
+      page.dropDocument()
+      controller.abort(reason)
+    }
+  })
+  const frame = page.mainFrame()
+  const evaluate = frame.evaluate
+  frame.evaluate = async (fn, arg) => {
+    if (typeof arg === 'string') {
+      marks += 1
+      if (marks === 1) return evaluate.call(frame, fn, arg)
+      throw new Error('Execution context was destroyed')
+    }
+    return evaluate.call(frame, fn, arg)
+  }
+  const capture = createFramesCapture({ goto: createGoto() })
+  const listeners = getEventListeners(controller.signal, 'abort').length
+  const error = await t.throwsAsync(() =>
+    capture(page)('https://example.com', {
+      duration: 100,
+      fps: 30,
+      signal: controller.signal,
+      frameTimeout: 5000,
+      ffmpegPath: test.ffmpegPath
+    })
+  )
+  t.is(error, reason)
+  t.is(getEventListeners(controller.signal, 'abort').length, listeners)
+  const marked = marks
+  await new Promise(resolve => setTimeout(resolve, 50))
+  t.is(marks, marked)
+})
+
+test('a screenshot of a document that has already changed is taken again', async t => {
+  let dropped = false
+  const page = createPage({
+    renders: screenshot => {
+      if (screenshot !== 0 || dropped) return true
+      dropped = true
+      page.dropDocument()
+      return true
+    }
+  })
+  const capture = createFramesCapture({ goto: createGoto() })
+  await capture(page)('https://example.com', {
+    duration: 100,
+    fps: 30,
+    ffmpegPath: test.ffmpegPath
+  })
+  t.true(dropped)
+  t.deepEqual(page.virtualTimes.map(Math.round), [0, 0, 33, 67])
+})
+
+test('a page that never stops navigating rejects', async t => {
+  const page = createPage({ onFrame: () => page.dropDocument() })
+  const capture = createFramesCapture({ goto: createGoto() })
+  await t.throwsAsync(
+    () =>
+      capture(page)('https://example.com', { duration: 100, fps: 30, ffmpegPath: test.ffmpegPath }),
+    { message: 'The page navigated away more than 10 times.' }
+  )
+  t.deepEqual(page.events.at(-1), ['remove', 'timeweb-script'])
+})
+
+test('a timeweb patch that no longer matches exactly once throws', t => {
+  t.throws(() => patchTimeweb(''), { message: /`helpers` matches 0 times/ })
+  t.throws(() => patchTimeweb(TIMEWEB), { message: /matches [0-9]+ times instead of once/ })
+})
+
+test('a finished seek does not cancel the seek after it', t => {
+  t.true(TIMEWEB.includes('if (pendingSeeked !== resolve) return;'))
+})
+
+test('a child frame that is gone does not fail the capture', async t => {
+  for (const message of [
+    'Execution context was destroyed',
+    'Execution context is not available in detached frame or worker "https://example.com"',
+    'Frame was detached',
+    "Attempted to use detached Frame 'abc'"
+  ]) {
+    const page = createPage({
+      childFrames: [createChildFrame({ fails: true, error: new Error(message) })]
+    })
+    const capture = createFramesCapture({ goto: createGoto() })
+    const result = await capture(page)('https://example.com', {
+      duration: 100,
+      fps: 30,
+      ffmpegPath: test.ffmpegPath
+    })
+    t.deepEqual(result, expectedStream({ frames: 3, fps: 30 }))
+  }
 })
 
 test('an error in a child frame fails the capture', async t => {
@@ -1117,3 +1463,275 @@ for (const [viewport, size] of [
     t.is(pageScale, deviceScaleFactor)
   })
 }
+
+const BOX = '<div id="box" style="width:50px;height:50px;background:red"></div>'
+
+const html = body => `<!doctype html><body style="margin:0;background:#246">${body}</body>`
+
+const whenLoaded = (code, ms = 100) => `
+  const poll = setInterval(() => {
+    if (!window.loaded) return
+    clearInterval(poll)
+    setTimeout(() => { ${code} }, ${ms})
+  }, 10)
+`
+
+const captureInChrome = async (t, { routes, inspect = () => {}, duration = 500 }) => {
+  const browserless = await getBrowserContext(t)
+  const url = await runServer(t, ({ req, res }) => {
+    const { pathname } = new URL(req.url, 'http://localhost')
+    const route = routes[pathname]
+    if (route === undefined) {
+      res.statusCode = 404
+      return res.end()
+    }
+    if (typeof route === 'function') return route({ req, res })
+    res.setHeader('content-type', 'text/html')
+    res.end(route)
+  })
+  const run = browserless.withPage((page, goto) => async () => {
+    const loadedGoto = Object.assign(async (...args) => {
+      const result = await goto(...args)
+      await page.evaluate(() => {
+        window.loaded = true
+      })
+      return result
+    }, goto)
+    const startedAt = Date.now()
+    const stream = await createFramesCapture({ goto: loadedGoto })(page)(url, {
+      duration,
+      fps: 30,
+      viewport: { width: 320, height: 240, deviceScaleFactor: 1 },
+      ffmpegPath: test.ffmpegPath
+    })
+    const elapsed = Date.now() - startedAt
+    return { frames: jpegSizes(stream).length, elapsed, state: await page.evaluate(inspect) }
+  })
+  return run()
+}
+
+test('an error in a page timer is reported to the page and the timer keeps running', async t => {
+  const { frames, state } = await captureInChrome(t, {
+    routes: {
+      '/': html(`<script>
+        window.errors = []
+        window.ticks = 0
+        window.addEventListener('error', event => errors.push(event.message))
+        window.stringTicks = 0
+        setInterval(() => { ticks++; missing() }, 50)
+        setInterval('stringTicks++; missing()', 50)
+        setTimeout(() => { throw new Error('timeout boom') }, 100)
+      </script>`)
+    },
+    inspect: () => ({
+      errors: window.errors,
+      ticks: window.ticks,
+      stringTicks: window.stringTicks
+    })
+  })
+  t.is(frames, 15)
+  t.true(state.ticks >= 8, String(state.ticks))
+  t.true(state.stringTicks >= 8, String(state.stringTicks))
+  t.true(state.errors.some(message => message.includes('missing is not defined')))
+  t.true(state.errors.some(message => message.includes('timeout boom')))
+})
+
+test('an error in an animation frame does not stop the other callbacks', async t => {
+  const { frames, state } = await captureInChrome(t, {
+    routes: {
+      '/': html(`<script>
+        window.errors = 0
+        window.drawn = 0
+        window.addEventListener('error', () => errors++)
+        const fail = () => { requestAnimationFrame(fail); throw new Error('frame boom') }
+        const draw = () => { drawn++; requestAnimationFrame(draw) }
+        requestAnimationFrame(fail)
+        requestAnimationFrame(draw)
+      </script>`)
+    },
+    inspect: () => ({ errors: window.errors, drawn: window.drawn })
+  })
+  t.is(frames, 15)
+  t.true(state.errors >= 10, String(state.errors))
+  t.true(state.drawn >= 10, String(state.drawn))
+})
+
+test('an animation driven by scroll stays with the scroll, and the others keep moving', async t => {
+  const { frames, state } = await captureInChrome(t, {
+    routes: {
+      '/': html(`<style>
+        @keyframes fade { from { opacity: 1 } to { opacity: 0 } }
+        @keyframes move { from { margin-left: 0 } to { margin-left: 100px } }
+        #scroll { animation: fade linear; animation-timeline: scroll() }
+        #view { animation: fade linear; animation-timeline: view() }
+        #box { animation: move 1s linear }
+      </style><div id="scroll">a</div>${BOX}<div style="height:2000px"></div><div id="view">b</div>
+      <script>
+        const timeline = new ScrollTimeline({ source: document.documentElement })
+        document.querySelector('#view').animate({ color: ['red', 'blue'] }, { timeline })
+        ${whenLoaded('scrollTo(0, document.documentElement.scrollHeight)')}
+      </script>`)
+    },
+    inspect: () => ({
+      opacity: window.getComputedStyle(document.querySelector('#scroll')).opacity,
+      left: parseFloat(window.getComputedStyle(document.querySelector('#box')).marginLeft)
+    })
+  })
+  t.is(frames, 15)
+  t.is(state.opacity, '0')
+  t.true(state.left > 30, String(state.left))
+})
+
+test('an animation that becomes driven by scroll does not stop the capture', async t => {
+  const { frames } = await captureInChrome(t, {
+    routes: {
+      '/': html(`<style>
+        @keyframes fade { from { opacity: 1 } to { opacity: 0 } }
+        #scroll { animation: fade 5s linear }
+        #scroll.driven { animation-timeline: scroll() }
+      </style><div id="scroll">a</div><div style="height:2000px"></div>
+      <script>${whenLoaded("document.querySelector('#scroll').className = 'driven'")}</script>`)
+    }
+  })
+  t.is(frames, 15)
+})
+
+for (const [name, video] of [
+  ['a missing source', '<video autoplay muted src="/missing.mp4"></video>'],
+  ['no source', '<video autoplay muted></video>'],
+  ['a source that never answers', '<video autoplay muted src="/hang"></video>']
+]) {
+  test(`a video with ${name} does not hold the clock`, async t => {
+    const { frames, elapsed, state } = await captureInChrome(t, {
+      routes: { '/': html(`${BOX}${video}`), '/hang': () => {} },
+      inspect: () => document.querySelector('video').currentTime
+    })
+    t.is(frames, 15)
+    t.is(state, 0)
+    t.true(elapsed < 15000, String(elapsed))
+  })
+}
+
+const silentWav = ({ seconds, sampleRate = 8000 }) => {
+  const samples = Buffer.alloc(seconds * sampleRate, 128)
+  const header = Buffer.alloc(44)
+  header.write('RIFF', 0, 'latin1')
+  header.writeUInt32LE(36 + samples.length, 4)
+  header.write('WAVEfmt ', 8, 'latin1')
+  header.writeUInt32LE(16, 16)
+  header.writeUInt16LE(1, 20)
+  header.writeUInt16LE(1, 22)
+  header.writeUInt32LE(sampleRate, 24)
+  header.writeUInt32LE(sampleRate, 28)
+  header.writeUInt16LE(1, 32)
+  header.writeUInt16LE(8, 34)
+  header.write('data', 36, 'latin1')
+  header.writeUInt32LE(samples.length, 40)
+  return Buffer.concat([header, samples])
+}
+
+test('a video that can play keeps the place the clock gives it', async t => {
+  const source = `data:audio/wav;base64,${silentWav({ seconds: 5 }).toString('base64')}`
+  const { frames, state } = await captureInChrome(t, {
+    duration: 1000,
+    routes: {
+      '/': html(`<video autoplay muted src="${source}"></video>`)
+    },
+    inspect: () => document.querySelector('video').currentTime
+  })
+  t.is(frames, 30)
+  t.true(state > 0.5, String(state))
+})
+
+test('a video whose seeks never finish holds the clock once', async t => {
+  const source = `data:audio/wav;base64,${silentWav({ seconds: 5 }).toString('base64')}`
+  const { frames, elapsed, state } = await captureInChrome(t, {
+    routes: {
+      '/': html(`<script>
+        Object.defineProperty(HTMLMediaElement.prototype, 'seeking', { get: () => true })
+        window.addEventListener('seeked', event => event.stopImmediatePropagation(), true)
+      </script><video autoplay muted src="${source}"></video>`)
+    },
+    inspect: () => document.querySelector('video').readyState
+  })
+  t.is(frames, 15)
+  t.true(state > 0, String(state))
+  t.true(elapsed < 5000, String(elapsed))
+})
+
+test('an iframe that has not loaded does not hold the clock', async t => {
+  const { frames, elapsed, state } = await captureInChrome(t, {
+    routes: {
+      '/': html(`<script>
+        window.drawn = 0
+        const draw = () => { drawn++; requestAnimationFrame(draw) }
+        requestAnimationFrame(draw)
+      </script><div style="height:20000px"></div><iframe loading="lazy" src="/child"></iframe>`),
+      '/child': html('child')
+    },
+    inspect: () => window.drawn
+  })
+  t.is(frames, 15)
+  t.true(state >= 14, String(state))
+  t.true(elapsed < 5000, String(elapsed))
+})
+
+for (const [name, next] of [
+  ['the same site', "'/next'"],
+  [
+    'another site',
+    "location.href.replace(location.hostname, location.hostname === 'localhost' ? '127.0.0.1' : 'localhost') + 'next'"
+  ]
+]) {
+  test(`a page that leaves for ${name} goes on with the next page`, async t => {
+    const { frames, state } = await captureInChrome(t, {
+      duration: 1000,
+      routes: {
+        '/': html(`<h1>first</h1>${BOX}<script>${whenLoaded(`location.href = ${next}`)}</script>`),
+        '/next': html('<h1>next</h1><script>setTimeout(() => { window.late = true }, 100)</script>')
+      },
+      inspect: () => ({
+        path: window.location.pathname,
+        late: window.late,
+        duringGoto: window.loaded === true
+      })
+    })
+    t.is(frames, 30)
+    t.deepEqual(state, { path: '/next', late: true, duringGoto: false })
+  })
+}
+
+test('an iframe that navigates does not restart the clock of the page', async t => {
+  const { frames, state } = await captureInChrome(t, {
+    routes: {
+      '/': html(`<iframe src="/child"></iframe><script>
+        window.times = []
+        const draw = now => { times.push(now); requestAnimationFrame(draw) }
+        requestAnimationFrame(draw)
+        ${whenLoaded("document.querySelector('iframe').src = '/other'")}
+      </script>`),
+      '/child': html('child'),
+      '/other': html('other')
+    },
+    inspect: () => window.times
+  })
+  t.is(frames, 15)
+  t.true(state.every((time, i) => i === 0 || time >= state[i - 1]))
+})
+
+test('a navigation inside the document does not restart its clock', async t => {
+  const { frames, state } = await captureInChrome(t, {
+    routes: {
+      '/': html(`<script>
+        window.times = []
+        ${whenLoaded("history.pushState({}, '', '/other'); location.hash = 'there'")}
+        const draw = now => { times.push(now); requestAnimationFrame(draw) }
+        requestAnimationFrame(draw)
+      </script>`)
+    },
+    inspect: () => ({ hash: window.location.hash, times: window.times })
+  })
+  t.is(frames, 15)
+  t.is(state.hash, '#there')
+  t.true(state.times.every((time, i) => i === 0 || time >= state.times[i - 1]))
+})
