@@ -89,7 +89,7 @@ const getOutputArgs = ({ type, width, height, fps, encoder }) => {
     '-r',
     String(fps),
     '-vf',
-    `pad=${width}:${height}:0:0:gray,crop=${width}:${height}:0:0`,
+    `crop=min(iw\\,${width}):min(ih\\,${height}):0:0,pad=${width}:${height}:0:0:gray`,
     '-threads',
     '1',
     '-c:v',

@@ -1,8 +1,11 @@
 'use strict'
 
+const { execFileSync, spawnSync } = require('child_process')
 const { default: test } = require('ava')
 
 const { getOutputArgs, spawnFfmpeg, ENCODERS } = require('../src/recorder/ffmpeg')
+const { createFrameMuxer, getDeviceSize } = require('../src/recorder')
+const { writeHeader } = require('../src/recorder/ebml')
 
 const argsFor = opts => getOutputArgs({ width: 1280, height: 800, fps: 60, ...opts })
 
@@ -49,6 +52,134 @@ test('exports the encoder profile names', t => {
   t.true(ENCODERS.includes('h264-ultrafast'))
   t.true(ENCODERS.includes('vp8'))
   t.true(ENCODERS.includes('av1'))
+})
+
+const FRAMES = 30
+
+const lavfiFrame = input =>
+  execFileSync('ffmpeg', [
+    '-loglevel',
+    'error',
+    '-f',
+    'lavfi',
+    '-i',
+    input,
+    '-frames:v',
+    '1',
+    '-f',
+    'mjpeg',
+    '-'
+  ])
+
+const jpegFrame = (width, height) => lavfiFrame(`testsrc=size=${width}x${height},format=yuvj420p`)
+
+const averageColor = (video, crop) =>
+  Array.from(
+    execFileSync(
+      'ffmpeg',
+      [
+        '-loglevel',
+        'error',
+        '-i',
+        'pipe:0',
+        '-vf',
+        `${crop},scale=1:1:flags=area`,
+        '-frames:v',
+        '1',
+        '-f',
+        'rawvideo',
+        '-pix_fmt',
+        'rgb24',
+        '-'
+      ],
+      { input: video }
+    ).subarray(0, 3)
+  )
+
+const encodeFrames = async ({ frame, width, height }) => {
+  const fps = 30
+  const { stdin, output } = spawnFfmpeg({
+    args: getOutputArgs({ type: 'mp4', width, height, fps }),
+    timeout: 20000
+  })
+  const muxer = createFrameMuxer({ stdin, fps, durationMs: (FRAMES * 1000) / fps })
+  stdin.write(writeHeader(width, height))
+  for (let index = 0; index < FRAMES; index++) await muxer.writeFrame(frame, index)
+  stdin.end()
+  return output
+}
+
+const describe = video =>
+  execFileSync(
+    'ffprobe',
+    [
+      '-v',
+      'error',
+      '-count_frames',
+      '-show_entries',
+      'stream=width,height,nb_read_frames',
+      '-of',
+      'csv=p=0',
+      '-'
+    ],
+    { input: video, encoding: 'utf8' }
+  )
+    .trim()
+    .split(',')
+    .map(Number)
+
+const testWithFfmpeg = spawnSync('ffprobe', ['-version']).error ? test.skip : test
+
+for (const [name, viewport] of [
+  ['an odd width', { width: 375, height: 240 }],
+  ['an odd height', { width: 320, height: 241 }],
+  ['an odd width and height', { width: 375, height: 667 }],
+  ['an even size', { width: 320, height: 240 }]
+]) {
+  testWithFfmpeg(`encodes every frame of ${name}`, async t => {
+    const { width, height } = getDeviceSize(viewport)
+    const frame = jpegFrame(viewport.width, viewport.height)
+    const video = await encodeFrames({ frame, width, height })
+    t.deepEqual(describe(video), [width, height, FRAMES])
+  })
+}
+
+for (const [name, frame] of [
+  ['smaller than the video', [160, 120]],
+  ['wider but shorter than the video', [375, 120]],
+  // More than one pixel: yuv420 crop already rounds a one-pixel-odd side down.
+  ['taller than the video', [320, 300]]
+]) {
+  testWithFfmpeg(`a frame ${name} keeps the size of the video`, async t => {
+    const video = await encodeFrames({ frame: jpegFrame(...frame), width: 320, height: 240 })
+    t.deepEqual(describe(video).slice(0, 2), [320, 240])
+  })
+}
+
+testWithFfmpeg('a smaller frame sits at the top left on gray', async t => {
+  const video = await encodeFrames({
+    frame: lavfiFrame('color=c=red:s=160x120,format=yuvj420p'),
+    width: 320,
+    height: 240
+  })
+  const [red, green, blue] = averageColor(video, 'crop=2:2:0:0')
+  t.true(red > 200 && green < 40 && blue < 40)
+  t.true(averageColor(video, 'crop=2:2:318:238').every(channel => Math.abs(channel - 128) < 16))
+})
+
+testWithFfmpeg('a larger frame keeps the pixels at its top-left corner', async t => {
+  const frame = lavfiFrame(
+    [
+      'color=c=black:s=400x300,format=yuvj420p[base]',
+      'color=c=white:s=400x2,format=yuvj420p[top]',
+      'color=c=white:s=2x300,format=yuvj420p[left]',
+      '[base][top]overlay=0:0[withTop]',
+      '[withTop][left]overlay=0:0'
+    ].join(';')
+  )
+  const video = await encodeFrames({ frame, width: 320, height: 240 })
+  t.true(averageColor(video, 'crop=32:2:40:0').every(channel => channel > 180))
+  t.true(averageColor(video, 'crop=2:32:0:40').every(channel => channel > 180))
 })
 
 test('spawnFfmpeg kills the process and rejects when it exceeds the timeout', async t => {
