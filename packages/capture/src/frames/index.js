@@ -14,11 +14,14 @@ const { TIMEWEB } = require('./timeweb')
 
 const FRAME_TIMEOUT = 5000
 const CHILD_FRAME_TIMEOUT = 1000
+const CLEANUP_TIMEOUT = 1000
 const MAX_NAVIGATIONS = 10
 const NAVIGATED = Symbol('navigated')
 const CLOCK_INTERVAL = 16
 const MAX_CLOCK_STEP = 1000 / 30
 const DOCUMENT_MARK = 'browserless-frames'
+
+class StuckPageError extends Error {}
 
 const frameCount = ({ duration, fps }) => Math.max(1, Math.round((duration * fps) / 1000))
 
@@ -56,11 +59,8 @@ const advanceChildFrame = (frame, ms, busyFrames) => {
   if (busyFrames.has(frame)) return
   busyFrames.add(frame)
   const step = goToVirtualTime(frame, ms)
-    .catch(error => {
-      if (!frameIsGone(error)) throw error
-    })
+    .catch(NOOP)
     .finally(() => busyFrames.delete(frame))
-  step.catch(NOOP)
   return settledWithin(step, CHILD_FRAME_TIMEOUT)
 }
 
@@ -79,11 +79,7 @@ const advanceTime = async (page, ms, { busyFrames, mark }) => {
 const clockNotReady = error =>
   frameIsGone(error) || String(error && error.message).includes('timeweb runs first')
 
-const settleStep = (stepDone, signal, frameTimeout) => {
-  const timer = new AbortController()
-  const expired = delay(frameTimeout, undefined, { signal: timer.signal }).then(() => {
-    throw new Error(`The clock did not advance within ${frameTimeout}ms.`)
-  })
+const watchAbort = signal => {
   let onAbort
   const aborted = new Promise((_resolve, reject) => {
     if (!signal) return
@@ -95,10 +91,24 @@ const settleStep = (stepDone, signal, frameTimeout) => {
     signal.addEventListener('abort', onAbort, { once: true })
   })
   aborted.catch(NOOP)
+  return {
+    aborted,
+    stop: () => {
+      if (onAbort) signal.removeEventListener('abort', onAbort)
+    }
+  }
+}
+
+const settleStep = (stepDone, signal, frameTimeout) => {
+  const timer = new AbortController()
+  const expired = delay(frameTimeout, undefined, { signal: timer.signal }).then(() => {
+    throw new Error(`The clock did not advance within ${frameTimeout}ms.`)
+  })
   expired.catch(NOOP)
+  const { aborted, stop } = watchAbort(signal)
   return Promise.race([stepDone, aborted, expired]).finally(() => {
     timer.abort()
-    if (onAbort) signal.removeEventListener('abort', onAbort)
+    stop()
   })
 }
 
@@ -112,7 +122,7 @@ const readyOrNextTick = ready => {
 // the clock moves until navigation settles, and the clip starts there. It never
 // outruns real time, and a slow step is not caught up: when timers cost more
 // than they advance, catching up makes every step longer than the last.
-const pumpVirtualTime = async (page, navigation, { signal, frameTimeout, busyFrames }) => {
+const pumpVirtualTime = async (page, navigation, { signal, aborted, frameTimeout, busyFrames }) => {
   const ready = navigation.then(() => 'ready')
   if ((await Promise.race([ready, delay(0).then(() => 'tick')])) === 'ready') return 0
 
@@ -128,7 +138,7 @@ const pumpVirtualTime = async (page, navigation, { signal, frameTimeout, busyFra
       }
     )
     stepDone.catch(NOOP)
-    const winner = await Promise.race([ready, stepDone])
+    const winner = await Promise.race([ready, stepDone, aborted])
     if (winner === 'ready') {
       await settleStep(stepDone, signal, frameTimeout)
       return virtual
@@ -152,11 +162,13 @@ const markDocument = async frame => {
 }
 
 const markNextDocument = async (page, signal) => {
+  let hasNavigated = false
   while (!signal.aborted) {
     try {
-      return await markDocument(page.mainFrame())
+      return { mark: await markDocument(page.mainFrame()), hasNavigated }
     } catch (error) {
       if (!frameIsGone(error)) throw error
+      hasNavigated = true
       await delay(CLOCK_INTERVAL)
     }
   }
@@ -165,15 +177,15 @@ const markNextDocument = async (page, signal) => {
 const sameDocument = (frame, mark) =>
   frame.evaluate(expected => window.__browserlessFrames === expected.mark, { mark })
 
-const withFrameTimeout = (work, { frame, frameTimeout }) => {
+const withFrameTimeout = (work, { frame, frameTimeout, interrupted }) => {
   let timer
   const expired = new Promise((resolve, reject) => {
     timer = setTimeout(
-      () => reject(new Error(`Frame ${frame} did not render within ${frameTimeout}ms.`)),
+      () => reject(new StuckPageError(`Frame ${frame} did not render within ${frameTimeout}ms.`)),
       frameTimeout
     )
   })
-  return Promise.race([work, expired]).finally(() => clearTimeout(timer))
+  return Promise.race([work, expired, ...interrupted]).finally(() => clearTimeout(timer))
 }
 
 const captureScreenshot = async (client, quality) => {
@@ -233,67 +245,67 @@ const renderUnlessNavigated = async (context, ms) => {
   return Promise.race([rendered, navigated]).finally(stop)
 }
 
-const stepFrames = async ({
+const waitForDocument = (page, { frame, frameTimeout, interrupted }) => {
+  const waiting = new AbortController()
+  return withFrameTimeout(markNextDocument(page, waiting.signal), {
+    frame,
+    frameTimeout,
+    interrupted
+  }).finally(() => waiting.abort())
+}
+
+const createFrameTaker = ({
   page,
-  muxer,
-  frames,
   fps,
   quality,
   frameTimeout,
-  signal,
   origin,
   mark,
   busyFrames,
-  encoderFailed
+  timing,
+  interrupted
 }) => {
-  const timing = { advanceMs: 0, captureMs: 0, bytes: 0 }
   let clockStart = origin
   let navigations = 0
 
-  for (let frame = 0; frame < frames; frame++) {
-    let screenshot
-    do {
-      signal?.throwIfAborted()
+  return async frame => {
+    for (;;) {
       const context = { page, client: page._client(), quality, timing, mark, busyFrames }
-      const render = () => renderUnlessNavigated(context, clockStart + frameTime(frame, fps))
-      screenshot = await Promise.race([
-        withFrameTimeout(render(), { frame, frameTimeout }),
-        encoderFailed
-      ])
-      if (screenshot === NAVIGATED) {
-        if (++navigations > MAX_NAVIGATIONS) {
-          throw new Error(`The page navigated away more than ${MAX_NAVIGATIONS} times.`)
-        }
-        const waiting = new AbortController()
-        const onAbort = signal ? () => waiting.abort(signal.reason) : undefined
-        if (onAbort) {
-          if (signal.aborted) onAbort()
-          else signal.addEventListener('abort', onAbort)
-        }
-        const aborted = new Promise((_resolve, reject) => {
-          waiting.signal.addEventListener('abort', () => reject(waiting.signal.reason), {
-            once: true
-          })
-        })
-        aborted.catch(NOOP)
-        try {
-          await Promise.race([
-            withFrameTimeout(markNextDocument(page, waiting.signal), { frame, frameTimeout }),
-            encoderFailed,
-            aborted
-          ])
-        } finally {
-          if (onAbort) signal.removeEventListener('abort', onAbort)
-          waiting.abort()
-        }
-        clockStart = -frameTime(frame, fps)
+      const render = renderUnlessNavigated(context, clockStart + frameTime(frame, fps))
+      const screenshot = await withFrameTimeout(render, { frame, frameTimeout, interrupted })
+      if (screenshot !== NAVIGATED) return screenshot
+      if (++navigations > MAX_NAVIGATIONS) {
+        throw new StuckPageError(`The page navigated away more than ${MAX_NAVIGATIONS} times.`)
       }
-    } while (screenshot === NAVIGATED)
+      await waitForDocument(page, { frame, frameTimeout, interrupted })
+      clockStart = -frameTime(frame, fps)
+    }
+  }
+}
+
+const stepFrames = async ({ takeFrame, muxer, frames, signal }) => {
+  let screenshot
+  let isStuck = false
+
+  for (let frame = 0; frame < frames; frame++) {
+    signal?.throwIfAborted()
+    if (!isStuck) {
+      try {
+        screenshot = await takeFrame(frame)
+      } catch (error) {
+        if (!(error instanceof StuckPageError) || screenshot === undefined) throw error
+        isStuck = true
+        debug('frames:stuck', { frame, reason: error.message })
+      }
+    }
     signal?.throwIfAborted()
     await muxer.writeFrame(screenshot, frame)
   }
   signal?.throwIfAborted()
-  return averagePerFrame(timing, frames)
+}
+
+const createDialogDismisser = page => dialog => {
+  if (page.listenerCount('dialog') === 1) dialog.dismiss().catch(NOOP)
 }
 
 const runFrames = async (page, opts, viewport, { onStarted } = {}) => {
@@ -315,11 +327,23 @@ const runFrames = async (page, opts, viewport, { onStarted } = {}) => {
   } = opts
 
   const { identifier } = await page.evaluateOnNewDocument(TIMEWEB)
+  const { aborted, stop } = watchAbort(signal)
+  const dismissDialog = createDialogDismisser(page)
+  page.on('dialog', dismissDialog)
   try {
     const navigation = Promise.resolve(onStarted?.())
     const busyFrames = new Set()
-    const origin = await pumpVirtualTime(page, navigation, { signal, frameTimeout, busyFrames })
-    const mark = await markDocument(page.mainFrame())
+    const pumped = await pumpVirtualTime(page, navigation, {
+      signal,
+      aborted,
+      frameTimeout,
+      busyFrames
+    })
+    const { mark, hasNavigated } = await waitForDocument(page, {
+      frame: 0,
+      frameTimeout,
+      interrupted: [aborted]
+    })
 
     const { width, height } = getScreenshotSize(viewport)
     const { stdin, output } = spawnFfmpeg({
@@ -336,21 +360,20 @@ const runFrames = async (page, opts, viewport, { onStarted } = {}) => {
 
     const frames = frameCount({ duration, fps })
     const startedAt = Date.now()
-    let perFrame
+    const timing = { advanceMs: 0, captureMs: 0, bytes: 0 }
+    const takeFrame = createFrameTaker({
+      page,
+      fps,
+      quality,
+      frameTimeout,
+      origin: hasNavigated ? 0 : pumped,
+      mark,
+      busyFrames,
+      timing,
+      interrupted: [encoderFailed, aborted]
+    })
     try {
-      perFrame = await stepFrames({
-        page,
-        muxer,
-        frames,
-        fps,
-        quality,
-        frameTimeout,
-        signal,
-        origin,
-        mark,
-        busyFrames,
-        encoderFailed
-      })
+      await stepFrames({ takeFrame, muxer, frames, signal })
     } catch (error) {
       stdin.end()
       await output.catch(NOOP)
@@ -358,7 +381,11 @@ const runFrames = async (page, opts, viewport, { onStarted } = {}) => {
     }
     stdin.end()
     const buffer = await output
-    debug('frames', { frames, frameMs: Math.round((Date.now() - startedAt) / frames), ...perFrame })
+    debug('frames', {
+      frames,
+      frameMs: Math.round((Date.now() - startedAt) / frames),
+      ...averagePerFrame(timing, frames)
+    })
 
     if (outputPath) {
       await fs.writeFile(outputPath, buffer)
@@ -367,7 +394,10 @@ const runFrames = async (page, opts, viewport, { onStarted } = {}) => {
 
     return buffer
   } finally {
-    await page.removeScriptToEvaluateOnNewDocument(identifier).catch(NOOP)
+    stop()
+    page.off('dialog', dismissDialog)
+    const removed = page.removeScriptToEvaluateOnNewDocument(identifier).catch(NOOP)
+    await settledWithin(removed, CLEANUP_TIMEOUT)
   }
 }
 
