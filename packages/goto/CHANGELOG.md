@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [14.7.2](https://github.com/microlinkhq/browserless/compare/v14.7.1...v14.7.2) (2026-11-30)
+
+### Bug Fixes
+
+* **capture:** keep pages working as in a browser in the frames mode ([#1060](https://github.com/microlinkhq/browserless/issues/1060)) ([39add97](https://github.com/microlinkhq/browserless/commit/39add97797f60f2507ab0b3fb426c1a9aefce21d))
+
 ## [14.7.0](https://github.com/microlinkhq/browserless/compare/v14.6.2...v14.7.0) (2026-11-29)
 
 ### Features
