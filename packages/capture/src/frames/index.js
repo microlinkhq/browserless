@@ -10,6 +10,7 @@ const { even, createFrameMuxer } = require('../recorder')
 const { writeHeader } = require('../recorder/ebml')
 const { getOutputArgs, spawnFfmpeg } = require('../recorder/ffmpeg')
 const { DEFAULT, NOOP } = require('../constants')
+const createPace = require('./pace')
 const { TIMEWEB } = require('./timeweb')
 
 const FRAME_TIMEOUT = 5000
@@ -20,6 +21,15 @@ const NAVIGATED = Symbol('navigated')
 const CLOCK_INTERVAL = 16
 const MAX_CLOCK_STEP = 1000 / 30
 const DOCUMENT_MARK = 'browserless-frames'
+const MAX_TIMEOUT = 2 ** 31 - 1
+// Time kept for the default encoder after the last drawn frame, plus for each
+// time it repeats. Set from the slowest run of 8 clips at device scales 1 and 2
+// (5 runs each, M4 under `taskpolicy -b`, 2026-11-30). More detail, more distinct
+// frames or a busier machine can need more. Loaded x86 is not measured.
+const FLUSH_MS_PER_MEGAPIXEL = 700
+const REPEAT_MS_PER_MEGAPIXEL = 24
+const MIN_DRAWING_SHARE = 0.5
+const MAX_DRAWING_SHARE = 0.9
 
 class StuckPageError extends Error {}
 
@@ -27,7 +37,7 @@ const frameCount = ({ duration, fps }) => Math.max(1, Math.round((duration * fps
 
 const frameTime = (frame, fps) => (frame * 1000) / fps
 
-const goToVirtualTime = (frame, ms, mark) =>
+const goToVirtualTime = async (frame, ms, mark) =>
   frame.evaluate(
     ({ ms, mark }) => {
       if (mark && window.__browserlessFrames !== mark) return 'navigated'
@@ -96,6 +106,55 @@ const watchAbort = signal => {
     stop: () => {
       if (onAbort) signal.removeEventListener('abort', onAbort)
     }
+  }
+}
+
+const assertBudget = budget => {
+  if (typeof budget !== 'number' || !(budget > 0)) {
+    throw new TypeError('The frames mode `budget` must be a positive number of milliseconds.')
+  }
+}
+
+const withDeadline = async ({ budget, signal }, run) => {
+  if (budget === undefined) return run()
+  assertBudget(budget)
+  if (budget > MAX_TIMEOUT) return run()
+
+  const startedAt = performance.now()
+  const spent = new AbortController()
+  const { aborted } = watchAbort(spent.signal)
+  const timer = setTimeout(() => {
+    spent.abort(new Error(`The capture did not finish within its budget of ${budget}ms.`))
+  }, budget)
+  const deadline = {
+    budget,
+    elapsed: () => performance.now() - startedAt,
+    signal: AbortSignal.any(signal ? [spent.signal, signal] : [spent.signal])
+  }
+  return Promise.race([run(deadline), aborted]).finally(() => {
+    clearTimeout(timer)
+    spent.abort()
+  })
+}
+
+const getDrawingTime = ({ budget, width, height, repeatedFrames }) => {
+  const megapixels = (width * height) / 1e6
+  const encoding = megapixels * (FLUSH_MS_PER_MEGAPIXEL + REPEAT_MS_PER_MEGAPIXEL * repeatedFrames)
+  return Math.max(
+    budget * MIN_DRAWING_SHARE,
+    Math.min(budget * MAX_DRAWING_SHARE, budget - encoding)
+  )
+}
+
+const createSchedule = ({ deadline, width, height, frames, frameTimeout }) => {
+  if (!deadline) return { getNextFrame: frame => frame + 1, getFrameTimeout: () => frameTimeout }
+  const { budget, elapsed } = deadline
+  const timeLeft = frame =>
+    getDrawingTime({ budget, width, height, repeatedFrames: frames - frame }) - elapsed()
+  return {
+    getNextFrame: createPace({ frames, elapsed, timeLeft }),
+    getFrameTimeout: frame =>
+      frame === 0 ? frameTimeout : Math.min(frameTimeout, Math.max(0, timeLeft(frame)))
   }
 }
 
@@ -258,7 +317,7 @@ const createFrameTaker = ({
   page,
   fps,
   quality,
-  frameTimeout,
+  getFrameTimeout,
   origin,
   mark,
   busyFrames,
@@ -272,43 +331,55 @@ const createFrameTaker = ({
     for (;;) {
       const context = { page, client: page._client(), quality, timing, mark, busyFrames }
       const render = renderUnlessNavigated(context, clockStart + frameTime(frame, fps))
-      const screenshot = await withFrameTimeout(render, { frame, frameTimeout, interrupted })
+      const screenshot = await withFrameTimeout(render, {
+        frame,
+        frameTimeout: getFrameTimeout(frame),
+        interrupted
+      })
       if (screenshot !== NAVIGATED) return screenshot
       if (++navigations > MAX_NAVIGATIONS) {
         throw new StuckPageError(`The page navigated away more than ${MAX_NAVIGATIONS} times.`)
       }
-      await waitForDocument(page, { frame, frameTimeout, interrupted })
+      await waitForDocument(page, {
+        frame,
+        frameTimeout: getFrameTimeout(frame),
+        interrupted
+      })
       clockStart = -frameTime(frame, fps)
     }
   }
 }
 
-const stepFrames = async ({ takeFrame, muxer, frames, signal }) => {
+const stepFrames = async ({ takeFrame, getNextFrame, muxer, frames, signal }) => {
   let screenshot
-  let isStuck = false
+  let drawn = 0
+  let nextFrame = 0
 
   for (let frame = 0; frame < frames; frame++) {
     signal?.throwIfAborted()
-    if (!isStuck) {
+    if (frame === nextFrame) {
       try {
         screenshot = await takeFrame(frame)
+        drawn++
       } catch (error) {
         if (!(error instanceof StuckPageError) || screenshot === undefined) throw error
-        isStuck = true
+        nextFrame = frames
         debug('frames:stuck', { frame, reason: error.message })
       }
     }
     signal?.throwIfAborted()
     await muxer.writeFrame(screenshot, frame)
+    if (frame === nextFrame) nextFrame = getNextFrame(frame)
   }
   signal?.throwIfAborted()
+  return drawn
 }
 
 const createDialogDismisser = page => dialog => {
   if (page.listenerCount('dialog') === 1) dialog.dismiss().catch(NOOP)
 }
 
-const runFrames = async (page, opts, viewport, { onStarted } = {}) => {
+const runFrames = async (page, opts, viewport, { onStarted, deadline } = {}) => {
   if (opts.video === false) {
     throw new TypeError('The frames mode captures video; `video` cannot be disabled.')
   }
@@ -322,15 +393,24 @@ const runFrames = async (page, opts, viewport, { onStarted } = {}) => {
     quality = 90,
     ffmpegPath,
     timeout,
-    frameTimeout = FRAME_TIMEOUT,
-    signal
+    frameTimeout = FRAME_TIMEOUT
   } = opts
+  const signal = deadline?.signal ?? opts.signal
 
+  deadline?.signal.throwIfAborted()
   const { identifier } = await page.evaluateOnNewDocument(TIMEWEB)
   const { aborted, stop } = watchAbort(signal)
   const dismissDialog = createDialogDismisser(page)
   page.on('dialog', dismissDialog)
+  let scriptRemoved
+  const cleanPage = () => {
+    page.off('dialog', dismissDialog)
+    scriptRemoved ??= page.removeScriptToEvaluateOnNewDocument(identifier).catch(NOOP)
+    return scriptRemoved
+  }
+  deadline?.signal.addEventListener('abort', cleanPage)
   try {
+    deadline?.signal.throwIfAborted()
     const navigation = Promise.resolve(onStarted?.())
     const busyFrames = new Set()
     const pumped = await pumpVirtualTime(page, navigation, {
@@ -349,7 +429,8 @@ const runFrames = async (page, opts, viewport, { onStarted } = {}) => {
     const { stdin, output } = spawnFfmpeg({
       ffmpegPath,
       args: getOutputArgs({ type, width, height, fps, encoder, pageColors: true }),
-      timeout
+      timeout,
+      signal: deadline?.signal
     })
     const encoderFailed = new Promise((_resolve, reject) => {
       output.catch(reject)
@@ -361,22 +442,31 @@ const runFrames = async (page, opts, viewport, { onStarted } = {}) => {
     const frames = frameCount({ duration, fps })
     const startedAt = Date.now()
     const timing = { advanceMs: 0, captureMs: 0, bytes: 0 }
+    const { getNextFrame, getFrameTimeout } = createSchedule({
+      deadline,
+      width,
+      height,
+      frames,
+      frameTimeout
+    })
     const takeFrame = createFrameTaker({
       page,
       fps,
       quality,
-      frameTimeout,
+      getFrameTimeout,
       origin: hasNavigated ? 0 : pumped,
       mark,
       busyFrames,
       timing,
       interrupted: [encoderFailed, aborted]
     })
+    let drawn
     try {
-      await stepFrames({ takeFrame, muxer, frames, signal })
+      drawn = await stepFrames({ takeFrame, getNextFrame, muxer, frames, signal })
     } catch (error) {
       stdin.end()
-      await output.catch(NOOP)
+      const closed = output.catch(NOOP)
+      if (!deadline) await closed
       throw error
     }
     stdin.end()
@@ -384,7 +474,7 @@ const runFrames = async (page, opts, viewport, { onStarted } = {}) => {
     debug('frames', {
       frames,
       frameMs: Math.round((Date.now() - startedAt) / frames),
-      ...averagePerFrame(timing, frames)
+      ...(deadline ? { drawn, ...averagePerFrame(timing, drawn) } : averagePerFrame(timing, frames))
     })
 
     if (outputPath) {
@@ -395,11 +485,11 @@ const runFrames = async (page, opts, viewport, { onStarted } = {}) => {
     return buffer
   } finally {
     stop()
-    page.off('dialog', dismissDialog)
-    const removed = page.removeScriptToEvaluateOnNewDocument(identifier).catch(NOOP)
-    await settledWithin(removed, CLEANUP_TIMEOUT)
+    const removed = cleanPage()
+    const timeToSettle = deadline ? Math.max(0, deadline.budget - deadline.elapsed()) : Infinity
+    await settledWithin(removed, Math.min(CLEANUP_TIMEOUT, timeToSettle / 2))
   }
 }
 
-module.exports = createCapture(runFrames, 'frames')
+module.exports = createCapture(runFrames, 'frames', withDeadline)
 module.exports.frameCount = frameCount

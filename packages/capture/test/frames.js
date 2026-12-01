@@ -4,6 +4,9 @@ const { EventEmitter, getEventListeners } = require('events')
 const fs = require('fs/promises')
 const path = require('path')
 const os = require('os')
+const { ChildProcess } = require('child_process')
+const { createRequire } = require('module')
+const { inspect, stripVTControlCharacters } = require('util')
 const { getBrowserContext, runServer } = require('@browserless/test')
 const { default: test } = require('ava')
 
@@ -2669,4 +2672,876 @@ test('removing the injected script never holds the result', async t => {
     4000
   )
   t.deepEqual(stream, expectedStream({ frames: 3, fps: 30 }))
+})
+
+test('an iframe removed during the clip does not restart the clock', async t => {
+  const removed = {
+    evaluate: () => {
+      throw new Error("Attempted to use detached Frame 'child'.")
+    }
+  }
+  const page = createPage({ childFrames: [removed] })
+  const capture = createFramesCapture({ goto: createGoto() })
+  await capture(page)('https://example.com', {
+    duration: 100,
+    fps: 30,
+    ffmpegPath: test.ffmpegPath
+  })
+  t.deepEqual(page.virtualTimes, [0, 1000 / 30, 2000 / 30])
+})
+
+const FPS = 30
+const FRAMES = 60
+const BUDGET = 20000
+const SPENT = `The capture did not finish within its budget of ${BUDGET}ms.`
+const LARGE_VIEWPORT = { width: 1280, height: 800, deviceScaleFactor: 2 }
+const everyFrame = Array.from({ length: FRAMES }, (_, frame) => frame)
+const never = () => new Promise(() => {})
+const nextTurn = () => new Promise(resolve => setImmediate(resolve))
+
+const runPendingWork = async () => {
+  for (let turn = 0; turn < 10; turn++) await nextTurn()
+}
+
+const createClock = t => {
+  const { setTimeout, clearTimeout } = globalThis
+  const timers = new Set()
+  const delays = []
+  let now = 0
+  const block = ms => {
+    now += ms
+  }
+  const advance = ms => {
+    block(ms)
+    for (const timer of timers) {
+      if (timer.at > now) continue
+      timers.delete(timer)
+      timer.callback()
+    }
+  }
+  const advanceToNextTimer = () => {
+    advance(Math.min(...Array.from(timers, timer => timer.at)) - now)
+  }
+  performance.now = () => 3 * BUDGET + now
+  globalThis.setTimeout = (callback, ms) => {
+    const timer = { at: now + ms, callback }
+    delays.push(ms)
+    timers.add(timer)
+    return timer
+  }
+  globalThis.clearTimeout = timer => timers.delete(timer)
+  t.teardown(() => {
+    delete performance.now
+    Object.assign(globalThis, { setTimeout, clearTimeout })
+  })
+  return {
+    advance,
+    advanceToNextTimer,
+    block,
+    delays,
+    now: () => now,
+    pending: () => timers.size
+  }
+}
+
+const advanceUntilSettled = async (clock, work) => {
+  let isSettled = false
+  const settle = () => {
+    isSettled = true
+  }
+  work.then(settle, settle)
+  for (;;) {
+    await runPendingWork()
+    if (isSettled) return work
+    if (clock.pending() === 0) throw new Error('still running')
+    clock.advanceToNextTimer()
+  }
+}
+
+const captureOnBudget = (page, { goto = createGoto(), ...opts } = {}) =>
+  createFramesCapture({ goto })(page)('https://example.com', {
+    duration: (FRAMES * 1000) / FPS,
+    fps: FPS,
+    budget: BUDGET,
+    frameTimeout: 10 * BUDGET,
+    ffmpegPath: test.ffmpegPath,
+    ...opts
+  })
+
+const captureAtCost = async (t, { cost, gotoCost = 0, viewportCost = 0, onDraw, ...opts }) => {
+  const clock = createClock(t)
+  const page = createPage({
+    onFrame: draw => {
+      const frame = Math.round((page.virtualTimes[draw] * FPS) / 1000)
+      clock.advance(cost({ draw, frame }))
+      onDraw?.({ draw, page, clock })
+    }
+  })
+  page.setViewport = async () => clock.advance(viewportCost)
+  const goto = createGoto(() => clock.advance(gotoCost))
+  const stream = await captureOnBudget(page, { goto, ...opts })
+  const drawn = page.virtualTimes.map(ms => Math.round((ms * FPS) / 1000))
+  return { stream, page, clock, drawn, elapsed: clock.now() }
+}
+
+const heldStream = (drawn, viewport = VIEWPORT) => {
+  const payloads = everyFrame.map(frame =>
+    Buffer.from(`frame-${drawn.findLastIndex(drawnFrame => drawnFrame <= frame)}`)
+  )
+  return Buffer.concat([
+    writeHeader(viewport.width, viewport.height),
+    ...payloads.flatMap((payload, frame) => [
+      writeClusterHeader(Math.round((frame * 1000) / FPS), payload.length),
+      payload
+    ])
+  ])
+}
+
+const getSpread = drawn => {
+  const gaps = drawn.slice(1).map((frame, i) => frame - drawn[i])
+  const medianGap = gaps.toSorted((a, b) => a - b)[gaps.length >> 1]
+  const longestHold = Math.max(...gaps, FRAMES - drawn.at(-1))
+  return { longestHold, isEven: longestHold <= Math.max(3, 2 * medianGap) }
+}
+
+for (const [name, opts] of [
+  ['a heavy page', { cost: () => 900 }],
+  ['a heavy page with noise', { cost: ({ draw }) => [900, 1200, 700, 1000, 800][draw % 5] }],
+  ['a heavy page with one slow draw', { cost: ({ draw }) => (draw === 8 ? 2400 : 900) }],
+  ['a heavy page whose first draw is slower', { cost: ({ draw }) => (draw ? 700 : 2500) }],
+  ['a page that turns heavy', { cost: ({ frame }) => (frame < 30 ? 50 : 900) }],
+  ['a page slow to load', { cost: () => 900, gotoCost: 8000 }],
+  ['a page slow to resize', { cost: () => 900, viewportCost: 8000 }],
+  ['a page with time for a few draws', { cost: () => 880, budget: 5000 }],
+  ['a page with time for two draws', { cost: () => 3500, budget: 8000 }]
+]) {
+  test(`${name} spends its budget on evenly spread frames`, async t => {
+    const { budget = BUDGET } = opts
+    const { stream, page, drawn, elapsed } = await captureAtCost(t, opts)
+    t.true(drawn.length > 1 && drawn.length < FRAMES)
+    t.true(getSpread(drawn).isEven, drawn.join())
+    t.true(elapsed <= budget && elapsed >= 0.75 * budget, String(elapsed))
+    t.deepEqual(stream, heldStream(drawn))
+    t.deepEqual(
+      page.virtualTimes,
+      drawn.map(frame => (frame * 1000) / FPS)
+    )
+  })
+}
+
+test('a page that turns heavy near its end finishes without a freeze', async t => {
+  const budget = 10000
+  const { stream, drawn, elapsed } = await captureAtCost(t, {
+    budget,
+    cost: ({ frame }) => (frame < 52 ? 100 : 1200)
+  })
+  t.true(getSpread(drawn).longestHold <= 5, drawn.join())
+  t.true(elapsed <= budget)
+  t.deepEqual(stream, heldStream(drawn))
+})
+
+test('a page that turns cheap gets every frame again', async t => {
+  const { stream, drawn, elapsed } = await captureAtCost(t, {
+    cost: ({ frame }) => (frame < 30 ? 900 : 10)
+  })
+  t.deepEqual(drawn.slice(-15), everyFrame.slice(-15))
+  t.true(elapsed <= BUDGET)
+  t.deepEqual(stream, heldStream(drawn))
+})
+
+for (const [name, cost] of [
+  ['a cheap page', () => 100],
+  ['a slow first draw', ({ draw }) => (draw ? 50 : 2000)],
+  ['one stall', ({ draw }) => (draw === 3 ? 4000 : 100)]
+]) {
+  test(`${name} drops no frame when the budget is enough`, async t => {
+    const { stream, drawn, clock } = await captureAtCost(t, { cost, budget: 12000 })
+    t.deepEqual(drawn, everyFrame)
+    t.deepEqual(stream, expectedStream({ frames: FRAMES, fps: FPS }))
+    t.is(clock.pending(), 0)
+  })
+}
+
+for (const budget of [undefined, 2 ** 31, Infinity]) {
+  test(`a heavy page draws every frame with a \`budget\` of ${budget}`, async t => {
+    const { stream, drawn, clock } = await captureAtCost(t, { cost: () => 900, budget })
+    t.deepEqual(drawn, everyFrame)
+    t.deepEqual(stream, expectedStream({ frames: FRAMES, fps: FPS }))
+    t.true(clock.delays.every(ms => ms <= 10 * BUDGET))
+  })
+}
+
+test('without a budget, an endless clip draws every frame until it is aborted', async t => {
+  const controller = new AbortController()
+  const reason = new Error('cancelled')
+  t.teardown(() => controller.abort(reason))
+  const page = createPage({ onFrame: draw => draw === 9 && controller.abort(reason) })
+  const work = captureOnBudget(page, {
+    budget: undefined,
+    duration: Infinity,
+    signal: controller.signal
+  })
+  const rejected = work.catch(error => error)
+  while (page.virtualTimes.length === 0) await nextTurn()
+  await runPendingWork()
+  t.deepEqual(
+    page.virtualTimes,
+    Array.from({ length: 10 }, (_, frame) => (frame * 1000) / FPS)
+  )
+  t.is(await rejectIfRunning(rejected, 5000), reason)
+})
+
+for (const [name, viewport, budget, slowCoreEncoding] of [
+  ['a small clip', VIEWPORT, 8000, 800],
+  ['a clip at device scale 1', { ...LARGE_VIEWPORT, deviceScaleFactor: 1 }, 5000, 690],
+  ['a clip at device scale 2', LARGE_VIEWPORT, 8000, 2750]
+]) {
+  test(`${name} keeps the time a slow core takes to encode it`, async t => {
+    const { elapsed, drawn } = await captureAtCost(t, { cost: () => 150, budget, viewport })
+    t.true(drawn.length > 1)
+    t.true(budget - elapsed >= slowCoreEncoding, String(budget - elapsed))
+  })
+}
+
+test('a draw that never ends keeps the time to encode the frames that repeat', async t => {
+  const stuckAfter = async draws => {
+    const clock = createClock(t)
+    const page = createPage({ renders: screenshot => screenshot < draws })
+    const work = captureOnBudget(page, { viewport: LARGE_VIEWPORT })
+    while (page.virtualTimes.length <= draws) await nextTurn()
+    await runPendingWork()
+    clock.advanceToNextTimer()
+    const stuckAt = clock.now()
+    await work
+    return stuckAt
+  }
+  const megapixels = (2560 * 1600) / 1e6
+  const repeatedFrames = 40
+  const slowCoreRepeat = 18.9
+  t.true(
+    (await stuckAfter(50)) - (await stuckAfter(10)) >= repeatedFrames * megapixels * slowCoreRepeat
+  )
+})
+
+test('a budget too short for a slow core to encode the clip draws for half of it', async t => {
+  const budget = 4000
+  const { drawn, elapsed } = await captureAtCost(t, {
+    cost: () => 600,
+    budget,
+    viewport: LARGE_VIEWPORT
+  })
+  t.is(drawn.length, 3)
+  t.true(elapsed <= budget / 2)
+})
+
+test('with a budget, a draw that never ends still stops at `frameTimeout`', async t => {
+  const frameTimeout = 1000
+  const clock = createClock(t)
+  const page = createPage({ renders: screenshot => screenshot < 1 })
+  const work = captureOnBudget(page, { frameTimeout })
+  while (page.virtualTimes.length < 2) await nextTurn()
+  await runPendingWork()
+  clock.advanceToNextTimer()
+  t.is(clock.now(), frameTimeout)
+  t.deepEqual(await work, heldStream([0]))
+})
+
+test('a draw that never ends keeps at most half of the budget for encoding', async t => {
+  const budget = 4000
+  const clock = createClock(t)
+  const page = createPage({ renders: screenshot => screenshot < 1 })
+  const work = captureOnBudget(page, { budget, viewport: LARGE_VIEWPORT })
+  while (page.virtualTimes.length < 2) await nextTurn()
+  await runPendingWork()
+  clock.advanceToNextTimer()
+  t.is(clock.now(), budget / 2)
+  await work
+})
+
+test('a slow write leaves less time for the next frames', async t => {
+  const startFile = path.join(path.dirname(test.ffmpegPath), 'start-reading')
+  const ffmpegPath = `${startFile}-ffmpeg`
+  await fs.writeFile(
+    ffmpegPath,
+    `#!/bin/sh\nwhile [ ! -e '${startFile}' ]; do sleep 0.01; done\nexec cat > /dev/null\n`,
+    { mode: 0o755 }
+  )
+  const slowWrite = 20
+  const clock = createClock(t)
+  const page = createPage({ onFrame: () => clock.advance(600) })
+  const client = page._client()
+  const { send } = client
+  client.send = async (...args) => {
+    const screenshot = await send(...args)
+    if (page.virtualTimes.length - 1 !== slowWrite) return screenshot
+    return { data: Buffer.alloc(2 ** 20).toString('base64') }
+  }
+  const work = captureOnBudget(page, { ffmpegPath })
+  while (page.virtualTimes.length <= slowWrite) await nextTurn()
+  await runPendingWork()
+  clock.advance(4500)
+  await fs.writeFile(startFile, '')
+  await work
+  const drawn = page.virtualTimes.map(ms => Math.round((ms * FPS) / 1000))
+  const [beforeLast, last] = drawn.slice(-2)
+  t.true(FRAMES - last <= last - beforeLast, drawn.join())
+})
+
+test('a page that navigates goes on from zero within the budget', async t => {
+  const navigatesAt = 5
+  const { stream, page, elapsed } = await captureAtCost(t, {
+    cost: () => 900,
+    onDraw: ({ draw, page }) => draw === navigatesAt && page.dropDocument()
+  })
+  const frames = page.virtualTimes.map(ms => (ms * FPS) / 1000)
+  const [navigatedFrame, ...nextDocument] = frames.slice(navigatesAt)
+  const drawn = [
+    ...frames.slice(0, navigatesAt),
+    ...nextDocument.map(frame => frame + navigatedFrame)
+  ].map(Math.round)
+  t.true(Math.abs(nextDocument[0]) < 1e-6)
+  t.true(elapsed <= BUDGET)
+  t.true(getSpread(drawn).isEven, drawn.join())
+  t.deepEqual(stream, heldStream(drawn))
+})
+
+test('a navigation that never ends only takes the time its draw left', async t => {
+  const navigatesAt = 5
+  const clock = createClock(t)
+  const page = createPage({
+    onFrame: draw => {
+      clock.advance(draw === navigatesAt ? 7000 : 900)
+      if (draw === navigatesAt) page.dropDocument()
+    }
+  })
+  const mainFrame = page.mainFrame()
+  const { evaluate } = mainFrame
+  mainFrame.evaluate = (fn, arg) =>
+    typeof arg === 'string' && page.virtualTimes.length > navigatesAt ? never() : evaluate(fn, arg)
+  const work = captureOnBudget(page)
+  while (page.virtualTimes.length <= navigatesAt) await nextTurn()
+  await runPendingWork()
+  clock.advanceToNextTimer()
+  t.true(clock.now() < BUDGET, String(clock.now()))
+  const drawn = page.virtualTimes.slice(0, navigatesAt).map(ms => Math.round((ms * FPS) / 1000))
+  t.deepEqual(await work, heldStream(drawn))
+})
+
+test('a draw that blocks past its time never sets a negative timer', async t => {
+  const { drawn, clock } = await captureAtCost(t, {
+    cost: () => 900,
+    onDraw: ({ draw, page, clock }) => {
+      if (draw !== 5) return
+      clock.block(13000)
+      page.dropDocument()
+    }
+  })
+  t.true(drawn.length > 5)
+  t.true(
+    clock.delays.every(ms => ms >= 0),
+    String(Math.min(...clock.delays))
+  )
+})
+
+test('an iframe that never answers drops no frame when the budget is enough', async t => {
+  let asked = 0
+  const clock = createClock(t)
+  const silent = {
+    evaluate: () => {
+      asked++
+      setImmediate(() => clock.advance(1000))
+      return never()
+    }
+  }
+  const page = createPage({ childFrames: [silent] })
+  t.deepEqual(await captureOnBudget(page), expectedStream({ frames: FRAMES, fps: FPS }))
+  t.is(asked, 1)
+  t.is(clock.now(), 1000)
+})
+
+for (const budget of [NaN, 0, -1, -Infinity, '20000', null]) {
+  test(`a \`budget\` of ${inspect(budget)} rejects before the page loads`, async t => {
+    const page = createPage()
+    const goto = createGoto(() => page.events.push(['goto']))
+    await t.throwsAsync(() => captureOnBudget(page, { goto, budget }), {
+      instanceOf: TypeError,
+      message: /`budget` must be a positive number/
+    })
+    t.deepEqual(page.events, [])
+  })
+}
+
+for (const [name, hang, goto] of [
+  ['the viewport is never set', page => (page.setViewport = never)],
+  ['timeweb is never injected', page => (page.evaluateOnNewDocument = never)],
+  ['the page never loads', () => {}, createGoto(never)],
+  ['the first frame never renders', page => (page._client().send = never)]
+]) {
+  test(`when ${name}, the capture rejects when its budget ends`, async t => {
+    const clock = createClock(t)
+    const page = createPage()
+    hang(page)
+    const work = captureOnBudget(page, { goto })
+    await t.throwsAsync(() => advanceUntilSettled(clock, work), { message: SPENT })
+    await runPendingWork()
+    t.is(clock.now(), BUDGET)
+    t.is(clock.pending(), 0)
+    t.true(clock.delays.every(ms => ms >= 0))
+  })
+}
+
+for (const [name, method, value, expected] of [
+  ['viewport', 'setViewport', undefined, []],
+  [
+    'script',
+    'evaluateOnNewDocument',
+    { identifier: 'late-script' },
+    [
+      ['setViewport', VIEWPORT],
+      ['remove', 'late-script']
+    ]
+  ]
+]) {
+  test(`a ${name} that is ready after the budget leaves nothing on the page`, async t => {
+    const clock = createClock(t)
+    const page = createPage()
+    const goto = createGoto(() => page.events.push(['goto']))
+    let answer
+    page[method] = () =>
+      new Promise(resolve => {
+        answer = resolve
+      })
+    const work = captureOnBudget(page, { goto })
+    await t.throwsAsync(() => advanceUntilSettled(clock, work), { message: SPENT })
+    answer(value)
+    await runPendingWork()
+    t.deepEqual(page.events, expected)
+  })
+}
+
+test('once a late script is removed, the next page runs on its own clock', async t => {
+  const browserless = await getBrowserContext(t)
+  const url = await runServer(t, ({ res }) => {
+    res.setHeader('content-type', 'text/html')
+    res.end('<h1>next</h1>')
+  })
+  const run = browserless.withPage(page => async () => {
+    const addScript = page.evaluateOnNewDocument.bind(page)
+    const removeScript = page.removeScriptToEvaluateOnNewDocument.bind(page)
+    let added
+    let removed
+    let answer
+    const answered = new Promise(resolve => {
+      answer = resolve
+    })
+    page.evaluateOnNewDocument = async source => {
+      added = addScript(source)
+      await answered
+      return added
+    }
+    page.removeScriptToEvaluateOnNewDocument = identifier => {
+      removed = removeScript(identifier)
+      return removed
+    }
+    const neverLoads = () => t.fail()
+    await t.throwsAsync(() => createFramesCapture({ goto: neverLoads })(page)(url, { budget: 1 }), {
+      message: /did not finish within its budget/
+    })
+    t.truthy((await added).identifier)
+    answer()
+    await runPendingWork()
+    t.truthy(removed)
+    await removed
+    await page.goto(url)
+    t.false(await page.evaluate(() => 'timeweb' in window))
+    t.is(await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 1, 'ran'))), 'ran')
+  })
+  await run()
+})
+
+test('an event loop blocked past the budget rejects as soon as it is free', async t => {
+  const clock = createClock(t)
+  const page = createPage({
+    onFrame: () => {
+      setImmediate(() => clock.advance(0))
+      return never()
+    }
+  })
+  const goto = createGoto(() => clock.block(2 * BUDGET))
+  await t.throwsAsync(() => captureOnBudget(page, { goto }), { message: SPENT })
+  t.is(clock.now(), 2 * BUDGET)
+  t.true(clock.delays.every(ms => ms >= 0))
+})
+
+test('an abort during a draw rejects with its reason before the budget ends', async t => {
+  const clock = createClock(t)
+  const controller = new AbortController()
+  const reason = new Error('cancelled')
+  const page = createPage({
+    renders: screenshot => {
+      if (screenshot < 2) return true
+      setImmediate(() => controller.abort(reason))
+      return false
+    }
+  })
+  const work = captureOnBudget(page, { signal: controller.signal })
+  t.is(await t.throwsAsync(() => advanceUntilSettled(clock, work)), reason)
+  t.is(clock.now(), 0)
+  t.is(page.virtualTimes.length, 3)
+  t.is(clock.pending(), 0)
+  t.deepEqual(page.events.at(-1), ['remove', 'timeweb-script'])
+  t.is(getEventListeners(controller.signal, 'abort').length, 0)
+})
+
+test('without a budget, an abort while the script is added still loads the page', async t => {
+  const controller = new AbortController()
+  const reason = new Error('cancelled')
+  const page = createPage()
+  const { evaluateOnNewDocument } = page
+  page.evaluateOnNewDocument = source => {
+    controller.abort(reason)
+    return evaluateOnNewDocument(source)
+  }
+  const goto = createGoto(() => page.events.push(['goto']))
+  const work = captureOnBudget(page, { goto, budget: undefined, signal: controller.signal })
+  t.is(await t.throwsAsync(() => work), reason)
+  t.deepEqual(
+    page.events.map(([name]) => name),
+    ['setViewport', 'inject', 'goto', 'remove']
+  )
+})
+
+test('an abort before the capture starts loads nothing', async t => {
+  const reason = new Error('cancelled')
+  const page = createPage()
+  const goto = createGoto(() => page.events.push(['goto']))
+  const error = await t.throwsAsync(() =>
+    captureOnBudget(page, { goto, signal: AbortSignal.abort(reason) })
+  )
+  t.is(error, reason)
+  t.deepEqual(page.events, [['setViewport', VIEWPORT]])
+})
+
+const isRunning = pid => {
+  try {
+    return process.kill(pid, 0)
+  } catch {
+    return false
+  }
+}
+
+const watchKills = t => {
+  const { kill } = ChildProcess.prototype
+  const kills = []
+  ChildProcess.prototype.kill = function (signal) {
+    kills.push([this.pid, signal])
+    return kill.call(this, signal)
+  }
+  t.teardown(() => {
+    ChildProcess.prototype.kill = kill
+  })
+  return kills
+}
+
+const createHungEncoder = async (name, readInput = 'cat > /dev/null') => {
+  const ffmpegPath = path.join(path.dirname(test.ffmpegPath), name)
+  const pidFile = `${ffmpegPath}.pid`
+  await fs.writeFile(
+    ffmpegPath,
+    `#!/bin/sh\ntrap '' TERM\n${readInput}\necho $$ > '${pidFile}.new'\nmv '${pidFile}.new' '${pidFile}'\nexec sleep 600\n`,
+    { mode: 0o755 }
+  )
+  const started = async () => {
+    for (;;) {
+      const pid = Number(await fs.readFile(pidFile, 'utf8').catch(() => 0))
+      if (pid) return pid
+      await nextTurn()
+    }
+  }
+  return { ffmpegPath, started }
+}
+
+for (const [name, end, expected] of [
+  ['the budget ends', ({ clock }) => clock.advance(BUDGET), SPENT],
+  ['the signal aborts', ({ controller }) => controller.abort(new Error('cancelled')), 'cancelled']
+]) {
+  test(`an encoder that hangs is killed when ${name}`, async t => {
+    const { ffmpegPath, started } = await createHungEncoder(`hang ${name}`)
+    const clock = createClock(t)
+    const kills = watchKills(t)
+    const controller = new AbortController()
+    const work = captureOnBudget(createPage(), { ffmpegPath, signal: controller.signal })
+    const pid = await started()
+    t.teardown(() => isRunning(pid) && process.kill(pid, 'SIGKILL'))
+    end({ clock, controller })
+    await t.throwsAsync(() => advanceUntilSettled(clock, work), { message: expected })
+    t.deepEqual(kills, [[pid, os.constants.signals.SIGKILL]])
+    while (isRunning(pid)) await nextTurn()
+    t.is(clock.pending(), 0)
+  })
+}
+
+test('with a budget, a missing ffmpeg rejects with its own error', async t => {
+  createClock(t)
+  await t.throwsAsync(() => captureOnBudget(createPage(), { ffmpegPath: '/no/such/ffmpeg' }), {
+    message: /ffmpeg failed to start \(\/no\/such\/ffmpeg\)/
+  })
+})
+
+test('a draw that fails rejects with its error even when the encoder hangs', async t => {
+  const { ffmpegPath, started } = await createHungEncoder('hang draw fails', ':')
+  const clock = createClock(t)
+  const kills = watchKills(t)
+  const page = createPage({
+    onFrame: async draw => {
+      if (draw < 5) return
+      await started()
+      throw new Error('draw failed')
+    }
+  })
+  const work = captureOnBudget(page, { ffmpegPath })
+  const pid = await started()
+  t.teardown(() => isRunning(pid) && process.kill(pid, 'SIGKILL'))
+  await t.throwsAsync(() => advanceUntilSettled(clock, work), { message: 'draw failed' })
+  t.is(clock.now(), 0)
+  t.deepEqual(kills, [[pid, os.constants.signals.SIGKILL]])
+  while (isRunning(pid)) await nextTurn()
+})
+
+test('without a budget, a draw that fails rejects once the encoder ends', async t => {
+  const ffmpegPath = path.join(path.dirname(test.ffmpegPath), 'slow-end')
+  const inputEnded = `${ffmpegPath}.input-ended`
+  const release = `${ffmpegPath}.release`
+  const endFile = `${ffmpegPath}.ended`
+  await fs.writeFile(
+    ffmpegPath,
+    `#!/bin/sh\ncat > /dev/null\n: > '${inputEnded}'\nwhile kill -0 "$PPID" && [ ! -e '${release}' ]; do sleep 0.01; done\necho ended > '${endFile}'\n`,
+    { mode: 0o755 }
+  )
+  t.teardown(() => fs.writeFile(release, ''))
+  const page = createPage({
+    onFrame: draw => {
+      if (draw === 5) throw new Error('draw failed')
+    }
+  })
+  let isSettled = false
+  const work = captureOnBudget(page, { ffmpegPath, budget: undefined }).finally(() => {
+    isSettled = true
+  })
+  work.catch(() => {})
+  const isDrawing = async () => !isSettled && !(await fs.stat(inputEnded).catch(() => null))
+  while (await isDrawing()) await nextTurn()
+  await runPendingWork()
+  t.false(isSettled)
+  await fs.writeFile(release, '')
+  await t.throwsAsync(() => work, { message: 'draw failed' })
+  t.is(await fs.readFile(endFile, 'utf8'), 'ended\n')
+})
+
+for (const budget of [undefined, BUDGET]) {
+  test(`with a \`budget\` of ${budget}, the result waits for the script to be removed`, async t => {
+    const clock = createClock(t)
+    const page = createPage()
+    let isRemoved = false
+    page.removeScriptToEvaluateOnNewDocument = async () => {
+      await nextTurn()
+      clock.advance(100)
+      await nextTurn()
+      isRemoved = true
+    }
+    await captureOnBudget(page, { budget })
+    t.true(isRemoved)
+  })
+}
+
+test('removing the injected script never holds the result past the budget', async t => {
+  const clock = createClock(t)
+  const page = createPage()
+  const left = 500
+  page.removeScriptToEvaluateOnNewDocument = () => {
+    clock.block(BUDGET - left)
+    setImmediate(() => {
+      clock.advance(left - 1)
+      setImmediate(() => clock.advance(1))
+    })
+    return never()
+  }
+  t.deepEqual(await captureOnBudget(page), expectedStream({ frames: FRAMES, fps: FPS }))
+})
+
+const logger = createRequire(require.resolve('debug-logfmt'))('debug')
+
+const captureLog = async (t, opts) => {
+  const lines = []
+  const { log } = logger
+  logger.log = line => lines.push(stripVTControlCharacters(line))
+  logger.enable('browserless:capture')
+  t.teardown(() => {
+    logger.disable()
+    logger.log = log
+  })
+  const clock = createClock(t)
+  const page = createPage({
+    onFrame: draw => draw < 2 && clock.advance(300),
+    renders: screenshot => screenshot < 2
+  })
+  const frameTimeout = 1000
+  const work = captureOnBudget(page, { duration: 100, frameTimeout, ...opts })
+  while (page.virtualTimes.length < 3) await nextTurn()
+  await runPendingWork()
+  clock.advance(frameTimeout)
+  await work
+  const line = lines.find(line => / frames=3\b/.test(line) && line.includes('captureMs'))
+  return Object.fromEntries(line.match(/\w+=\S+/g).map(field => field.split('=')))
+}
+
+test('without a budget the log keeps its fields and averages', async t => {
+  const { frameMs, ...fields } = await captureLog(t, { budget: undefined })
+  t.truthy(frameMs)
+  t.deepEqual(fields, { frames: '3', advanceMs: '200', captureMs: '0', frameKb: '0' })
+})
+
+test('with a budget the log has the drawn frames and their average', async t => {
+  const { drawn, advanceMs } = await captureLog(t)
+  t.is(drawn, '2')
+  t.is(advanceMs, '300')
+})
+
+const getOutputSize = ({ width, height, deviceScaleFactor }) => ({
+  width: width * deviceScaleFactor,
+  height: height * deviceScaleFactor
+})
+
+for (const [name, opts, expected] of [
+  [
+    'at device scale 2',
+    { cost: () => 2050, viewportCost: 500, budget: 12000, viewport: LARGE_VIEWPORT },
+    [0, 20, 40]
+  ],
+  [
+    'at device scale 1',
+    {
+      cost: () => 1060,
+      viewportCost: 500,
+      budget: 5000,
+      viewport: { ...LARGE_VIEWPORT, deviceScaleFactor: 1 }
+    },
+    [0, 20, 40]
+  ]
+]) {
+  test(`a page with time for three draws ${name} never ends as a still clip`, async t => {
+    const { stream, drawn, elapsed } = await captureAtCost(t, opts)
+    t.deepEqual(drawn, expected)
+    t.true(elapsed <= opts.budget)
+    t.deepEqual(stream, heldStream(drawn, getOutputSize(opts.viewport)))
+  })
+}
+
+test('a long clip at device scale 2 does not freeze once encoding needs less time', async t => {
+  const { drawn, elapsed } = await captureAtCost(t, {
+    cost: () => 700,
+    viewportCost: 500,
+    budget: 12000,
+    duration: 5000,
+    viewport: LARGE_VIEWPORT
+  })
+  const gaps = drawn.slice(1).map((frame, i) => frame - drawn[i])
+  t.true(Math.max(...gaps, 150 - drawn.at(-1)) <= 25, drawn.join())
+  t.true(elapsed <= 12000)
+})
+
+for (const [name, run] of [
+  [
+    'before the first clock step',
+    ({ clock, page }) => captureOnBudget(page, { goto: createGoto(() => clock.advance(BUDGET)) })
+  ],
+  ['while the page loads', ({ page }) => captureOnBudget(page, { goto: createGoto(never) })],
+  [
+    'during a draw',
+    ({ page }) => {
+      page._client().send = never
+      return captureOnBudget(page)
+    }
+  ]
+]) {
+  test(`when the budget ends ${name}, the page is clean once the capture rejects`, async t => {
+    const clock = createClock(t)
+    const page = createPage()
+    const listeners = new EventEmitter()
+    page.on = (...args) => listeners.on(...args)
+    page.off = (...args) => listeners.off(...args)
+    const pageAtRejection = run({ clock, page }).catch(({ message }) => ({
+      message,
+      removals: page.events.filter(([event]) => event === 'remove').length,
+      dialogListeners: listeners.listenerCount('dialog')
+    }))
+    const atRejection = await advanceUntilSettled(clock, pageAtRejection)
+    t.deepEqual(atRejection, { message: SPENT, removals: 1, dialogListeners: 0 })
+    t.is(clock.now(), BUDGET)
+  })
+}
+
+test('when the budget ends while the page loads, its clock stops moving', async t => {
+  const clock = createClock(t)
+  const controller = new AbortController()
+  t.teardown(() => controller.abort())
+  const { signal } = controller
+  const page = createPage()
+  const pageWithoutBudget = createPage()
+  const work = captureOnBudget(page, { goto: createGoto(never), signal })
+  captureOnBudget(pageWithoutBudget, {
+    budget: undefined,
+    goto: createGoto(never),
+    signal
+  }).catch(() => {})
+  while (page.virtualTimes.length === 0) await nextTurn()
+  clock.advance(BUDGET)
+  await t.throwsAsync(() => work, { message: SPENT })
+  await runPendingWork()
+  const moves = page.virtualTimes.length
+  const movesWithoutBudget = pageWithoutBudget.virtualTimes.length
+  while (pageWithoutBudget.virtualTimes.length < movesWithoutBudget + 3) await nextTurn()
+  t.is(page.virtualTimes.length, moves)
+})
+
+for (const [name, abortsAt] of [
+  ['finishes', Infinity],
+  ['is aborted', 2]
+]) {
+  test(`with a budget, a capture that ${name} removes its script once`, async t => {
+    createClock(t)
+    const controller = new AbortController()
+    const page = createPage({
+      onFrame: draw => draw === abortsAt && controller.abort(new Error('cancelled'))
+    })
+    await captureOnBudget(page, { signal: controller.signal }).catch(() => {})
+    await runPendingWork()
+    t.is(page.events.filter(([event]) => event === 'remove').length, 1)
+  })
+}
+
+test('a draw that never ends keeps the time to flush the clip and repeat a frame, and no more', async t => {
+  const clock = createClock(t)
+  const lastFrame = FRAMES - 1
+  const page = createPage({ renders: screenshot => screenshot < lastFrame })
+  const work = captureOnBudget(page, { viewport: LARGE_VIEWPORT })
+  while (page.virtualTimes.length <= lastFrame) await nextTurn()
+  await runPendingWork()
+  clock.advanceToNextTimer()
+  const megapixels = (2560 * 1600) / 1e6
+  const flush = 700
+  const repeatedFrame = 24
+  t.is(Math.round(BUDGET - clock.now()), Math.round(megapixels * (flush + repeatedFrame)))
+  await work
+})
+
+test('the longest `budget` still ends the capture', async t => {
+  const budget = 2 ** 31 - 1
+  const clock = createClock(t)
+  const page = createPage()
+  page.setViewport = never
+  const work = captureOnBudget(page, { budget })
+  await t.throwsAsync(() => advanceUntilSettled(clock, work), {
+    message: `The capture did not finish within its budget of ${budget}ms.`
+  })
 })

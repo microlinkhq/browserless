@@ -137,8 +137,12 @@ const getOutputArgs = ({ type, width, height, fps, encoder, pageColors = false }
 // resolves to the encoded video Buffer once ffmpeg exits cleanly. `timeout`
 // (ms) bounds the whole process: if ffmpeg hasn't exited by then it is killed
 // and `output` rejects, so a stuck encoder can't leave a capture open forever.
-const spawnFfmpeg = ({ ffmpegPath = FFMPEG_PATH, args, timeout }) => {
-  const ffmpeg = spawn(ffmpegPath, args, { stdio: ['pipe', 'pipe', 'pipe'] })
+const spawnFfmpeg = ({ ffmpegPath = FFMPEG_PATH, args, timeout, signal }) => {
+  const ffmpeg = spawn(ffmpegPath, args, {
+    stdio: ['pipe', 'pipe', 'pipe'],
+    signal,
+    killSignal: 'SIGKILL'
+  })
 
   const chunks = []
   let stderr = ''
@@ -157,6 +161,7 @@ const spawnFfmpeg = ({ ffmpegPath = FFMPEG_PATH, args, timeout }) => {
 
     ffmpeg.on('error', err => {
       clearTimeout(timer)
+      if (signal?.aborted) return reject(signal.reason)
       reject(
         new Error(
           `ffmpeg failed to start (${ffmpegPath}): ${err.message}. Install ffmpeg to use the screencast, screenshot, or frames mode.`

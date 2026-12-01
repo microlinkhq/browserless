@@ -30,18 +30,20 @@ const prepareViewport = async (goto, page, opts) => {
 // concurrently inside the recording window" flow, so the selected mode is
 // explicit at `require` time rather than dispatched from an option at call time.
 module.exports =
-  (runMode, mode) =>
+  (runMode, mode, withDeadline = (_opts, run) => run()) =>
     ({ goto, ...gotoOpts } = {}) => {
       goto = goto || createGoto(gotoOpts)
       return function capture (page) {
-        return async (url, opts = {}) => {
-          const duration = debug.duration({ url })
-          const viewport = await prepareViewport(goto, page, opts)
-          const result = await runMode(page, opts, viewport, {
-            onStarted: () => goto(page, { ...opts, url, animations: true })
+        return async (url, opts = {}) =>
+          withDeadline(opts, async deadline => {
+            const duration = debug.duration({ url })
+            const viewport = await prepareViewport(goto, page, opts)
+            const result = await runMode(page, opts, viewport, {
+              deadline,
+              onStarted: () => goto(page, { ...opts, url, animations: true })
+            })
+            duration.info({ mode })
+            return result
           })
-          duration.info({ mode })
-          return result
-        }
       }
     }
