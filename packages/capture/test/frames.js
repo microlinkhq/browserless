@@ -3211,6 +3211,25 @@ test('without a budget, an abort while the script is added still loads the page'
   )
 })
 
+test('with a budget, an abort while the script is added removes it before rejecting', async t => {
+  const controller = new AbortController()
+  const reason = new Error('cancelled')
+  const page = createPage()
+  const { evaluateOnNewDocument } = page
+  page.evaluateOnNewDocument = async source => {
+    controller.abort(reason)
+    await runPendingWork()
+    return evaluateOnNewDocument(source)
+  }
+  const goto = createGoto(() => page.events.push(['goto']))
+  const work = captureOnBudget(page, { goto, signal: controller.signal })
+  t.is(await t.throwsAsync(() => work), reason)
+  t.deepEqual(
+    page.events.map(([name]) => name),
+    ['setViewport', 'inject', 'remove']
+  )
+})
+
 test('an abort before the capture starts loads nothing', async t => {
   const reason = new Error('cancelled')
   const page = createPage()
