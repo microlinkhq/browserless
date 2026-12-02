@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [14.7.4](https://github.com/microlinkhq/browserless/compare/v14.7.3...v14.7.4) (2026-12-02)
+
+### Bug Fixes
+
+* **capture:** keep the clock when an iframe is removed ([#1064](https://github.com/microlinkhq/browserless/issues/1064)) ([5c9f870](https://github.com/microlinkhq/browserless/commit/5c9f870bb2aec1fbd522e5df22d5ff67a5504368))
+
 ## [14.7.3](https://github.com/microlinkhq/browserless/compare/v14.7.2...v14.7.3) (2026-12-01)
 
 **Note:** Version bump only for package browserless
