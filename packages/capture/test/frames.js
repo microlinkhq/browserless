@@ -2670,3 +2670,19 @@ test('removing the injected script never holds the result', async t => {
   )
   t.deepEqual(stream, expectedStream({ frames: 3, fps: 30 }))
 })
+
+test('an iframe removed during the clip does not restart the clock', async t => {
+  const removed = {
+    evaluate: () => {
+      throw new Error("Attempted to use detached Frame 'child'.")
+    }
+  }
+  const page = createPage({ childFrames: [removed] })
+  const capture = createFramesCapture({ goto: createGoto() })
+  await capture(page)('https://example.com', {
+    duration: 100,
+    fps: 30,
+    ffmpegPath: test.ffmpegPath
+  })
+  t.deepEqual(page.virtualTimes, [0, 1000 / 30, 2000 / 30])
+})

@@ -27,7 +27,7 @@ const frameCount = ({ duration, fps }) => Math.max(1, Math.round((duration * fps
 
 const frameTime = (frame, fps) => (frame * 1000) / fps
 
-const goToVirtualTime = (frame, ms, mark) =>
+const goToVirtualTime = async (frame, ms, mark) =>
   frame.evaluate(
     ({ ms, mark }) => {
       if (mark && window.__browserlessFrames !== mark) return 'navigated'
