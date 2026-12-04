@@ -2,6 +2,7 @@
 
 const debug = require('debug-logfmt')('browserless:screenshot')
 const createGoto = require('@browserless/goto')
+const { imageSize } = require('@browserless/errors')
 const { extname } = require('node:path')
 const pReflect = require('p-reflect')
 
@@ -236,6 +237,13 @@ const isLossy = ({ type, path }) =>
 // clip so the PNG stays within this many device pixels.
 const FULL_PAGE_PNG_PIXELS = 40000000
 
+// libwebp refuses an image whose width or height passes 16383 pixels, and
+// Chrome answers `Unable to encode screenshot` every time.
+const WEBP_MAX_SIDE = 16383
+
+const isWebp = ({ type, path }) =>
+  type !== undefined ? type === 'webp' : extname(path ?? '').toLowerCase() === '.webp'
+
 const fullPageScreenshotOpts = async (page, screenshotOpts) => {
   if (!screenshotOpts.fullPage || screenshotOpts.clip) return screenshotOpts
   const size = await pReflect(
@@ -248,7 +256,17 @@ const fullPageScreenshotOpts = async (page, screenshotOpts) => {
   const { width, height } = size.value
   if (!(width > 0) || !(height > 0)) return screenshotOpts
   const dpr = page.viewport()?.deviceScaleFactor || 1
-  const pixels = Math.ceil(width * dpr) * Math.ceil(height * dpr)
+  const deviceWidth = Math.ceil(width * dpr)
+  const deviceHeight = Math.ceil(height * dpr)
+  if (isWebp(screenshotOpts) && Math.max(deviceWidth, deviceHeight) > WEBP_MAX_SIDE) {
+    throw imageSize({
+      width: deviceWidth,
+      height: deviceHeight,
+      limit: WEBP_MAX_SIDE,
+      type: 'WebP'
+    })
+  }
+  const pixels = deviceWidth * deviceHeight
   if (pixels <= FULL_PAGE_PNG_PIXELS) return screenshotOpts
   return {
     ...screenshotOpts,
