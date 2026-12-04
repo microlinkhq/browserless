@@ -115,6 +115,7 @@ module.exports = ({ tmpdir } = {}) => {
       extendPage,
       hostPage,
       needsBrowser: needsBrowserOverride,
+      usesPage: usesPageOverride,
       getPage,
       args: baseArgs,
       ...opts
@@ -122,7 +123,7 @@ module.exports = ({ tmpdir } = {}) => {
   ) => {
     assertArgs(baseArgs)
     const code = stringify(fn)
-    const usesPage = createRunFunction.isUsingPage(code)
+    const usesPage = usesPageOverride ?? createRunFunction.isUsingPage(code)
     const needsNetwork =
       needsBrowserOverride === true ||
       createRunFunction.needsBrowser(code, { ...extendPage, ...hostPage }, usesPage)
@@ -150,7 +151,7 @@ module.exports = ({ tmpdir } = {}) => {
     // snippet this function was created with.
     const withPrebuiltSource = (runFunctionOpts, network) =>
       runFunctionOpts.code === code
-        ? { ...runFunctionOpts, needsNetwork: network, source }
+        ? { ...runFunctionOpts, needsNetwork: network, usesPage, source }
         : runFunctionOpts
 
     const splitArgs = ({ args: callArgs, ...callOpts }) => {
