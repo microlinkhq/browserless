@@ -50,6 +50,12 @@ browserlessError.pageRange = createBrowserlessError({
   message: 'Page range exceeds page count'
 })
 
+browserlessError.imageSize = createBrowserlessError({
+  code: 'EIMAGESIZE',
+  message: ({ width, height, limit, type }) =>
+    `Page is ${width}x${height} device pixels, over the ${limit} pixel side limit of ${type}`
+})
+
 const getErrorMessage = rawError => {
   const error = isObject(rawError) && 'error' in rawError ? rawError.error : rawError
   if (typeof error === 'string') return error

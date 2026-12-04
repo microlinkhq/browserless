@@ -67,17 +67,52 @@ test('a full page inside the png budget stays full resolution', async t => {
   t.true(height >= 2000 * 2)
 })
 
-test('a full page webp taller than webp allows is scaled to its side limit', async t => {
+test('a full page webp taller than webp allows fails at once with EIMAGESIZE', async t => {
+  const browserless = await getBrowserContext(t)
+  const url = await runServer(t, ({ res }) => {
+    res.setHeader('content-type', 'text/html')
+    res.end(page(10000))
+  })
+  const webpCaptures = []
+  let attempts = 0
+  const started = Date.now()
+  const error = await t.throwsAsync(
+    browserless.withPage((browserPage, goto) => async () => {
+      attempts += 1
+      const screenshot = browserPage.screenshot.bind(browserPage)
+      browserPage.screenshot = opts => {
+        if (opts?.type === 'webp') webpCaptures.push(opts)
+        return screenshot(opts)
+      }
+      return createScreenshot({ goto })(browserPage)(url, {
+        adblock: false,
+        fullPage: true,
+        timeout: 20000,
+        type: 'webp',
+        viewport: { deviceScaleFactor: 2, height: 800, width: 1280 },
+        waitUntil: 'load'
+      })
+    })()
+  )
+  t.is(error.code, 'EIMAGESIZE')
+  t.is(
+    error.message,
+    `EIMAGESIZE, Page is 2560x20000 device pixels, over the ${WEBP_MAX_SIDE} pixel side limit of WebP`
+  )
+  t.is(attempts, 1)
+  t.deepEqual(webpCaptures, [])
+  t.true(Date.now() - started < 5000, `${Date.now() - started}ms`)
+})
+
+test('a full page webp inside its side limit stays full resolution', async t => {
   const data = await shoot(
     t,
-    page(10000),
+    page(4000),
     { deviceScaleFactor: 2, height: 800, width: 1280 },
     'webp'
   )
   t.is(Buffer.from(data.subarray(8, 12)).toString('ascii'), 'WEBP')
-  const { height, width } = webpSize(data)
-  t.true(height <= WEBP_MAX_SIDE, `${width}x${height}`)
-  t.true(height > WEBP_MAX_SIDE - 100, `${width}x${height}`)
+  t.deepEqual(webpSize(data), { width: 1280 * 2, height: 4000 * 2 })
 })
 
 test('a full page png of the same height keeps its full side', async t => {

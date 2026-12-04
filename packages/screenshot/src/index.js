@@ -2,6 +2,7 @@
 
 const debug = require('debug-logfmt')('browserless:screenshot')
 const createGoto = require('@browserless/goto')
+const { imageSize } = require('@browserless/errors')
 const { extname } = require('node:path')
 const pReflect = require('p-reflect')
 
@@ -243,16 +244,6 @@ const WEBP_MAX_SIDE = 16383
 const isWebp = ({ type, path }) =>
   type !== undefined ? type === 'webp' : extname(path ?? '').toLowerCase() === '.webp'
 
-const fullPageScale = ({ width, height, dpr, screenshotOpts }) => {
-  const deviceWidth = Math.ceil(width * dpr)
-  const deviceHeight = Math.ceil(height * dpr)
-  const pixelScale = Math.sqrt(FULL_PAGE_PNG_PIXELS / (deviceWidth * deviceHeight))
-  const sideScale = isWebp(screenshotOpts)
-    ? WEBP_MAX_SIDE / Math.max(deviceWidth, deviceHeight)
-    : Infinity
-  return Math.min(pixelScale, sideScale)
-}
-
 const fullPageScreenshotOpts = async (page, screenshotOpts) => {
   if (!screenshotOpts.fullPage || screenshotOpts.clip) return screenshotOpts
   const size = await pReflect(
@@ -265,13 +256,29 @@ const fullPageScreenshotOpts = async (page, screenshotOpts) => {
   const { width, height } = size.value
   if (!(width > 0) || !(height > 0)) return screenshotOpts
   const dpr = page.viewport()?.deviceScaleFactor || 1
-  const scale = fullPageScale({ width, height, dpr, screenshotOpts })
-  if (scale >= 1) return screenshotOpts
+  const deviceWidth = Math.ceil(width * dpr)
+  const deviceHeight = Math.ceil(height * dpr)
+  if (isWebp(screenshotOpts) && Math.max(deviceWidth, deviceHeight) > WEBP_MAX_SIDE) {
+    throw imageSize({
+      width: deviceWidth,
+      height: deviceHeight,
+      limit: WEBP_MAX_SIDE,
+      type: 'WebP'
+    })
+  }
+  const pixels = deviceWidth * deviceHeight
+  if (pixels <= FULL_PAGE_PNG_PIXELS) return screenshotOpts
   return {
     ...screenshotOpts,
     captureBeyondViewport: true,
     fullPage: false,
-    clip: { height, scale, width, x: 0, y: 0 }
+    clip: {
+      height,
+      scale: Math.sqrt(FULL_PAGE_PNG_PIXELS / pixels),
+      width,
+      x: 0,
+      y: 0
+    }
   }
 }
 
