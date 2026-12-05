@@ -68,9 +68,12 @@ const removing = { removeConsent: true, adblock: false }
 const ISSUE_PAGES = [
   {
     name: 'prestontravelcentre',
-    banner: ['We use cookies to enhance your browsing experience'],
+    banner: [
+      'We use cookies to enhance your browsing experience',
+      'You will find detailed information about all cookies under each consent category below'
+    ],
     page: 'Most recent',
-    removed: { known: 1 }
+    removed: { known: 2 }
   },
   {
     name: 'kaplaninternational',
@@ -546,24 +549,14 @@ test('a consent tool container that never mentions cookies or consent is kept', 
   t.deepEqual(countsOf(removed), NONE)
 })
 
-test('a hidden consent tool container longer than a notice is kept', async t => {
-  const { removed } = await removeAfterGoto(
+test('a hidden consent tool preference center longer than a notice is removed', async t => {
+  const preferences = 'Choose which cookies we may set for you. '.repeat(30)
+  const { removed, html } = await removeAfterGoto(
     t,
-    `${ARTICLE}<div id="onetrust-pc-sdk" hidden><p>${'Choose which cookies we may set for you. '.repeat(
-      16
-    )}</p></div>`
+    `${ARTICLE}<div id="onetrust-pc-sdk" hidden><p>${preferences}</p></div>`
   )
-  t.deepEqual(countsOf(removed), NONE)
-})
-
-test('a hidden consent tool container up to a notice long is removed', async t => {
-  const { removed } = await removeAfterGoto(
-    t,
-    `${ARTICLE}<div id="onetrust-pc-sdk" hidden><p>${'Choose which cookies we may set for you. '.repeat(
-      14
-    )}</p></div>`
-  )
-  t.is(removed.known, 1)
+  t.deepEqual(countsOf(removed), { ...NONE, known: 1 })
+  t.false(html.includes('Choose which cookies'))
 })
 
 for (const structure of ['main', 'article', 'h1', 'div role="main"']) {

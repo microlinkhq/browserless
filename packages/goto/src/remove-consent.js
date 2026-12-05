@@ -185,9 +185,7 @@ function removeConsentElements (budgetMs) {
 
   const isKnownContainer = el => {
     if (holdsStructure(el)) return false
-    const { content } = textOf(el)
-    if (!CONSENT_WORD.test(content)) return false
-    return content.length <= MAX_NOTICE_TEXT || !isHidden(el)
+    return CONSENT_WORD.test(textOf(el).content)
   }
 
   const isNotice = el => {
