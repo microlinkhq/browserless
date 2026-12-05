@@ -15,6 +15,7 @@ const { getClientHints } = require('./client-hints')
 const networkIdle = require('./network-idle')
 const adblock = require('./adblock')
 const dismiss = require('./dismiss')
+const removeConsent = require('./remove-consent')
 const permissions = require('./permissions')
 const { getScreen } = require('./screen')
 
@@ -415,6 +416,7 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
       mediaType,
       modules,
       notifications = false,
+      removeConsent: withRemoveConsent = false,
       scripts,
       scroll,
       stubStylesheets = false,
@@ -748,6 +750,14 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
 
       if (isWaitUntilAuto) {
         await waitUntilAuto(page, { response, timeout: gotoTimeout })
+      }
+
+      if (withRemoveConsent) {
+        await run({
+          fn: removeConsent(page),
+          timeout: actionTimeout,
+          debug: 'removeConsent'
+        })
       }
 
       if (flattenShadowDOM) {
