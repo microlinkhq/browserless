@@ -724,13 +724,15 @@ default: `false`
 
 Removes cookie consent banners from the DOM once the page is ready. Closing a banner usually only hides it, so its text stays in [page.content](https://pptr.dev/api/puppeteer.page.content), and a parser without CSS reads it as page text, for example as the description of a page with no `meta description`.
 
-It removes:
+It aims at precision: a banner left in the page costs a worse description, while removed content costs the page. It removes:
 
-- The elements that the consent tool's rule detects, when [adblock](#adblock) handled a known one.
-- Elements whose `id` or `class` names a consent banner or tool (`cookie-banner`, `cookie-law-info-bar`, `*consent*`, `*gdpr*`, `cky-*`, `onetrust`, `didomi`, `qc-cmp2-*`, `iubenda-cs-*`, `BorlabsCookieBox`, …), when they are not rendered, or when they sit over the page (`fixed`, `sticky` or `absolute` themselves, or inside a `fixed` or `sticky` element that does not hold most of the page).
-- Elements fixed to the viewport whose text reads as a cookie notice (it mentions cookies or consent and words such as *use*, *accept* or *privacy*), up to 600 characters, unless they are or hold a `nav` or `header`.
+- The elements that the consent tool's own rule detects, when [adblock](#adblock) found that tool's popup on the page.
+- The containers of known consent tools (OneTrust, Cookiebot, CookieYes, Didomi, Usercentrics, Quantcast, Iubenda, Borlabs, Complianz, tarteaucitron, Osano, Google's cookie bar, Sourcepoint, …), by their exact `id` or `class`.
+- Any other element, only when it reads as a cookie notice: it is hidden or pinned (`position: fixed` or `sticky`), its text is at most 600 characters, mentions cookies in a notice sentence ("we use cookies", "this site uses cookies", "nous utilisons des cookies", "wir verwenden Cookies", …), and it holds an answer (a button, a link, or a short label such as "Got it" or "Accept"). Hidden elements are only considered when their `id` or `class` names a consent banner (`cookie-banner`, `cookie-notice`, `consent-popup`, …).
 
-It never removes `html`, `body`, `main`, `article`, or an element that holds one of them. A rendered element that holds more than half of the page text is kept too.
+The first two never remove an element that is or holds `main`, `article`, `h1` or `[role=main]`, nor a visible element that holds more than a quarter of the visible page text. A notice is never a `nav` or `header`, nor holds one. Elements inside open shadow roots are covered too.
+
+The whole pass has a time budget of 150ms in the page. A page that needs longer is left untouched.
 
 It is off by default because it changes the page: a screenshot taken after it no longer shows the banners it removed.
 

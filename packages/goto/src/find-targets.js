@@ -4,18 +4,13 @@ function findTargets (selector) {
   const matches = (part, parent) => {
     if (typeof part !== 'string') return []
     if (part.startsWith('xpath/')) {
-      let snapshot
-      try {
-        snapshot = document.evaluate(
-          part.slice('xpath/'.length),
-          parent,
-          null,
-          window.XPathResult.ORDERED_NODE_SNAPSHOT_TYPE,
-          null
-        )
-      } catch {
-        return []
-      }
+      const snapshot = document.evaluate(
+        part.slice('xpath/'.length),
+        parent,
+        null,
+        window.XPathResult.ORDERED_NODE_SNAPSHOT_TYPE,
+        null
+      )
       const nodes = []
       for (let index = 0; index < snapshot.snapshotLength; index++) {
         nodes.push(snapshot.snapshotItem(index))

@@ -217,7 +217,7 @@ const startDetecting = (consent, graceMs = POPUP_DETECTION_GRACE_MS) => {
 
 const endsBefore = (deferred, ms) => !isPending(deferred) || deferred.until < Date.now() + ms
 
-const createConsent = () => ({ detecting: undefined, popup: undefined, cmps: new Set() })
+const createConsent = () => ({ detecting: undefined, popup: undefined, shownCmps: new Set() })
 
 const resetConsent = page => {
   const consent = page._autoconsentConsent
@@ -251,8 +251,8 @@ const closePopup = async ({ page, client, executionContextId, cmp, timeout }) =>
   popup.resolve()
 }
 
-const getDetectedPopupSelectors = async page => {
-  const cmps = page._autoconsentConsent?.cmps
+const getShownPopupSelectors = async page => {
+  const cmps = page._autoconsentConsent?.shownCmps
   if (!cmps || cmps.size === 0) return []
   const popupSelectors = await getPopupSelectors().catch(() => new Map())
   return [...cmps].flatMap(cmp => popupSelectors.get(cmp) || [])
@@ -379,7 +379,6 @@ const onMessage = async ({ page, client, executionContextId, message, timeout })
     case 'cmpDetected': {
       debug(message.type, { cmp: message.cmp })
       const consent = page._autoconsentConsent
-      consent?.cmps.add(message.cmp)
       if (!consent || isPending(consent.detecting)) break
       startDetecting(consent)
       break
@@ -389,7 +388,7 @@ const onMessage = async ({ page, client, executionContextId, message, timeout })
       debug(message.type, { cmp: message.cmp })
       const consent = page._autoconsentConsent
       if (!consent) break
-      consent.cmps.add(message.cmp)
+      consent.shownCmps.add(message.cmp)
       if (!isPending(consent.popup)) consent.popup = createDeferred()
       consent.detecting?.resolve()
       break
@@ -397,7 +396,7 @@ const onMessage = async ({ page, client, executionContextId, message, timeout })
 
     case 'autoconsentDone':
       debug(message.type, { cmp: message.cmp })
-      page._autoconsentConsent?.cmps.add(message.cmp)
+      page._autoconsentConsent?.shownCmps.add(message.cmp)
       return closePopup({ page, client, executionContextId, cmp: message.cmp, timeout })
 
     case 'optOutResult':
@@ -556,7 +555,7 @@ const enableBlockingInPage = (page, run, timeout) => {
 module.exports = {
   closePopup,
   enableBlockingInPage,
-  getDetectedPopupSelectors,
+  getShownPopupSelectors,
   runAutoConsent,
   waitForConsent,
   waitForPopupHidden,

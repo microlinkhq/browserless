@@ -2,70 +2,136 @@
 
 const debug = require('debug-logfmt')('browserless:goto:remove-consent')
 
-const { getDetectedPopupSelectors } = require('./adblock')
+const { getShownPopupSelectors } = require('./adblock')
 const findTargets = require('./find-targets')
 
-function removeConsentElements (findTargets, popupSelectors) {
-  const NAME_FRAGMENTS = [
-    'cookie',
-    'consent',
-    'gdpr',
-    'onetrust',
-    'cky-',
-    'qc-cmp',
-    'didomi',
-    'usercentrics',
-    'osano',
-    'iubenda',
-    'borlabs'
-  ]
-  const NAMED = NAME_FRAGMENTS.flatMap(fragment => [
-    `[id*="${fragment}" i]`,
-    `[class*="${fragment}" i]`
-  ]).join(',')
-  const CONSENT_NAME =
-    /consent|gdpr|onetrust|cookiebot|qc-cmp|didomi|usercentrics|osano-cm|iubenda-cs|borlabscookie|(?:^|[^a-z])cky-|cookie[-_]?(?:banner|bar|box|law|notice|notif|popup|modal|message|msg|dialog|overlay|wall|alert|warning|disclaimer|accept|consent|preferences|settings)/i
-  const CONSENT_TEXT = /cookie|consent|gdpr|rgpd/i
-  const CONSENT_SENTENCE =
-    /\b(?:use|uses|using|accept|agree|consent|privacy|policy)\b|utilis|usamos|utiliza|verwend|nutzt|akzept|gebruik|používa|accett|cookie[- ]?(?:policy|settings)/i
-  const PROTECTED = 'html,body,main,article,[role=main]'
-  const NON_CONTENT = 'script,style,link,meta,template,noscript'
-  const NAVIGATION = 'nav,header,[role=navigation],[role=banner]'
-  const IGNORED_TEXT_PARENTS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT'])
-  const MAX_PAGE_TEXT_SHARE = 0.5
-  const MAX_UNNAMED_BANNER_TEXT = 600
+const BUDGET_MS = 150
 
-  const removed = { popup: 0, named: 0, text: 0 }
+function removeConsentElements (findTargets, popupSelectors, budgetMs) {
+  const startedAt = window.performance.now()
+
+  const KNOWN_IDS = [
+    'axeptio_overlay',
+    'borlabscookiebox',
+    'ccc',
+    'cliSettingsPopup',
+    'cmplz-cookiebanner-container',
+    'consent_blackbar',
+    'cookie-law-info-again',
+    'cookie-law-info-bar',
+    'cookiefirst-root',
+    'cookiescript_injected_wrapper',
+    'cybotcookiebotdialog',
+    'didomi-host',
+    'iubenda-cs-banner',
+    'moove_gdpr_cookie_info_bar',
+    'moove_gdpr_cookie_modal',
+    'onetrust-banner-sdk',
+    'onetrust-consent-sdk',
+    'onetrust-pc-sdk',
+    'qc-cmp2-container',
+    'tarteaucitronalertbig',
+    'tarteaucitronroot',
+    'truste-consent-track',
+    'usercentrics-cmp-ui',
+    'usercentrics-root'
+  ]
+  const KNOWN_CLASSES = [
+    'cc-window',
+    'cky-btn-revisit-wrapper',
+    'cky-consent-container',
+    'cky-modal',
+    'cky-overlay',
+    'cli-modal',
+    'cmplz-cookiebanner',
+    'didomi-popup-container',
+    'evidon-banner',
+    'fc-consent-root',
+    'glue-cookie-notification-bar',
+    'osano-cm-dialog',
+    'osano-cm-window',
+    'pea_cook_wrapper',
+    'qc-cmp2-container'
+  ]
+  const KNOWN = [
+    ...KNOWN_IDS.map(id => `[id="${id}" i]`),
+    ...KNOWN_CLASSES.map(name => `[class~="${name}" i]`),
+    '[id^="sp_message_container_"]'
+  ].join(',')
+  const NAMED = ['cookie', 'consent', 'gdpr']
+    .flatMap(fragment => [`[id*="${fragment}" i]`, `[class*="${fragment}" i]`])
+    .join(',')
+  const CONSENT_NAME =
+    /(?:^|[-_\s])(?:cookies?|consent|gdpr)[-_]?(?:banner|bar|box|consent|dialog|law|message|modal|msg|notice|notification|overlay|popup|prompt|wall|warning)(?=$|[-_\s])/i
+  const COOKIE = /cookie/i
+  const NOTICE = new RegExp(
+    [
+      '\\bwe use cookies\\b',
+      '\\b(?:this|our) (?:web ?site|site) uses cookies\\b',
+      '\\buses cookies (?:to|from|for)\\b',
+      '\\bby (?:continuing|using|browsing|clicking)\\b.{0,100}\\byou (?:agree|accept|consent)\\b',
+      '\\baccept (?:all )?cookies\\b',
+      'nous utilisons des cookies',
+      'utilise des cookies',
+      'accepte[rz]? (?:les |tous les )?cookies',
+      '(?:utilizamos|usamos|utiliza|usa) (?:las |os )?cookies',
+      'aceptar? (?:todas )?(?:las )?cookies',
+      'aceitar (?:os )?cookies',
+      'verwende[nt] cookies',
+      'nutzt cookies',
+      'cookies akzeptieren',
+      'gebruik(?:t|en)? (?:van )?cookies',
+      'accepteer (?:alle )?cookies',
+      'met cookies werkt',
+      'utilizz(?:a|iamo) (?:i )?cookie',
+      'accett[ao] (?:tutti i )?cookie',
+      'použív(?:a|á|áme|ame) (?:súbory )?cookies'
+    ].join('|'),
+    'i'
+  )
+  const ANSWER =
+    /^(?:ok(?:ay)?|ok,? got it|got it|i agree|agree|accept(?: all)?(?: cookies)?|allow(?: all)?(?: cookies)?|reject(?: all)?|decline|deny|close|dismiss|accepter|tout accepter|refuser|aceptar(?: todo)?|rechazar|akzeptieren|alle akzeptieren|ablehnen|accetta|rifiuta|accepteer|ja,? ik accepteer cookies|weigeren|prijať(?: všetko| len nevyhnutné)?|súhlasím|souhlasím)$/i
+  const CONTROL = 'button,a[href],[role=button],input[type=button],input[type=submit]'
+  const STRUCTURAL = 'main,article,h1,[role=main]'
+  const NAVIGATION = 'nav,header,[role=navigation],[role=banner]'
+  const SKIPPED_TEXT = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT'])
+  const MAX_NOTICE_TEXT = 600
+  const MAX_VISIBLE_SHARE = 0.25
+  const MAX_NAMED_CANDIDATES = 50
+  const MAX_COOKIE_TEXTS = 300
+  const BUDGET_CHECK_EVERY = 512
+
+  class OutOfBudget extends Error {}
+  let steps = 0
+  const tick = () => {
+    if (++steps % BUDGET_CHECK_EVERY === 0 && window.performance.now() - startedAt > budgetMs) {
+      throw new OutOfBudget()
+    }
+  }
+
+  const removed = { popup: 0, known: 0, named: 0, text: 0 }
   if (!document.body) return removed
 
-  const isContentText = node => !IGNORED_TEXT_PARENTS.has(node.parentElement?.nodeName)
+  const isContentText = node => !SKIPPED_TEXT.has(node.parentElement?.nodeName)
 
-  const textLength = root => {
+  const contentText = root => {
     const walker = document.createTreeWalker(root, window.NodeFilter.SHOW_TEXT)
-    let length = 0
+    const texts = []
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      if (isContentText(node)) length += node.nodeValue.trim().length
+      tick()
+      if (isContentText(node)) texts.push(node.nodeValue)
     }
-    return length
+    return texts.join(' ').replace(/\s+/g, ' ').trim()
   }
 
-  const walkPageText = () => {
-    const walker = document.createTreeWalker(document.body, window.NodeFilter.SHOW_TEXT)
-    const consentTexts = []
-    let length = 0
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      if (!isContentText(node)) continue
-      length += node.nodeValue.trim().length
-      if (CONSENT_TEXT.test(node.nodeValue)) consentTexts.push(node)
+  const shadowRootsOf = root => {
+    const roots = []
+    for (const el of root.querySelectorAll('*')) {
+      tick()
+      if (el.shadowRoot) roots.push(el.shadowRoot, ...shadowRootsOf(el.shadowRoot))
     }
-    return { length, consentTexts }
+    return roots
   }
-
-  const page = walkPageText()
-
-  const isProtected = el => el.matches(PROTECTED) || el.querySelector(PROTECTED) !== null
-
-  const holdsPageText = el => textLength(el) > page.length * MAX_PAGE_TEXT_SHARE
 
   const isHidden = el => {
     const { display, visibility, opacity } = window.getComputedStyle(el)
@@ -73,48 +139,49 @@ function removeConsentElements (findTargets, popupSelectors) {
     return el.getClientRects().length === 0 || visibility === 'hidden' || opacity === '0'
   }
 
-  const positionOf = el => window.getComputedStyle(el).position
+  const isPinned = el => {
+    const { position } = window.getComputedStyle(el)
+    return position === 'fixed' || position === 'sticky'
+  }
 
-  const isOverlay = el => {
-    const position = positionOf(el)
-    if (position === 'fixed' || position === 'sticky' || position === 'absolute') return true
-    for (let node = el.parentElement; node && node !== document.body; node = node.parentElement) {
-      const ancestorPosition = positionOf(node)
-      if (ancestorPosition === 'fixed' || ancestorPosition === 'sticky') return !holdsPageText(node)
+  const holdsStructure = el => el.matches(STRUCTURAL) || el.querySelector(STRUCTURAL) !== null
+
+  const hasAnswer = el => {
+    if (el.querySelector(CONTROL) !== null) return true
+    for (const child of el.querySelectorAll('*')) {
+      if (ANSWER.test(child.textContent.trim())) return true
     }
     return false
   }
 
-  const fixedAncestors = new Map()
-  const closestFixed = el => {
-    const visited = []
-    let found
-    for (let node = el; node && node !== document.body; node = node.parentElement) {
-      if (fixedAncestors.has(node)) {
-        found = fixedAncestors.get(node)
-        break
-      }
-      visited.push(node)
-      if (positionOf(node) === 'fixed') {
-        found = node
-        break
-      }
+  const isNotice = el => {
+    if (holdsStructure(el) || el.matches(NAVIGATION) || el.querySelector(NAVIGATION) !== null) {
+      return false
     }
-    for (const node of visited) fixedAncestors.set(node, found)
-    return found
+    const text = contentText(el)
+    return text.length <= MAX_NOTICE_TEXT && COOKIE.test(text) && NOTICE.test(text) && hasAnswer(el)
   }
 
-  const isUnnamedBanner = el =>
-    !el.matches(NAVIGATION) &&
-    el.querySelector(NAVIGATION) === null &&
-    textLength(el) <= MAX_UNNAMED_BANNER_TEXT &&
-    CONSENT_SENTENCE.test(el.textContent)
+  let pageVisibleText
+  const visibleShare = el => {
+    pageVisibleText ??= document.body.innerText.length
+    return el.innerText.length / pageVisibleText
+  }
+
+  const isConsentToolContainer = el =>
+    !holdsStructure(el) &&
+    (contentText(el).length <= MAX_NOTICE_TEXT ||
+      isHidden(el) ||
+      visibleShare(el) <= MAX_VISIBLE_SHARE)
+
+  const hasConsentName = el =>
+    CONSENT_NAME.test(el.id) || CONSENT_NAME.test(el.getAttribute('class') || '')
 
   const marked = new Map()
-
   const mark = (el, reason) => {
-    if (marked.has(el) || el.nodeType !== 1 || isProtected(el)) return
-    marked.set(el, reason)
+    if (!marked.has(el) && el !== document.body && el !== document.documentElement) {
+      marked.set(el, reason)
+    }
   }
 
   const hasMarkedAncestor = el => {
@@ -124,25 +191,81 @@ function removeConsentElements (findTargets, popupSelectors) {
     return false
   }
 
-  for (const selector of popupSelectors) {
-    for (const el of findTargets(selector)) mark(el, 'popup')
+  const pinnedAncestors = new Map()
+  const closestPinned = el => {
+    const visited = []
+    let found
+    for (let node = el; node && node !== document.body; node = node.parentElement) {
+      tick()
+      if (pinnedAncestors.has(node)) {
+        found = pinnedAncestors.get(node)
+        break
+      }
+      visited.push(node)
+      if (isPinned(node)) {
+        found = node
+        break
+      }
+    }
+    for (const node of visited) pinnedAncestors.set(node, found)
+    return found
   }
 
-  for (const el of document.body.querySelectorAll(NAMED)) {
-    if (el.matches(NON_CONTENT) || hasMarkedAncestor(el)) continue
-    if (!CONSENT_NAME.test(`${el.id} ${el.getAttribute('class') || ''}`)) continue
-    if (isHidden(el)) mark(el, 'named')
-    else if (isOverlay(el) && !holdsPageText(el)) mark(el, 'named')
+  const cookieTextsOf = root => {
+    const walker = document.createTreeWalker(root, window.NodeFilter.SHOW_TEXT)
+    const nodes = []
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      tick()
+      if (isContentText(node) && COOKIE.test(node.nodeValue)) {
+        nodes.push(node)
+        if (nodes.length >= MAX_COOKIE_TEXTS) break
+      }
+    }
+    return nodes
   }
 
-  const banners = new Set()
-  for (const node of page.consentTexts) {
-    const banner = closestFixed(node.parentElement)
-    if (banner) banners.add(banner)
-  }
-  for (const banner of banners) {
-    if (hasMarkedAncestor(banner) || !isUnnamedBanner(banner) || holdsPageText(banner)) continue
-    mark(banner, 'text')
+  try {
+    for (const selector of popupSelectors) {
+      let targets = []
+      try {
+        targets = findTargets(selector)
+      } catch {}
+      for (const el of targets) {
+        if (el.nodeType === 1 && isConsentToolContainer(el)) mark(el, 'popup')
+      }
+    }
+
+    const roots = [document.body, ...shadowRootsOf(document.body)]
+
+    for (const root of roots) {
+      for (const el of root.querySelectorAll(KNOWN)) {
+        if (isConsentToolContainer(el)) mark(el, 'known')
+      }
+    }
+
+    for (const root of roots) {
+      let candidates = 0
+      for (const el of root.querySelectorAll(NAMED)) {
+        tick()
+        if (!hasConsentName(el)) continue
+        if (++candidates > MAX_NAMED_CANDIDATES) break
+        if ((isHidden(el) || isPinned(el)) && isNotice(el)) mark(el, 'named')
+      }
+    }
+
+    const pinned = new Set()
+    for (const root of roots) {
+      for (const node of cookieTextsOf(root)) {
+        const banner = closestPinned(node.parentElement)
+        if (banner) pinned.add(banner)
+      }
+    }
+    for (const banner of pinned) {
+      if (isNotice(banner)) mark(banner, 'text')
+    }
+  } catch (error) {
+    if (error instanceof OutOfBudget) return { ...removed, outOfBudget: true }
+    throw error
   }
 
   for (const [el, reason] of marked) {
@@ -154,12 +277,15 @@ function removeConsentElements (findTargets, popupSelectors) {
   return removed
 }
 
-const toExpression = popupSelectors =>
-  `(${removeConsentElements})(${findTargets}, ${JSON.stringify(popupSelectors)})`
+const toExpression = (popupSelectors, budgetMs) =>
+  `(${removeConsentElements})(${findTargets}, ${JSON.stringify(popupSelectors)}, ${budgetMs})`
 
-const removeConsent = async page => {
-  const popupSelectors = await getDetectedPopupSelectors(page)
-  const removed = await page.mainFrame().isolatedRealm().evaluate(toExpression(popupSelectors))
+const removeConsent = async (page, { budgetMs = BUDGET_MS, popupSelectors } = {}) => {
+  popupSelectors ??= await getShownPopupSelectors(page)
+  const removed = await page
+    .mainFrame()
+    .isolatedRealm()
+    .evaluate(toExpression(popupSelectors, budgetMs))
   debug(removed)
   return removed
 }
