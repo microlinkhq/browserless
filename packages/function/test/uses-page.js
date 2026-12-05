@@ -8,12 +8,20 @@ const template = require('../src/template')
 const spyOnIsUsingPage = () => {
   const original = template.isUsingPage
   const calls = []
-  template.isUsingPage = code => {
+  const spy = code => {
     calls.push(code)
     return original(code)
   }
-  return { calls, restore: () => (template.isUsingPage = original) }
+  template.isUsingPage = spy
+  createRunFunction.isUsingPage = spy
+  const restore = () => {
+    template.isUsingPage = original
+    createRunFunction.isUsingPage = original
+  }
+  return { calls, restore }
 }
+
+const UNPARSEABLE = '({ page }) => {'
 
 const run = async opts => {
   const spy = spyOnIsUsingPage()
@@ -113,4 +121,16 @@ test('the code the option was given for skips the parse', async t => {
     spy.restore()
   }
   t.deepEqual(spy.calls, [])
+})
+
+test('usesPage false runs code it never parses', async t => {
+  await t.throwsAsync(run({ code: UNPARSEABLE }), { name: 'SyntaxError' })
+  await t.notThrowsAsync(run({ code: UNPARSEABLE, usesPage: false }))
+})
+
+test('usesPage false creates a function from code it never parses', t => {
+  const createFunction = require('..')()
+  t.teardown(() => createFunction.teardown())
+  t.throws(() => createFunction(UNPARSEABLE), { name: 'SyntaxError' })
+  t.notThrows(() => createFunction(UNPARSEABLE, { usesPage: false }))
 })

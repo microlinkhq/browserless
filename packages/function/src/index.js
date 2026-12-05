@@ -243,10 +243,10 @@ module.exports = ({ tmpdir } = {}) => {
       const task = () =>
         pRetry(run, {
           retries: retry,
-          onFailedAttempt: error => {
+          onFailedAttempt: async error => {
             if (error.name === 'AbortError') throw error
             abortIfTimedOut()
-            if (onAttemptFailed) onAttemptFailed(error)
+            if (onAttemptFailed) await onAttemptFailed(error)
             const isRetryable =
               error.code === 'EBRWSRCONTEXTCONNRESET' ||
               error.code === 'EPROTOCOL' ||

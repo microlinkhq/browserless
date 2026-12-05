@@ -462,3 +462,31 @@ test('onAttemptFailed stops the retry when it throws', async t => {
   t.is(error, stop)
   t.is(calls, 1)
 })
+
+test('an async onAttemptFailed that rejects stops the retry', async t => {
+  const context = await browserless.createContext()
+  t.teardown(() => context.destroyContext())
+
+  const dead = await context.page('stopped-async')
+  await dead.goto(fileUrl)
+  await dead.close()
+
+  let calls = 0
+  const stop = new Error('denied, do not retry')
+  const error = await t.throwsAsync(
+    browserlessFunction(TITLE_FN, {
+      getPage: async () => {
+        calls++
+        return { page: dead }
+      },
+      onAttemptFailed: async () => {
+        throw stop
+      },
+      retry: 2,
+      timeout: 120000
+    })(fileUrl)
+  )
+
+  t.is(error, stop)
+  t.is(calls, 1)
+})
