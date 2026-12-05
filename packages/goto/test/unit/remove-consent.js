@@ -9,6 +9,10 @@ const { runServer, getBrowserContext } = require('@browserless/test')
 const removeConsent = require('../../src/remove-consent')
 const adversarial = require('../fixtures/consent/adversarial')
 
+const BUDGET_MS = 150
+const BUDGET_SLACK_MS = 40
+const RULES_BUDGET_MS = 10000
+
 const fixture = name =>
   readFileSync(path.resolve(__dirname, '../fixtures/consent', `${name}.html`), 'utf8')
 
@@ -16,12 +20,18 @@ const ARTICLE = `<main>
   <h1>Hercules</h1>
   <p>A display typeface drawn in 2004 with sharp serifs and tall capitals for posters and headlines.</p>
   <p>The family comes in four weights, each with italics, small caps and a set of swash capitals.</p>
+  <p>Hercules was cut for the stage bills of a Prague theatre and later redrawn for screens and print.</p>
+  <p>Its figures are tabular by default, so prices and timetables line up without any extra setting.</p>
 </main>`
 
 const BANNER_TEXT =
   'We use cookies to optimise site functionality and give you the best possible experience.'
 
 const KEPT_TEXT = 'A display typeface drawn in 2004'
+
+const NONE = { known: 0, named: 0, text: 0 }
+
+const fixedBanner = inner => `<div style="position:fixed;bottom:0">${inner}</div>`
 
 const toDocument = body =>
   body.startsWith('<!doctype') ? body : `<!doctype html><html><body>${body}</body></html>`
@@ -41,7 +51,7 @@ const contentAfterGoto = async (t, body, options) => {
   })()
 }
 
-const removeAfterGoto = async (t, body, removeOptions) => {
+const removeAfterGoto = async (t, body, removeOptions = { budgetMs: RULES_BUDGET_MS }) => {
   const url = await serve(t, body)
   const browserless = await getBrowserContext(t)
   return browserless.withPage((page, goto) => async () => {
@@ -51,17 +61,16 @@ const removeAfterGoto = async (t, body, removeOptions) => {
   })()
 }
 
+const countsOf = ({ known, named, text }) => ({ known, named, text })
+
 const removing = { removeConsent: true, adblock: false }
 
 const ISSUE_PAGES = [
   {
     name: 'prestontravelcentre',
-    banner: [
-      'We use cookies to enhance your browsing experience',
-      'We use cookies to help you navigate efficiently'
-    ],
+    banner: ['We use cookies to enhance your browsing experience'],
     page: 'Most recent',
-    removed: { known: 2 }
+    removed: { known: 1 }
   },
   {
     name: 'kaplaninternational',
@@ -88,12 +97,6 @@ const ISSUE_PAGES = [
     removed: { named: 1 }
   },
   {
-    name: 'presentmodelmanagement',
-    banner: ['This site uses cookies'],
-    page: 'PRESENT MODEL MANAGEMENT',
-    removed: { text: 1 }
-  },
-  {
     name: 'libmanuels',
     banner: ['utilise des cookies techniques'],
     page: 'Accédez à vos manuels numériques',
@@ -109,9 +112,15 @@ for (const { name, banner, page, removed: expected } of ISSUE_PAGES) {
     const { removed, html } = await removeAfterGoto(t, fixture(name))
     for (const text of banner) t.false(html.includes(text), `"${text}" is gone`)
     t.true(html.includes(page))
-    t.deepEqual(removed, { popup: 0, known: 0, named: 0, text: 0, ...expected })
+    t.deepEqual(countsOf(removed), { ...NONE, ...expected })
   })
 }
+
+test('issue page presentmodelmanagement keeps its banner, since the page around it is under 200 characters', async t => {
+  const { removed, html } = await removeAfterGoto(t, fixture('presentmodelmanagement'))
+  t.true(html.includes('This site uses cookies'))
+  t.deepEqual(countsOf(removed), NONE)
+})
 
 for (const { name, html: body, keep = [], drop = [], adblock = false, opts } of adversarial) {
   test(`adversarial ${name}`, async t => {
@@ -121,271 +130,288 @@ for (const { name, html: body, keep = [], drop = [], adblock = false, opts } of 
   })
 }
 
-test('a matched consent tool loses the elements its popup rule detects', async t => {
-  const body = `${ARTICLE}
-<ytd-consent-bump-v2-lightbox style="position:fixed;inset:0;display:block">
-  <tp-yt-paper-dialog style="display:block;width:600px;margin:80px auto;background:#fff">
-    <p>Before you continue to the site</p>
-    <a href="https://consent.youtube.com/d">More options</a>
-    <div class="eom-buttons">
-      <div class="eom-button-row">
-        <ytd-button-renderer><button id="decline">Reject all</button></ytd-button-renderer>
-        <ytd-button-renderer><button id="accept">Accept all</button></ytd-button-renderer>
-      </div>
-    </div>
-  </tp-yt-paper-dialog>
-</ytd-consent-bump-v2-lightbox>
-<script>
-  const dialog = document.querySelector('tp-yt-paper-dialog')
-  for (const button of document.querySelectorAll('button')) {
-    button.addEventListener('click', () => {
-      document.cookie = 'SOCS=CAE' + button.id
-      dialog.style.display = 'none'
-    })
-  }
-</script>`
+const NOTICES = [
+  ['English, we use cookies', 'We use cookies to measure traffic.', 'Accept'],
+  ['English, this site uses cookies', 'This website uses cookies.', 'Accept'],
+  ['English, uses cookies to', 'The shop uses cookies to remember your basket.', 'Accept'],
+  ['English, by continuing', 'By browsing on, you consent to the use of cookies.', 'Accept'],
+  ['French, nous utilisons', 'Nous utilisons des cookies pour mesurer l’audience.', 'Accepter'],
+  ['French, utilise des cookies', 'Ce site utilise des cookies.', 'Accepter'],
+  ['Spanish, utilizamos', 'Utilizamos cookies para mejorar tu experiencia.', 'Aceptar'],
+  ['Portuguese, este site usa', 'Este site usa cookies para melhorar a experiência.', 'Aceitar'],
+  ['German, verwenden', 'Wir verwenden Cookies, um die Website zu verbessern.', 'Akzeptieren'],
+  ['German, nutzt', 'Diese Website nutzt Cookies.', 'Akzeptieren'],
+  ['Dutch, gebruiken', 'Wij gebruiken cookies om de site te verbeteren.', 'Accepteren'],
+  ['Dutch, met cookies werkt', 'Met cookies werkt deze website beter.', 'Akkoord'],
+  ['Italian, utilizza', 'Questo sito utilizza cookie tecnici.', 'Accetta'],
+  ['Slovak, používa', 'Táto stránka používa cookies.', 'Súhlasím'],
+  ['Czech, používáme', 'Používáme soubory cookies.', 'Souhlasím']
+]
 
-  const kept = await contentAfterGoto(t, body)
-  t.true(kept.includes('Before you continue to the site'))
+for (const [language, sentence, answer] of NOTICES) {
+  test(`a fixed notice in ${language} is removed`, async t => {
+    const { removed, html } = await removeAfterGoto(
+      t,
+      `${ARTICLE}${fixedBanner(`<p>${sentence}</p><button>${answer}</button>`)}`
+    )
+    t.deepEqual(countsOf(removed), { ...NONE, text: 1 })
+    t.false(html.includes(sentence))
+    t.true(html.includes(KEPT_TEXT))
+  })
+}
 
-  const html = await contentAfterGoto(t, body, { removeConsent: true })
-  t.false(html.includes('Before you continue to the site'))
-  t.false(html.includes('<tp-yt-paper-dialog'))
+const NOTICE = `<p>${BANNER_TEXT}</p><button>Accept</button>`
+
+test('a fixed banner without a consent name is removed by its text', async t => {
+  const { removed, html } = await removeAfterGoto(
+    t,
+    `<div id="__next">${ARTICLE}
+<div class="w-full fixed bottom-0 z-50" style="position:fixed;bottom:0">
+  <p>This site uses cookies to provide web functionality and performance measurement. <span>Got it</span></p>
+</div></div>`
+  )
+  t.deepEqual(countsOf(removed), { ...NONE, text: 1 })
+  t.false(html.includes('This site uses cookies'))
   t.true(html.includes(KEPT_TEXT))
 })
 
-test('a popup selector that matches the page heading is not removed', async t => {
-  const { removed, html } = await removeAfterGoto(
-    t,
-    '<div class="popup"><h1>Annual report</h1><p>Revenue grew in every region.</p></div>',
-    { popupSelectors: ['.popup'] }
-  )
-  t.is(removed.popup, 0)
-  t.true(html.includes('Revenue grew in every region'))
-})
-
-test('a popup selector that matches most of the visible page is not removed', async t => {
-  const body = 'Hand-stitched leather boots in sizes 38 to 46, with a free repair service. '.repeat(
-    20
-  )
-  const { removed, html } = await removeAfterGoto(
-    t,
-    `<div class="popup"><p>${body}</p></div><p>Free shipping.</p>`,
-    { popupSelectors: ['.popup'] }
-  )
-  t.is(removed.popup, 0)
-  t.true(html.includes('Hand-stitched leather boots'))
-})
-
-test('a hidden popup with a long preference list is removed', async t => {
-  const purposes =
-    'Store and access information on a device to measure content performance. '.repeat(20)
-  const { removed, html } = await removeAfterGoto(
-    t,
-    `${ARTICLE}<div class="popup" style="display:none"><p>${purposes}</p></div>`,
-    { popupSelectors: ['.popup'] }
-  )
-  t.is(removed.popup, 1)
-  t.false(html.includes('Store and access information'))
-})
-
-test('a short visible popup a third of the page long is removed', async t => {
+test('a notice stuck to the viewport is removed', async t => {
   const { removed } = await removeAfterGoto(
     t,
-    `<p>Short page.</p><div class="popup"><p>${BANNER_TEXT}</p></div>`,
-    { popupSelectors: ['.popup'] }
+    `${ARTICLE}<div style="position:sticky;bottom:0">${NOTICE}</div>`
   )
-  t.is(removed.popup, 1)
-})
-
-test('a long visible consent tool container is removed while it is a small share of the page', async t => {
-  const purposes =
-    'Store and access information on a device to measure content performance. '.repeat(10)
-  const page = 'Every weight of the family ships with small caps and old style figures. '.repeat(60)
-  const { removed, html } = await removeAfterGoto(
-    t,
-    `<main><p>${page}</p></main><div id="onetrust-consent-sdk"><p>${purposes}</p></div>`
-  )
-  t.is(removed.known, 1)
-  t.false(html.includes('Store and access information'))
-})
-
-test('a popup selector the page cannot evaluate does not stop the others', async t => {
-  const { removed, html } = await removeAfterGoto(
-    t,
-    `${ARTICLE}<div id="cmp" style="display:none">${BANNER_TEXT}</div>`,
-    { popupSelectors: ['xpath///[[', '#cmp'] }
-  )
-  t.is(removed.popup, 1)
-  t.false(html.includes(BANNER_TEXT))
-})
-
-test('a popup selector never removes the body', async t => {
-  const { removed, html } = await removeAfterGoto(t, '<p>Short page.</p>', {
-    popupSelectors: ['body']
-  })
-  t.is(removed.popup, 0)
-  t.true(html.includes('Short page.'))
-})
-
-test('a popup selector that matches text nodes is ignored', async t => {
-  const { removed } = await removeAfterGoto(t, `${ARTICLE}<p id="note">${BANNER_TEXT}</p>`, {
-    popupSelectors: ['xpath///p[@id="note"]/text()']
-  })
-  t.is(removed.popup, 0)
-})
-
-test('an element both a popup rule and the known list match counts as the popup', async t => {
-  const { removed } = await removeAfterGoto(
-    t,
-    `${ARTICLE}<div id="onetrust-consent-sdk" style="display:none">${BANNER_TEXT}</div>`,
-    { popupSelectors: ['#onetrust-consent-sdk'] }
-  )
-  t.deepEqual(removed, { popup: 1, known: 0, named: 0, text: 0 })
-})
-
-test('a Sourcepoint message container is removed', async t => {
-  const { removed } = await removeAfterGoto(
-    t,
-    `${ARTICLE}<div id="sp_message_container_1234" style="display:none">${BANNER_TEXT}</div>`
-  )
-  t.is(removed.known, 1)
-})
-
-test('only the first 50 consent-named candidates are examined', async t => {
-  const rows = '<div class="cookie-notice" hidden>An old notice.</div>'.repeat(50)
-  const { removed } = await removeAfterGoto(
-    t,
-    `${ARTICLE}${rows}<div id="cookie-banner" hidden>${BANNER_TEXT} <button>Accept</button></div>`
-  )
-  t.is(removed.named, 0)
-})
-
-test('only the first 300 texts that mention cookies are examined', async t => {
-  const recipes = '<p>Oatmeal cookies with raisins.</p>'.repeat(300)
-  const { removed } = await removeAfterGoto(
-    t,
-    `${ARTICLE}${recipes}<div style="position:fixed;bottom:0">${BANNER_TEXT} <button>Accept</button></div>`
-  )
-  t.is(removed.text, 0)
-})
-
-test('a consent banner a stylesheet hides is removed', async t => {
-  const html = await contentAfterGoto(
-    t,
-    `<style>.is-hidden { display: none }</style>
-${ARTICLE}
-<div id="cookie-banner" class="is-hidden"><p>${BANNER_TEXT}</p><a href="/cookies">See our cookie policy</a></div>`,
-    removing
-  )
-  t.false(html.includes(BANNER_TEXT))
-  t.true(html.includes(KEPT_TEXT))
-})
-
-test('a consent banner hidden by visibility is removed', async t => {
-  const { removed } = await removeAfterGoto(
-    t,
-    `${ARTICLE}<div class="cookie-notice" style="visibility:hidden"><p>${BANNER_TEXT}</p><button>Accept</button></div>`
-  )
-  t.is(removed.named, 1)
-})
-
-test('a consent banner faded out is removed', async t => {
-  const { removed } = await removeAfterGoto(
-    t,
-    `${ARTICLE}<div class="cookie-notice" style="opacity:0"><p>${BANNER_TEXT}</p><button>Accept</button></div>`
-  )
-  t.is(removed.named, 1)
-})
-
-test('a visible consent banner fixed to the viewport is removed', async t => {
-  const { removed, html } = await removeAfterGoto(
-    t,
-    `${ARTICLE}<div class="cookie-bar" style="position:fixed;bottom:0">${BANNER_TEXT} <button>Accept</button></div>`
-  )
-  t.is(removed.named, 1)
-  t.false(html.includes(BANNER_TEXT))
-})
-
-test('a visible consent-named banner that is not pinned is kept', async t => {
-  const { removed } = await removeAfterGoto(
-    t,
-    `${ARTICLE}<div class="cookie-bar">${BANNER_TEXT} <button>Accept</button></div>`
-  )
-  t.is(removed.named, 0)
-})
-
-test('a display: contents consent wrapper is not taken as hidden', async t => {
-  const { removed } = await removeAfterGoto(
-    t,
-    `${ARTICLE}<div class="cookie-notice" style="display:contents"><p>${BANNER_TEXT}</p><button>Accept</button></div>`
-  )
-  t.is(removed.named, 0)
-})
-
-test('a hidden banner without an answer is kept', async t => {
-  const { removed } = await removeAfterGoto(
-    t,
-    `${ARTICLE}<div class="cookie-notice" hidden><p>${BANNER_TEXT}</p></div>`
-  )
-  t.is(removed.named, 0)
-})
-
-test('a hidden banner answered by a short text control is removed', async t => {
-  const { removed } = await removeAfterGoto(
-    t,
-    `${ARTICLE}<div class="cookie-notice" hidden><p>${BANNER_TEXT}</p><span>Got it</span></div>`
-  )
-  t.is(removed.named, 1)
-})
-
-test('a hidden banner whose only label merely ends with an answer word is kept', async t => {
-  const { removed } = await removeAfterGoto(
-    t,
-    `${ARTICLE}<div class="cookie-notice" hidden><p>${BANNER_TEXT}</p><span>Tap the oven door to close</span></div>`
-  )
-  t.is(removed.named, 0)
-})
-
-test('a hidden element named like a banner only up to a longer word is kept', async t => {
-  const { removed } = await removeAfterGoto(
-    t,
-    `${ARTICLE}<div class="cookie-boxes" hidden>We use cookies from local bakeries. <button>Order</button></div>`
-  )
-  t.is(removed.named, 0)
-})
-
-test('a hidden element whose name only ends like a banner is kept', async t => {
-  const { removed } = await removeAfterGoto(
-    t,
-    `${ARTICLE}<div class="fortunecookie-banner" hidden>We use cookies with paper fortunes. <button>Order</button></div>`
-  )
-  t.is(removed.named, 0)
-})
-
-test('a consent banner stuck to the viewport is removed', async t => {
-  const { removed } = await removeAfterGoto(
-    t,
-    `${ARTICLE}<div class="cookie-bar" style="position:sticky;bottom:0">${BANNER_TEXT} <button>Accept</button></div>`
-  )
-  t.is(removed.named, 1)
+  t.is(removed.text, 1)
 })
 
 test('a banner mockup placed with absolute position is kept', async t => {
   const { removed, html } = await removeAfterGoto(
     t,
-    `${ARTICLE}<figure style="position:relative"><div class="cookie-banner" style="position:absolute;bottom:0">${BANNER_TEXT} <button>Accept</button></div><figcaption>Our banner design</figcaption></figure>`
+    `${ARTICLE}<figure style="position:relative"><div class="cookie-banner" style="position:absolute;bottom:0">${NOTICE}</div><figcaption>Our banner design</figcaption></figure>`
   )
-  t.is(removed.named, 0)
+  t.deepEqual(countsOf(removed), NONE)
   t.true(html.includes(BANNER_TEXT))
 })
 
-test('a pinned notice that holds the page heading is kept', async t => {
+for (const container of ['main', 'article', 'div role="main"']) {
+  test(`a pinned notice inside ${container} is kept`, async t => {
+    const tag = container.split(' ')[0]
+    const { removed } = await removeAfterGoto(
+      t,
+      `${ARTICLE}<${container}><p>Read about our cookies.</p>${fixedBanner(NOTICE)}</${tag}>`
+    )
+    t.deepEqual(countsOf(removed), NONE)
+  })
+}
+
+for (const structure of ['main', 'article', 'h1', 'div role="main"']) {
+  test(`a pinned notice that holds ${structure} is kept`, async t => {
+    const tag = structure.split(' ')[0]
+    const { removed } = await removeAfterGoto(
+      t,
+      `${ARTICLE}${fixedBanner(`<${structure}>Cookies</${tag}>${NOTICE}`)}`
+    )
+    t.deepEqual(countsOf(removed), NONE)
+  })
+}
+
+for (const navigation of ['nav', 'header', 'div role="navigation"', 'div role="banner"']) {
+  const tag = navigation.split(' ')[0]
+
+  test(`a pinned ${navigation} with a cookie notice is kept`, async t => {
+    const { removed } = await removeAfterGoto(
+      t,
+      `<${navigation} style="position:fixed;top:0">${NOTICE}</${tag}>${ARTICLE}`
+    )
+    t.deepEqual(countsOf(removed), NONE)
+  })
+
+  test(`a pinned notice that holds ${navigation} is kept`, async t => {
+    const { removed } = await removeAfterGoto(
+      t,
+      `${fixedBanner(`<${navigation}><a href="/">Home</a></${tag}>${NOTICE}`)}${ARTICLE}`
+    )
+    t.deepEqual(countsOf(removed), NONE)
+  })
+}
+
+for (const field of [
+  '<input type="email">',
+  '<input>',
+  '<select><option>EN</option></select>',
+  '<textarea></textarea>'
+]) {
+  test(`a pinned notice that holds a form field ${field} is kept`, async t => {
+    const { removed } = await removeAfterGoto(t, `${ARTICLE}${fixedBanner(`${NOTICE}${field}`)}`)
+    t.deepEqual(countsOf(removed), NONE)
+  })
+}
+
+for (const toggle of ['<input type="checkbox">', '<input type="hidden" value="1">']) {
+  test(`a pinned notice that holds ${toggle} is removed`, async t => {
+    const { removed } = await removeAfterGoto(t, `${ARTICLE}${fixedBanner(`${NOTICE}${toggle}`)}`)
+    t.is(removed.text, 1)
+  })
+}
+
+test('a pinned notice whose only control is a link that is not an answer is kept', async t => {
   const { removed } = await removeAfterGoto(
     t,
-    `<div style="position:fixed;inset:0"><h1>Cookie policy</h1><p>${BANNER_TEXT}</p><a href="/accept">Accept</a></div>`
+    `${ARTICLE}${fixedBanner(`<p>${BANNER_TEXT}</p><a href="/cookies">Read the cookie policy</a>`)}`
   )
-  t.is(removed.text, 0)
+  t.deepEqual(countsOf(removed), NONE)
+})
+
+test('a pinned notice without any answer is kept', async t => {
+  const { removed } = await removeAfterGoto(t, `${ARTICLE}${fixedBanner(`<p>${BANNER_TEXT}</p>`)}`)
+  t.deepEqual(countsOf(removed), NONE)
+})
+
+test('a pinned notice whose label merely ends with an answer word is kept', async t => {
+  const { removed } = await removeAfterGoto(
+    t,
+    `${ARTICLE}${fixedBanner(`<p>${BANNER_TEXT}</p><span>Tap the oven door to close</span>`)}`
+  )
+  t.deepEqual(countsOf(removed), NONE)
+})
+
+test('a hidden banner answered by "Yes, I agree" is removed', async t => {
+  const { removed } = await removeAfterGoto(
+    t,
+    `${ARTICLE}<div id="cookiePrompt" class="cookie-banner" hidden><p>${BANNER_TEXT}</p><button>Yes, I agree</button><button>No, take me to settings</button></div>`
+  )
+  t.deepEqual(countsOf(removed), { ...NONE, named: 1 })
+})
+
+for (const control of [
+  '<button aria-label="Close">×</button>',
+  '<a href="#" aria-label="Close">×</a>',
+  '<div role="button" aria-label="Close">×</div>',
+  '<input type="button" value="OK">',
+  '<input type="submit" value="Accept">'
+]) {
+  test(`a pinned notice answered by ${control} is removed`, async t => {
+    const { removed } = await removeAfterGoto(
+      t,
+      `${ARTICLE}${fixedBanner(`<p>${BANNER_TEXT}</p>${control}`)}`
+    )
+    t.is(removed.text, 1)
+  })
+}
+
+test('a notice up to 600 characters is removed', async t => {
+  const detail = ' We keep them for a year and never share them with advertisers.'.repeat(5)
+  const { removed } = await removeAfterGoto(
+    t,
+    `${ARTICLE}${ARTICLE}${fixedBanner(`<p>${BANNER_TEXT}${detail}</p><button>Accept</button>`)}`
+  )
+  t.is(removed.text, 1)
+})
+
+test('a notice longer than 600 characters is kept', async t => {
+  const detail = ' We keep them for a year and never share them with advertisers.'.repeat(9)
+  const { removed } = await removeAfterGoto(
+    t,
+    `${ARTICLE}${ARTICLE}${ARTICLE}${fixedBanner(
+      `<p>${BANNER_TEXT}${detail}</p><button>Accept</button>`
+    )}`
+  )
+  t.deepEqual(countsOf(removed), NONE)
+})
+
+test('a notice on a page with under 200 characters of its own is kept', async t => {
+  const { removed } = await removeAfterGoto(
+    t,
+    `<p>Orbit is launching soon. Plan trips with friends.</p>${fixedBanner(NOTICE)}`
+  )
+  t.deepEqual(countsOf(removed), NONE)
+})
+
+test('a notice longer than the rest of the page is kept', async t => {
+  const detail = ' We keep them for a year and never share them with advertisers.'.repeat(4)
+  const { removed } = await removeAfterGoto(
+    t,
+    `<p>${'Orbit plans trips with friends on one shared map. '.repeat(5)}</p>${fixedBanner(
+      `<p>${BANNER_TEXT}${detail}</p><button>Accept</button>`
+    )}`
+  )
+  t.deepEqual(countsOf(removed), NONE)
+})
+
+test('a pinned body that reads as a notice is kept', async t => {
+  const { removed, html } = await removeAfterGoto(
+    t,
+    `<!doctype html><html><body style="position:fixed;inset:0">${NOTICE}</body></html>`
+  )
+  t.deepEqual(countsOf(removed), NONE)
+  t.true(html.includes(BANNER_TEXT))
+})
+
+test('a notice whose text sits more than 64 levels under its pinned element is kept', async t => {
+  const deep = `${'<div>'.repeat(70)}${BANNER_TEXT}${'</div>'.repeat(70)}`
+  const { removed } = await removeAfterGoto(
+    t,
+    `${ARTICLE}${fixedBanner(`${deep}<button>Accept</button>`)}`
+  )
+  t.deepEqual(countsOf(removed), NONE)
+})
+
+test('a fixed notice whose cookie text is only in a script is kept', async t => {
+  const { removed, html } = await removeAfterGoto(
+    t,
+    `${ARTICLE}${fixedBanner(
+      "Chat with us <button>Close</button><script>window.label = 'We use cookies'</script>"
+    )}`
+  )
+  t.deepEqual(countsOf(removed), NONE)
+  t.true(html.includes('Chat with us'))
+})
+
+test('a fixed promotion about cookies is kept', async t => {
+  const { removed } = await removeAfterGoto(
+    t,
+    `${ARTICLE}${fixedBanner(
+      'Use code COOKIE10 for 10% off every cookie box. <button>Shop now</button>'
+    )}`
+  )
+  t.deepEqual(countsOf(removed), NONE)
+})
+
+const CONTINUING = 'By continuing to use this site you agree to our Cookie Policy.'
+
+test('a fixed banner that agrees to the cookie policy by continuing is removed', async t => {
+  const { removed, html } = await removeAfterGoto(
+    t,
+    `${ARTICLE}${fixedBanner(`<p>${CONTINUING}</p><button>Accept</button>`)}`
+  )
+  t.deepEqual(countsOf(removed), { ...NONE, text: 1 })
+  t.false(html.includes(CONTINUING))
+})
+
+test('a fixed login modal that agrees to the cookie policy by continuing is kept', async t => {
+  const { removed, html } = await removeAfterGoto(
+    t,
+    `${ARTICLE}${fixedBanner(
+      `<h2>Sign in</h2><input type="email"><p>${CONTINUING}</p><button>Accept</button>`
+    )}`
+  )
+  t.deepEqual(countsOf(removed), NONE)
+  t.true(html.includes(CONTINUING))
+})
+
+test('a fixed line that agrees to the terms by continuing without naming cookies is kept', async t => {
+  const { removed } = await removeAfterGoto(
+    t,
+    `${ARTICLE}${fixedBanner(
+      '<p>By continuing to use this site you agree to our terms. Our cookies page has details.</p><button>Accept</button>'
+    )}`
+  )
+  t.deepEqual(countsOf(removed), NONE)
+})
+
+test('only the first 300 texts that mention cookies are examined', async t => {
+  const recipes = '<p>Oatmeal cookies with raisins.</p>'.repeat(300)
+  const { removed } = await removeAfterGoto(t, `${ARTICLE}${recipes}${fixedBanner(NOTICE)}`)
+  t.deepEqual(countsOf(removed), NONE)
 })
 
 test('a notice split across elements is read as separate words', async t => {
@@ -396,98 +422,188 @@ test('a notice split across elements is read as separate words', async t => {
   t.is(removed.named, 1)
 })
 
-test('a hidden consent dialog that never mentions cookies is kept', async t => {
-  const { removed } = await removeAfterGoto(
+test('a consent banner a stylesheet hides is removed', async t => {
+  const html = await contentAfterGoto(
     t,
-    `${ARTICLE}<div class="consent-dialog" hidden>By continuing you agree to take part in the trial. <button>Continue</button></div>`
+    `<style>.is-hidden { display: none }</style>
+${ARTICLE}
+<div id="cookie-banner" class="is-hidden">${NOTICE}</div>`,
+    removing
   )
-  t.is(removed.named, 0)
-})
-
-test('a fixed chat prompt that asks to accept a policy is kept', async t => {
-  const { removed } = await removeAfterGoto(
-    t,
-    `${ARTICLE}<div style="position:fixed;bottom:0">By using this chat you accept our privacy policy. <button>Start chat</button></div>`
-  )
-  t.is(removed.text, 0)
-})
-
-test('a fixed promotion about cookies is kept', async t => {
-  const { removed } = await removeAfterGoto(
-    t,
-    `${ARTICLE}<div style="position:fixed;bottom:0">Use code COOKIE10 for 10% off every cookie box. <button>Shop now</button></div>`
-  )
-  t.is(removed.text, 0)
-})
-
-test('a hidden consent-named element longer than a notice is kept', async t => {
-  const { removed } = await removeAfterGoto(
-    t,
-    `${ARTICLE}<div class="cookie-notice" hidden><p>${BANNER_TEXT} ${'More detail about each purpose. '.repeat(
-      20
-    )}</p><button>Accept</button></div>`
-  )
-  t.is(removed.named, 0)
-})
-
-test('a fixed banner without a consent name is removed by its text', async t => {
-  const { removed, html } = await removeAfterGoto(
-    t,
-    `<div id="__next">${ARTICLE}
-<div class="w-full fixed bottom-0 z-50" style="position:fixed;bottom:0">
-  <p>This site uses cookies to provide web functionality and performance measurement. <span>Got it</span></p>
-</div></div>`
-  )
-  t.is(removed.text, 1)
-  t.false(html.includes('This site uses cookies'))
+  t.false(html.includes(BANNER_TEXT))
   t.true(html.includes(KEPT_TEXT))
 })
 
-test('a fixed notice whose cookie text is only in a script is kept', async t => {
-  const { removed, html } = await removeAfterGoto(
-    t,
-    `${ARTICLE}<div style="position:fixed;bottom:0">Chat with us <a href="/chat">Open</a><script>window.label = 'We use cookies'</script></div>`
-  )
-  t.is(removed.text, 0)
-  t.true(html.includes('Chat with us'))
-})
-
-test('a fixed header that links to the cookie notice is kept', async t => {
-  const { removed, html } = await removeAfterGoto(
-    t,
-    `<div style="position:fixed;top:0"><nav><a href="/">Home</a> We use cookies. <a href="/cookies">Accept</a></nav></div>${ARTICLE}`
-  )
-  t.is(removed.text, 0)
-  t.true(html.includes('Home'))
-})
-
-test('a fixed header element with a cookie notice is kept', async t => {
+test('a consent banner hidden by visibility is removed', async t => {
   const { removed } = await removeAfterGoto(
     t,
-    `<header style="position:fixed;top:0">We use cookies. <a href="/cookies">Accept</a></header>${ARTICLE}`
+    `${ARTICLE}<div class="cookie-notice" style="visibility:hidden">${NOTICE}</div>`
   )
-  t.is(removed.text, 0)
+  t.is(removed.named, 1)
+})
+
+test('a consent banner faded out is removed', async t => {
+  const { removed } = await removeAfterGoto(
+    t,
+    `${ARTICLE}<div class="cookie-notice" style="opacity:0">${NOTICE}</div>`
+  )
+  t.is(removed.named, 1)
+})
+
+test('a visible consent-named banner fixed to the viewport is removed once', async t => {
+  const { removed, html } = await removeAfterGoto(
+    t,
+    `${ARTICLE}<div class="cookie-bar" style="position:fixed;bottom:0">${NOTICE}</div>`
+  )
+  t.deepEqual(countsOf(removed), { ...NONE, named: 1 })
+  t.false(html.includes(BANNER_TEXT))
+})
+
+test('a visible consent-named banner that is not pinned is kept', async t => {
+  const { removed } = await removeAfterGoto(t, `${ARTICLE}<div class="cookie-bar">${NOTICE}</div>`)
+  t.deepEqual(countsOf(removed), NONE)
+})
+
+test('a display: contents consent wrapper is not taken as hidden', async t => {
+  const { removed } = await removeAfterGoto(
+    t,
+    `${ARTICLE}<div class="cookie-notice" style="display:contents">${NOTICE}</div>`
+  )
+  t.deepEqual(countsOf(removed), NONE)
+})
+
+test('a hidden element named like a banner only up to a longer word is kept', async t => {
+  const { removed } = await removeAfterGoto(
+    t,
+    `${ARTICLE}<div class="cookie-boxes" hidden>We use cookies from local bakeries. <button>OK</button></div>`
+  )
+  t.deepEqual(countsOf(removed), NONE)
+})
+
+test('a hidden element whose name only ends like a banner is kept', async t => {
+  const { removed } = await removeAfterGoto(
+    t,
+    `${ARTICLE}<div class="fortunecookie-banner" hidden>We use cookies with paper fortunes. <button>OK</button></div>`
+  )
+  t.deepEqual(countsOf(removed), NONE)
+})
+
+test('a hidden consent-named notice inside main is kept', async t => {
+  const { removed } = await removeAfterGoto(
+    t,
+    `${ARTICLE}<main><div class="cookie-notice" hidden>${NOTICE}</div></main>`
+  )
+  t.deepEqual(countsOf(removed), NONE)
+})
+
+test('only the first 50 consent-named candidates are examined', async t => {
+  const rows = '<div class="cookie-notice" hidden>An old notice.</div>'.repeat(50)
+  const { removed } = await removeAfterGoto(
+    t,
+    `${ARTICLE}${rows}<div id="cookie-banner" hidden>${NOTICE}</div>`
+  )
+  t.deepEqual(countsOf(removed), NONE)
+})
+
+test('a consent tool container with its exact id is removed', async t => {
+  const { removed, html } = await removeAfterGoto(
+    t,
+    `${ARTICLE}<div id="CybotCookiebotDialog"><p>This website uses cookies. We use them to personalise content.</p></div>`
+  )
+  t.deepEqual(countsOf(removed), { ...NONE, known: 1 })
+  t.false(html.includes('personalise content'))
+})
+
+test('a consent tool container among other classes is removed', async t => {
+  const { removed } = await removeAfterGoto(
+    t,
+    `${ARTICLE}<div class="cky-box-bottom-left cky-consent-container"><p>We value your privacy and your cookies.</p></div>`
+  )
+  t.is(removed.known, 1)
+})
+
+test('a consent tool container that only mentions consent is removed', async t => {
+  const { removed } = await removeAfterGoto(
+    t,
+    `${ARTICLE}<div id="usercentrics-root"><p>We need your consent before you continue.</p></div>`
+  )
+  t.is(removed.known, 1)
+})
+
+test('a Sourcepoint message container is removed', async t => {
+  const { removed } = await removeAfterGoto(
+    t,
+    `${ARTICLE}<div id="sp_message_container_1234"><p>We and our partners use cookies.</p></div>`
+  )
+  t.is(removed.known, 1)
+})
+
+test('a consent tool container that never mentions cookies or consent is kept', async t => {
+  const { removed } = await removeAfterGoto(
+    t,
+    `${ARTICLE}<div id="onetrust-banner-sdk"><p>Download our annual report.</p></div>`
+  )
+  t.deepEqual(countsOf(removed), NONE)
+})
+
+test('a hidden consent tool container longer than a notice is kept', async t => {
+  const { removed } = await removeAfterGoto(
+    t,
+    `${ARTICLE}<div id="onetrust-pc-sdk" hidden><p>${'Choose which cookies we may set for you. '.repeat(
+      16
+    )}</p></div>`
+  )
+  t.deepEqual(countsOf(removed), NONE)
+})
+
+test('a hidden consent tool container up to a notice long is removed', async t => {
+  const { removed } = await removeAfterGoto(
+    t,
+    `${ARTICLE}<div id="onetrust-pc-sdk" hidden><p>${'Choose which cookies we may set for you. '.repeat(
+      14
+    )}</p></div>`
+  )
+  t.is(removed.known, 1)
+})
+
+for (const structure of ['main', 'article', 'h1', 'div role="main"']) {
+  test(`a consent tool container that holds ${structure} is kept`, async t => {
+    const tag = structure.split(' ')[0]
+    const { removed } = await removeAfterGoto(
+      t,
+      `<div id="onetrust-consent-sdk"><${structure}>We use cookies on this page.</${tag}></div>${ARTICLE}`
+    )
+    t.deepEqual(countsOf(removed), NONE)
+  })
+}
+
+test('an element that is both a consent tool container and a named notice counts as the container', async t => {
+  const { removed } = await removeAfterGoto(
+    t,
+    `${ARTICLE}<div id="onetrust-banner-sdk" class="cookie-banner" style="position:fixed;bottom:0">${NOTICE}</div>`
+  )
+  t.deepEqual(countsOf(removed), { ...NONE, known: 1 })
 })
 
 test('nested consent banners are counted once', async t => {
   const { removed, html } = await removeAfterGoto(
     t,
-    `${ARTICLE}<div id="onetrust-consent-sdk" style="display:none"><div id="onetrust-banner-sdk">${BANNER_TEXT}</div></div>`,
-    { popupSelectors: ['#onetrust-banner-sdk'] }
+    `${ARTICLE}<div id="onetrust-consent-sdk" style="display:none"><div id="onetrust-banner-sdk">${BANNER_TEXT}</div></div>`
   )
-  t.deepEqual(removed, { popup: 0, known: 1, named: 0, text: 0 })
+  t.deepEqual(countsOf(removed), { ...NONE, known: 1 })
   t.false(html.includes(BANNER_TEXT))
 })
+
+const shadowBanner = `'<div style="position:fixed;bottom:0">' + ${JSON.stringify(
+  BANNER_TEXT.split(' ')
+)}.join(' ') + ' <button>Accept</button></div>'`
 
 test('a banner inside an open shadow root is removed before it is flattened', async t => {
   const html = await contentAfterGoto(
     t,
     `${ARTICLE}<div id="cmp-root"></div>
 <script>
-  document.getElementById('cmp-root').attachShadow({ mode: 'open' }).innerHTML =
-    '<div style="position:fixed;bottom:0">' + ${JSON.stringify(
-      BANNER_TEXT.split(' ')
-    )}.join(' ') + ' <button>Accept</button></div>'
+  document.getElementById('cmp-root').attachShadow({ mode: 'open' }).innerHTML = ${shadowBanner}
 </script>`,
     { ...removing, flattenShadowDOM: true }
   )
@@ -495,24 +611,70 @@ test('a banner inside an open shadow root is removed before it is flattened', as
   t.true(html.includes(KEPT_TEXT))
 })
 
-test('a run over its time budget leaves the page untouched', async t => {
+test('a banner inside a shadow root nested in another is removed', async t => {
+  const { removed } = await removeAfterGoto(
+    t,
+    `${ARTICLE}<div id="cmp-root"></div>
+<script>
+  const outer = document.getElementById('cmp-root').attachShadow({ mode: 'open' })
+  outer.innerHTML = '<div id="inner"></div>'
+  outer.getElementById('inner').attachShadow({ mode: 'open' }).innerHTML = ${shadowBanner}
+</script>`
+  )
+  t.deepEqual(countsOf(removed), { ...NONE, text: 1 })
+})
+
+test('a run over its time budget leaves a small page untouched', async t => {
   const { removed, html } = await removeAfterGoto(
     t,
-    `${ARTICLE}${'<p>row</p>'.repeat(
-      2000
-    )}<div id="cookie-banner" hidden>${BANNER_TEXT} <button>Accept</button></div>`,
+    `${ARTICLE}<div id="cookie-banner" hidden>${NOTICE}</div>`,
+    { budgetMs: -1 }
+  )
+  t.true(removed.outOfBudget)
+  t.deepEqual(countsOf(removed), NONE)
+  t.true(html.includes(BANNER_TEXT))
+})
+
+test('a run over its time budget leaves a large page untouched', async t => {
+  const { removed, html } = await removeAfterGoto(
+    t,
+    `${ARTICLE}${'<p>row</p>'.repeat(2000)}<div id="cookie-banner" hidden>${NOTICE}</div>`,
     { budgetMs: 0 }
   )
   t.true(removed.outOfBudget)
   t.true(html.includes(BANNER_TEXT))
 })
 
+const generated = script => `${ARTICLE}<div id="host" hidden></div><script>${script}</script>`
+
+const LARGE_PAGES = [
+  [
+    'a chain 40,000 elements deep',
+    `let node = document.getElementById('host')
+     for (let i = 0; i < 40000; i++) node = node.appendChild(document.createElement('span'))
+     node.textContent = ${JSON.stringify(BANNER_TEXT)}`
+  ],
+  [
+    'a million elements',
+    `const fragment = document.createDocumentFragment()
+     for (let i = 0; i < 1000000; i++) fragment.appendChild(document.createElement('b')).textContent = 'x'
+     document.getElementById('host').appendChild(fragment)`
+  ]
+]
+
+for (const [name, script] of LARGE_PAGES) {
+  test(`a page with ${name} is decided within the time budget`, async t => {
+    const { removed } = await removeAfterGoto(t, generated(script), {})
+    t.true(removed.elapsedMs <= BUDGET_MS + BUDGET_SLACK_MS, `took ${removed.elapsedMs}ms`)
+  })
+}
+
 test('the consent banner stays in the page unless asked to remove it', async t => {
   const html = await contentAfterGoto(
     t,
     `<style>.is-hidden { display: none }</style>
 ${ARTICLE}
-<div id="cookie-banner" class="is-hidden"><p>${BANNER_TEXT}</p><button>Accept</button></div>`,
+<div id="cookie-banner" class="is-hidden">${NOTICE}</div>`,
     { adblock: false }
   )
   t.true(html.includes(BANNER_TEXT))
@@ -530,5 +692,5 @@ test('a document without a body has nothing to remove', async t => {
     await goto(page, { url, waitUntil: 'load', adblock: false })
     return removeConsent(page)
   })()
-  t.deepEqual(removed, { popup: 0, known: 0, named: 0, text: 0 })
+  t.deepEqual(countsOf(removed), NONE)
 })

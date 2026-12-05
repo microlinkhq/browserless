@@ -6,7 +6,6 @@ const {
   AUTOCONSENT_BINDING,
   AUTOCONSENT_WORLD,
   enableBlockingInPage,
-  getShownPopupSelectors,
   waitForConsent
 } = require('../../../src/adblock')
 
@@ -147,19 +146,4 @@ test('a detection with no popup settles on its own', async t => {
   t.true(detecting.settled)
   t.is(page._autoconsentConsent.popup, undefined)
   await waitForConsent(page)
-})
-
-test('only a consent tool that showed its popup gives its popup selectors', async t => {
-  const { page, send } = harness()
-  send({ type: 'init' })
-
-  send({ type: 'cmpDetected', cmp: 'youtube-mobile' })
-  await settled()
-  t.deepEqual(await getShownPopupSelectors(page), [])
-
-  send({ type: 'popupFound', cmp: 'youtube-desktop' })
-  await settled()
-  t.deepEqual(await getShownPopupSelectors(page), [
-    'ytd-consent-bump-v2-lightbox tp-yt-paper-dialog'
-  ])
 })

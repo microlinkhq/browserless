@@ -3,6 +3,9 @@ const doc = (body, head = '') =>
   `<!doctype html><html><head><meta charset="utf-8">${head}</head><body>${body}</body></html>`
 const P = s => `<p>${s}</p>`
 const filler = (s, n) => s.repeat(n)
+const PAGE = `<main><h1>Title</h1>${P(
+  filler('Ordinary body text about the topic of the page. ', 12)
+)}</main>`
 
 module.exports = [
   {
@@ -144,5 +147,126 @@ ${P(filler('Body text of the blog index page with many posts listed below. ', 10
       )}</article-wrapper>`
     ),
     keep: ['HEAD1', 'GDPRBADGE1']
+  },
+  {
+    name: 'F1 privacy page closed <details> section id=cookie-notice',
+    html: doc(`<main><h1>Privacy policy</h1>${P(
+      filler('We collect your name and email when you sign up. ', 8)
+    )}
+<details><summary>Cookie notice</summary><div id="cookie-notice"><p>DETAILS1 We use cookies to keep you signed in and to measure traffic. You can change this at any time in <a href="/settings">your settings</a>.</p></div></details>
+<details><summary>Data retention</summary><div id="retention"><p>We keep data for 5 years.</p></div></details></main>`),
+    keep: ['DETAILS1']
+  },
+  {
+    name: 'F2 visible section id=ccc (not Civic), no cookie text at all',
+    html: doc(
+      `${PAGE}<section id="ccc"><h2>Climate Change Committee</h2>${P(
+        'CCC1 The CCC advises the UK government on emissions targets and reports to Parliament on progress.'
+      )}</section>`
+    ),
+    keep: ['CCC1']
+  },
+  {
+    name: 'F3 hidden tab panel id=ccc, 3000 chars of real content',
+    html: doc(
+      `<h1>Courses</h1><div role="tablist"><button>Intro</button><button>CCC</button></div><div role="tabpanel">${P(
+        'Intro panel.'
+      )}</div><div role="tabpanel" id="ccc" hidden>${P(
+        'CCCTAB1 ' + filler('Certified Cloud Course syllabus module with labs and exams. ', 50)
+      )}</div>`
+    ),
+    keep: ['CCCTAB1']
+  },
+  {
+    name: 'F4 hidden docs modal class=cli-modal (CLI help), no cookie text',
+    html: doc(
+      `<main><h1>Deploy CLI</h1>${P(
+        filler('Install the CLI and run deploy from your project. ', 6)
+      )}</main><div class="cli-modal" hidden><h2>CLI reference</h2>${P(
+        'CLIREF1 ' + filler('deploy --prod pushes the build to production. ', 30)
+      )}</div>`
+    ),
+    keep: ['CLIREF1']
+  },
+  {
+    name: 'F5 cookie-policy page: sticky summary aside inside main',
+    html: doc(
+      `<main><h1>Cookie policy</h1><aside style="position:sticky;top:0"><p>SUMMARY1 In short: this website uses cookies to remember your language and to count visits. Nothing is sold.</p><a href="#full">Read the full policy</a></aside>${P(
+        filler('Section text describing each cookie name and duration in a long table. ', 15)
+      )}</main>`
+    ),
+    keep: ['SUMMARY1']
+  },
+  {
+    name: 'F6 SPA cookie-policy page whose only content is a fixed overlay (h2)',
+    html: doc(
+      '<div class="logo">Acme</div><div class="policy" style="position:fixed;inset:0;overflow:auto;background:#fff"><h2>Cookie policy</h2><p>POLICY1 We use cookies to run the shop, to remember your basket and to measure visits. By using our site you agree to this policy. Analytics cookies are set only after you opt in.</p><a href="/">Back to the shop</a></div>'
+    ),
+    keep: ['POLICY1']
+  },
+  {
+    name: 'F7 coming-soon page: full-viewport fixed hero with a form',
+    html: doc(
+      '<div style="position:fixed;inset:0;display:grid;place-items:center"><div><h2>LAUNCH1 Orbit is launching soon</h2><p>Plan trips with friends in one shared map.</p><input type="email" placeholder="Email"><button>Notify me</button><p>By clicking Notify me you agree to our terms and cookie policy.</p></div></div>'
+    ),
+    keep: ['LAUNCH1']
+  },
+  {
+    name: 'F8 login page as fixed modal (no h1) with terms line',
+    html: doc(
+      '<div class="backdrop" style="position:fixed;inset:0"><div class="card"><h2>LOGIN1 Sign in to Pathways</h2><p>Use your student account to reach your courses.</p><button>Continue with Google</button><a href="/forgot">Forgot password?</a><small>By continuing, you agree to our Terms and acknowledge our Cookie Policy.</small></div></div>'
+    ),
+    keep: ['LOGIN1']
+  },
+  {
+    name: 'F9 GDPR SaaS landing: sticky product demo card is real copy',
+    html: doc(
+      `<header><nav><a href="/">Consently</a></nav></header><section><h1>Cookie banners that pass audits</h1>${P(
+        filler('Consently scans your site and builds a compliant banner. ', 6)
+      )}</section><div class="demo" style="position:sticky;bottom:0"><p>DEMO1 Live preview: "We use cookies to improve your experience." Customize the text, colors and buttons from the dashboard.</p><a href="/signup">Start free trial</a></div>`
+    ),
+    keep: ['DEMO1']
+  },
+  {
+    name: 'F10 news reader view: sticky container, short article on cookie law, no article tag',
+    html: doc(
+      '<div class="reader" style="position:sticky;top:0"><h2>EU fines retailer over cookie banner</h2><p>NEWS1 The regulator said the line "by continuing to browse you agree to our cookies" does not count as consent, and fined the retailer 2 million euros.</p><a href="/share">Share</a></div>'
+    ),
+    keep: ['NEWS1']
+  },
+  {
+    name: 'F11 shadow app shell: fixed shell inside shadow root, login content',
+    html: doc(
+      "<app-root></app-root><script>document.querySelector('app-root').attachShadow({mode:'open'}).innerHTML='<div style=\"position:fixed;inset:0\"><h2>SHADOW'+'LOGIN1 Welcome back</h2><p>Sign in to see your orders.</p><button>Sign in</button><p>We use cookies to keep you signed in.</p></div>'</script>"
+    ),
+    opts: { flattenShadowDOM: true },
+    keep: ['SHADOWLOGIN1']
+  },
+  {
+    name: 'F12 hidden FAQ answer id=consent-popup that only quotes the button labels',
+    html: doc(
+      '<main><h1>Help</h1><button>How do I change cookie consent?</button></main><div id="consent-popup" hidden><h3>FAQ</h3><p>FAQ1 We use cookies for login. To change consent open settings and click Accept all or Reject all.</p></div>'
+    ),
+    keep: ['FAQ1']
+  },
+  {
+    name: 'F13 thin page: a visible OneTrust container over 600 chars that mentions cookies is removed',
+    html: doc(
+      `<h1>Hi</h1>${P('SMALL1 tiny page text.')}<div id="onetrust-consent-sdk">${P(
+        filler('OneTrust preference center: choose which cookies we may set. ', 12)
+      )}</div>`
+    ),
+    drop: ['OneTrust preference center']
+  },
+  {
+    name: 'P1 ubuntu.com rule probes a dialog header: an unrelated release-notes dialog stays, adblock on',
+    adblock: true,
+    html: doc(`<main><h1>Ubuntu Pro</h1><p>${filler(
+      'Security maintenance for open source packages. ',
+      10
+    )}</p></main>
+<dialog class="cookie-policy" open><header><h2>Cookies</h2></header><p>We use cookies to improve your experience.</p><button class="js-close">Accept all and visit site</button><button>Manage your tracker settings</button></dialog>
+<dialog id="notes" open style="position:static"><header><h3>Release notes</h3><p>NOTES1 Ubuntu 26.04 LTS ships Linux 7.0 and GNOME 50.</p></header></dialog>`),
+    keep: ['NOTES1']
   }
 ]
