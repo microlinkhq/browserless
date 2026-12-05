@@ -241,9 +241,11 @@ const myFn = createFunction(code, {
   // default path reports; pass your own to override it.
   getPage: async () => ({ page, device, response }),
 
-  // Called with the error of each failed `getPage` attempt, before deciding
-  // whether to retry it. Throw to stop retrying: the call rejects with what
-  // you threw. Use it when you know the failure will happen again, such as a
+  // Called with the error of a failed `getPage` attempt that could still be
+  // retried, before deciding whether to retry it. A timeout, an `AbortError`
+  // and a `TypeError` (other than a network one) end the call at once, without
+  // calling it. Throw, or reject, to stop retrying: the call rejects with that
+  // error. Use it when you know the failure will happen again, such as a
   // command your sandbox denied.
   onAttemptFailed: error => {
     if (isDeterministic(error)) throw error
