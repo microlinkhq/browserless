@@ -407,3 +407,86 @@ test('getPage keeps `args` apart from the page it runs on', async t => {
   t.true(result.isFulfilled)
   t.deepEqual(result.value, { title: 'HANDOVER-ARGS', code: 7, targetId: 'bogus' })
 })
+
+test('onAttemptFailed sees every failed attempt and the retry still runs', async t => {
+  const context = await browserless.createContext()
+  t.teardown(() => context.destroyContext())
+
+  const dead = await context.page('listened')
+  await dead.goto(fileUrl)
+  await dead.close()
+
+  let calls = 0
+  const failures = []
+  await t.throwsAsync(
+    browserlessFunction(TITLE_FN, {
+      getPage: async () => {
+        calls++
+        return { page: dead }
+      },
+      onAttemptFailed: error => failures.push(error),
+      retry: 1,
+      timeout: 120000
+    })(fileUrl)
+  )
+
+  t.is(calls, 2)
+  t.is(failures.length, 2)
+  t.true(failures.every(error => error instanceof Error))
+})
+
+test('onAttemptFailed stops the retry when it throws', async t => {
+  const context = await browserless.createContext()
+  t.teardown(() => context.destroyContext())
+
+  const dead = await context.page('stopped')
+  await dead.goto(fileUrl)
+  await dead.close()
+
+  let calls = 0
+  const stop = new Error('denied, do not retry')
+  const error = await t.throwsAsync(
+    browserlessFunction(TITLE_FN, {
+      getPage: async () => {
+        calls++
+        return { page: dead }
+      },
+      onAttemptFailed: () => {
+        throw stop
+      },
+      retry: 2,
+      timeout: 120000
+    })(fileUrl)
+  )
+
+  t.is(error, stop)
+  t.is(calls, 1)
+})
+
+test('an async onAttemptFailed that rejects stops the retry', async t => {
+  const context = await browserless.createContext()
+  t.teardown(() => context.destroyContext())
+
+  const dead = await context.page('stopped-async')
+  await dead.goto(fileUrl)
+  await dead.close()
+
+  let calls = 0
+  const stop = new Error('denied, do not retry')
+  const error = await t.throwsAsync(
+    browserlessFunction(TITLE_FN, {
+      getPage: async () => {
+        calls++
+        return { page: dead }
+      },
+      onAttemptFailed: async () => {
+        throw stop
+      },
+      retry: 2,
+      timeout: 120000
+    })(fileUrl)
+  )
+
+  t.is(error, stop)
+  t.is(calls, 1)
+})

@@ -59,9 +59,10 @@ module.exports =
       browserWSEndpoint,
       extendPage,
       hostPage,
-      needsNetwork = template.needsBrowser(code, { ...extendPage, ...hostPage }),
+      usesPage,
+      needsNetwork = template.needsBrowser(code, { ...extendPage, ...hostPage }, usesPage),
       source = template(SLOT, {
-        usesPage: template.isUsingPage(code),
+        usesPage: usesPage ?? template.isUsingPage(code),
         needsBrowser: needsNetwork,
         extendPage,
         hostPage
@@ -83,7 +84,7 @@ module.exports =
       const program =
       copies > 1
         ? template(code, {
-          usesPage: template.isUsingPage(code),
+          usesPage: usesPage ?? template.isUsingPage(code),
           needsBrowser: needsNetwork,
           extendPage,
           hostPage
