@@ -83,6 +83,7 @@ const { response, device, error } = await goto(page, {
 | `scroll` | `string` | — | CSS selector to scroll into view |
 | `abortTypes` | `string[]` | `[]` | Resource types to abort |
 | `stubStylesheets` | `boolean` | `false` | Answer the stylesheets in `abortTypes` with an empty `200` instead of aborting them |
+| `removeConsent` | `boolean` | `false` | Remove cookie consent banners from the DOM once the page is ready, so their text stays out of `page.content()` |
 | `waitForSelector` | `string` | — | Wait for selector to appear |
 | `waitForFunction` | `string` | — | Wait for function to return truthy |
 | `waitForTimeout` | `number` | — | Wait for specified milliseconds |

@@ -5,6 +5,8 @@ const pTimeout = require('p-timeout')
 const fs = require('fs/promises')
 const path = require('path')
 
+const findTargets = require('./find-targets')
+
 const debug = require('debug-logfmt')('browserless:goto:adblock')
 
 const lazy = fn => {
@@ -182,41 +184,7 @@ const POPUP_DETECTION_GRACE_MS = 250
 const POPUP_CLOSE_POLL_MS = 50
 
 const IS_POPUP_VISIBLE = `function (selectors) {
-  const matches = (selector, parent) => {
-    if (typeof selector !== 'string') return []
-    if (selector.startsWith('xpath/')) {
-      const snapshot = document.evaluate(
-        selector.slice('xpath/'.length),
-        parent,
-        null,
-        XPathResult.ORDERED_NODE_SNAPSHOT_TYPE,
-        null
-      )
-      const nodes = []
-      for (let index = 0; index < snapshot.snapshotLength; index++) {
-        nodes.push(snapshot.snapshotItem(index))
-      }
-      return nodes
-    }
-    const root = parent.shadowRoot || parent.contentDocument || parent
-    if (!root.querySelectorAll) return []
-    try {
-      return Array.from(root.querySelectorAll(selector))
-    } catch {
-      return []
-    }
-  }
-  const targeted = selector => {
-    if (!Array.isArray(selector)) return matches(selector, document)
-    let parent = document
-    let found = []
-    for (const part of selector) {
-      found = matches(part, parent)
-      if (found.length === 0) return []
-      parent = found[0]
-    }
-    return found
-  }
+  const targeted = ${findTargets}
   const shown = el =>
     !!el &&
     el.nodeType === 1 &&
@@ -249,7 +217,7 @@ const startDetecting = (consent, graceMs = POPUP_DETECTION_GRACE_MS) => {
 
 const endsBefore = (deferred, ms) => !isPending(deferred) || deferred.until < Date.now() + ms
 
-const createConsent = () => ({ detecting: undefined, popup: undefined })
+const createConsent = () => ({ detecting: undefined, popup: undefined, cmps: new Set() })
 
 const resetConsent = page => {
   const consent = page._autoconsentConsent
@@ -281,6 +249,13 @@ const closePopup = async ({ page, client, executionContextId, cmp, timeout }) =>
   const selectors = (await getPopupSelectors().catch(() => new Map())).get(cmp) || []
   if (selectors.length > 0) await waitForPopupHidden(client, executionContextId, selectors, timeout)
   popup.resolve()
+}
+
+const getDetectedPopupSelectors = async page => {
+  const cmps = page._autoconsentConsent?.cmps
+  if (!cmps || cmps.size === 0) return []
+  const popupSelectors = await getPopupSelectors().catch(() => new Map())
+  return [...cmps].flatMap(cmp => popupSelectors.get(cmp) || [])
 }
 
 const waitForConsent = async (page, { detectFor = 0 } = {}) => {
@@ -404,6 +379,7 @@ const onMessage = async ({ page, client, executionContextId, message, timeout })
     case 'cmpDetected': {
       debug(message.type, { cmp: message.cmp })
       const consent = page._autoconsentConsent
+      consent?.cmps.add(message.cmp)
       if (!consent || isPending(consent.detecting)) break
       startDetecting(consent)
       break
@@ -413,6 +389,7 @@ const onMessage = async ({ page, client, executionContextId, message, timeout })
       debug(message.type, { cmp: message.cmp })
       const consent = page._autoconsentConsent
       if (!consent) break
+      consent.cmps.add(message.cmp)
       if (!isPending(consent.popup)) consent.popup = createDeferred()
       consent.detecting?.resolve()
       break
@@ -420,6 +397,7 @@ const onMessage = async ({ page, client, executionContextId, message, timeout })
 
     case 'autoconsentDone':
       debug(message.type, { cmp: message.cmp })
+      page._autoconsentConsent?.cmps.add(message.cmp)
       return closePopup({ page, client, executionContextId, cmp: message.cmp, timeout })
 
     case 'optOutResult':
@@ -578,6 +556,7 @@ const enableBlockingInPage = (page, run, timeout) => {
 module.exports = {
   closePopup,
   enableBlockingInPage,
+  getDetectedPopupSelectors,
   runAutoConsent,
   waitForConsent,
   waitForPopupHidden,

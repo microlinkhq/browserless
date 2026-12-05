@@ -717,6 +717,23 @@ type:`function`
 
 Associates a handler for every request in the page.
 
+##### removeConsent
+
+type: `boolean`<br/>
+default: `false`
+
+Removes cookie consent banners from the DOM once the page is ready. Closing a banner usually only hides it, so its text stays in [page.content](https://pptr.dev/api/puppeteer.page.content), and a parser without CSS reads it as page text, for example as the description of a page with no `meta description`.
+
+It removes:
+
+- The elements that the consent tool's rule detects, when [adblock](#adblock) handled a known one.
+- Elements whose `id` or `class` names a consent banner or tool (`cookie-banner`, `cookie-law-info-bar`, `*consent*`, `*gdpr*`, `cky-*`, `onetrust`, `didomi`, `qc-cmp2-*`, `iubenda-cs-*`, `BorlabsCookieBox`, …), when they are not rendered, or when they sit over the page (`fixed`, `sticky` or `absolute` themselves, or inside a `fixed` or `sticky` element that does not hold most of the page).
+- Elements fixed to the viewport whose text reads as a cookie notice (it mentions cookies or consent and words such as *use*, *accept* or *privacy*), up to 600 characters, unless they are or hold a `nav` or `header`.
+
+It never removes `html`, `body`, `main`, `article`, or an element that holds one of them. A rendered element that holds more than half of the page text is kept too.
+
+It is off by default because it changes the page: a screenshot taken after it no longer shows the banners it removed.
+
 ##### scripts
 
 type: `string` | `string[]`</br>
