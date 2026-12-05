@@ -239,7 +239,15 @@ const myFn = createFunction(code, {
   // `device` and `response` are optional. Without a device, the `{ userAgent,
   // viewport }` a snippet sees is read off the page, so it matches what the
   // default path reports; pass your own to override it.
-  getPage: async () => ({ page, device, response })
+  getPage: async () => ({ page, device, response }),
+
+  // Called with the error of each failed `getPage` attempt, before deciding
+  // whether to retry it. Throw to stop retrying: the call rejects with what
+  // you threw. Use it when you know the failure will happen again, such as a
+  // command your sandbox denied.
+  onAttemptFailed: error => {
+    if (isDeterministic(error)) throw error
+  }
 })
 ```
 

@@ -117,6 +117,7 @@ module.exports = ({ tmpdir } = {}) => {
       needsBrowser: needsBrowserOverride,
       usesPage: usesPageOverride,
       getPage,
+      onAttemptFailed,
       args: baseArgs,
       ...opts
     } = {}
@@ -245,6 +246,7 @@ module.exports = ({ tmpdir } = {}) => {
           onFailedAttempt: error => {
             if (error.name === 'AbortError') throw error
             abortIfTimedOut()
+            if (onAttemptFailed) onAttemptFailed(error)
             const isRetryable =
               error.code === 'EBRWSRCONTEXTCONNRESET' ||
               error.code === 'EPROTOCOL' ||
