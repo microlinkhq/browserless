@@ -61,6 +61,20 @@ const removeAfterGoto = async (t, body, removeOptions = { budgetMs: RULES_BUDGET
   })()
 }
 
+const removeAtUrl = async (t, url, body) => {
+  const browserless = await getBrowserContext(t)
+  return browserless.withPage(page => async () => {
+    await page.setRequestInterception(true)
+    page.on('request', request =>
+      request.respond({ status: 200, contentType: 'text/html; charset=utf-8', body })
+    )
+    await page.goto(url, { waitUntil: 'load' })
+    const before = await page.content()
+    const removed = await removeConsent(page, { budgetMs: RULES_BUDGET_MS })
+    return { before, removed, html: await page.content() }
+  })()
+}
+
 const countsOf = ({ known, named, text }) => ({ known, named, text })
 
 const removing = { removeConsent: true, adblock: false }
@@ -68,6 +82,7 @@ const removing = { removeConsent: true, adblock: false }
 const ISSUE_PAGES = [
   {
     name: 'prestontravelcentre',
+    url: 'https://www.prestontravelcentre.co.uk/special-offers',
     banner: [
       'We use cookies to enhance your browsing experience',
       'You will find detailed information about all cookies under each consent category below'
@@ -77,42 +92,45 @@ const ISSUE_PAGES = [
   },
   {
     name: 'kaplaninternational',
+    url: 'https://pathways.kaplaninternational.com/login/index.php',
     banner: ['We use cookies to optimise site functionality'],
     page: 'please use the below link to access Moodle',
     removed: { named: 1 }
   },
   {
     name: 'thermalpark',
+    url: 'https://thermalpark.sk/',
     banner: ['používa cookies aby pre vás zabezpečil'],
     page: 'Ubytujte sa priamo v areáli Thermalparku',
     removed: { known: 1 }
   },
   {
     name: 'google-cloud-docs',
+    url: 'https://docs.cloud.google.com/docs/security/compliance/fedramp-dod-compliance-scope',
     banner: ['uses cookies from Google to deliver'],
     page: 'FedRAMP and DoD compliance scope',
     removed: { known: 1 }
   },
   {
     name: 'platformagency',
+    url: 'https://www.platformagency.be/',
     banner: ['Met cookies werkt deze website'],
     page: 'bookings@platform.dj',
     removed: { named: 1 }
   },
   {
     name: 'libmanuels',
+    url: 'https://www.libmanuels.fr/reader/9782210115491/2/116',
     banner: ['utilise des cookies techniques'],
     page: 'Accédez à vos manuels numériques',
     removed: { named: 1 }
   }
 ]
 
-for (const { name, banner, page, removed: expected } of ISSUE_PAGES) {
+for (const { name, url, banner, page, removed: expected } of ISSUE_PAGES) {
   test(`issue page ${name} loses its banner and keeps its text`, async t => {
-    const kept = await contentAfterGoto(t, fixture(name), { adblock: false })
-    for (const text of banner) t.true(kept.includes(text), `fixture shows "${text}"`)
-
-    const { removed, html } = await removeAfterGoto(t, fixture(name))
+    const { before, removed, html } = await removeAtUrl(t, url, fixture(name))
+    for (const text of banner) t.true(before.includes(text), `fixture shows "${text}"`)
     for (const text of banner) t.false(html.includes(text), `"${text}" is gone`)
     t.true(html.includes(page))
     t.deepEqual(countsOf(removed), { ...NONE, ...expected })
@@ -120,7 +138,11 @@ for (const { name, banner, page, removed: expected } of ISSUE_PAGES) {
 }
 
 test('issue page presentmodelmanagement keeps its banner, since the page around it is under 200 characters', async t => {
-  const { removed, html } = await removeAfterGoto(t, fixture('presentmodelmanagement'))
+  const { removed, html } = await removeAtUrl(
+    t,
+    'https://www.presentmodelmanagement.com/',
+    fixture('presentmodelmanagement')
+  )
   t.true(html.includes('This site uses cookies'))
   t.deepEqual(countsOf(removed), NONE)
 })
@@ -136,19 +158,24 @@ for (const { name, html: body, keep = [], drop = [], adblock = false, opts } of 
 const NOTICES = [
   ['English, we use cookies', 'We use cookies to measure traffic.', 'Accept'],
   ['English, this site uses cookies', 'This website uses cookies.', 'Accept'],
-  ['English, uses cookies to', 'The shop uses cookies to remember your basket.', 'Accept'],
   ['English, by continuing', 'By browsing on, you consent to the use of cookies.', 'Accept'],
   ['French, nous utilisons', 'Nous utilisons des cookies pour mesurer l’audience.', 'Accepter'],
-  ['French, utilise des cookies', 'Ce site utilise des cookies.', 'Accepter'],
+  ['French, ce site utilise', 'Ce site utilise des cookies.', 'Accepter'],
   ['Spanish, utilizamos', 'Utilizamos cookies para mejorar tu experiencia.', 'Aceptar'],
+  ['Spanish, este sitio usa', 'Este sitio web utiliza cookies propias.', 'Aceptar'],
   ['Portuguese, este site usa', 'Este site usa cookies para melhorar a experiência.', 'Aceitar'],
-  ['German, verwenden', 'Wir verwenden Cookies, um die Website zu verbessern.', 'Akzeptieren'],
-  ['German, nutzt', 'Diese Website nutzt Cookies.', 'Akzeptieren'],
-  ['Dutch, gebruiken', 'Wij gebruiken cookies om de site te verbeteren.', 'Accepteren'],
+  ['German, wir verwenden', 'Wir verwenden Cookies, um die Website zu verbessern.', 'Akzeptieren'],
+  ['German, diese Website nutzt', 'Diese Website nutzt Cookies.', 'Akzeptieren'],
+  ['Dutch, wij gebruiken', 'Wij gebruiken cookies om de site te verbeteren.', 'Accepteren'],
+  ['Dutch, deze website gebruikt', 'Deze website gebruikt cookies.', 'Akkoord'],
   ['Dutch, met cookies werkt', 'Met cookies werkt deze website beter.', 'Akkoord'],
-  ['Italian, utilizza', 'Questo sito utilizza cookie tecnici.', 'Accetta'],
-  ['Slovak, používa', 'Táto stránka používa cookies.', 'Súhlasím'],
-  ['Czech, používáme', 'Používáme soubory cookies.', 'Souhlasím']
+  ['Italian, utilizziamo', 'Utilizziamo i cookie per le statistiche.', 'Accetta'],
+  ['Italian, questo sito utilizza', 'Questo sito utilizza cookie tecnici.', 'Accetta'],
+  ['Slovak, používame', 'Používame súbory cookies.', 'Súhlasím'],
+  ['Slovak, táto stránka používa', 'Táto stránka používa cookies.', 'Súhlasím'],
+  ['Czech, používáme', 'Používáme soubory cookies.', 'Souhlasím'],
+  ['Czech, tento web používá', 'Tento web používá soubory cookies.', 'Souhlasím'],
+  ['a domain as the subject', 'example.com uses cookies to remember you.', 'Accept']
 ]
 
 for (const [language, sentence, answer] of NOTICES) {
@@ -165,6 +192,10 @@ for (const [language, sentence, answer] of NOTICES) {
 
 const NOTICE = `<p>${BANNER_TEXT}</p><button>Accept</button>`
 
+const shadowBanner = `'<div style="position:fixed;bottom:0">' + ${JSON.stringify(
+  BANNER_TEXT.split(' ')
+)}.join(' ') + ' <button>Accept</button></div>'`
+
 test('a fixed banner without a consent name is removed by its text', async t => {
   const { removed, html } = await removeAfterGoto(
     t,
@@ -176,6 +207,125 @@ test('a fixed banner without a consent name is removed by its text', async t => 
   t.deepEqual(countsOf(removed), { ...NONE, text: 1 })
   t.false(html.includes('This site uses cookies'))
   t.true(html.includes(KEPT_TEXT))
+})
+
+test('a notice whose site is named by the page host is removed', async t => {
+  const { removed } = await removeAtUrl(
+    t,
+    'https://www.lumenstudio.example/',
+    `${ARTICLE}${fixedBanner(
+      '<p>Lumenstudio uses cookies to remember you.</p><button>OK</button>'
+    )}`
+  )
+  t.deepEqual(countsOf(removed), { ...NONE, text: 1 })
+})
+
+for (const sentence of [
+  'The shop uses cookies to remember your basket.',
+  'Le Monde utilise des cookies pour mesurer l’audience.',
+  'We use cookies instead of graham crackers for the crust.',
+  'Lumenstudio uses cookies to remember you.'
+]) {
+  test(`a fixed line whose cookie use is not the site's own is kept: ${sentence}`, async t => {
+    const { removed } = await removeAfterGoto(
+      t,
+      `${ARTICLE}${fixedBanner(`<p>${sentence}</p><button>OK</button>`)}`
+    )
+    t.deepEqual(countsOf(removed), NONE)
+  })
+}
+
+const extraText = length =>
+  `<p>${'Ana shoots long projects about coastal towns. '.repeat(10).slice(0, length)}</p>`
+
+test('a notice with up to 100 characters of other text is removed', async t => {
+  const { removed } = await removeAfterGoto(
+    t,
+    `${ARTICLE}${fixedBanner(`${extraText(95)}${NOTICE}`)}`
+  )
+  t.is(removed.text, 1)
+})
+
+test('a pinned element with more than 100 characters besides the notice is kept', async t => {
+  const { removed, html } = await removeAfterGoto(
+    t,
+    `${ARTICLE}${fixedBanner(`${extraText(110)}${NOTICE}`)}`
+  )
+  t.deepEqual(countsOf(removed), NONE)
+  t.true(html.includes('Ana shoots'))
+})
+
+test('a pinned element that asks something besides the notice is kept', async t => {
+  const { removed } = await removeAfterGoto(
+    t,
+    `${ARTICLE}${fixedBanner(`<p>Want our newsletter?</p>${NOTICE}`)}`
+  )
+  t.deepEqual(countsOf(removed), NONE)
+})
+
+for (const hiding of ['visibility:hidden', 'opacity:0']) {
+  test(`a notice on a page whose other text is all under ${hiding} is kept`, async t => {
+    const { removed } = await removeAfterGoto(
+      t,
+      `<div style="${hiding}">${ARTICLE}</div>${fixedBanner(NOTICE)}`
+    )
+    t.deepEqual(countsOf(removed), NONE)
+  })
+}
+
+test('a fixed article that reads as a notice is kept', async t => {
+  const { removed } = await removeAfterGoto(
+    t,
+    `${ARTICLE}<article style="position:fixed;bottom:0">${NOTICE}</article>`
+  )
+  t.deepEqual(countsOf(removed), NONE)
+})
+
+test('a short part of the host name never names the site', async t => {
+  const { removed } = await removeAtUrl(
+    t,
+    'https://www.bakery.co.uk/',
+    `${ARTICLE}${fixedBanner(
+      '<p>The UK uses cookies more than any other country.</p><button>OK</button>'
+    )}`
+  )
+  t.deepEqual(countsOf(removed), NONE)
+})
+
+test('only the first 50 consent tool containers are examined', async t => {
+  const empty = '<div class="cky-modal"><p>Preferences</p></div>'.repeat(50)
+  const { removed } = await removeAfterGoto(
+    t,
+    `${ARTICLE}${empty}<div id="onetrust-banner-sdk"><p>${BANNER_TEXT}</p></div>`
+  )
+  t.deepEqual(countsOf(removed), NONE)
+})
+
+test('a notice on a page whose other text is all hidden is kept', async t => {
+  const { removed } = await removeAfterGoto(
+    t,
+    `<div style="display:none">${ARTICLE}</div>${fixedBanner(NOTICE)}`
+  )
+  t.deepEqual(countsOf(removed), NONE)
+})
+
+test('a notice in a shadow root under main is kept', async t => {
+  const { removed } = await removeAfterGoto(
+    t,
+    `<main>${ARTICLE.replace(/<\/?main>/g, '')}<recipe-note></recipe-note></main>
+<script>
+  document.querySelector('recipe-note').attachShadow({ mode: 'open' }).innerHTML = ${shadowBanner}
+</script>`
+  )
+  t.deepEqual(countsOf(removed), NONE)
+})
+
+test('a notice more than 256 levels deep is kept, as its page container is not checked', async t => {
+  const { removed } = await removeAfterGoto(
+    t,
+    `${ARTICLE}${'<div>'.repeat(300)}${fixedBanner(NOTICE)}${'</div>'.repeat(300)}`
+  )
+  t.deepEqual(countsOf(removed), NONE)
 })
 
 test('a notice stuck to the viewport is removed', async t => {
@@ -302,7 +452,7 @@ for (const control of [
 }
 
 test('a notice up to 600 characters is removed', async t => {
-  const detail = ' We keep them for a year and never share them with advertisers.'.repeat(5)
+  const detail = ' We keep these cookies for a year and never share them.'.repeat(6)
   const { removed } = await removeAfterGoto(
     t,
     `${ARTICLE}${ARTICLE}${fixedBanner(`<p>${BANNER_TEXT}${detail}</p><button>Accept</button>`)}`
@@ -311,7 +461,7 @@ test('a notice up to 600 characters is removed', async t => {
 })
 
 test('a notice longer than 600 characters is kept', async t => {
-  const detail = ' We keep them for a year and never share them with advertisers.'.repeat(9)
+  const detail = ' We keep these cookies for a year and never share them.'.repeat(10)
   const { removed } = await removeAfterGoto(
     t,
     `${ARTICLE}${ARTICLE}${ARTICLE}${fixedBanner(
@@ -330,7 +480,7 @@ test('a notice on a page with under 200 characters of its own is kept', async t 
 })
 
 test('a notice longer than the rest of the page is kept', async t => {
-  const detail = ' We keep them for a year and never share them with advertisers.'.repeat(4)
+  const detail = ' We keep these cookies for a year and never share them.'.repeat(5)
   const { removed } = await removeAfterGoto(
     t,
     `<p>${'Orbit plans trips with friends on one shared map. '.repeat(5)}</p>${fixedBanner(
@@ -587,10 +737,6 @@ test('nested consent banners are counted once', async t => {
   t.false(html.includes(BANNER_TEXT))
 })
 
-const shadowBanner = `'<div style="position:fixed;bottom:0">' + ${JSON.stringify(
-  BANNER_TEXT.split(' ')
-)}.join(' ') + ' <button>Accept</button></div>'`
-
 test('a banner inside an open shadow root is removed before it is flattened', async t => {
   const html = await contentAfterGoto(
     t,
@@ -640,7 +786,26 @@ test('a run over its time budget leaves a large page untouched', async t => {
 
 const generated = script => `${ARTICLE}<div id="host" hidden></div><script>${script}</script>`
 
+const nestedOver = (depth, spans, decorate) =>
+  `let node = document.getElementById('host')
+   for (let i = 0; i < ${depth}; i++) {
+     const child = document.createElement('div')
+     ${decorate}
+     node = node.appendChild(child)
+   }
+   const fragment = document.createDocumentFragment()
+   for (let i = 0; i < ${spans}; i++) fragment.appendChild(document.createElement('span'))
+   node.appendChild(fragment)`
+
 const LARGE_PAGES = [
+  [
+    'a thousand nested consent tool containers over 200,000 elements',
+    nestedOver(1000, 200000, "child.className = 'cky-modal'")
+  ],
+  [
+    'a thousand nested Sourcepoint containers over 50,000 elements',
+    nestedOver(1000, 50000, "child.id = 'sp_message_container_' + i")
+  ],
   [
     'a chain 40,000 elements deep',
     `let node = document.getElementById('host')
@@ -656,9 +821,11 @@ const LARGE_PAGES = [
 ]
 
 for (const [name, script] of LARGE_PAGES) {
-  test(`a page with ${name} is decided within the time budget`, async t => {
-    const { removed } = await removeAfterGoto(t, generated(script), {})
+  test(`a page with ${name} is decided within the time budget and left untouched`, async t => {
+    const { removed, html } = await removeAfterGoto(t, generated(script), {})
     t.true(removed.elapsedMs <= BUDGET_MS + BUDGET_SLACK_MS, `took ${removed.elapsedMs}ms`)
+    t.deepEqual(countsOf(removed), NONE)
+    t.true(html.includes(KEPT_TEXT))
   })
 }
 

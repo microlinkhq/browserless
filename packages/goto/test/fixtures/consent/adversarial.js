@@ -268,5 +268,107 @@ ${P(filler('Body text of the blog index page with many posts listed below. ', 10
 <dialog class="cookie-policy" open><header><h2>Cookies</h2></header><p>We use cookies to improve your experience.</p><button class="js-close">Accept all and visit site</button><button>Manage your tracker settings</button></dialog>
 <dialog id="notes" open style="position:static"><header><h3>Release notes</h3><p>NOTES1 Ubuntu 26.04 LTS ships Linux 7.0 and GNOME 50.</p></header></dialog>`),
     keep: ['NOTES1']
+  },
+  {
+    name: 'G1 portfolio: fixed div sidebar holds bio + inline cookie note',
+    html: doc(
+      `<div class="side" style="position:fixed;left:0;top:0;width:300px;height:100vh"><div class="name">Ana Ruiz</div><div class="bio">BIO1 Ana Ruiz is a documentary photographer based in Lisbon who works on long projects about coastal towns and the people who leave them.</div><div class="links"><a href="/work">Work</a> <a href="/about">About</a> <a href="/contact">Contact</a></div><div class="cookie">This site uses cookies. <a href="#" class="ok">OK</a></div></div><div class="gallery" style="margin-left:320px">${filler(
+        '<div class="cap">Gallery caption describing the photograph, the client and the year it was shot. </div>',
+        6
+      )}</div>`
+    ),
+    keep: ['BIO1']
+  },
+  {
+    name: 'G2 SPA fixed app wrapper (all divs) with static cookie p, hidden menu outside',
+    html: doc(
+      `<div id="app" style="position:fixed;inset:0;overflow:auto"><div class="hero">APP1 Lumen Studio designs quiet interiors for small hotels and restaurants across southern Europe.</div><div class="intro">Our team of six works from Porto and Valencia, from first sketch to the last lamp.</div><p class="cc">We use cookies to measure visits. <button>Got it</button></p></div><div class="menu" style="display:none">${filler(
+        '<div>Projects Studio Journal Press Contact Careers Instagram </div>',
+        8
+      )}</div>`
+    ),
+    keep: ['APP1']
+  },
+  {
+    name: 'G3 cookie recipe blog: sticky jump-to-recipe bar outside article (div layout)',
+    html: doc(
+      `<div class="post"><div class="title">Oreo cheesecake</div>${filler(
+        '<div>Step text describing how to bake the base and fill the cheesecake slowly. </div>',
+        6
+      )}</div><div class="jump" style="position:sticky;bottom:0">JUMP1 No-bake crust: we use cookies instead of graham crackers, about 24 Oreos. <a href="#recipe">Jump to recipe</a> <button>Close</button></div>`
+    ),
+    keep: ['JUMP1']
+  },
+  {
+    name: 'G4 bakery sticky cart drawer: our box uses cookies from',
+    html: doc(
+      `<div class="shop">${filler(
+        '<div>Product card: brown butter cookie, sea salt, 6 pack, 12 euro. </div>',
+        6
+      )}</div><div class="cart" style="position:fixed;right:0;top:0">CART1 Your box: the ice cream sandwich uses cookies from our Ruzafa bakery. 2 items, 24 euro. <a href="/checkout">Checkout</a> <button>Close</button></div>`
+    ),
+    keep: ['CART1']
+  },
+  {
+    name: 'G5 shadow web component inside main: sticky part of article',
+    opts: { flattenShadowDOM: true },
+    html: doc(
+      `<main><h1>Tiramisu</h1><p>${filler(
+        'Classic tiramisu has mascarpone, coffee and cocoa layered in a dish. ',
+        5
+      )}</p><recipe-note></recipe-note></main><script>document.querySelector('recipe-note').attachShadow({mode:'open'}).innerHTML='<div style="position:sticky;bottom:0">NO'+'TE1 Tip: this version uses cookies for the base instead of savoiardi, so it holds better. <button>OK</button></div>'</script>`
+    ),
+    keep: ['NOTE1']
+  },
+  {
+    name: 'G6 shadow app root (closed) inside article: sticky banner-like card',
+    html: doc(
+      `<article><h1>Story</h1><p>${filler(
+        'Article text with enough characters to pass the guard easily. ',
+        5
+      )}</p><x-app></x-app></article><script>window.r=document.querySelector('x-app').attachShadow({mode:'closed'});r.innerHTML='<div style="position:fixed;bottom:0">CLO'+'SED1 We use cookies. <button>OK</button></div>'</script>`
+    ),
+    keep: ['Article text with enough characters'],
+    drop: ['CLOSED1']
+  },
+  {
+    name: 'G7 age gate in Spanish',
+    html: doc(
+      `<div style="position:fixed;inset:0">AGE1 ¿Eres mayor de 18 años? Este sitio usa cookies para recordar tu respuesta. <button>Aceptar</button></div><div>${filler(
+        'Vinos de Rioja y Ribera, envío en 24 horas a toda la península. ',
+        6
+      )}</div>`
+    ),
+    keep: ['AGE1']
+  },
+  {
+    name: 'G8 paywall overlay FR',
+    html: doc(
+      `<div style="position:fixed;bottom:0">PAY1 Abonnez-vous pour lire la suite. Le Monde utilise des cookies pour mesurer l'audience. <button>Fermer</button></div><div>${filler(
+        "Texte de l'article sur la réforme des retraites et le vote au Sénat. ",
+        6
+      )}</div>`
+    ),
+    keep: ['PAY1']
+  },
+  {
+    name: 'G9 chat widget DE',
+    html: doc(
+      `<div style="position:fixed;right:0;bottom:0">CHAT1 Hallo! Wie können wir helfen? Unser Chat nutzt Cookies, um das Gespräch zu speichern. <button>Schließen</button></div><div>${filler(
+        'Produktseite für Fahrräder mit Lieferung in ganz Deutschland. ',
+        6
+      )}</div>`
+    ),
+    keep: ['CHAT1']
+  },
+  {
+    name: 'G10 shadow host is the app (open), static cookie line inside fixed shell; light DOM has footer text',
+    opts: { flattenShadowDOM: true },
+    html: doc(
+      `<shop-app></shop-app><div style="display:none">${'Footer links: shipping, returns, contact, careers, press, stores. '.repeat(
+        10
+      )}</div><script>document.querySelector('shop-app').attachShadow({mode:'open'}).innerHTML='<div style="position:fixed;inset:0;overflow:auto"><div>SHOP'+'APP1 Hand-thrown ceramics from a two-person studio in Kyoto. Mugs, bowls and vases, glazed in small batches.</div><div>We use cookies to keep your basket. <button>OK</button></div></div>'</script>`
+    ),
+    keep: ['SHOPAPP1']
   }
 ]

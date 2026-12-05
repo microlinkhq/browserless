@@ -49,27 +49,42 @@ function removeConsentElements (budgetMs) {
     /(?:^|[-_\s])(?:cookies?|consent|gdpr)[-_]?(?:banner|bar|box|consent|dialog|law|message|modal|msg|notice|notification|overlay|popup|prompt|wall|warning)(?=$|[-_\s])/i
   const COOKIE = /cookie/i
   const CONSENT_WORD = /cookie|consent/i
+  const NOT_A_SITE_USE = '(?!\\s+instead\\b)'
+  const escapeRegExp = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const SITE_NAMES = window.location.hostname
+    .split('.')
+    .filter(label => label.length >= 3 && label !== 'www' && !/^\d+$/.test(label))
+    .map(escapeRegExp)
+  const SITE = [...SITE_NAMES, '[a-z0-9-]+(?:\\.[a-z0-9-]+)*\\.[a-z]{2,}'].join('|')
   const NOTICE = new RegExp(
     [
-      '\\bwe use cookies\\b',
-      '\\b(?:this|our) (?:web ?site|site|app) uses cookies\\b',
-      '\\buses cookies (?:to|from|for)\\b',
+      `\\bwe (?:use|are using) cookies\\b${NOT_A_SITE_USE}`,
+      `\\b(?:this|our) (?:web ?site|site|app|page) uses cookies\\b${NOT_A_SITE_USE}`,
       '\\bby (?:continuing|using|browsing)\\b[^.!?]{0,100}\\bcookies?\\b',
       '\\bnous utilisons des cookies\\b',
-      '\\butilise des cookies\\b',
+      '\\b(?:ce|notre) site(?: web| internet)? utilise des cookies\\b',
       '\\b(?:utilizamos|usamos) (?:las |os )?cookies\\b',
-      '\\b(?:utiliza|usa) (?:las |os )?cookies\\b',
-      '\\bverwende[nt] cookies\\b',
-      '\\bnutzt cookies\\b',
-      '\\bgebruik(?:t|en) cookies\\b',
-      '\\bmet cookies werkt\\b',
-      '\\butilizz(?:a|iamo) (?:i )?cookie\\b',
-      '\\bpoužív(?:a|á|áme|ame) (?:súbory |soubory )?cookies\\b'
+      '\\b(?:este|nuestro) sitio(?: web)? (?:utiliza|usa) (?:las )?cookies\\b',
+      '\\b(?:este|o nosso|nosso) site (?:utiliza|usa) (?:os )?cookies\\b',
+      '\\bwir (?:verwenden|nutzen|setzen) cookies\\b',
+      '\\b(?:diese|unsere) (?:web ?site|webseite|seite) (?:verwendet|nutzt) cookies\\b',
+      '\\b(?:wij|we) gebruiken cookies\\b',
+      '\\b(?:deze|onze) (?:web ?site|site) gebruikt cookies\\b',
+      '\\bmet cookies werkt (?:deze|onze) (?:web ?site|site)\\b',
+      '\\b(?:utilizziamo|usiamo) (?:i )?cookie\\b',
+      '\\b(?:questo|il nostro) sito(?: web)? (?:utilizza|usa) (?:i )?cookie\\b',
+      '\\bpoužívame (?:súbory )?cookies\\b',
+      '\\b(?:táto|naša) (?:webová )?stránka používa (?:súbory )?cookies\\b',
+      '\\bpoužíváme (?:soubory )?cookies\\b',
+      '\\b(?:tento|náš) web používá (?:soubory )?cookies\\b',
+      `\\b(?:${SITE}) (?:uses|utilise des|utiliza|usa|verwendet|nutzt|gebruikt|utilizza|používa|používá) (?:las |os |i |súbory |soubory )?cookies?\\b${NOT_A_SITE_USE}`
     ].join('|'),
     'i'
   )
   const ANSWER =
     /^(?:ok(?:ay)?|ok,? got it|got it|(?:yes,? )?i agree|agree|i accept|accept(?: all)?(?: cookies)?|accept and close|allow(?: all)?(?: cookies)?|reject(?: all)?|decline|deny|close|dismiss|accepter|tout accepter|j'accepte|refuser|tout refuser|fermer|aceptar(?: todo| todas)?|rechazar(?: todo)?|cerrar|aceitar(?: todos)?|rejeitar|recusar|fechar|akzeptieren|alle akzeptieren|ablehnen|alle ablehnen|schließen|einverstanden|accepteer|accepteren|alles accepteren|ja,? ik accepteer cookies|weigeren|sluiten|akkoord|accetta(?: tutti)?|accetto|rifiuta(?: tutti)?|chiudi|prijať(?: všetko| len nevyhnutné)?|súhlasím|odmietnuť|zavrieť|souhlasím|přijmout(?: vše)?|odmítnout|zavřít)[.!]?$/i
+  const SENTENCE_END = /(?<=[.!?…])\s+/
+  const QUESTION = /\?/
   const LABELLED = 'button,a[href],[role=button],input[type=button],input[type=submit]'
   const STRUCTURE = 'main,article,h1,[role=main]'
   const PAGE = 'main,article,[role=main]'
@@ -78,10 +93,13 @@ function removeConsentElements (budgetMs) {
     'input:not([type=checkbox],[type=hidden],[type=button],[type=submit],[type=reset]),select,textarea'
   const SKIPPED_TEXT = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT'])
   const MAX_NOTICE_TEXT = 600
+  const MAX_EXTRA_TEXT = 100
   const MIN_PAGE_TEXT = 200
+  const MAX_KNOWN_CANDIDATES = 50
   const MAX_NAMED_CANDIDATES = 50
   const MAX_COOKIE_TEXTS = 300
-  const MAX_ANCESTORS = 64
+  const MAX_PINNED_DEPTH = 64
+  const MAX_PAGE_DEPTH = 256
   const BUDGET_CHECK_EVERY = 32
 
   class OutOfBudget extends Error {}
@@ -95,7 +113,22 @@ function removeConsentElements (budgetMs) {
   const removed = { known: 0, named: 0, text: 0 }
   if (!document.body) return removed
 
+  const parentOf = node => node.parentElement ?? node.parentNode?.host ?? null
+
   const isContentText = node => !SKIPPED_TEXT.has(node.parentElement?.nodeName)
+
+  const visibility = new Map()
+  const isVisibleText = node => {
+    const parent = parentOf(node)
+    if (!parent) return false
+    if (!visibility.has(parent)) {
+      visibility.set(
+        parent,
+        parent.checkVisibility({ visibilityProperty: true, opacityProperty: true })
+      )
+    }
+    return visibility.get(parent)
+  }
 
   const isKnown = el =>
     KNOWN_IDS.has(el.id) ||
@@ -108,7 +141,7 @@ function removeConsentElements (budgetMs) {
   const knownCandidates = []
   const namedCandidates = []
   const cookieTexts = []
-  let pageTextLength = 0
+  let pageVisibleText = 0
 
   const scan = root => {
     const walker = document.createTreeWalker(
@@ -120,14 +153,14 @@ function removeConsentElements (budgetMs) {
       tick()
       if (node.nodeType === 3) {
         if (!isContentText(node)) continue
-        pageTextLength += node.nodeValue.trim().length
+        if (isVisibleText(node)) pageVisibleText += node.nodeValue.trim().length
         if (cookieTexts.length < MAX_COOKIE_TEXTS && COOKIE.test(node.nodeValue)) {
           cookieTexts.push(node)
         }
         continue
       }
       if (node.shadowRoot) shadowRoots.push(node.shadowRoot)
-      if (isKnown(node)) knownCandidates.push(node)
+      if (knownCandidates.length < MAX_KNOWN_CANDIDATES && isKnown(node)) knownCandidates.push(node)
       if (namedCandidates.length < MAX_NAMED_CANDIDATES && hasConsentName(node)) {
         namedCandidates.push(node)
       }
@@ -135,23 +168,57 @@ function removeConsentElements (budgetMs) {
     for (const shadowRoot of shadowRoots) scan(shadowRoot)
   }
 
-  const texts = new Map()
-  const textOf = el => {
-    if (texts.has(el)) return texts.get(el)
-    const walker = document.createTreeWalker(el, window.NodeFilter.SHOW_TEXT)
-    const values = []
-    let length = 0
+  const isAnswer = value => ANSWER.test(value.replace(/\s+/g, ' ').trim())
+
+  const isAnswerControl = el =>
+    el.matches(LABELLED) &&
+    isAnswer(el.getAttribute('aria-label') || el.getAttribute('value') || '')
+
+  const inspections = new Map()
+  const inspect = el => {
+    if (inspections.has(el)) return inspections.get(el)
+    const info = {
+      values: [],
+      extra: [],
+      length: 0,
+      visibleLength: 0,
+      structure: el.matches(STRUCTURE),
+      navigation: el.matches(NAVIGATION),
+      formField: false,
+      answer: false
+    }
+    const walker = document.createTreeWalker(
+      el,
+      window.NodeFilter.SHOW_ELEMENT | window.NodeFilter.SHOW_TEXT
+    )
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       tick()
+      if (node.nodeType === 1) {
+        if (node.matches(STRUCTURE)) info.structure = true
+        if (node.matches(NAVIGATION)) info.navigation = true
+        if (node.matches(FORM_FIELD)) info.formField = true
+        if (isAnswerControl(node)) info.answer = true
+        continue
+      }
       if (!isContentText(node)) continue
-      const value = node.nodeValue.trim()
-      values.push(value)
-      length += value.length
+      const value = node.nodeValue.replace(/\s+/g, ' ').trim()
+      if (!value) continue
+      info.values.push(value)
+      info.length += value.length
+      if (isVisibleText(node)) info.visibleLength += value.length
+      if (isAnswer(value)) info.answer = true
+      else info.extra.push(value)
     }
-    const text = { values, length, content: values.join(' ').replace(/\s+/g, ' ').trim() }
-    texts.set(el, text)
-    return text
+    info.content = info.values.join(' ')
+    inspections.set(el, info)
+    return info
   }
+
+  const extraTextOf = ({ extra }) =>
+    extra
+      .flatMap(value => value.split(SENTENCE_END))
+      .filter(sentence => !COOKIE.test(sentence))
+      .join(' ')
 
   const isHidden = el => {
     const { display, visibility, opacity } = window.getComputedStyle(el)
@@ -164,49 +231,37 @@ function removeConsentElements (budgetMs) {
     return position === 'fixed' || position === 'sticky'
   }
 
-  const holdsStructure = el => el.matches(STRUCTURE) || el.querySelector(STRUCTURE) !== null
-
-  const isAnswer = value => ANSWER.test(value.replace(/\s+/g, ' ').trim())
-
-  const hasAnswer = el => {
-    if (textOf(el).values.some(isAnswer)) return true
-    for (const control of el.querySelectorAll(LABELLED)) {
-      tick()
-      const label = control.getAttribute('aria-label') || control.getAttribute('value') || ''
-      if (isAnswer(label)) return true
+  const isInPage = el => {
+    let node = parentOf(el)
+    for (let depth = 0; node; node = parentOf(node), depth++) {
+      if (depth === MAX_PAGE_DEPTH || node.matches(PAGE)) return true
     }
     return false
   }
 
-  const leavesPageText = el => {
-    const { length } = textOf(el)
-    return pageTextLength - length >= Math.max(MIN_PAGE_TEXT, length)
-  }
+  const leavesPageText = ({ length, visibleLength }) =>
+    pageVisibleText - visibleLength >= Math.max(MIN_PAGE_TEXT, length)
 
   const isKnownContainer = el => {
-    if (holdsStructure(el)) return false
-    return CONSENT_WORD.test(textOf(el).content)
+    const { structure, content } = inspect(el)
+    return !structure && CONSENT_WORD.test(content)
   }
 
   const isNotice = el => {
-    const { content } = textOf(el)
-    if (content.length > MAX_NOTICE_TEXT || !NOTICE.test(content)) return false
-    if (el.closest(PAGE) !== null || holdsStructure(el)) return false
-    if (el.matches(NAVIGATION) || el.querySelector(NAVIGATION) !== null) return false
-    if (el.querySelector(FORM_FIELD) !== null) return false
-    return hasAnswer(el) && leavesPageText(el)
+    const info = inspect(el)
+    if (info.content.length > MAX_NOTICE_TEXT || !NOTICE.test(info.content)) return false
+    if (info.structure || info.navigation || info.formField || !info.answer) return false
+    const extra = extraTextOf(info)
+    if (extra.length > MAX_EXTRA_TEXT || QUESTION.test(extra)) return false
+    return !isInPage(el) && leavesPageText(info)
   }
 
   const pinnedAncestors = new Map()
   const closestPinned = el => {
     const visited = []
     let found
-    for (
-      let node = el, depth = 0;
-      node && depth < MAX_ANCESTORS;
-      node = node.parentElement, depth++
-    ) {
-      tick()
+    let node = el
+    for (let depth = 0; node && depth < MAX_PINNED_DEPTH; node = parentOf(node), depth++) {
       if (pinnedAncestors.has(node)) {
         found = pinnedAncestors.get(node)
         break
@@ -226,14 +281,6 @@ function removeConsentElements (budgetMs) {
     if (!marked.has(el)) marked.set(el, reason)
   }
 
-  const hasMarkedAncestor = el => {
-    for (let node = el.parentElement; node; node = node.parentElement) {
-      tick()
-      if (marked.has(node)) return true
-    }
-    return false
-  }
-
   try {
     scan(document.body)
 
@@ -247,23 +294,23 @@ function removeConsentElements (budgetMs) {
 
     const pinned = new Set()
     for (const node of cookieTexts) {
-      const banner = closestPinned(node.parentElement)
+      const banner = closestPinned(parentOf(node))
       if (banner) pinned.add(banner)
     }
     for (const banner of pinned) {
       if (isNotice(banner)) mark(banner, 'text')
     }
 
-    const outermost = [...marked].filter(([el]) => !hasMarkedAncestor(el))
     if (isOutOfBudget()) throw new OutOfBudget()
-
-    for (const [el, reason] of outermost) {
-      removed[reason]++
-      el.remove()
-    }
   } catch (error) {
     if (!(error instanceof OutOfBudget)) throw error
     return { ...removed, outOfBudget: true, elapsedMs: elapsedMs() }
+  }
+
+  const removals = [...marked].map(([el, reason]) => ({ el, reason, parent: el.parentNode }))
+  for (const { el } of removals) el.remove()
+  for (const { reason, parent } of removals) {
+    if (parent.isConnected) removed[reason]++
   }
 
   return { ...removed, elapsedMs: elapsedMs() }

@@ -727,11 +727,17 @@ Removes cookie consent banners from the DOM once the page is ready. Closing a ba
 It aims at precision: a banner left in the page costs a worse description, while removed content costs the page. It removes two kinds of element:
 
 - The container of a known consent tool (OneTrust, Cookiebot, CookieYes, Didomi, Usercentrics, Quantcast, Iubenda, Borlabs, Complianz, tarteaucitron, Osano, TrustArc, CookieLawInfo, Google's cookie bar, Sourcepoint, …), by its exact vendor `id` or `class`, when its text mentions cookies or consent. It is never an element that is or holds `main`, `article`, `h1` or `[role=main]`. Hidden or visible, it is removed whatever its length, so a closed preference center goes too.
-- Any other element that reads as a cookie notice. It is pinned (`position: fixed` or `sticky`), or hidden while its `id` or `class` names a consent banner (`cookie-banner`, `cookie-notice`, `consent-popup`, …). Its text is at most 600 characters and holds a cookie notice sentence in English, French, Spanish, Portuguese, German, Dutch, Italian, Slovak or Czech ("we use cookies", "this site uses cookies", "nous utilisons des cookies", "wir verwenden Cookies", …). It holds an answer: a text such as "Accept", "Got it", "Ablehnen" or "Souhlasím", or a button or link labelled that way. It holds no form field other than a checkbox. It is not inside `main`, `article` or `[role=main]`, does not hold them or an `h1`, and is not and does not hold `nav`, `header`, `[role=navigation]` or `[role=banner]`. The rest of the page keeps at least 200 characters of text, and at least as much as the notice.
+- Any other element that is itself a cookie notice. It is pinned (`position: fixed` or `sticky`), or hidden while its `id` or `class` names a consent banner (`cookie-banner`, `cookie-notice`, `consent-popup`, …). All of these hold:
+  - Its text is at most 600 characters and has a sentence in which the site itself uses cookies, in English, French, Spanish, Portuguese, German, Dutch, Italian, Slovak or Czech: "we use cookies", "this site uses cookies", "nous utilisons des cookies", "wir verwenden Cookies", a label of the page's own host name or a domain ("example.com uses cookies"), or "by continuing …" with cookies in the same sentence. A third party's cookies ("the sandwich uses cookies from our bakery") do not count.
+  - Besides its cookie sentences and answer labels, it holds at most 100 characters of other text, and no question.
+  - It holds an answer: a text such as "Accept", "Got it", "Ablehnen" or "Souhlasím", or a button or link labelled that way.
+  - It holds no form field other than a checkbox.
+  - It is not inside `main`, `article` or `[role=main]`, shadow roots included, and does not hold them or an `h1`. It is not and does not hold `nav`, `header`, `[role=navigation]` or `[role=banner]`.
+  - The rest of the page keeps at least 200 characters of visible text, and at least as much as the notice.
 
 Elements inside open shadow roots are covered too.
 
-The pass runs in the page with a time budget of 150ms. It decides everything first and removes in one step, so a page that needs longer, such as one with about a million elements, is left untouched.
+The pass runs in the page with a time budget of 150ms and examines at most 50 known containers and 50 named elements. It decides everything first and removes in one step, so a page that needs longer, such as one with about a million elements, is left untouched.
 
 It is off by default because it changes the page: a screenshot taken after it no longer shows the banners it removed.
 
