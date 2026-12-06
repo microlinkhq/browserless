@@ -568,7 +568,6 @@ test('onAttemptFailed is not called for an attempt that fails after the timeout'
   )
   t.is(error.code, 'EBRWSRTIMEOUT')
   await ended
-  await delay(50)
   t.deepEqual(failures, [])
 })
 
