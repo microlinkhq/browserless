@@ -239,7 +239,7 @@ test('imageSize', t => {
   t.is(error.code, 'EIMAGESIZE')
   t.is(
     error.message,
-    'EIMAGESIZE, Page is 2560x20000 device pixels, over the 16383 pixel side limit of WebP'
+    'EIMAGESIZE, Screenshot is 2560x20000 pixels, over the 16383 pixel side limit of WebP'
   )
   t.is(errors.ensureError(error), error)
 })

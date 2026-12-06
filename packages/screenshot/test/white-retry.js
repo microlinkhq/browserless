@@ -80,6 +80,7 @@ const createPage = (screenshots, { pageMetas = [] } = {}) => {
   return {
     on: () => {},
     off: () => {},
+    viewport: () => null,
     evaluate: async expression => {
       if (expression === 'document.fonts.ready') return undefined
       if (typeof expression === 'function') {

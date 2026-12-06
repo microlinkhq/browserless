@@ -244,8 +244,32 @@ const WEBP_MAX_SIDE = 16383
 const isWebp = ({ type, path }) =>
   type !== undefined ? type === 'webp' : extname(path ?? '').toLowerCase() === '.webp'
 
+const assertWebpSide = ({ width, height }) => {
+  if (Math.max(width, height) > WEBP_MAX_SIDE) {
+    throw imageSize({ width, height, limit: WEBP_MAX_SIDE, type: 'WebP' })
+  }
+}
+
+const deviceScaleFactor = page => page.viewport()?.deviceScaleFactor || 1
+
+const imageDimensions = ({ width, height }, scale) => ({
+  width: Math.round(width * scale),
+  height: Math.round(height * scale)
+})
+
+const assertCaptureSide = (page, screenshotOpts) => {
+  if (!isWebp(screenshotOpts)) return
+  const area = screenshotOpts.clip ?? page.viewport()
+  if (area === null) return
+  const scale = (screenshotOpts.clip?.scale ?? 1) * deviceScaleFactor(page)
+  assertWebpSide(imageDimensions(area, scale))
+}
+
 const fullPageScreenshotOpts = async (page, screenshotOpts) => {
-  if (!screenshotOpts.fullPage || screenshotOpts.clip) return screenshotOpts
+  if (!screenshotOpts.fullPage || screenshotOpts.clip) {
+    assertCaptureSide(page, screenshotOpts)
+    return screenshotOpts
+  }
   const size = await pReflect(
     evaluateIsolated(page, () => ({
       width: document.documentElement.scrollWidth,
@@ -255,26 +279,18 @@ const fullPageScreenshotOpts = async (page, screenshotOpts) => {
   if (size.isRejected || size.value == null) return screenshotOpts
   const { width, height } = size.value
   if (!(width > 0) || !(height > 0)) return screenshotOpts
-  const dpr = page.viewport()?.deviceScaleFactor || 1
-  const deviceWidth = Math.ceil(width * dpr)
-  const deviceHeight = Math.ceil(height * dpr)
-  if (isWebp(screenshotOpts) && Math.max(deviceWidth, deviceHeight) > WEBP_MAX_SIDE) {
-    throw imageSize({
-      width: deviceWidth,
-      height: deviceHeight,
-      limit: WEBP_MAX_SIDE,
-      type: 'WebP'
-    })
-  }
-  const pixels = deviceWidth * deviceHeight
-  if (pixels <= FULL_PAGE_PNG_PIXELS) return screenshotOpts
+  const dpr = deviceScaleFactor(page)
+  const pixels = Math.ceil(width * dpr) * Math.ceil(height * dpr)
+  const scale = Math.min(1, Math.sqrt(FULL_PAGE_PNG_PIXELS / pixels))
+  if (isWebp(screenshotOpts)) assertWebpSide(imageDimensions(size.value, dpr * scale))
+  if (scale === 1) return screenshotOpts
   return {
     ...screenshotOpts,
     captureBeyondViewport: true,
     fullPage: false,
     clip: {
       height,
-      scale: Math.sqrt(FULL_PAGE_PNG_PIXELS / pixels),
+      scale,
       width,
       x: 0,
       y: 0
@@ -363,6 +379,7 @@ const createPrepare = goto => {
   ) => {
     const elapsed = timeSpan()
     const probeOpts = probe(opts)
+    assertCaptureSide(page, probeOpts)
     let screenshot
     let retry = 0
     let isWhite = false

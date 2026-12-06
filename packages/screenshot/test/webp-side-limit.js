@@ -1,0 +1,189 @@
+'use strict'
+
+const { getBrowserContext, runServer } = require('@browserless/test')
+const { default: test } = require('ava')
+const { tmpdir } = require('node:os')
+const path = require('node:path')
+
+const createScreenshot = require('..')
+
+const WEBP_MAX_SIDE = 16383
+const RETINA = { deviceScaleFactor: 2, height: 800, width: 1280 }
+const ONE_X = { deviceScaleFactor: 1, height: 800, width: 1280 }
+
+const webpSize = buf => {
+  const bytes = Buffer.from(buf)
+  const chunk = bytes.toString('ascii', 12, 16)
+  if (chunk === 'VP8 ') {
+    return { width: bytes.readUInt16LE(26) & 0x3fff, height: bytes.readUInt16LE(28) & 0x3fff }
+  }
+  if (chunk === 'VP8L') {
+    const bits = bytes.readUInt32LE(21)
+    return { width: (bits & 0x3fff) + 1, height: ((bits >> 14) & 0x3fff) + 1 }
+  }
+  return { width: bytes.readUIntLE(24, 3) + 1, height: bytes.readUIntLE(27, 3) + 1 }
+}
+
+const isWebp = buf => Buffer.from(buf.subarray(8, 12)).toString('ascii') === 'WEBP'
+
+const pngSize = buf => {
+  const bytes = Buffer.from(buf)
+  return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) }
+}
+
+const sideLimitMessage = (width, height) =>
+  `EIMAGESIZE, Screenshot is ${width}x${height} pixels, over the ${WEBP_MAX_SIDE} pixel side limit of WebP`
+
+const page = ({ width = 0, height }) =>
+  `<!doctype html><body style="margin:0"><div id="block" style="${
+    width ? `width:${width}px;` : ''
+  }height:${height}px;background:#123456"></div></body>`
+
+const shoot = async (t, html, opts, beforeShot = () => {}) => {
+  const browserless = await getBrowserContext(t)
+  const url = await runServer(t, ({ res }) => {
+    res.setHeader('content-type', 'text/html')
+    res.end(html)
+  })
+  return browserless.withPage((browserPage, goto) => async () => {
+    await beforeShot(browserPage)
+    return createScreenshot({ goto })(browserPage)(url, {
+      adblock: false,
+      timeout: 20000,
+      waitUntil: 'load',
+      ...opts
+    })
+  })()
+}
+
+const rejects = (t, html, opts) => t.throwsAsync(shoot(t, html, opts), { code: 'EIMAGESIZE' })
+
+test('a full page webp over the side limit fails at once with EIMAGESIZE', async t => {
+  const webpCaptures = []
+  let attempts = 0
+  const started = Date.now()
+  const error = await t.throwsAsync(
+    shoot(
+      t,
+      page({ height: 10000 }),
+      { fullPage: true, type: 'webp', viewport: RETINA },
+      browserPage => {
+        attempts += 1
+        const screenshot = browserPage.screenshot.bind(browserPage)
+        browserPage.screenshot = opts => {
+          if (opts?.type === 'webp') webpCaptures.push(opts)
+          return screenshot(opts)
+        }
+      }
+    )
+  )
+  t.is(error.code, 'EIMAGESIZE')
+  t.is(error.message, sideLimitMessage(2263, 17678))
+  t.is(attempts, 1)
+  t.deepEqual(webpCaptures, [])
+  t.true(Date.now() - started < 5000, `${Date.now() - started}ms`)
+})
+
+test('a full page webp the png budget scales to the side limit encodes', async t => {
+  const data = await shoot(t, page({ height: 8589 }), {
+    fullPage: true,
+    type: 'webp',
+    viewport: RETINA
+  })
+  t.true(isWebp(data))
+  t.deepEqual(webpSize(data), { width: 2442, height: WEBP_MAX_SIDE })
+})
+
+test('a full page webp inside its side limit stays full resolution', async t => {
+  const data = await shoot(t, page({ height: 4000 }), {
+    fullPage: true,
+    type: 'webp',
+    viewport: RETINA
+  })
+  t.true(isWebp(data))
+  t.deepEqual(webpSize(data), { width: 1280 * 2, height: 4000 * 2 })
+})
+
+test('a full page webp exactly at the side limit encodes', async t => {
+  const data = await shoot(t, page({ height: WEBP_MAX_SIDE }), {
+    fullPage: true,
+    type: 'webp',
+    viewport: ONE_X
+  })
+  t.deepEqual(webpSize(data), { width: 1280, height: WEBP_MAX_SIDE })
+})
+
+test('a full page webp one pixel wider than the side limit fails', async t => {
+  const error = await rejects(t, page({ width: WEBP_MAX_SIDE + 1, height: 800 }), {
+    fullPage: true,
+    type: 'webp',
+    viewport: ONE_X
+  })
+  t.is(error.message, sideLimitMessage(WEBP_MAX_SIDE + 1, 800))
+})
+
+test('a full page named .WEBP with no type fails like type webp', async t => {
+  const error = await rejects(t, page({ height: 10000 }), {
+    fullPage: true,
+    path: path.join(tmpdir(), `browserless-${process.pid}-side-limit.WEBP`),
+    viewport: RETINA
+  })
+  t.is(error.message, sideLimitMessage(2263, 17678))
+})
+
+test('type png wins over a .webp path past the side limit', async t => {
+  const data = await shoot(t, page({ height: WEBP_MAX_SIDE + 1 }), {
+    fullPage: true,
+    path: path.join(tmpdir(), `browserless-${process.pid}-type-wins.webp`),
+    type: 'png',
+    viewport: ONE_X
+  })
+  t.deepEqual(pngSize(data), { width: 1280, height: WEBP_MAX_SIDE + 1 })
+})
+
+test('a full page with no type or path keeps a side past the webp limit', async t => {
+  const data = await shoot(t, page({ height: 10000 }), { fullPage: true, viewport: RETINA })
+  t.true(pngSize(data).height > WEBP_MAX_SIDE)
+})
+
+test('a webp viewport over the side limit fails with EIMAGESIZE', async t => {
+  const viewport = { deviceScaleFactor: 2, height: 9000, width: 1280 }
+  const error = await rejects(t, page({ height: 800 }), { type: 'webp', viewport })
+  t.is(error.message, sideLimitMessage(2560, 18000))
+})
+
+test('a webp viewport over the side limit fails before the ready probe', async t => {
+  const viewport = { deviceScaleFactor: 2, height: 9000, width: 1280 }
+  const error = await rejects(t, page({ height: 800 }), {
+    type: 'webp',
+    viewport,
+    waitUntil: 'auto'
+  })
+  t.is(error.message, sideLimitMessage(2560, 18000))
+})
+
+test('a webp element over the side limit fails with EIMAGESIZE', async t => {
+  const error = await rejects(t, page({ height: 9000 }), {
+    element: '#block',
+    type: 'webp',
+    viewport: RETINA,
+    waitUntil: 'auto'
+  })
+  t.is(error.message, sideLimitMessage(2560, 18000))
+})
+
+test('a webp clip scaled inside the side limit encodes', async t => {
+  const data = await shoot(t, page({ height: 9000 }), {
+    clip: { height: 9000, scale: 0.5, width: 1280, x: 0, y: 0 },
+    type: 'webp',
+    viewport: RETINA
+  })
+  t.deepEqual(webpSize(data), { width: 1280, height: 9000 })
+})
+
+test('a webp viewport capture with no emulated viewport encodes', async t => {
+  const data = await shoot(t, page({ height: 800 }), { type: 'webp' }, browserPage =>
+    browserPage.setViewport(null)
+  )
+  t.true(isWebp(data))
+})
