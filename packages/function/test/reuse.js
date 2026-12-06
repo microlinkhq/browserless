@@ -492,27 +492,19 @@ test('an async onAttemptFailed that rejects stops the retry', async t => {
   t.is(calls, 1)
 })
 
-const failingGetPage = error => {
+const runListening = async (error, opts) => {
   let calls = 0
-  return {
-    calls: () => calls,
+  const failures = []
+  const rejection = await browserlessFunction(TITLE_FN, {
     getPage: async () => {
       calls++
       throw error
-    }
-  }
-}
-
-const runListening = async (error, opts) => {
-  const { getPage, calls } = failingGetPage(error)
-  const failures = []
-  const rejection = await browserlessFunction(TITLE_FN, {
-    getPage,
+    },
     onAttemptFailed: failure => failures.push(failure),
     retry: 2,
     ...opts
   })(fileUrl).catch(reason => reason)
-  return { rejection, failures, calls: calls() }
+  return { rejection, failures, calls }
 }
 
 test('onAttemptFailed sees an error that is not retried', async t => {
