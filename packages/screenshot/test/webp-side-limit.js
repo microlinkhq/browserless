@@ -191,11 +191,11 @@ test('a webp clip scaled inside the side limit encodes', async t => {
 test('a webp clip past the side limit encodes the part inside the viewport', async t => {
   const data = await shoot(t, page({ height: 800 }), {
     captureBeyondViewport: false,
-    clip: { height: 100, width: 20000, x: 0, y: 0 },
+    clip: { height: 20000, width: 20000, x: 0, y: 0 },
     type: 'webp',
     viewport: ONE_X
   })
-  t.deepEqual(webpSize(data), { width: 1280, height: 100 })
+  t.deepEqual(webpSize(data), { width: 1280, height: 800 })
 })
 
 test('a webp clip past the side limit encodes the part a scrolled viewport shows', async t => {
