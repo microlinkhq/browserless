@@ -25,13 +25,18 @@ const DECISIONS = [
   ['() => 1', false],
   ['({ page }) => page.content()', false],
   ['({ page: tab }) => tab.content()', false],
+  ['(input) => input.page.content()', false],
+  ['(input) => input.page.content() && use(input.page)', true],
   ['({ page }) => page.title()', true],
   ['({ page }) => page.content() + page.title()', true],
   ['({ page }) => 1', true],
   ['({ page }) => page[method]()', true],
   ['({ page }) => inspect(page)', true],
   ['({ ...page }) => 1', true],
-  ['({ page, response }) => page.content()', true]
+  ['({ page, response }) => page.content()', true],
+  ['({ page }) => page.content() + page[method]()', true],
+  ['({ page }) => page.content() && inspect(page)', true],
+  ['({ page }) => { { const [...page] = []; return page.content() } }', true]
 ]
 
 for (const [code, expected] of DECISIONS) {
