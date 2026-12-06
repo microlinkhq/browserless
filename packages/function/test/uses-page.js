@@ -151,3 +151,10 @@ test('the code the option was given for skips the parse when the template is reb
   }
   t.deepEqual(spy.calls, [])
 })
+
+test('usesPage true still parses the code to decide whether Chromium starts', t => {
+  const createFunction = require('..')()
+  t.teardown(() => createFunction.teardown())
+  t.throws(() => createFunction(UNPARSEABLE, { usesPage: true }), { name: 'SyntaxError' })
+  t.notThrows(() => createFunction(UNPARSEABLE, { usesPage: true, needsBrowser: true }))
+})
