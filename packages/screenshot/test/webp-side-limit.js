@@ -152,6 +152,12 @@ test('a webp viewport over the side limit fails with EIMAGESIZE', async t => {
   t.is(error.message, sideLimitMessage(2560, 18000))
 })
 
+test('a png viewport past the webp side limit encodes', async t => {
+  const viewport = { deviceScaleFactor: 2, height: 9000, width: 1280 }
+  const data = await shoot(t, page({ height: 800 }), { type: 'png', viewport })
+  t.deepEqual(pngSize(data), { width: 2560, height: 18000 })
+})
+
 test('a webp viewport over the side limit fails before the ready probe', async t => {
   const viewport = { deviceScaleFactor: 2, height: 9000, width: 1280 }
   const error = await rejects(t, page({ height: 800 }), {
