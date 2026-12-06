@@ -95,32 +95,28 @@ test('usesPage is not forwarded to the isolate', async t => {
   t.false('usesPage' in result.value)
 })
 
-test('a per-call code override is analyzed for its own code', async t => {
+const runCreated = async (t, code, opts, callOpts) => {
   const createFunction = require('..')()
   t.teardown(() => createFunction.teardown())
   const spy = spyOnIsUsingPage()
   try {
-    const myFn = createFunction('() => 2', { usesPage: false })
-    const result = await myFn('https://example.com', { code: '() => 3' })
-    t.is(result.value, 3)
+    const result = await createFunction(code, opts)('https://example.com', callOpts)
+    return { value: result.value, calls: spy.calls }
   } finally {
     spy.restore()
   }
-  t.deepEqual(spy.calls, ['() => 3'])
+}
+
+test('a per-call code override is analyzed for its own code', async t => {
+  const { value, calls } = await runCreated(t, '() => 2', { usesPage: false }, { code: '() => 3' })
+  t.is(value, 3)
+  t.deepEqual(calls, ['() => 3'])
 })
 
 test('the code the option was given for skips the parse', async t => {
-  const createFunction = require('..')()
-  t.teardown(() => createFunction.teardown())
-  const spy = spyOnIsUsingPage()
-  try {
-    const myFn = createFunction('() => 2', { usesPage: false })
-    const result = await myFn('https://example.com')
-    t.is(result.value, 2)
-  } finally {
-    spy.restore()
-  }
-  t.deepEqual(spy.calls, [])
+  const { value, calls } = await runCreated(t, '() => 2', { usesPage: false })
+  t.is(value, 2)
+  t.deepEqual(calls, [])
 })
 
 test('usesPage false runs code it never parses', async t => {
@@ -136,20 +132,12 @@ test('usesPage false creates a function from code it never parses', t => {
 })
 
 test('the code the option was given for skips the parse when the template is rebuilt', async t => {
-  const createFunction = require('..')()
-  t.teardown(() => createFunction.teardown())
-  const spy = spyOnIsUsingPage()
-  try {
-    const myFn = createFunction('({ page }) => page.slotMention()', {
-      usesPage: true,
-      extendPage: slotMention
-    })
-    const result = await myFn('https://example.com')
-    t.is(result.value, '__ISOLATED_FUNCTION_SLOT__')
-  } finally {
-    spy.restore()
-  }
-  t.deepEqual(spy.calls, [])
+  const { value, calls } = await runCreated(t, '({ page }) => page.slotMention()', {
+    usesPage: true,
+    extendPage: slotMention
+  })
+  t.is(value, '__ISOLATED_FUNCTION_SLOT__')
+  t.deepEqual(calls, [])
 })
 
 test('usesPage true still parses the code to decide whether Chromium starts', t => {
