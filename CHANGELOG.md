@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [14.9.0](https://github.com/microlinkhq/browserless/compare/v14.8.1...v14.9.0) (2026-12-06)
+
+### Features
+
+* **function:** pageAccess lets createFunction skip the parse ([#1071](https://github.com/microlinkhq/browserless/issues/1071)) ([91facba](https://github.com/microlinkhq/browserless/commit/91facba02b3cd7b7196ab726016248c3a10f239b))
+
 ## [14.8.1](https://github.com/microlinkhq/browserless/compare/v14.8.0...v14.8.1) (2026-12-06)
 
 ### Bug Fixes
