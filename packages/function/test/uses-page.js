@@ -134,3 +134,20 @@ test('usesPage false creates a function from code it never parses', t => {
   t.throws(() => createFunction(UNPARSEABLE), { name: 'SyntaxError' })
   t.notThrows(() => createFunction(UNPARSEABLE, { usesPage: false }))
 })
+
+test('the code the option was given for skips the parse when the template is rebuilt', async t => {
+  const createFunction = require('..')()
+  t.teardown(() => createFunction.teardown())
+  const spy = spyOnIsUsingPage()
+  try {
+    const myFn = createFunction('({ page }) => page.slotMention()', {
+      usesPage: true,
+      extendPage: slotMention
+    })
+    const result = await myFn('https://example.com')
+    t.is(result.value, '__ISOLATED_FUNCTION_SLOT__')
+  } finally {
+    spy.restore()
+  }
+  t.deepEqual(spy.calls, [])
+})
