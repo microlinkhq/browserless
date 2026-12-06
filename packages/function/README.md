@@ -235,6 +235,16 @@ const myFn = createFunction(code, {
   // the code is still parsed to tell whether Chromium has to start.
   usesPage: true,
 
+  // What the function does with `page`, from `pageAccessOf(code)` (exported
+  // next to `createFunction`: `require('@browserless/function').pageAccessOf`). Pass it
+  // when you analyzed the code elsewhere, such as on a worker thread: it is
+  // plain data, so it crosses `postMessage`, and with it nothing is parsed on
+  // this thread. Whether Chromium starts is still decided here, against this
+  // call's `extendPage` and `hostPage`. `usesPage` and `needsBrowser: true`
+  // still take precedence. Like `usesPage`, it describes this code only: a
+  // per-call `code` override is still parsed.
+  pageAccess: pageAccessOf(code),
+
   // Run against a page that is already navigated, instead of creating a
   // context and navigating. It replaces that path, so `getBrowserless` is not
   // consulted when it is set. No `goto` happens and the page is never closed:
