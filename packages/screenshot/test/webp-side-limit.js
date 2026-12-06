@@ -35,10 +35,8 @@ const pngSize = buf => {
 const sideLimitMessage = (width, height) =>
   `EIMAGESIZE, Screenshot is ${width}x${height} pixels, over the ${WEBP_MAX_SIDE} pixel side limit of WebP`
 
-const page = ({ width = 0, height }) =>
-  `<!doctype html><body style="margin:0"><div id="block" style="${
-    width ? `width:${width}px;` : ''
-  }height:${height}px;background:#123456"></div></body>`
+const page = ({ width = 1280, height }) =>
+  `<!doctype html><body style="margin:0"><div id="block" style="width:${width}px;height:${height}px;background:#123456"></div></body>`
 
 const shoot = async (t, html, opts, beforeShot = () => {}) => {
   const browserless = await getBrowserContext(t)
