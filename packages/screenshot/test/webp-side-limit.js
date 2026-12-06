@@ -2,6 +2,7 @@
 
 const { getBrowserContext, runServer } = require('@browserless/test')
 const { default: test } = require('ava')
+const { rm } = require('node:fs/promises')
 const { tmpdir } = require('node:os')
 const path = require('node:path')
 
@@ -132,9 +133,11 @@ test('a full page named .WEBP with no type fails like type webp', async t => {
 })
 
 test('type png wins over a .webp path past the side limit', async t => {
+  const output = path.join(tmpdir(), `browserless-${process.pid}-type-wins.webp`)
+  t.teardown(() => rm(output, { force: true }))
   const data = await shoot(t, page({ height: WEBP_MAX_SIDE + 1 }), {
     fullPage: true,
-    path: path.join(tmpdir(), `browserless-${process.pid}-type-wins.webp`),
+    path: output,
     type: 'png',
     viewport: ONE_X
   })
