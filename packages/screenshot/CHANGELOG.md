@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [14.8.1](https://github.com/microlinkhq/browserless/compare/v14.8.0...v14.8.1) (2026-12-06)
+
+### Bug Fixes
+
+* **screenshot:** fail a full-page webp over webp's side limit with EIMAGESIZE ([#1067](https://github.com/microlinkhq/browserless/issues/1067)) ([d4de62c](https://github.com/microlinkhq/browserless/commit/d4de62c4c031cf67d85bfe81b62e6694f101f0bc))
+
 ## [14.7.3](https://github.com/microlinkhq/browserless/compare/v14.7.2...v14.7.3) (2026-12-01)
 
 **Note:** Version bump only for package @browserless/screenshot
