@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [14.8.0](https://github.com/microlinkhq/browserless/compare/v14.7.4...v14.8.0) (2026-12-06)
+
+### Features
+
+* **function:** usesPage skips the page analysis, onAttemptFailed can stop a getPage retry ([#1068](https://github.com/microlinkhq/browserless/issues/1068)) ([c7c5442](https://github.com/microlinkhq/browserless/commit/c7c5442408051e32d8107fb76c6f4d3d9e8e350f))
+
 ## [14.1.13](https://github.com/microlinkhq/browserless/compare/v14.1.12...v14.1.13) (2026-11-16)
 
 **Note:** Version bump only for package @browserless/function
