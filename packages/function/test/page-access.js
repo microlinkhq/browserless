@@ -50,6 +50,50 @@ for (const [code, expected] of DECISIONS) {
   })
 }
 
+test('pageAccessOf describes every page access as plain data', t => {
+  t.deepEqual(pageAccessOf('({ page }) => page.content() + page.content()'), {
+    usesPage: true,
+    usesResponse: false,
+    escapes: false,
+    names: ['content']
+  })
+  t.deepEqual(pageAccessOf('({ page }) => page[method]()'), {
+    usesPage: true,
+    usesResponse: false,
+    escapes: true,
+    names: []
+  })
+  t.deepEqual(pageAccessOf('() => 1'), {
+    usesPage: false,
+    usesResponse: false,
+    escapes: false,
+    names: []
+  })
+})
+
+test('pageAccessOf returns a new value on every call', t => {
+  pageAccessOf('() => 1').names.push('content')
+  t.deepEqual(pageAccessOf('() => 2').names, [])
+})
+
+const OVERRIDES = [
+  '() => page.content()',
+  '() => 1',
+  '({ response }) => 1',
+  '({ page }) => page.title()'
+]
+
+for (const code of OVERRIDES) {
+  for (const usesPage of [true, false]) {
+    test(`usesPage ${usesPage} decides ${code} the same with or without pageAccess`, t => {
+      t.is(
+        needsBrowserFor({ ...pageAccessOf(code), usesPage }, CONTENT),
+        needsBrowser(code, CONTENT, usesPage)
+      )
+    })
+  }
+}
+
 const withoutParsing = work => {
   const original = createRunFunction.isUsingPage
   createRunFunction.isUsingPage = () => {
@@ -94,6 +138,20 @@ test('pageAccess starts Chromium for a method the call does not provide', async 
   t.teardown(() => createFunction.teardown())
   const code = '({ page }) => page.title()'
   const run = createFunction(code, {
+    pageAccess: pageAccessOf(code),
+    hostPage: CONTENT,
+    getBrowserless: browserStarts(t)
+  })
+  await t.throwsAsync(run('https://example.com'))
+})
+
+test('needsBrowser true starts Chromium even when pageAccess needs none', async t => {
+  t.plan(2)
+  const createFunction = createFunctionWith()
+  t.teardown(() => createFunction.teardown())
+  const code = '({ page }) => page.content()'
+  const run = createFunction(code, {
+    needsBrowser: true,
     pageAccess: pageAccessOf(code),
     hostPage: CONTENT,
     getBrowserless: browserStarts(t)

@@ -241,7 +241,8 @@ const myFn = createFunction(code, {
   // plain data, so it crosses `postMessage`, and with it nothing is parsed on
   // this thread. Whether Chromium starts is still decided here, against this
   // call's `extendPage` and `hostPage`. `usesPage` and `needsBrowser: true`
-  // still take precedence.
+  // still take precedence. Like `usesPage`, it describes this code only: a
+  // per-call `code` override is still parsed.
   pageAccess: pageAccessOf(code),
 
   // Run against a page that is already navigated, instead of creating a

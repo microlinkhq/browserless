@@ -97,12 +97,11 @@ const memberAccessOf = code => {
   return { escapes, names: [...names] }
 }
 
-const NO_PAGE_ACCESS = { usesPage: false, usesResponse: false, escapes: false, names: [] }
-
-const pageAccessOf = (code, usesPage = isUsingPage(code)) =>
-  usesPage
-    ? { usesPage: true, usesResponse: isUsingResponse(code), ...memberAccessOf(code) }
-    : NO_PAGE_ACCESS
+const pageAccessOf = (code, usesPage = isUsingPage(code)) => ({
+  usesPage,
+  usesResponse: isUsingResponse(code),
+  ...memberAccessOf(code)
+})
 
 const needsBrowserFor = ({ usesPage, usesResponse, escapes, names }, extendPage) => {
   if (!usesPage) return false
@@ -111,8 +110,8 @@ const needsBrowserFor = ({ usesPage, usesResponse, escapes, names }, extendPage)
   return names.length === 0 || names.some(name => !stubs.has(name))
 }
 
-const needsBrowser = (code, extendPage, usesPage) =>
-  needsBrowserFor(pageAccessOf(code, usesPage), extendPage)
+const needsBrowser = (code, extendPage, usesPage = isUsingPage(code)) =>
+  usesPage ? needsBrowserFor(pageAccessOf(code, usesPage), extendPage) : false
 
 const literalName = node => {
   if (!node) return
