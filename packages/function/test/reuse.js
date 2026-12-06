@@ -436,61 +436,46 @@ test('onAttemptFailed sees every failed attempt and the retry still runs', async
   t.true(failures.every(error => error instanceof Error))
 })
 
-test('onAttemptFailed stops the retry when it throws', async t => {
-  const context = await browserless.createContext()
-  t.teardown(() => context.destroyContext())
+for (const [name, stopping] of [
+  [
+    'onAttemptFailed stops the retry when it throws',
+    stop => () => {
+      throw stop
+    }
+  ],
+  [
+    'an async onAttemptFailed that rejects stops the retry',
+    stop => async () => {
+      throw stop
+    }
+  ]
+]) {
+  test(name, async t => {
+    const context = await browserless.createContext()
+    t.teardown(() => context.destroyContext())
 
-  const dead = await context.page('stopped')
-  await dead.goto(fileUrl)
-  await dead.close()
+    const dead = await context.page(name)
+    await dead.goto(fileUrl)
+    await dead.close()
 
-  let calls = 0
-  const stop = new Error('denied, do not retry')
-  const error = await t.throwsAsync(
-    browserlessFunction(TITLE_FN, {
-      getPage: async () => {
-        calls++
-        return { page: dead }
-      },
-      onAttemptFailed: () => {
-        throw stop
-      },
-      retry: 2,
-      timeout: 120000
-    })(fileUrl)
-  )
+    let calls = 0
+    const stop = new Error('denied, do not retry')
+    const error = await t.throwsAsync(
+      browserlessFunction(TITLE_FN, {
+        getPage: async () => {
+          calls++
+          return { page: dead }
+        },
+        onAttemptFailed: stopping(stop),
+        retry: 2,
+        timeout: 120000
+      })(fileUrl)
+    )
 
-  t.is(error, stop)
-  t.is(calls, 1)
-})
-
-test('an async onAttemptFailed that rejects stops the retry', async t => {
-  const context = await browserless.createContext()
-  t.teardown(() => context.destroyContext())
-
-  const dead = await context.page('stopped-async')
-  await dead.goto(fileUrl)
-  await dead.close()
-
-  let calls = 0
-  const stop = new Error('denied, do not retry')
-  const error = await t.throwsAsync(
-    browserlessFunction(TITLE_FN, {
-      getPage: async () => {
-        calls++
-        return { page: dead }
-      },
-      onAttemptFailed: async () => {
-        throw stop
-      },
-      retry: 2,
-      timeout: 120000
-    })(fileUrl)
-  )
-
-  t.is(error, stop)
-  t.is(calls, 1)
-})
+    t.is(error, stop)
+    t.is(calls, 1)
+  })
+}
 
 const runListening = async (error, opts) => {
   let calls = 0
