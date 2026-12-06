@@ -283,8 +283,20 @@ const intersectClip = (clip, viewport) => {
   }
 }
 
-const captureArea = async (page, { clip, captureBeyondViewport }) => {
-  if (!clip) return page.viewport()
+const readDocumentSize = async page => {
+  const size = await pReflect(
+    evaluateIsolated(page, () => ({
+      width: document.documentElement.scrollWidth,
+      height: document.documentElement.scrollHeight
+    }))
+  )
+  if (size.isRejected || size.value == null) return null
+  const { width, height } = size.value
+  return width > 0 && height > 0 ? size.value : null
+}
+
+const captureArea = async (page, { clip, captureBeyondViewport, fullPage }) => {
+  if (!clip) return fullPage ? readDocumentSize(page) : page.viewport()
   const rounded = roundClip(clip)
   if (captureBeyondViewport !== false) return rounded
   return intersectClip(rounded, await evaluateIsolated(page, readVisualViewport))
@@ -302,19 +314,13 @@ const fullPageScreenshotOpts = async (page, screenshotOpts) => {
     await assertCaptureSide(page, screenshotOpts)
     return screenshotOpts
   }
-  const size = await pReflect(
-    evaluateIsolated(page, () => ({
-      width: document.documentElement.scrollWidth,
-      height: document.documentElement.scrollHeight
-    }))
-  )
-  if (size.isRejected || size.value == null) return screenshotOpts
-  const { width, height } = size.value
-  if (!(width > 0) || !(height > 0)) return screenshotOpts
+  const size = await readDocumentSize(page)
+  if (size === null) return screenshotOpts
+  const { width, height } = size
   const dpr = deviceScaleFactor(page)
   const pixels = Math.ceil(width * dpr) * Math.ceil(height * dpr)
   const scale = Math.min(1, Math.sqrt(FULL_PAGE_PNG_PIXELS / pixels))
-  if (isWebp(screenshotOpts)) assertWebpSide(imageDimensions(size.value, dpr * scale))
+  if (isWebp(screenshotOpts)) assertWebpSide(imageDimensions(size, dpr * scale))
   if (scale === 1) return screenshotOpts
   return {
     ...screenshotOpts,
@@ -427,7 +433,10 @@ const createPrepare = goto => {
         (await pendingViewportImages(page, goto, Math.min(stepTimeout, timeout) - elapsed()))
 
       screenshot = await captureWithNavigationRetry(
-        async () => page.screenshot(await fullPageScreenshotOpts(page, probeOpts)),
+        async () => {
+          await assertCaptureSide(page, probeOpts)
+          return page.screenshot(probeOpts)
+        },
         {
           page,
           goto,

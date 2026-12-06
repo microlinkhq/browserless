@@ -256,7 +256,23 @@ test('a custom full page webp probe over the side limit fails before it captures
     viewport: RETINA,
     waitUntil: 'auto'
   })
-  t.is(error.message, sideLimitMessage(2263, 17678))
+  t.is(error.message, sideLimitMessage(2560, 20000))
+})
+
+test('a custom full page png probe is captured unscaled, past the png budget', async t => {
+  const probes = []
+  await shoot(t, page({ height: 10000 }), {
+    fullPage: true,
+    isPageReady: ({ screenshot }) => {
+      probes.push(pngSize(screenshot))
+      return true
+    },
+    probe: opts => opts,
+    type: 'png',
+    viewport: RETINA,
+    waitUntil: 'auto'
+  })
+  t.deepEqual(probes, [{ width: 2560, height: 20000 }])
 })
 
 test('a webp viewport capture with no emulated viewport encodes', async t => {
