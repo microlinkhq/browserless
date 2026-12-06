@@ -2,6 +2,7 @@
 
 const debug = require('debug-logfmt')('browserless:screenshot')
 const createGoto = require('@browserless/goto')
+const { imageSize } = require('@browserless/errors')
 const { extname } = require('node:path')
 const pReflect = require('p-reflect')
 
@@ -236,27 +237,98 @@ const isLossy = ({ type, path }) =>
 // clip so the PNG stays within this many device pixels.
 const FULL_PAGE_PNG_PIXELS = 40000000
 
-const fullPageScreenshotOpts = async (page, screenshotOpts) => {
-  if (!screenshotOpts.fullPage || screenshotOpts.clip) return screenshotOpts
+// libwebp refuses an image whose width or height passes 16383 pixels, and
+// Chrome answers `Unable to encode screenshot` every time.
+const WEBP_MAX_SIDE = 16383
+
+const isWebp = ({ type, path }) =>
+  type !== undefined ? type === 'webp' : extname(path ?? '').toLowerCase() === '.webp'
+
+const assertWebpSide = ({ width, height }) => {
+  if (Math.max(width, height) > WEBP_MAX_SIDE) {
+    throw imageSize({ width, height, limit: WEBP_MAX_SIDE, type: 'WebP' })
+  }
+}
+
+const deviceScaleFactor = page => page.viewport()?.deviceScaleFactor || 1
+
+const imageDimensions = ({ width, height }, scale) => ({
+  width: Math.round(width * scale),
+  height: Math.round(height * scale)
+})
+
+const roundClip = clip => {
+  const x = Math.round(clip.x)
+  const y = Math.round(clip.y)
+  return {
+    x,
+    y,
+    width: Math.round(clip.width + clip.x - x),
+    height: Math.round(clip.height + clip.y - y),
+    scale: clip.scale
+  }
+}
+
+const readVisualViewport = () => {
+  const { height, pageLeft: x, pageTop: y, width } = window.visualViewport
+  return { x, y, height, width }
+}
+
+const intersectClip = (clip, viewport) => {
+  const x = Math.max(clip.x, viewport.x)
+  const y = Math.max(clip.y, viewport.y)
+  return {
+    width: Math.min(clip.x + clip.width, viewport.x + viewport.width) - x,
+    height: Math.min(clip.y + clip.height, viewport.y + viewport.height) - y
+  }
+}
+
+const readDocumentSize = async page => {
   const size = await pReflect(
     evaluateIsolated(page, () => ({
       width: document.documentElement.scrollWidth,
       height: document.documentElement.scrollHeight
     }))
   )
-  if (size.isRejected || size.value == null) return screenshotOpts
+  if (size.isRejected || size.value == null) return null
   const { width, height } = size.value
-  if (!(width > 0) || !(height > 0)) return screenshotOpts
-  const dpr = page.viewport()?.deviceScaleFactor || 1
+  return width > 0 && height > 0 ? size.value : null
+}
+
+const captureArea = async (page, { clip, captureBeyondViewport, fullPage }) => {
+  if (!clip) return fullPage ? readDocumentSize(page) : page.viewport()
+  const rounded = roundClip(clip)
+  if (captureBeyondViewport !== false) return rounded
+  return intersectClip(rounded, await evaluateIsolated(page, readVisualViewport))
+}
+
+const assertCaptureSide = async (page, screenshotOpts) => {
+  if (!isWebp(screenshotOpts)) return
+  const area = await captureArea(page, screenshotOpts)
+  if (area === null) return
+  assertWebpSide(imageDimensions(area, (area.scale ?? 1) * deviceScaleFactor(page)))
+}
+
+const fullPageScreenshotOpts = async (page, screenshotOpts) => {
+  if (!screenshotOpts.fullPage || screenshotOpts.clip) {
+    await assertCaptureSide(page, screenshotOpts)
+    return screenshotOpts
+  }
+  const size = await readDocumentSize(page)
+  if (size === null) return screenshotOpts
+  const { width, height } = size
+  const dpr = deviceScaleFactor(page)
   const pixels = Math.ceil(width * dpr) * Math.ceil(height * dpr)
-  if (pixels <= FULL_PAGE_PNG_PIXELS) return screenshotOpts
+  const scale = Math.min(1, Math.sqrt(FULL_PAGE_PNG_PIXELS / pixels))
+  if (isWebp(screenshotOpts)) assertWebpSide(imageDimensions(size, dpr * scale))
+  if (scale === 1) return screenshotOpts
   return {
     ...screenshotOpts,
     captureBeyondViewport: true,
     fullPage: false,
     clip: {
       height,
-      scale: Math.sqrt(FULL_PAGE_PNG_PIXELS / pixels),
+      scale,
       width,
       x: 0,
       y: 0
@@ -360,11 +432,17 @@ const createPrepare = goto => {
         waitsForImages &&
         (await pendingViewportImages(page, goto, Math.min(stepTimeout, timeout) - elapsed()))
 
-      screenshot = await captureWithNavigationRetry(() => page.screenshot(probeOpts), {
-        page,
-        goto,
-        timeout: stepTimeout
-      })
+      screenshot = await captureWithNavigationRetry(
+        async () => {
+          await assertCaptureSide(page, probeOpts)
+          return page.screenshot(probeOpts)
+        },
+        {
+          page,
+          goto,
+          timeout: stepTimeout
+        }
+      )
       isWhite = await isWhiteScreenshot(screenshot)
       isReady = await checkPageReady(page, { isPageReady, response, screenshot, isWhite })
 

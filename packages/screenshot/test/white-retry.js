@@ -80,10 +80,12 @@ const createPage = (screenshots, { pageMetas = [] } = {}) => {
   return {
     on: () => {},
     off: () => {},
+    viewport: () => null,
     evaluate: async expression => {
       if (expression === 'document.fonts.ready') return undefined
       if (typeof expression === 'function') {
         const source = expression.toString()
+        if (source.includes('visualViewport')) return { x: 0, y: 0, width: 1280, height: 800 }
         const isPageMetaEval =
           source.includes('document.title') &&
           source.includes('document.body') &&

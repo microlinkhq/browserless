@@ -231,6 +231,19 @@ test('pageRange', t => {
   t.is(error.message, 'EPAGERANGE, Page range exceeds page count')
 })
 
+test('imageSize', t => {
+  const error = errors.imageSize({ width: 2560, height: 20000, limit: 16383, type: 'WebP' })
+
+  t.true(error instanceof Error)
+  t.true(errors.isBrowserlessError(error))
+  t.is(error.code, 'EIMAGESIZE')
+  t.is(
+    error.message,
+    'EIMAGESIZE, Screenshot is 2560x20000 pixels, over the 16383 pixel side limit of WebP'
+  )
+  t.is(errors.ensureError(error), error)
+})
+
 test('isPageRangeOvershoot', t => {
   t.true(
     errors.isPageRangeOvershoot({
