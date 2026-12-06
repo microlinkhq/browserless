@@ -110,6 +110,8 @@ module.exports =
 
 module.exports.isUsingPage = template.isUsingPage
 module.exports.needsBrowser = template.needsBrowser
+module.exports.needsBrowserFor = template.needsBrowserFor
+module.exports.pageAccessOf = template.pageAccessOf
 module.exports.buildTemplate = template
 module.exports.inspect = template.inspect
 module.exports.PAGE_NOT_FOUND = template.PAGE_NOT_FOUND

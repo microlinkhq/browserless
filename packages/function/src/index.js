@@ -116,6 +116,7 @@ module.exports = ({ tmpdir } = {}) => {
       hostPage,
       needsBrowser: needsBrowserOverride,
       usesPage: usesPageOverride,
+      pageAccess,
       getPage,
       onAttemptFailed,
       args: baseArgs,
@@ -124,10 +125,13 @@ module.exports = ({ tmpdir } = {}) => {
   ) => {
     assertArgs(baseArgs)
     const code = stringify(fn)
-    const usesPage = usesPageOverride ?? createRunFunction.isUsingPage(code)
+    const usesPage = usesPageOverride ?? pageAccess?.usesPage ?? createRunFunction.isUsingPage(code)
+    const stubs = { ...extendPage, ...hostPage }
     const needsNetwork =
       needsBrowserOverride === true ||
-      createRunFunction.needsBrowser(code, { ...extendPage, ...hostPage }, usesPage)
+      (pageAccess
+        ? createRunFunction.needsBrowserFor({ ...pageAccess, usesPage }, stubs)
+        : createRunFunction.needsBrowser(code, stubs, usesPage))
     const source = createRunFunction.buildTemplate(SLOT, {
       usesPage,
       needsBrowser: needsNetwork,
@@ -312,3 +316,4 @@ module.exports = ({ tmpdir } = {}) => {
 module.exports.isHttpResponse = isHttpResponse
 module.exports.serializeResponse = serializeResponse
 module.exports.inspect = createRunFunction.inspect
+module.exports.pageAccessOf = createRunFunction.pageAccessOf

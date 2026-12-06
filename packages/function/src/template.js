@@ -42,16 +42,15 @@ const isUsingName = (code, name) => {
 const isUsingPage = code => isUsingName(code, 'page')
 const isUsingResponse = code => isUsingName(code, 'response')
 
-const analyzePageAccess = (code, stubs) => {
-  const stubSet = new Set(stubs)
+const memberAccessOf = code => {
   const ast = parse(code)
   const pageNames = new Set(['page'])
-  let beyond = false
-  let stub = false
+  const names = new Set()
+  let escapes = false
 
   const markAccess = name => {
-    if (name == null || !stubSet.has(name)) beyond = true
-    else stub = true
+    if (name == null) escapes = true
+    else names.add(name)
   }
 
   const isPageBinding = (node, parent) =>
@@ -72,7 +71,7 @@ const analyzePageAccess = (code, stubs) => {
       }
     },
     RestElement (node) {
-      if (node.argument.name === 'page') beyond = true
+      if (node.argument.name === 'page') escapes = true
     },
     Identifier (node, ancestors) {
       if (!pageNames.has(node.name)) return
@@ -82,7 +81,7 @@ const analyzePageAccess = (code, stubs) => {
         markAccess(propertyName(parent))
         return
       }
-      beyond = true
+      escapes = true
     },
     MemberExpression (node, ancestors) {
       if (propertyName(node) !== 'page') return
@@ -91,19 +90,29 @@ const analyzePageAccess = (code, stubs) => {
         markAccess(propertyName(parent))
         return
       }
-      beyond = true
+      escapes = true
     }
   })
 
-  return { beyond, stub }
+  return { escapes, names: [...names] }
 }
 
-const needsBrowser = (code, extendPage, usesPage = isUsingPage(code)) => {
+const NO_PAGE_ACCESS = { usesPage: false, usesResponse: false, escapes: false, names: [] }
+
+const pageAccessOf = (code, usesPage = isUsingPage(code)) =>
+  usesPage
+    ? { usesPage: true, usesResponse: isUsingResponse(code), ...memberAccessOf(code) }
+    : NO_PAGE_ACCESS
+
+const needsBrowserFor = ({ usesPage, usesResponse, escapes, names }, extendPage) => {
   if (!usesPage) return false
-  if (isUsingResponse(code)) return true
-  const { beyond, stub } = analyzePageAccess(code, Object.keys(extendPage || {}))
-  return beyond || !stub
+  if (usesResponse || escapes) return true
+  const stubs = new Set(Object.keys(extendPage || {}))
+  return names.length === 0 || names.some(name => !stubs.has(name))
 }
+
+const needsBrowser = (code, extendPage, usesPage) =>
+  needsBrowserFor(pageAccessOf(code, usesPage), extendPage)
 
 const literalName = node => {
   if (!node) return
@@ -414,6 +423,8 @@ const template = (code, usesPageOrOpts) => {
 module.exports = template
 module.exports.isUsingPage = isUsingPage
 module.exports.needsBrowser = needsBrowser
+module.exports.needsBrowserFor = needsBrowserFor
+module.exports.pageAccessOf = pageAccessOf
 module.exports.exposedHost = exposedHost
 module.exports.inspect = inspect
 module.exports.PAGE_NOT_FOUND = PAGE_NOT_FOUND
