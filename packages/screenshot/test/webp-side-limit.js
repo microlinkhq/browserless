@@ -248,6 +248,17 @@ test('a webp probe is measured again after isPageReady changes the viewport', as
   t.is(calls, 1)
 })
 
+test('a custom full page webp probe over the side limit fails before it captures', async t => {
+  const error = await rejects(t, page({ height: 10000 }), {
+    fullPage: true,
+    probe: opts => opts,
+    type: 'webp',
+    viewport: RETINA,
+    waitUntil: 'auto'
+  })
+  t.is(error.message, sideLimitMessage(2263, 17678))
+})
+
 test('a webp viewport capture with no emulated viewport encodes', async t => {
   const data = await shoot(t, page({ height: 800 }), { type: 'webp' }, browserPage =>
     browserPage.setViewport(null)

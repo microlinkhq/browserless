@@ -427,10 +427,7 @@ const createPrepare = goto => {
         (await pendingViewportImages(page, goto, Math.min(stepTimeout, timeout) - elapsed()))
 
       screenshot = await captureWithNavigationRetry(
-        async () => {
-          await assertCaptureSide(page, probeOpts)
-          return page.screenshot(probeOpts)
-        },
+        async () => page.screenshot(await fullPageScreenshotOpts(page, probeOpts)),
         {
           page,
           goto,
