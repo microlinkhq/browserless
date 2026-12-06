@@ -188,6 +188,66 @@ test('a webp clip scaled inside the side limit encodes', async t => {
   t.deepEqual(webpSize(data), { width: 1280, height: 9000 })
 })
 
+test('a webp clip past the side limit encodes the part inside the viewport', async t => {
+  const data = await shoot(t, page({ height: 800 }), {
+    captureBeyondViewport: false,
+    clip: { height: 100, width: 20000, x: 0, y: 0 },
+    type: 'webp',
+    viewport: ONE_X
+  })
+  t.deepEqual(webpSize(data), { width: 1280, height: 100 })
+})
+
+test('a webp clip past the side limit encodes the part a scrolled viewport shows', async t => {
+  const scrolled =
+    '<!doctype html><body style="margin:0"><div style="width:20000px;height:20000px;background:#123456"></div>' +
+    "<script>addEventListener('load', () => scrollTo(17000, 17000))</script></body>"
+  const data = await shoot(t, scrolled, {
+    captureBeyondViewport: false,
+    clip: { height: 20000, width: 20000, x: 0, y: 0 },
+    type: 'webp',
+    viewport: ONE_X
+  })
+  t.deepEqual(webpSize(data), { width: 1280, height: 800 })
+})
+
+test('a webp clip inside the viewport ignores its scale, as puppeteer does', async t => {
+  const viewport = { deviceScaleFactor: 2, height: 9000, width: 1280 }
+  const error = await rejects(t, page({ height: 9000 }), {
+    captureBeyondViewport: false,
+    clip: { height: 9000, scale: 0.5, width: 1280, x: 0, y: 0 },
+    type: 'webp',
+    viewport
+  })
+  t.is(error.message, sideLimitMessage(2560, 18000))
+})
+
+test('a fractional webp clip is measured after puppeteer rounds it', async t => {
+  const data = await shoot(t, page({ height: 800 }), {
+    clip: { height: 100, width: 16383.6, x: 0.8, y: 0 },
+    type: 'webp',
+    viewport: ONE_X
+  })
+  t.deepEqual(webpSize(data), { width: WEBP_MAX_SIDE, height: 100 })
+})
+
+test('a webp probe is measured again after isPageReady changes the viewport', async t => {
+  let calls = 0
+  const error = await rejects(t, page({ height: 800 }), {
+    isPageReady: async ({ page: browserPage }) => {
+      calls += 1
+      if (calls > 1) return true
+      await browserPage.setViewport({ deviceScaleFactor: 2, height: 9000, width: 1280 })
+      return false
+    },
+    type: 'webp',
+    viewport: RETINA,
+    waitUntil: 'auto'
+  })
+  t.is(error.message, sideLimitMessage(2560, 18000))
+  t.is(calls, 1)
+})
+
 test('a webp viewport capture with no emulated viewport encodes', async t => {
   const data = await shoot(t, page({ height: 800 }), { type: 'webp' }, browserPage =>
     browserPage.setViewport(null)

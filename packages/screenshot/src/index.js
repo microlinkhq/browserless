@@ -257,17 +257,49 @@ const imageDimensions = ({ width, height }, scale) => ({
   height: Math.round(height * scale)
 })
 
-const assertCaptureSide = (page, screenshotOpts) => {
+const roundClip = clip => {
+  const x = Math.round(clip.x)
+  const y = Math.round(clip.y)
+  return {
+    x,
+    y,
+    width: Math.round(clip.width + clip.x - x),
+    height: Math.round(clip.height + clip.y - y),
+    scale: clip.scale
+  }
+}
+
+const readVisualViewport = () => {
+  const { height, pageLeft: x, pageTop: y, width } = window.visualViewport
+  return { x, y, height, width }
+}
+
+const intersectClip = (clip, viewport) => {
+  const x = Math.max(clip.x, viewport.x)
+  const y = Math.max(clip.y, viewport.y)
+  return {
+    width: Math.min(clip.x + clip.width, viewport.x + viewport.width) - x,
+    height: Math.min(clip.y + clip.height, viewport.y + viewport.height) - y
+  }
+}
+
+const captureArea = async (page, { clip, captureBeyondViewport }) => {
+  if (!clip) return page.viewport()
+  const rounded = roundClip(clip)
+  if (captureBeyondViewport !== false) return rounded
+  return intersectClip(rounded, await evaluateIsolated(page, readVisualViewport))
+}
+
+const assertCaptureSide = async (page, screenshotOpts) => {
   if (!isWebp(screenshotOpts)) return
-  const area = screenshotOpts.clip ?? page.viewport()
+  const area = await captureArea(page, screenshotOpts)
   if (area === null) return
-  const scale = (screenshotOpts.clip?.scale ?? 1) * deviceScaleFactor(page)
-  assertWebpSide(imageDimensions(area, scale))
+  assertWebpSide(imageDimensions(area, (area.scale ?? 1) * deviceScaleFactor(page)))
 }
 
 const fullPageScreenshotOpts = async (page, screenshotOpts) => {
   if (!screenshotOpts.fullPage || screenshotOpts.clip) {
-    assertCaptureSide(page, screenshotOpts)
+    await assertCaptureSide(page, screenshotOpts)
     return screenshotOpts
   }
   const size = await pReflect(
@@ -379,7 +411,6 @@ const createPrepare = goto => {
   ) => {
     const elapsed = timeSpan()
     const probeOpts = probe(opts)
-    assertCaptureSide(page, probeOpts)
     let screenshot
     let retry = 0
     let isWhite = false
@@ -395,11 +426,17 @@ const createPrepare = goto => {
         waitsForImages &&
         (await pendingViewportImages(page, goto, Math.min(stepTimeout, timeout) - elapsed()))
 
-      screenshot = await captureWithNavigationRetry(() => page.screenshot(probeOpts), {
-        page,
-        goto,
-        timeout: stepTimeout
-      })
+      screenshot = await captureWithNavigationRetry(
+        async () => {
+          await assertCaptureSide(page, probeOpts)
+          return page.screenshot(probeOpts)
+        },
+        {
+          page,
+          goto,
+          timeout: stepTimeout
+        }
+      )
       isWhite = await isWhiteScreenshot(screenshot)
       isReady = await checkPageReady(page, { isPageReady, response, screenshot, isWhite })
 
