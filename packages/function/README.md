@@ -229,6 +229,12 @@ const myFn = createFunction(code, {
   // runtime option. Must be a plain object.
   args: { code: 'abc' },
 
+  // Whether the function reads `page`. Without it, the code is parsed on the
+  // main thread to find out, so pass it when you already know. It describes
+  // this code only: a per-call `code` override is still parsed. With `true`,
+  // the code is still parsed to tell whether Chromium has to start.
+  usesPage: true,
+
   // Run against a page that is already navigated, instead of creating a
   // context and navigating. It replaces that path, so `getBrowserless` is not
   // consulted when it is set. No `goto` happens and the page is never closed:
@@ -239,7 +245,20 @@ const myFn = createFunction(code, {
   // `device` and `response` are optional. Without a device, the `{ userAgent,
   // viewport }` a snippet sees is read off the page, so it matches what the
   // default path reports; pass your own to override it.
-  getPage: async () => ({ page, device, response })
+  getPage: async () => ({ page, device, response }),
+
+  // Called with the error of a failed `getPage` attempt, before deciding
+  // whether to retry it. Being called does not mean another attempt follows:
+  // it also runs on the last attempt and on an error that is not retried. A
+  // timeout, an `AbortError`, a `TypeError` (other than a network one) and a
+  // thrown value that is not an `Error` end the call at once, without calling
+  // it. Throw, or reject, to stop retrying:
+  // the call rejects with that error, unless `timeout` expires first while it
+  // is pending, in which case the timeout error wins. Use it when you know the
+  // failure will happen again, such as a command your sandbox denied.
+  onAttemptFailed: error => {
+    if (isDeterministic(error)) throw error
+  }
 })
 ```
 

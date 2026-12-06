@@ -3,6 +3,7 @@
 const { getBrowser } = require('@browserless/test')
 const path = require('path')
 const { default: test } = require('ava')
+const { setTimeout: delay } = require('timers/promises')
 
 const browserlessFunction = require('..')()
 
@@ -406,4 +407,155 @@ test('getPage keeps `args` apart from the page it runs on', async t => {
 
   t.true(result.isFulfilled)
   t.deepEqual(result.value, { title: 'HANDOVER-ARGS', code: 7, targetId: 'bogus' })
+})
+
+test('onAttemptFailed sees every failed attempt and the retry still runs', async t => {
+  const context = await browserless.createContext()
+  t.teardown(() => context.destroyContext())
+
+  const dead = await context.page('listened')
+  await dead.goto(fileUrl)
+  await dead.close()
+
+  let calls = 0
+  const failures = []
+  await t.throwsAsync(
+    browserlessFunction(TITLE_FN, {
+      getPage: async () => {
+        calls++
+        return { page: dead }
+      },
+      onAttemptFailed: error => failures.push(error),
+      retry: 1,
+      timeout: 120000
+    })(fileUrl)
+  )
+
+  t.is(calls, 2)
+  t.is(failures.length, 2)
+  t.true(failures.every(error => error instanceof Error))
+})
+
+for (const [name, stopping] of [
+  [
+    'onAttemptFailed stops the retry when it throws',
+    stop => () => {
+      throw stop
+    }
+  ],
+  [
+    'an async onAttemptFailed that rejects stops the retry',
+    stop => async () => {
+      throw stop
+    }
+  ]
+]) {
+  test(name, async t => {
+    const context = await browserless.createContext()
+    t.teardown(() => context.destroyContext())
+
+    const dead = await context.page(name)
+    await dead.goto(fileUrl)
+    await dead.close()
+
+    let calls = 0
+    const stop = new Error('denied, do not retry')
+    const error = await t.throwsAsync(
+      browserlessFunction(TITLE_FN, {
+        getPage: async () => {
+          calls++
+          return { page: dead }
+        },
+        onAttemptFailed: stopping(stop),
+        retry: 2,
+        timeout: 120000
+      })(fileUrl)
+    )
+
+    t.is(error, stop)
+    t.is(calls, 1)
+  })
+}
+
+const runListening = async (error, opts) => {
+  let calls = 0
+  const failures = []
+  const rejection = await browserlessFunction(TITLE_FN, {
+    getPage: async () => {
+      calls++
+      throw error
+    },
+    onAttemptFailed: failure => failures.push(failure),
+    retry: 2,
+    ...opts
+  })(fileUrl).catch(reason => reason)
+  return { rejection, failures, calls }
+}
+
+test('onAttemptFailed sees an error that is not retried', async t => {
+  const boom = new Error('boom')
+  const { rejection, failures, calls } = await runListening(boom)
+  t.is(rejection, boom)
+  t.deepEqual(failures, [boom])
+  t.is(calls, 1)
+})
+
+test('onAttemptFailed sees a network TypeError', async t => {
+  const offline = new TypeError('Failed to fetch')
+  const { rejection, failures } = await runListening(offline)
+  t.is(rejection, offline)
+  t.deepEqual(failures, [offline])
+})
+
+for (const [name, error] of [
+  ['an AbortError', Object.assign(new Error('aborted'), { name: 'AbortError' })],
+  ['a TypeError', new TypeError('page.title is not a function')]
+]) {
+  test(`onAttemptFailed is not called for ${name}`, async t => {
+    const { rejection, failures, calls } = await runListening(error)
+    t.is(rejection, error)
+    t.deepEqual(failures, [])
+    t.is(calls, 1)
+  })
+}
+
+test('onAttemptFailed is not called for a thrown value that is not an Error', async t => {
+  const { rejection, failures, calls } = await runListening('denied')
+  t.true(rejection instanceof TypeError)
+  t.deepEqual(failures, [])
+  t.is(calls, 1)
+})
+
+test('onAttemptFailed is not called for an attempt that fails after the timeout', async t => {
+  const failures = []
+  let attemptEnded
+  const ended = new Promise(resolve => {
+    attemptEnded = resolve
+  })
+  const error = await t.throwsAsync(
+    browserlessFunction(TITLE_FN, {
+      getPage: async () => {
+        await delay(200)
+        setImmediate(attemptEnded)
+        throw new Error('late')
+      },
+      onAttemptFailed: failure => failures.push(failure),
+      timeout: 50
+    })(fileUrl)
+  )
+  t.is(error.code, 'EBRWSRTIMEOUT')
+  await ended
+  t.deepEqual(failures, [])
+})
+
+test('the timeout wins over an onAttemptFailed still pending', async t => {
+  const { rejection, calls } = await runListening(new Error('boom'), {
+    onAttemptFailed: async () => {
+      await delay(200)
+      throw new Error('denied, do not retry')
+    },
+    timeout: 50
+  })
+  t.is(rejection.code, 'EBRWSRTIMEOUT')
+  t.is(calls, 1)
 })

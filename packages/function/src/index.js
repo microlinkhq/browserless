@@ -115,14 +115,16 @@ module.exports = ({ tmpdir } = {}) => {
       extendPage,
       hostPage,
       needsBrowser: needsBrowserOverride,
+      usesPage: usesPageOverride,
       getPage,
+      onAttemptFailed,
       args: baseArgs,
       ...opts
     } = {}
   ) => {
     assertArgs(baseArgs)
     const code = stringify(fn)
-    const usesPage = createRunFunction.isUsingPage(code)
+    const usesPage = usesPageOverride ?? createRunFunction.isUsingPage(code)
     const needsNetwork =
       needsBrowserOverride === true ||
       createRunFunction.needsBrowser(code, { ...extendPage, ...hostPage }, usesPage)
@@ -150,7 +152,7 @@ module.exports = ({ tmpdir } = {}) => {
     // snippet this function was created with.
     const withPrebuiltSource = (runFunctionOpts, network) =>
       runFunctionOpts.code === code
-        ? { ...runFunctionOpts, needsNetwork: network, source }
+        ? { ...runFunctionOpts, needsNetwork: network, usesPage, source }
         : runFunctionOpts
 
     const splitArgs = ({ args: callArgs, ...callOpts }) => {
@@ -241,9 +243,10 @@ module.exports = ({ tmpdir } = {}) => {
       const task = () =>
         pRetry(run, {
           retries: retry,
-          onFailedAttempt: error => {
+          onFailedAttempt: async error => {
             if (error.name === 'AbortError') throw error
             abortIfTimedOut()
+            if (onAttemptFailed) await onAttemptFailed(error)
             const isRetryable =
               error.code === 'EBRWSRCONTEXTCONNRESET' ||
               error.code === 'EPROTOCOL' ||
