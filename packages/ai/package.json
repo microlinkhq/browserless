@@ -35,7 +35,7 @@
   "devDependencies": {
     "ava": "8",
     "browserless": "^14.8.1",
-    "puppeteer": "25"
+    "puppeteer": "26"
   },
   "engines": {
     "node": ">= 24"

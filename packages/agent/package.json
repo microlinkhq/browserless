@@ -25,7 +25,7 @@
     "puppeteer"
   ],
   "dependencies": {
-    "ai": "~7.0.173",
+    "ai": "~7.1.0",
     "debug-logfmt": "~1.4.15"
   },
   "devDependencies": {
@@ -33,7 +33,7 @@
     "@browserless/cli": "workspace:*",
     "ava": "8",
     "jsdom": "31",
-    "puppeteer": "25"
+    "puppeteer": "26"
   },
   "engines": {
     "node": ">= 24"

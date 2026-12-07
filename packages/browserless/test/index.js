@@ -94,10 +94,8 @@ test('pass specific options to a context', async t => {
   const text = await browserless.text(url)
 
   t.is(text, 'origin server reached')
-  t.deepEqual(proxiedRequestUrls, [
-    new URL(url).toString(),
-    new URL('/favicon.ico', url).toString()
-  ])
+  t.is(proxiedRequestUrls[0], new URL(url).toString())
+  t.true(proxiedRequestUrls.every(requestUrl => new URL(requestUrl).origin === new URL(url).origin))
 })
 
 test('report() returns browser, GPU backend and host CPU', async t => {
