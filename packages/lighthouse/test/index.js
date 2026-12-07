@@ -51,3 +51,10 @@ test('handle timeout', async t => {
   t.is(error.name, 'BrowserlessError')
   t.is(error.code, 'EBRWSRTIMEOUT')
 })
+
+test('overlapping runs all complete', async t => {
+  const url = 'https://example.com'
+  const runs = [1, 2, 3].map(() => lighthouse(t)(url, { onlyAudits: ['accessibility'] }))
+  const reports = await Promise.all(runs)
+  reports.forEach(report => t.deepEqual(report.configSettings.onlyAudits, ['accessibility']))
+})

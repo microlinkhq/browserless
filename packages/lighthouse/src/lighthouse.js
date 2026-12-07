@@ -3,15 +3,10 @@
 const errors = require('@browserless/errors')
 const lighthouse = require('lighthouse/core/index.cjs')
 
-// Lighthouse instruments each phase with performance marks (via marky). When
-// the browser context is torn down mid-run, lighthouse's teardown calls
-// `performance.measure` for a phase whose start mark never fired, throwing a
-// `SyntaxError: The "start lh:…" performance mark has not been set`. That
-// message masks the real cause (a destroyed context), so it would otherwise
-// escape the retry machinery as an opaque error. Map it back to a
-// context-disconnected error to let `withPage` recreate the context and retry.
-const isPerfMarkError = error =>
-  error?.message?.endsWith('performance mark has not been set') ?? false
+// Lighthouse keeps phase timing marks in one process-wide map that every run
+// clears when it finishes, so an overlapping run (or a torn-down context)
+// leaves `no known mark: lh:…`. It is transient: map it to a retryable error.
+const isPerfMarkError = error => error?.message?.startsWith('no known mark: ') ?? false
 
 module.exports = async ({ url, config, flags, page }) => {
   try {
