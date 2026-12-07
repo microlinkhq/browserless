@@ -65,6 +65,6 @@
     "workerThreads": false
   },
   "peerDependencies": {
-    "puppeteer": "25 || 26"
+    "puppeteer": "26"
   }
 }

@@ -5,9 +5,9 @@ const { default: test } = require('ava')
 const { isPerfMarkError } = require('../src/lighthouse')
 const errors = require('@browserless/errors')
 
-test('isPerfMarkError detects marky teardown errors', t => {
-  const error = new SyntaxError('The "start lh:runner:gather" performance mark has not been set')
-  t.true(isPerfMarkError(error))
+test('isPerfMarkError detects a timing mark cleared by an overlapping run', t => {
+  t.true(isPerfMarkError(new Error('no known mark: lh:runner:gather')))
+  t.true(isPerfMarkError(new Error('no known mark: lh:runner:audit')))
 })
 
 test('isPerfMarkError ignores unrelated errors', t => {
