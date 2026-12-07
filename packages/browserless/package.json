@@ -51,7 +51,7 @@
   "devDependencies": {
     "ava": "8",
     "ps-list": "7",
-    "puppeteer": "25",
+    "puppeteer": "26",
     "tinyspawn": "latest"
   },
   "engines": {

@@ -33,7 +33,7 @@
     "@browserless/cli": "workspace:*",
     "ava": "8",
     "jsdom": "31",
-    "puppeteer": "25"
+    "puppeteer": "26"
   },
   "engines": {
     "node": ">= 24"
