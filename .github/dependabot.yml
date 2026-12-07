@@ -1,9 +1,16 @@
 version: 2
+multi-ecosystem-groups:
+  dependencies:
+    schedule:
+      interval: daily
 updates:
   - package-ecosystem: npm
     directory: '/'
     schedule:
       interval: daily
+    multi-ecosystem-group: dependencies
+    patterns:
+      - '*'
     ignore:
       - dependency-name: "p-retry"
         update-types:
@@ -11,11 +18,12 @@ updates:
   - package-ecosystem: 'github-actions'
     directory: '/'
     schedule:
-      # Check for updates to GitHub Actions every weekday
-      interval: 'daily'
+      interval: daily
+    multi-ecosystem-group: dependencies
+    patterns:
+      - '*'
     ignore:
       - dependency-name: "*"
         update-types:
           - version-update:semver-minor
           - version-update:semver-patch
-
