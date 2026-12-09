@@ -1,5 +1,6 @@
 'use strict'
 
+const { spawnSync } = require('child_process')
 const { default: test } = require('ava')
 
 const { parseCookies } = require('../../../src')
@@ -47,4 +48,43 @@ test('preserves default cookie path resolution', t => {
   const cookies = parseCookies('https://example.com/foo/bar', 'foo=bar;hello=world')
 
   t.true(cookies.every(cookie => cookie.path === '/foo'))
+})
+
+const countCookieJars = cookieHeaders => {
+  const script = `
+    const Module = require('module')
+    const originalLoad = Module._load
+    let cookieJars = 0
+
+    Module._load = function (request, parent, isMain) {
+      const mod = originalLoad(request, parent, isMain)
+      if (request !== 'tough-cookie') return mod
+      class CookieJar extends mod.CookieJar {
+        constructor (...args) {
+          super(...args)
+          cookieJars += 1
+        }
+      }
+      return { ...mod, CookieJar }
+    }
+
+    const { parseCookies } = require(${JSON.stringify(require.resolve('../../../src'))})
+    const counts = ${JSON.stringify(cookieHeaders)}.map(cookieHeader => {
+      const before = cookieJars
+      try {
+        parseCookies('https://example.com', cookieHeader)
+      } catch {}
+      return cookieJars - before
+    })
+    process.stdout.write(JSON.stringify(counts))
+  `
+  const { status, stdout, stderr } = spawnSync(process.execPath, ['-e', script], {
+    encoding: 'utf8'
+  })
+  if (status !== 0) throw new Error(stderr)
+  return JSON.parse(stdout)
+}
+
+test('a well formed cookie header is parsed without a cookie jar, a malformed one uses tough-cookie', t => {
+  t.deepEqual(countCookieJars(['foo=bar;hello=world;one=more', 'foo=bar;']), [0, 1])
 })

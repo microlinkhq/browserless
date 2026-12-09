@@ -896,6 +896,65 @@ test('runAutoConsent fallback initializes every new document on a reused page', 
   t.is(await run(), 2, 'the fallback must initialize the second document')
 })
 
+const hideFirstInitFromAdblock = client => {
+  let hidden = false
+  const on = client.on.bind(client)
+  client.on = (event, handler) => {
+    if (event !== 'Runtime.bindingCalled' || !new Error().stack.includes('/src/adblock.js')) {
+      return on(event, handler)
+    }
+    return on(event, payload => {
+      if (!hidden && payload.payload.includes('"type":"init"')) {
+        hidden = true
+        return
+      }
+      handler(payload)
+    })
+  }
+}
+
+const reportFirstContentScriptAsFailed = client => {
+  const contentScriptContextIds = []
+  const send = client.send.bind(client)
+  client.send = async (method, params, ...rest) => {
+    const result = await send(method, params, ...rest)
+    if (method !== 'Runtime.evaluate' || !isContentScript(params?.expression)) return result
+    contentScriptContextIds.push(params.contextId)
+    return contentScriptContextIds.length === 1
+      ? { ...result, exceptionDetails: { text: 'reported as failed' } }
+      : result
+  }
+  return contentScriptContextIds
+}
+
+test('runAutoConsent fallback joins the autoconsent already running in the page', async t => {
+  const url = await getUrl(t)
+  const browserless = await getBrowserContext(t)
+
+  const run = browserless.withPage((page, goto) => async () => {
+    const client = page._client()
+    const initContextIds = []
+    client.on('Runtime.bindingCalled', ({ payload, executionContextId }) => {
+      if (payload.includes('"type":"init"')) initContextIds.push(executionContextId)
+    })
+    hideFirstInitFromAdblock(client)
+    const contentScriptContextIds = reportFirstContentScriptAsFailed(client)
+
+    await goto(page, { url })
+    await new Promise(resolve => setTimeout(resolve, 500))
+    return { initContextIds, contentScriptContextIds }
+  })
+
+  const { initContextIds, contentScriptContextIds } = await run()
+  t.true(contentScriptContextIds.length >= 2, 'the fallback must run')
+  t.is(initContextIds.length, 1, 'the fallback must not start a second autoconsent instance')
+  t.deepEqual(
+    [...new Set(contentScriptContextIds)],
+    initContextIds,
+    'the fallback must evaluate in the world that already runs autoconsent'
+  )
+})
+
 const spyAdblockListeners = client => {
   const added = []
   const removed = new Set()
