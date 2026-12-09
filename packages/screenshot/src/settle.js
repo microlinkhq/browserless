@@ -610,9 +610,5 @@ const createSettle = page => {
 }
 
 module.exports = createSettle
-module.exports.symptomsOf = symptomsOf
-module.exports.isSettled = isSettled
 module.exports.isSameSite = isSameSite
-module.exports.createRequestTracker = createRequestTracker
-module.exports.createCanvasTracker = createCanvasTracker
 module.exports.SETTLE_CAP_MS = SETTLE_CAP_MS

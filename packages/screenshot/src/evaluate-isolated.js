@@ -1,10 +1,10 @@
 'use strict'
 
-const isolatedRealm = page =>
-  typeof page.mainFrame === 'function' ? page.mainFrame().isolatedRealm() : page
-
 const evaluateIsolated = (page, pageFunction, ...args) =>
-  isolatedRealm(page).evaluate(pageFunction, ...args)
+  page
+    .mainFrame()
+    .isolatedRealm()
+    .evaluate(pageFunction, ...args)
 
 // An evaluate only serializes the function it is given, so an in-page helper
 // can't be shared across evaluates by reference. The helper source is composed

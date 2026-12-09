@@ -229,10 +229,7 @@ const scrollFullPageToLoadContent = async (page, timeout) => {
   return { ...scroll, hydrated, duration: duration() }
 }
 
-const resolveScrollTimeout = (goto, timeout) =>
-  typeof goto.timeouts.goto === 'function'
-    ? goto.timeouts.goto(timeout)
-    : goto.timeouts.action(timeout)
+const resolveScrollTimeout = (goto, timeout) => goto.timeouts.goto(timeout)
 
 const HYDRATE_MIN_BUDGET_MS = 1000
 const HYDRATE_MAX_SCROLL_MS = 5000
@@ -268,19 +265,17 @@ const prepareFullDocument = async (page, { goto, timeout, scrolled = false } = {
   }
 
   const settleMs = Math.min(SETTLE_MS, Math.max(0, scrollTimeout - elapsed()))
-  if (settleMs > 0 && typeof page.waitForNetworkIdle === 'function') {
+  if (settleMs > 0) {
     await pReflect(page.waitForNetworkIdle({ idleTime: 200, concurrency: 2, timeout: settleMs }))
   }
 
-  if (typeof goto.waitForConsent === 'function') {
-    const locked = await pReflect(evaluateIsolated(page, isScrollLocked, OVERFLOW_MIN_PX))
-    await goto.waitForConsent(page, {
-      timeout: goto.timeouts.action(timeout),
-      detectFor: locked.value === true ? LOCKED_CONSENT_DETECTION_MS : 0
-    })
-    await pReflect(evaluateIsolated(page, scrollToTop))
-    debug('prepareFullDocument:consent', { duration: elapsed() })
-  }
+  const locked = await pReflect(evaluateIsolated(page, isScrollLocked, OVERFLOW_MIN_PX))
+  await goto.waitForConsent(page, {
+    timeout: goto.timeouts.action(timeout),
+    detectFor: locked.value === true ? LOCKED_CONSENT_DETECTION_MS : 0
+  })
+  await pReflect(evaluateIsolated(page, scrollToTop))
+  debug('prepareFullDocument:consent', { duration: elapsed() })
 
   const expandResult = await pReflect(expandOverflow(page))
   const expanded = !expandResult.isRejected && expandResult.value
@@ -295,6 +290,5 @@ module.exports = {
   scrollFullPageToLoadContent,
   prepareFullDocument,
   resolveScrollTimeout,
-  tryHydrateScroll,
-  isCompleteScroll
+  tryHydrateScroll
 }
