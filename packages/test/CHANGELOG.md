@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [15.0.3](https://github.com/microlinkhq/browserless/compare/v15.0.2...v15.0.3) (2026-12-09)
+
+### Bug Fixes
+
+* **browserless:** make index.d.ts match the runtime and type-check it ([#1104](https://github.com/microlinkhq/browserless/issues/1104)) ([70a8c84](https://github.com/microlinkhq/browserless/commit/70a8c84c2aca06ac5215981fabfb7a1fd1e0c2cc)), closes [#1085](https://github.com/microlinkhq/browserless/issues/1085)
+
 ## [15.0.2](https://github.com/microlinkhq/browserless/compare/v15.0.1...v15.0.2) (2026-12-09)
 
 **Note:** Version bump only for package @browserless/test
