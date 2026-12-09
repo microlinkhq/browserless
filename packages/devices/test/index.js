@@ -155,9 +155,17 @@ test('a misspelled default device still resolves to a viewport', t => {
   )
 })
 
+test('findDevice matches exactly unless asked to be lossy', t => {
+  const getDevice = createGetDevice()
+
+  t.truthy(getDevice.findDevice('Macbook Pro 13'))
+  t.is(getDevice.findDevice('macbook pro 13'), undefined)
+  t.is(getDevice.findDevice('macbook pro 13', true), getDevice.findDevice('Macbook Pro 13'))
+})
+
 test('lossy matching can be switched off', t => {
   const exact = createGetDevice({ lossyDeviceName: false })
 
-  t.truthy(exact.findDevice('Macbook Pro 13'))
-  t.is(exact.findDevice('macbook pro 13'), undefined)
+  t.truthy(exact({ device: 'Macbook Pro 13' }).viewport)
+  t.deepEqual(exact({ device: 'macbook pro 13' }), { userAgent: undefined, viewport: undefined })
 })

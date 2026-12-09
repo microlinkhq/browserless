@@ -40,6 +40,11 @@
   "peerDependencies": {
     "puppeteer": "26"
   },
+  "peerDependenciesMeta": {
+    "puppeteer": {
+      "optional": true
+    }
+  },
   "engines": {
     "node": ">= 24"
   },

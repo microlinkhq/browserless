@@ -50,9 +50,9 @@ const createGetDevice = ({
   const devices = withChromeVersion({ ...puppeteerDevices, ...customDevices }, chromeVersion)
   const deviceDescriptors = Object.keys(devices)
 
-  const findDevice = memoizeOne(deviceDescriptor => {
+  const findDevice = memoizeOne((deviceDescriptor, lossyEnabled) => {
     if (!deviceDescriptor) return undefined
-    if (!lossyDeviceName) return devices[deviceDescriptor]
+    if (!lossyEnabled) return devices[deviceDescriptor]
 
     const result = didyoumean(deviceDescriptor, deviceDescriptors)
     if (!result) return undefined
@@ -61,7 +61,7 @@ const createGetDevice = ({
   })
 
   const getDevices = ({ device: deviceDescriptor, headers = {}, viewport } = {}, options) => {
-    const device = findDevice(deviceDescriptor)
+    const device = findDevice(deviceDescriptor, lossyDeviceName)
     const userAgent = resolveUserAgent(device, headers['user-agent'], options?.chromeVersion)
 
     return device
