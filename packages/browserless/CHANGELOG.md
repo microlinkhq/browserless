@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [15.0.4](https://github.com/microlinkhq/browserless/compare/v15.0.3...v15.0.4) (2026-12-09)
+
+### Bug Fixes
+
+* **browserless:** keep WebGL working on macOS ([#1106](https://github.com/microlinkhq/browserless/issues/1106)) ([7a27661](https://github.com/microlinkhq/browserless/commit/7a276610a6597be25a4ab25f716575c696b84345)), closes [#1088](https://github.com/microlinkhq/browserless/issues/1088)
+
 ## [15.0.3](https://github.com/microlinkhq/browserless/compare/v15.0.2...v15.0.3) (2026-12-09)
 
 ### Bug Fixes
