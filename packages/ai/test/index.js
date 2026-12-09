@@ -17,9 +17,14 @@ const requireApi = (t, available, name) => {
   return false
 }
 
+const launch = opts => ({
+  ...createAi.launch(opts),
+  ...(process.env.CI && { headless: false })
+})
+
 const { getBrowserContext } = createHelpers({
   timeout: 300000,
-  ...createAi.launch({ timeout: 300000 })
+  ...launch({ timeout: 300000 })
 })
 
 const ai = t => createAi(() => getBrowserContext(t))
@@ -44,11 +49,12 @@ test('createAi() owns the browser', async t => {
 })
 
 test('createAi() uses Chrome for Testing', async t => {
-  const browser = require('browserless')(createAi.launch())
+  const browser = require('browserless')(launch())
   t.teardown(() => browser.close())
-  const instance = await browser.browser()
-  const exe = instance.process().spawnfile
-  t.true(/chrome-for-testing|chrome-(linux64|win64|win32|mac-(x64|arm64))/i.test(exe), exe)
+  const context = await browser.createContext()
+  t.teardown(() => context.destroyContext())
+  const { browser: info } = await context.report()
+  t.is(info.build, 'chrome-for-testing')
 })
 
 test('launch overrides on-device models for Chrome for Testing', t => {
