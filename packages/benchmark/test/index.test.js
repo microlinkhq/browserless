@@ -6,7 +6,7 @@ const assert = require('node:assert/strict')
 const path = require('node:path')
 
 const CLI = path.join(__dirname, '../src/index.js')
-const FIREFOX_REMOVED = '`--firefox` was removed'
+const FIREFOX_REMOVED = /`--firefox` was removed/
 
 const runCli = flags =>
   spawnSync(
@@ -26,13 +26,13 @@ for (const flags of [
   test(`${flags.join(' ')} fails as a removed flag`, () => {
     const { status, stderr } = runCli(flags)
     assert.equal(status, 1)
-    assert.match(stderr, new RegExp(FIREFOX_REMOVED))
+    assert.match(stderr, FIREFOX_REMOVED)
   })
 }
 
 test('without --firefox the run goes past the flag check', () => {
   const { status, stderr } = runCli([])
   assert.equal(status, 1)
-  assert.doesNotMatch(stderr, new RegExp(FIREFOX_REMOVED))
+  assert.doesNotMatch(stderr, FIREFOX_REMOVED)
   assert.match(stderr, /strategy/)
 })
