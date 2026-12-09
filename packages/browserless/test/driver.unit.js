@@ -33,9 +33,7 @@ for (const [platform, routesWebGLThroughGL] of [
   ['darwin', false],
   ['win32', false]
 ]) {
-  test(`default args ${
-    routesWebGLThroughGL ? 'route' : 'do not route'
-  } WebGL through ANGLE GL on ${platform}`, t => {
+  test(`default args include --use-angle=gl only on Linux (${platform})`, t => {
     const { defaultArgs } = loadDriverOn(platform)
     t.is(defaultArgs.includes('--use-angle=gl'), routesWebGLThroughGL)
   })
