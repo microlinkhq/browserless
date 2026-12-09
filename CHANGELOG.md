@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [15.0.2](https://github.com/microlinkhq/browserless/compare/v15.0.1...v15.0.2) (2026-12-09)
+
+### Bug Fixes
+
+* **screenshot:** throw when the requested element never becomes visible ([#1103](https://github.com/microlinkhq/browserless/issues/1103)) ([ef4de09](https://github.com/microlinkhq/browserless/commit/ef4de09e3ff5db468aff4c16225363070f8a4fda)), closes [#1080](https://github.com/microlinkhq/browserless/issues/1080)
+
 ## [15.0.1](https://github.com/microlinkhq/browserless/compare/v15.0.0...v15.0.1) (2026-12-09)
 
 ### Bug Fixes
