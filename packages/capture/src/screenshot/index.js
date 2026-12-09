@@ -25,7 +25,7 @@ class FrameStalledError extends Error {}
 
 const shootWithin = (page, quality, ms) => {
   let timer
-  const stalled = new Promise((resolve, reject) => {
+  const stalled = new Promise((_resolve, reject) => {
     timer = setTimeout(() => reject(new FrameStalledError()), ms)
   })
   return Promise.race([captureScreenshot(page._client(), quality), stalled]).finally(() =>
