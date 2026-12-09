@@ -246,6 +246,38 @@ test('a disconnected tab stops getting the screen', async t => {
   ])
 })
 
+test('a connection that cannot be intercepted still applies the viewport', async t => {
+  const goto = createGoto({ timeout: 10000 })
+  const unpatchable = {
+    missing: connection => {
+      connection._rawSend = undefined
+    },
+    readonly: connection => {
+      Object.defineProperty(connection, '_rawSend', {
+        value: connection._rawSend,
+        writable: false
+      })
+    }
+  }
+
+  for (const [name, makeUnpatchable] of Object.entries(unpatchable)) {
+    const connection = createConnection()
+    const page = createPage(connection, 'a', { width: 800, height: 600 })
+    const sent = []
+    page.session.send = (method, params) => {
+      sent.push(params)
+      return connection._rawSend?.(undefined, method, params, 'a')
+    }
+    makeUnpatchable(connection)
+
+    const { error } = await navigate(goto, page, { viewport: { width: 1920, height: 1080 } })
+
+    t.falsy(error, name)
+    t.like(page.viewport(), { width: 1920, height: 1080 }, name)
+    t.is(sent.filter(params => params.screenWidth).length, 0, name)
+  }
+})
+
 test('desktop screen is the smallest common resolution that fits the viewport', t => {
   t.deepEqual(getScreen({ width: 1280, height: 800 }), { width: 1440, height: 900 })
   t.deepEqual(getScreen({ width: 1366, height: 768 }), { width: 1366, height: 768 })
