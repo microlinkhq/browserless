@@ -50,7 +50,7 @@ const remainingWindow = page => Math.max(0, IDLE_TIME - quietFor(page))
 // related https://github.com/puppeteer/puppeteer/issues/1353
 const waitForIdle = async (page, { credit = true } = {}) => {
   let idleTime = credit ? remainingWindow(page) : IDLE_TIME
-  debug({ idleTime })
+  debug('credit', { idleTime })
 
   // Puppeteer restarts its timer with the same idleTime after inflight
   // exceeds concurrency. If the tracker reset while that call was
