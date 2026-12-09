@@ -41,4 +41,4 @@ const endRecord = ({ count, centralSize, centralOffset }) => {
   return end
 }
 
-module.exports = { localHeader, centralHeader, endRecord }
+module.exports = { LOCAL_SIGNATURE, localHeader, centralHeader, endRecord }
