@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [15.0.1](https://github.com/microlinkhq/browserless/compare/v15.0.0...v15.0.1) (2026-12-09)
+
+### Bug Fixes
+
+* **goto:** keep one onPageRequest listener per page ([#1100](https://github.com/microlinkhq/browserless/issues/1100)) ([81569ef](https://github.com/microlinkhq/browserless/commit/81569ef8eb8bafa56e98251f900135f2671710c6)), closes [#1078](https://github.com/microlinkhq/browserless/issues/1078)
+
 ## [15.0.0](https://github.com/microlinkhq/browserless/compare/v14.9.1...v15.0.0) (2026-12-09)
 
 ### ⚠ BREAKING CHANGES
