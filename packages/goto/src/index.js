@@ -69,21 +69,29 @@ const screensByConnection = new WeakMap()
 
 const pageRequestRoutes = new WeakMap()
 
-const routePageRequests = (page, onPageRequest) => {
-  const existingRoute = pageRequestRoutes.get(page)
-  if (existingRoute) {
-    existingRoute.onPageRequest = onPageRequest
-    return
-  }
-
-  const route = { onPageRequest }
-  const listener = req => route.onPageRequest(req, page)
+const createPageRequestRoute = page => {
+  const route = { intercepting: false }
+  route.listener = req => route.onPageRequest(req, page)
   pageRequestRoutes.set(page, route)
-  page.on('request', listener)
+  page.on('request', route.listener)
+  return route
+}
 
-  return () => {
-    pageRequestRoutes.delete(page)
-    page.off('request', listener)
+const claimPageRequestRoute = (page, onPageRequest) => {
+  const route = pageRequestRoutes.get(page) || createPageRequestRoute(page)
+  const claim = Symbol('goto')
+  route.onPageRequest = onPageRequest
+  route.claim = claim
+
+  return {
+    confirm: () => {
+      route.intercepting = true
+    },
+    release: () => {
+      if (route.claim !== claim || route.intercepting) return
+      pageRequestRoutes.delete(page)
+      page.off('request', route.listener)
+    }
   }
 }
 
@@ -462,14 +470,9 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
 
     const abortTypesSet = abortTypes.length > 0 ? new Set(abortTypes) : null
 
-    const undoOnInterceptionFailure = []
+    const pageRequestClaim = onPageRequest && claimPageRequestRoute(page, onPageRequest)
     let abortTypesHandler
     let interceptionEnabledForAbortTypes = false
-
-    if (onPageRequest) {
-      const unroute = routePageRequests(page, onPageRequest)
-      if (unroute) undoOnInterceptionFailure.push(unroute)
-    }
 
     if (abortTypes.length > 0) {
       abortTypesHandler = req => {
@@ -491,7 +494,6 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
       }
 
       page.on('request', abortTypesHandler)
-      undoOnInterceptionFailure.push(() => page.off('request', abortTypesHandler))
     }
 
     if (onPageRequest || abortTypesHandler) {
@@ -501,9 +503,11 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
           debug: 'enableInterception'
         }).then(result => {
           if (result.isRejected) {
-            undoOnInterceptionFailure.forEach(undo => undo())
-          } else if (abortTypesHandler) {
-            interceptionEnabledForAbortTypes = true
+            if (pageRequestClaim) pageRequestClaim.release()
+            if (abortTypesHandler) page.off('request', abortTypesHandler)
+          } else {
+            if (pageRequestClaim) pageRequestClaim.confirm()
+            if (abortTypesHandler) interceptionEnabledForAbortTypes = true
           }
           return result
         })
