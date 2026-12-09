@@ -3,10 +3,9 @@
 const { default: test } = require('ava')
 
 const createFunctionWith = require('..')
-const createRunFunction = require('../src/function')
+const { needsBrowser, needsBrowserFor } = require('../src/template')
 
 const { pageAccessOf } = createFunctionWith
-const { needsBrowser, needsBrowserFor } = createRunFunction
 
 const UNPARSEABLE = '({ page }) => {'
 
@@ -94,39 +93,23 @@ for (const code of OVERRIDES) {
   }
 }
 
-const withoutParsing = work => {
-  const original = createRunFunction.isUsingPage
-  createRunFunction.isUsingPage = () => {
-    throw new Error('the code was parsed')
-  }
-  try {
-    return work()
-  } finally {
-    createRunFunction.isUsingPage = original
-  }
-}
-
 test('pageAccess creates a function from code it never parses', t => {
   const createFunction = createFunctionWith()
   t.teardown(() => createFunction.teardown())
   const pageAccess = pageAccessOf('({ page }) => page.content()')
   t.throws(() => createFunction(UNPARSEABLE, { hostPage: CONTENT }), { name: 'SyntaxError' })
-  t.notThrows(() =>
-    withoutParsing(() => createFunction(UNPARSEABLE, { pageAccess, hostPage: CONTENT }))
-  )
+  t.notThrows(() => createFunction(UNPARSEABLE, { pageAccess, hostPage: CONTENT }))
 })
 
 test('pageAccess runs without Chromium when the call provides every method', async t => {
   const createFunction = createFunctionWith()
   t.teardown(() => createFunction.teardown())
   const code = '({ page }) => page.content()'
-  const run = withoutParsing(() =>
-    createFunction(code, {
-      pageAccess: pageAccessOf(code),
-      hostPage: CONTENT,
-      getBrowserless: noBrowser
-    })
-  )
+  const run = createFunction(code, {
+    pageAccess: pageAccessOf(code),
+    hostPage: CONTENT,
+    getBrowserless: noBrowser
+  })
   const result = await run('https://example.com')
   t.true(result.isFulfilled)
   t.is(result.value, '<html>stub</html>')

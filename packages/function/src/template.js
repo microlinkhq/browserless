@@ -42,6 +42,14 @@ const isUsingName = (code, name) => {
 const isUsingPage = code => isUsingName(code, 'page')
 const isUsingResponse = code => isUsingName(code, 'response')
 
+const addRenamedPageBindings = (pattern, pageNames) => {
+  for (const prop of pattern.properties) {
+    if (prop.type === 'Property' && prop.key.name === 'page' && prop.value.type === 'Identifier') {
+      pageNames.add(prop.value.name)
+    }
+  }
+}
+
 const memberAccessOf = code => {
   const ast = parse(code)
   const pageNames = new Set(['page'])
@@ -60,15 +68,7 @@ const memberAccessOf = code => {
 
   walk.ancestor(ast, {
     ObjectPattern (node) {
-      for (const prop of node.properties) {
-        if (
-          prop.type === 'Property' &&
-          prop.key.name === 'page' &&
-          prop.value.type === 'Identifier'
-        ) {
-          pageNames.add(prop.value.name)
-        }
-      }
+      addRenamedPageBindings(node, pageNames)
     },
     RestElement (node) {
       if (node.argument.name === 'page') escapes = true
@@ -157,15 +157,7 @@ const inspect = code => {
 
   walk.ancestor(ast, {
     ObjectPattern (node) {
-      for (const prop of node.properties) {
-        if (
-          prop.type === 'Property' &&
-          prop.key.name === 'page' &&
-          prop.value.type === 'Identifier'
-        ) {
-          pageNames.add(prop.value.name)
-        }
-      }
+      addRenamedPageBindings(node, pageNames)
     },
     CallExpression (node) {
       const callee = node.callee
@@ -226,13 +218,6 @@ const applyExtendPage = (extendPage = {}) => {
   return lines.join('\n      ')
 }
 
-/**
- * Host methods the channel will expose. A value that is not a function is
- * rejected here, because a key still counts as satisfying that method and
- * would otherwise skip Chromium and fail inside the snippet. A name
- * `extendPage` also defines is left out: the eager value wins, and the host
- * method is not reachable even through the channel.
- */
 const exposedHost = (hostPage, extendPage) => {
   if (!hostPage) return
   if (typeof hostPage !== 'object' || Array.isArray(hostPage)) {
@@ -253,11 +238,6 @@ const exposedHost = (hostPage, extendPage) => {
   return Object.keys(host).length ? host : undefined
 }
 
-/**
- * A host method is not serialized into the isolate at all: the call travels
- * over the channel when the snippet makes it, so a method the snippet never
- * reaches is never resolved.
- */
 const applyHostPage = (hostPage, extendPage) =>
   Object.keys(exposedHost(hostPage, extendPage) || {})
     .map(
@@ -268,12 +248,6 @@ const applyHostPage = (hostPage, extendPage) =>
     )
     .join('\n      ')
 
-// _response is a plain JSON object serialized via isolated-function;
-// wrap each value as a method to match Puppeteer's HTTPResponse API.
-//
-// Runtime wins over args; args win over flat options. Spreading the runtime
-// twice keeps that precedence without moving keys that were already present.
-// With no args, userArgs is empty and this is the old input.
 const withResponse = `
   const { _response: _r, pageValues, targetId: _t, strictTarget: _s, args, ...rest } = opts
   const response = _r
@@ -318,20 +292,8 @@ const PAGE_OF_TARGET = `
           }
         }`
 
-/**
- * Reaching the page is the runner's work, not the snippet's, so it lands in
- * `run` with no way to tell the parts apart. Naming the spans needs
- * `isolated-function` 0.2.12, which also takes them back out of `run` so the
- * phases add up; an older one simply reports nothing.
- */
-const TIMED_SPAN = `
-      const timed = globalThis.__isolated_time ?? ((name, thunk) => thunk())`
-
 const PAGE_NOT_FOUND = 'Could not resolve the supplied page'
 
-// Runs inside the isolate. A page supplied by the caller outlives this call, so
-// a session left attached by a failed lookup accumulates on someone else's page:
-// detach in `finally`, not after the comparison.
 const RESOLVE_PAGE = `
         const knownTargetId = candidate => {
           try {
@@ -391,7 +353,7 @@ const template = (code, usesPageOrOpts) => {
   return `
     async (url, browserWSEndpoint, opts) => {
       ${withResponse}
-      ${TIMED_SPAN}
+      const timed = globalThis.__isolated_time
       const puppeteer = await timed('require', () => require('@cloudflare/puppeteer'))
       const browser = await timed('connect', () => puppeteer.connect({ browserWSEndpoint }))
       ${RESOLVE_PAGE}
@@ -429,4 +391,3 @@ module.exports.inspect = inspect
 module.exports.PAGE_NOT_FOUND = PAGE_NOT_FOUND
 module.exports.RESOLVE_PAGE = RESOLVE_PAGE
 module.exports.PAGE_OF_TARGET = PAGE_OF_TARGET
-module.exports.TIMED_SPAN = TIMED_SPAN
