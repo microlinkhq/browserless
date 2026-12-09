@@ -1,5 +1,5 @@
 /* eslint-disable no-template-curly-in-string */
-import { execFileSync, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -164,22 +164,26 @@ test('a package is a directory holding a package.json', () => {
 
 const SCRIPT = fileURLToPath(new URL('./check-deps.mjs', import.meta.url))
 
-test('running the script checks the repository', () => {
-  assert.match(
-    execFileSync(process.execPath, [SCRIPT], { encoding: 'utf8' }),
-    /^dependency declarations ok \(\d+ packages\)/
-  )
+const runScript = (name, manifest) => {
+  const packagesDirectory = join(fixtures, name)
+  mkdirSync(join(packagesDirectory, 'demo', 'src'), { recursive: true })
+  writeFileSync(join(packagesDirectory, 'demo', 'package.json'), JSON.stringify(manifest))
+  writeFileSync(join(packagesDirectory, 'demo', 'src', 'index.js'), "require('left-pad')")
+  return spawnSync(process.execPath, [SCRIPT, packagesDirectory], { encoding: 'utf8' })
+}
+
+test('running the script passes when every package declares what it requires', () => {
+  const { status, stdout } = runScript('passing', {
+    name: 'demo',
+    dependencies: { 'left-pad': '1' }
+  })
+  assert.equal(status, 0)
+  assert.equal(stdout, 'dependency declarations ok (1 packages)\n')
 })
 
 test('running the script fails on an undeclared package', () => {
-  const packagesDirectory = join(fixtures, 'failing')
-  mkdirSync(join(packagesDirectory, 'broken', 'src'), { recursive: true })
-  writeFileSync(join(packagesDirectory, 'broken', 'package.json'), '{"name":"broken"}')
-  writeFileSync(join(packagesDirectory, 'broken', 'src', 'index.js'), "require('left-pad')")
-  const { status, stderr } = spawnSync(process.execPath, [SCRIPT, packagesDirectory], {
-    encoding: 'utf8'
-  })
+  const { status, stderr } = runScript('failing', { name: 'demo' })
   assert.equal(status, 1)
-  assert.match(stderr, /"left-pad" is not declared in broken\/package\.json/)
+  assert.match(stderr, /"left-pad" is not declared in demo\/package\.json/)
   assert.match(stderr, /1 dependency declaration problem\(s\)/)
 })

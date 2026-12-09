@@ -38,6 +38,7 @@ const suggestedType = type => {
 module.exports = async ({ url, browserless, opts }) => {
   const { path: outputPath, mode: requestedMode, ...captureOpts } = opts
   const mode = resolveMode(requestedMode)
+  const suggestion = suggestedType(captureOpts.type)
 
   const browser = await browserless.browser()
   const page = await browser.defaultBrowserContext().newPage()
@@ -55,9 +56,7 @@ module.exports = async ({ url, browserless, opts }) => {
 
   const preview = outputPath
     ? `saved at ${process.cwd()}/${outputPath}`
-    : `captured ${prettyBytes(video.length)} (use --path=./capture.${suggestedType(
-      captureOpts.type
-    )} to persist)`
+    : `captured ${prettyBytes(video.length)} (use --path=./capture.${suggestion} to persist)`
 
   return [video, preview]
 }
