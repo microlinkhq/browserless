@@ -68,7 +68,7 @@ test('snapshot uses visible indexed controls, viewport text, and persistent live
   )
   t.true(first.text.includes('Cars'))
   const node = first.actions[0].node
-  t.is(window.__browserlessAgent.nodes.get(node), window.document.getElementById('a'))
+  t.is(window.__browserlessAgent.element(node), window.document.getElementById('a'))
   window.document.body.prepend(window.document.createElement('button'))
   const second = observe()
   const same = second.actions.find(a => a.label === 'Search')
@@ -118,7 +118,7 @@ test('identity, nearby text, disabled state and covered targets are guarded', t 
   element.replaceWith(replacement)
   t.false(fresh(replacement, current, action))
   observe()
-  t.false(window.__browserlessAgent.nodes.has(action.node))
+  t.is(window.__browserlessAgent.element(action.node), null)
 })
 
 test('moving target is allowed if still visible and hit-tested; covering it is stale', t => {
@@ -444,7 +444,7 @@ test('shared scope text is read once per snapshot', t => {
   t.true(clicks.length > 10)
   t.is(reads, 1)
   t.true(state.scopes[clicks[0].node].includes('Item 0'))
-  const element = window.__browserlessAgent.nodes.get(clicks[0].node)
+  const element = window.__browserlessAgent.element(clicks[0].node)
   t.true(fresh(element, state, clicks[0]))
   grid.append(window.document.createTextNode(' changed'))
   t.false(fresh(element, state, clicks[0]))

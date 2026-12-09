@@ -35,6 +35,17 @@ test('DONE returns trace and does not touch the page', async t => {
   t.is(page.listenerCount('popup'), 0)
 })
 
+test('a page without mainFrame runs goal on the page itself', async t => {
+  const page = new Page()
+  const world = page.isolatedRealm
+  page.mainFrame = undefined
+  page.evaluate = (fn, ...args) => world.evaluate(fn, ...args)
+  page.evaluateHandle = () => world.evaluateHandle()
+  const result = await run(page, ['CLICK', 'DONE'])
+  t.is(result.status, 'success')
+  t.is(page.reads, 2)
+})
+
 test('click then done uses a retained handle and disposes it', async t => {
   const page = new Page([state(), state('Results')])
   const result = await run(page, ['CLICK', 'DONE'])

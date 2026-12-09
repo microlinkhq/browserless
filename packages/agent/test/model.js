@@ -352,7 +352,8 @@ test('SUBMIT is offered with its own target question', async t => {
     value: 'bmw x3'
   })
   const { request, questions } = await offeredTo(populated)
-  t.truthy(questions.operation.criteria.SUBMIT)
+  t.regex(questions.operation.criteria.SUBMIT, /Press Enter/)
+  t.regex(questions.operation.criteria.CLICK, /Click an element/)
   t.deepEqual(Object.keys(questions.submit_target.criteria), ['1'])
   t.deepEqual(request.elements[0].operations, ['TYPE_TEXT', 'CLICK', 'SUBMIT'])
   const decision = await decide(populated, 'cars', [], choosing('SUBMIT', '1'), REQUEST)

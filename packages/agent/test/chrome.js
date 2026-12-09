@@ -4,12 +4,11 @@ const { execFileSync } = require('node:child_process')
 const { createServer } = require('node:http')
 const { default: test } = require('ava')
 const puppeteer = require('puppeteer')
-const { observe, execute, settle } = require('../src/browser')
+const { observe, execute, settle, SETTLE_LIMITS, OUTLINE_LIMITS } = require('../src/browser')
 const agentRuntime = require('../src/runtime')
 const pageOutline = require('../src/outline')
 const { applyRules } = require('../src/rules')
 const { StaleDecisionError } = require('../src/errors')
-const { SETTLE_LIMITS, OUTLINE_LIMITS } = require('../src/defaults')
 const BENCHMARK_PAGES = require('../scripts/pages')
 const { percentile } = require('../scripts/stats')
 
@@ -177,15 +176,12 @@ test('a page script cannot swap the node the agent clicks', async t => {
   const action = state.actions.find(item => item.kind === 'click' && item.label === 'Ok')
   await page.evaluate(() => {
     window.__browserlessAgent = {
-      nodes: { get: () => document.getElementById('bad') },
-      guard: () => null,
-      contains: () => true,
-      elementFromPoint: () => document.getElementById('bad'),
-      closest: () => null,
-      activeElement: () => document.getElementById('bad')
+      element: () => document.getElementById('bad'),
+      targetFresh: () => true,
+      clickLabelIfCovered: () => null
     }
   })
-  await execute(page, state, action, undefined, 0)
+  await execute(page, state, action)
   t.is(await page.evaluate(() => window.clicked), 'ok')
 })
 
