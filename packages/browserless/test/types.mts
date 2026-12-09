@@ -40,6 +40,8 @@ async function check () {
   })
   const pdf: Uint8Array = await context.pdf('https://example.com', { format: 'A4', margin: { top: '1cm' } })
   const pdfWithMargin: Uint8Array = await context.pdf('https://example.com', { margin: '1cm' })
+  // @ts-expect-error pdf resolves to the Uint8Array Puppeteer returns, not a Buffer
+  const pdfBuffer: Buffer = await context.pdf('https://example.com')
   const html: string = await context.html('https://example.com')
   const text: string = await context.text('https://example.com', { waitUntil: 'load' })
   const base64: string = await context.screenshot('https://example.com', { encoding: 'base64' })
@@ -61,6 +63,7 @@ async function check () {
   const getCookies = context.withPage((page, goto) => async (url: string) => {
     const { response, device, error } = await goto(page, { url })
     void [response, device, error]
+    await goto(page, { html: '<p>hello</p>' })
     return page.cookies()
   })
   const cookies = await getCookies('https://example.com')
@@ -79,11 +82,11 @@ async function check () {
   await context.respawn()
   await browser.respawn({ force: true })
   await context.destroyContext()
-  await browser.close()
+  await browser.close({ force: true, signal: 'SIGTERM' })
   const closed: boolean = browser.isClosed()
   const driver: unknown = createBrowser.driver
 
-  void [buffer, base64, binary, unknownEncoding, height, pdf, pdfWithMargin, html, text, title, firstName, userAgent, width, cores, closed, driver, headful]
+  void [buffer, base64, binary, unknownEncoding, height, pdfBuffer, pdf, pdfWithMargin, html, text, title, firstName, userAgent, width, cores, closed, driver, headful]
 }
 
 void check
