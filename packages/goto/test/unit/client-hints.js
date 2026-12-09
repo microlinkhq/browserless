@@ -223,6 +223,39 @@ test('a hung or failed browser version lookup runs once per browser', async t =>
   }
 })
 
+test('a browser version lookup slower than one navigation budget still reaches later navigations', async t => {
+  const userAgentOverrides = []
+  const browser = {
+    version: () => new Promise(resolve => setTimeout(resolve, 300, 'HeadlessChrome/999.0.0.0'))
+  }
+  const page = createMockPage({ browser, userAgentOverrides })
+
+  await goto(page, {
+    url: 'about:blank',
+    headers: { 'user-agent': macUserAgent('152.0.0.0') },
+    timeout: 1000,
+    waitUntil: 'load',
+    adblock: false
+  })
+  await goto(page, { url: 'about:blank', waitUntil: 'load', adblock: false })
+
+  t.is(userAgentOverrides[0].userAgentMetadata.fullVersion, '152.0.0.0')
+  t.true(userAgentOverrides[1].userAgent.includes('Chrome/999.0.0.0'))
+  t.is(userAgentOverrides[1].userAgentMetadata.fullVersion, '999.0.0.0')
+})
+
+test('a default device navigation waits for the browser version however short its timeout', async t => {
+  const userAgentOverrides = []
+  const browser = {
+    version: () => new Promise(resolve => setTimeout(resolve, 300, 'HeadlessChrome/999.0.0.0'))
+  }
+  const page = createMockPage({ browser, userAgentOverrides })
+
+  await goto(page, { url: 'about:blank', timeout: 1000, waitUntil: 'load', adblock: false })
+
+  t.true(userAgentOverrides[0].userAgent.includes('Chrome/999.0.0.0'))
+})
+
 test('a reduced user agent header gets the browser full version on the first navigation', async t => {
   const userAgentOverrides = []
   const browser = { version: () => Promise.resolve('Chrome/152.0.7977.83') }

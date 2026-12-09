@@ -42,18 +42,22 @@ const isEmpty = val => val == null || Object.keys(val).length === 0
 
 const browserVersions = new WeakMap()
 
-const readBrowserVersion = async (browser, timeout) => {
-  const lookup = browser.version()
-  const raw = await (timeout ? pTimeout(lookup, timeout) : lookup).catch(() => {})
-  return raw?.match(/^(?:Headless)?Chrome\/([\d.]+)/)?.[1]
-}
-
 const browserVersion = async (page, timeout) => {
   const browser = page.browser()
   if (!browserVersions.has(browser)) {
-    browserVersions.set(browser, readBrowserVersion(browser, timeout))
+    browserVersions.set(
+      browser,
+      browser.version().catch(() => {})
+    )
   }
-  return browserVersions.get(browser)
+  const lookup = browserVersions.get(browser)
+  const raw = await (timeout ? pTimeout(lookup, timeout).catch(() => {}) : lookup)
+  return raw?.match(/^(?:Headless)?Chrome\/([\d.]+)/)?.[1]
+}
+
+const chromeVersionFor = (page, { deviceUserAgent, ownUserAgent, actionTimeout }) => {
+  if (ownUserAgent) return browserVersion(page, Math.round(actionTimeout / 2))
+  if (deviceUserAgent) return browserVersion(page)
 }
 
 const PORTRAIT = { angle: 0, type: 'portraitPrimary' }
@@ -517,12 +521,19 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
       })
     )
 
-    const chromeVersion = await browserVersion(page, Math.round(actionTimeout / 2))
+    const deviceArgs = {
+      headers: rawHeaders,
+      device: args.device ?? defaultDevice,
+      viewport: args.viewport
+    }
 
-    const device = getDevice(
-      { headers: rawHeaders, device: args.device ?? defaultDevice, viewport: args.viewport },
-      { chromeVersion }
-    )
+    const chromeVersion = await chromeVersionFor(page, {
+      deviceUserAgent: getDevice(deviceArgs).userAgent,
+      ownUserAgent: rawHeaders['user-agent'],
+      actionTimeout
+    })
+
+    const device = getDevice(deviceArgs, { chromeVersion })
 
     if (!isEmpty(device.viewport)) {
       prePromises.push(
