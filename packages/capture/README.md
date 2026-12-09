@@ -88,11 +88,15 @@ The capture mode is selected by [entry point](#modes), not by an option.
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | `type` | `'webm' \| 'mp4'` | `'mp4'` | Output type selector mapped to MediaRecorder mime type. |
-| `codec` | `string` | Depends on `type` | MediaRecorder codec override. Defaults: `webm -> vp9`, `mp4 -> avc1.4D401F`. |
+| `codec` | `string` | Depends on `type` | MediaRecorder codec override. Defaults: `webm -> vp9`, `mp4 -> avc1.640028`. Extension mode only. |
 | `path` | `string` | `undefined` | Write the captured media to disk. |
 | `duration` | `number` | `5000` | Capture duration in milliseconds. |
 | `fps` | `number` | `60` | Frames per second of the output. |
-| `timeout` | `number` | `undefined` | `frames` mode only. Kill ffmpeg after this many milliseconds. |
+| `timeout` | `number` | `undefined` | `frames` mode only. Kill ffmpeg after this many milliseconds. Every capture option also reaches `goto`, where `timeout` bounds the navigation. |
+| `encoder` | `string` | `'h264-veryfast'` for `mp4`, `'vp8'` for `webm` | ffmpeg modes only. One of `capture.ENCODERS`. An unknown encoder, or one that cannot mux into `type`, falls back to the default for `type`. |
+| `quality` | `number` | `90` | ffmpeg modes only. JPEG quality of each frame fed to ffmpeg. |
+| `ffmpegPath` | `string` | `process.env.FFMPEG_PATH \|\| 'ffmpeg'` | ffmpeg modes only. Path to the `ffmpeg` binary. |
+| `videoBitsPerSecond` | `number` | Scales with the viewport and `fps`, between 2 and 12 Mbps | Extension mode only. MediaRecorder bitrate. |
 | `frameTimeout` | `number` | `5000` | `frames` mode only. How long one frame can take to advance and capture. Past it, the rest of the clip keeps its last frame, or the capture rejects if there is none yet. |
 | `signal` | `AbortSignal` | `undefined` | `frames` mode only. Stop stepping and reject with the signal's reason. |
 | `untilLoaded` | `boolean` | `false` | `record` mode only. Keep recording past `duration` until `goto` settles, so a page that loads slower than `duration` still ends on its loaded state. The recording is then longer than `duration`. |
@@ -125,15 +129,18 @@ All five share the same factory signature — `createCapture({ goto })(page)(url
 ## Exports
 
 - `capture.extensionPath`: Absolute path to the bundled extension.
-- `capture.extensionId`: Extension ID used by the package.
+- `capture.extensionId`: Extension ID used by the package. It is derived from the `key` in the extension manifest.
 - `capture.MODES`: Names of the available capture modes (entry points).
-- `capture.types`: Supported values for `type`.
+- `capture.TYPES`: Supported values for `type`.
+- `capture.ENCODERS`: Names accepted by the `encoder` option.
+- `capture.DEFAULT`: Default `duration`, `type` and `fps`.
+- `capture.DEFAULT_CODEC_BY_TYPE`: Default MediaRecorder codec for each `type`.
 
 `capture` uses `goto(...).device.viewport` as the capture viewport. When `video` is `true` or omitted, video constraints are inferred from that viewport so framing matches screenshot and PDF. Pass an object for `video` or `audio` to set those constraints yourself.
 
 Inferred constraints include `deviceScaleFactor`, so output pixels match screenshot density.
 
-`type` maps to a MediaRecorder mime type. `codec` is appended as `;codecs=...`. Defaults are `vp9` for `webm` and `avc1.4D401F` for `mp4`. Override per request with `opts.codec`:
+`type` maps to a MediaRecorder mime type. `codec` is appended as `;codecs=...`. Defaults are `vp9` for `webm` and `avc1.640028` for `mp4`. Override per request with `opts.codec`:
 
 ```js
 await capture(page)(url, { type: 'webm', codec: 'vp8' })
@@ -141,6 +148,10 @@ await capture(page)(url, { type: 'mp4', codec: 'avc1.640033' })
 ```
 
 When `type` is `'mp4'`, Chromium must support MP4 MediaRecorder output. For screenshot/poster parity in headless mode, launch Chrome with matching `--screen-info`.
+
+## Development
+
+`timeweb` is pinned to an exact version. The `frames` mode patches its source, and requiring `@browserless/capture/frames` throws when a patch no longer matches exactly once. Upgrade `timeweb` together with `src/frames/timeweb.js`.
 
 ## License
 

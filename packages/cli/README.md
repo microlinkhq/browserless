@@ -90,9 +90,14 @@ browserless capture https://example.com --path=./capture.mp4
 
 # webm output type
 browserless capture https://example.com --type=webm --path=./capture.webm
+
+# pick the capture mode (extension is the default)
+browserless capture https://example.com --mode=frames --path=./capture.mp4
 ```
 
-> **Note:** The `lighthouse` command requires an extra installation.  
+`--mode` is one of the [modes of @browserless/capture](https://github.com/microlinkhq/browserless/tree/master/packages/capture#modes): `extension`, `screencast`, `screenshot`, `record` or `frames`. An unknown mode exits with code 1 before the browser starts. Only the `extension` mode launches the browser with the capture extension loaded.
+
+> **Note:** The `lighthouse` command needs `@browserless/lighthouse`, an optional peer dependency.  
 > 
 > Please make sure to install the standalone package by running:<br>
 > <kbd>npm install -g @browserless/lighthouse</kbd>
@@ -103,9 +108,9 @@ This package depends on:
 
 | Dependency                | Purpose                                                 |
 |---------------------------|---------------------------------------------------------|
-| @browserless/capture      | Extension-based tab capture for CLI video recording     |
+| @browserless/capture      | Video recording for the capture command, in any of its modes |
 | browserless               | Core API for all browser automation operations          |
-| @browserless/lighthouse   | Lighthouse audit integration (used by lighthouse command) |
+| @browserless/lighthouse   | Lighthouse audit integration (optional peer dependency, used by lighthouse command) |
 
 The CLI acts as a thin wrapper that parses command-line arguments, initializes a browserless instance, and delegates to the appropriate command handler.
 
