@@ -189,6 +189,66 @@ test('a failed rules read is retried by the next setup', t => {
   t.is(stdout.trim(), 'ok', 'a rejected rules read must not be cached')
 })
 
+test('a failed autoconsent setup is retried on the same page', t => {
+  const adblockPath = path.resolve(__dirname, '../../../src/adblock.js')
+  const script = `
+    const fsp = require('fs/promises')
+    const readFile = fsp.readFile
+    let rulesReads = 0
+    fsp.readFile = (...args) =>
+      String(args[0]).includes('compact-rules.json') && rulesReads++ === 0
+        ? Promise.reject(new Error('simulated ENOENT'))
+        : readFile(...args)
+    const adblock = require(${JSON.stringify(adblockPath)})
+    const handlers = {}
+    const evaluations = []
+    const client = {
+      on: (event, handler) => { handlers[event] = handler },
+      off: () => {},
+      send: async (method, params) => {
+        if (method === 'Page.createIsolatedWorld') return { executionContextId: 7 }
+        if (method === 'Runtime.evaluate') evaluations.push(params.expression)
+        return {}
+      }
+    }
+    const page = { _client: () => client, mainFrame: () => ({ _id: 'main' }), on: () => {}, off: () => {} }
+    const enable = () => {
+      const { autoconsent, engine } = adblock.enableBlockingInPage(page, 5000)
+      engine.catch(() => {})
+      return autoconsent
+    }
+    enable().then(
+      () => { process.stdout.write('first setup did not fail'); process.exit(0) },
+      () => enable().then(() => {
+        handlers['Runtime.executionContextCreated']({
+          context: { id: 1, auxData: { isDefault: true, frameId: 'main' } }
+        })
+        setTimeout(() => {
+          process.stdout.write(evaluations.length > 0 ? 'ok' : 'stuck')
+          process.exit(0)
+        }, 200)
+      }, error => { process.stdout.write('retry failed: ' + error.message); process.exit(0) })
+    )
+  `
+
+  const { status, stdout, stderr } = spawnSync(process.execPath, ['-e', script], {
+    encoding: 'utf8',
+    timeout: 20000
+  })
+
+  t.is(status, 0, stderr)
+  t.is(stdout.trim(), 'ok')
+})
+
+test('runAutoConsent on a page that never set up autoconsent does nothing', async t => {
+  const page = {
+    _client: () => t.fail('no CDP session is needed'),
+    mainFrame: () => t.fail('no frame is needed')
+  }
+
+  t.is(await runAutoConsent(page), undefined)
+})
+
 test('a failing autoconsent message handler does not raise an unhandled rejection', t => {
   const adblockPath = path.resolve(__dirname, '../../../src/adblock.js')
   const script = `

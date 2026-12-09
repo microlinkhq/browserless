@@ -256,6 +256,57 @@ test('a default device navigation waits for the browser version however short it
   t.true(userAgentOverrides[0].userAgent.includes('Chrome/999.0.0.0'))
 })
 
+test('a failed browser version lookup does not stop a default device navigation', async t => {
+  const userAgentOverrides = []
+  const browser = { version: () => Promise.reject(new Error('Target closed')) }
+  const page = createMockPage({ browser, userAgentOverrides })
+
+  await goto(page, { url: 'about:blank', waitUntil: 'load', adblock: false })
+
+  t.is(userAgentOverrides.length, 1)
+  t.true(userAgentOverrides[0].userAgent.startsWith('Mozilla/5.0'))
+})
+
+test('a navigation without a device or a viewport leaves the viewport alone', async t => {
+  const browser = { version: () => Promise.resolve('Chrome/152.0.7977.83') }
+  const page = createMockPage({ browser, userAgentOverrides: [] })
+  const viewports = []
+  page.setViewport = viewport => {
+    viewports.push(viewport)
+    return Promise.resolve()
+  }
+
+  for (const viewport of [undefined, {}]) {
+    await goto(page, {
+      url: 'about:blank',
+      device: '',
+      viewport,
+      waitUntil: 'load',
+      adblock: false
+    })
+  }
+
+  t.deepEqual(viewports, [])
+})
+
+test('a flattenShadowDOM failure is returned as the navigation error', async t => {
+  const browser = { version: () => Promise.resolve('Chrome/152.0.7977.83') }
+  const page = createMockPage({ browser, userAgentOverrides: [] })
+  const flattenError = new Error('flatten failed')
+  page.mainFrame = () => ({
+    isolatedRealm: () => ({ evaluate: () => Promise.reject(flattenError) })
+  })
+
+  const { error } = await goto(page, {
+    url: 'about:blank',
+    flattenShadowDOM: true,
+    waitUntil: 'load',
+    adblock: false
+  })
+
+  t.is(error, flattenError)
+})
+
 test('a reduced user agent header gets the browser full version on the first navigation', async t => {
   const userAgentOverrides = []
   const browser = { version: () => Promise.resolve('Chrome/152.0.7977.83') }

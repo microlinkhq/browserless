@@ -62,6 +62,17 @@ test('a user agent next to other headers is sent with them', t => {
   t.true(hasExtraHeaders(splitHeaders({ 'x-foo': 'bar' }, DEVICE_USER_AGENT)))
 })
 
+test('a single header that is not a user agent is still sent', t => {
+  t.true(hasExtraHeaders(splitHeaders({ 'x-foo': 'bar' })))
+})
+
+test('an empty cookie stays among the extra headers', t => {
+  const { cookie, extra } = splitHeaders({ cookie: '' })
+
+  t.is(cookie, '')
+  t.deepEqual(extra, { cookie: '' })
+})
+
 test('a cookie alone sends no extra headers', t => {
   t.false(hasExtraHeaders(splitHeaders({ cookie: 'a=b' })))
 })

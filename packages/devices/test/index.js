@@ -174,3 +174,15 @@ test('resolves a device when puppeteer exposes no PUPPETEER_REVISIONS', t => {
   const getDevice = createGetDevice({ puppeteer: {} })
   t.truthy(getDevice({ device: 'Macbook Pro 13' }).viewport)
 })
+
+test('a device without a user agent keeps the one the caller sent', t => {
+  const getDevice = createGetDevice({ puppeteer: {} })
+  const headers = { 'user-agent': 'googlebot' }
+
+  t.is(getDevice.findDevice('Macbook Pro 13').userAgent, undefined)
+  t.is(getDevice({ device: 'Macbook Pro 13', headers }).userAgent, 'googlebot')
+  t.is(
+    getDevice({ device: 'Macbook Pro 13', headers }, { chromeVersion: '151.0.1.2' }).userAgent,
+    'googlebot'
+  )
+})

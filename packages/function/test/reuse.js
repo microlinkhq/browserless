@@ -1,5 +1,6 @@
 'use strict'
 
+const { contextDisconnected } = require('@browserless/errors')
 const { getBrowser } = require('@browserless/test')
 const path = require('path')
 const { default: test } = require('ava')
@@ -200,6 +201,27 @@ test('a supplied page that has gone is asked for again, and the retry succeeds',
   t.true(result.isFulfilled)
   t.is(result.value, 'SECOND-ATTEMPT')
   t.false(live.isClosed())
+})
+
+test('a transient browser error is retried, and the retry succeeds', async t => {
+  const context = await browserless.createContext()
+  t.teardown(() => context.destroyContext())
+
+  const live = await context.page('after-disconnect')
+  await live.goto(fileUrl)
+
+  let calls = 0
+  const result = await browserlessFunction(TITLE_FN, {
+    getPage: async () => {
+      if (calls++ === 0) throw contextDisconnected()
+      return { page: live }
+    },
+    retry: 2,
+    timeout: 120000
+  })(fileUrl)
+
+  t.is(calls, 2)
+  t.true(result.isFulfilled)
 })
 
 test('retry is bounded by the retry option', async t => {
