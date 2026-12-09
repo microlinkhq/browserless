@@ -56,6 +56,14 @@
     "puppeteer": "26",
     "tinyspawn": "latest"
   },
+  "peerDependencies": {
+    "puppeteer-core": "26"
+  },
+  "peerDependenciesMeta": {
+    "puppeteer-core": {
+      "optional": true
+    }
+  },
   "engines": {
     "node": ">= 24"
   },

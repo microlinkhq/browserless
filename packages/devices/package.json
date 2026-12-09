@@ -38,10 +38,14 @@
     "ava": "8"
   },
   "peerDependencies": {
-    "puppeteer": "26"
+    "puppeteer": "26",
+    "puppeteer-core": "26"
   },
   "peerDependenciesMeta": {
     "puppeteer": {
+      "optional": true
+    },
+    "puppeteer-core": {
       "optional": true
     }
   },

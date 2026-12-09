@@ -12,32 +12,56 @@ const DEPENDENCY_FIELDS = [
   'peerDependencies',
   'optionalDependencies'
 ]
-const SOURCE_FILE = /\.[cm]?js$/
+const SOURCE_FILE = /\.[cm]?[jt]s$/
 const IGNORED_DIRECTORIES = new Set(['node_modules', 'dist', 'build', 'snapshots', 'vendor'])
 
 const ALLOWED_UNDECLARED = {
   benchmark: {
     'puppeteer-firefox': 'required by src/index.js for the Firefox run; tracked in #1094'
+  },
+  browserless: {
+    'puppeteer-firefox': 'last fallback of the driver requireOneOf; deprecated, see #1094'
   }
 }
 
-const REQUIRE_CALL = /\brequire(?:\.resolve)?\(\s*(['"])([^'"\n]+)\1\s*\)/g
-const IMPORT_FROM = /^[ \t]*(?:import|export)\b[^'"`;]*?\bfrom\s*(['"])([^'"\n]+)\1/gm
-const IMPORT_SIDE_EFFECT = /^[ \t]*import\s*(['"])([^'"\n]+)\1/gm
-const DYNAMIC_IMPORT = /\bimport\(\s*(['"])([^'"\n]+)\1\s*\)/g
-const SPECIFIER_PATTERNS = [REQUIRE_CALL, IMPORT_FROM, IMPORT_SIDE_EFFECT, DYNAMIC_IMPORT]
+const REQUIRE_CALL = /\brequire(?:\.resolve)?\(\s*(['"])(?<specifier>[^'"\n]+)\1\s*\)/g
+const IMPORT_FROM = /^[ \t]*(?:import|export)\b[^'"`;]*?\bfrom\s*(['"])(?<specifier>[^'"\n]+)\1/gm
+const IMPORT_SIDE_EFFECT = /^[ \t]*import\s*(['"])(?<specifier>[^'"\n]+)\1/gm
+const DYNAMIC_IMPORT = /\bimport\(\s*(['"])(?<specifier>[^'"\n]+)\1\s*\)/g
+const TEMPLATE_CALL = /\b(?:require(?:\.resolve)?|import)\(\s*`(?<prefix>[^`$\n]*)(?<dynamic>\$\{[^`\n]*)?`\s*\)/g
+const REQUIRE_ONE_OF = /\brequireOneOf\(\s*\[(?<names>[^\]]*)\]/g
+const QUOTED = /(['"])(?<name>[^'"\n]+)\1/g
+const LITERAL_PATTERNS = [REQUIRE_CALL, IMPORT_FROM, IMPORT_SIDE_EFFECT, DYNAMIC_IMPORT]
 
 const BUILTINS = new Set(builtinModules)
+
+const packageNameOf = specifier =>
+  specifier.startsWith('@') ? specifier.split('/').slice(0, 2).join('/') : specifier.split('/')[0]
+
+const isRelative = specifier => specifier.startsWith('.')
+
+const staticPartOf = ({ prefix, dynamic }) => {
+  if (!dynamic || isRelative(prefix)) return prefix
+  const name = packageNameOf(prefix)
+  return prefix.startsWith(`${name}/`) ? name : undefined
+}
+
+const specifiersOf = source => [
+  ...LITERAL_PATTERNS.flatMap(pattern =>
+    [...source.matchAll(pattern)].map(match => match.groups.specifier)
+  ),
+  ...[...source.matchAll(TEMPLATE_CALL)]
+    .map(match => staticPartOf(match.groups))
+    .filter(Boolean),
+  ...[...source.matchAll(REQUIRE_ONE_OF)].flatMap(match =>
+    [...match.groups.names.matchAll(QUOTED)].map(quoted => quoted.groups.name)
+  )
+]
 
 const listRootSourceFiles = directory =>
   readdirSync(directory, { withFileTypes: true })
     .filter(entry => entry.isFile() && SOURCE_FILE.test(entry.name))
     .map(entry => join(directory, entry.name))
-
-const listPackageSourceFiles = directory => [
-  ...listRootSourceFiles(directory),
-  ...SCANNED_DIRECTORIES.flatMap(scanned => listSourceFiles(join(directory, scanned)))
-]
 
 const listSourceFiles = directory => {
   if (!existsSync(directory)) return []
@@ -48,16 +72,13 @@ const listSourceFiles = directory => {
   })
 }
 
-const specifiersOf = source =>
-  SPECIFIER_PATTERNS.flatMap(pattern => [...source.matchAll(pattern)].map(match => match[2]))
-
-const packageNameOf = specifier =>
-  specifier.startsWith('@') ? specifier.split('/').slice(0, 2).join('/') : specifier.split('/')[0]
+const listPackageSourceFiles = directory => [
+  ...listRootSourceFiles(directory),
+  ...SCANNED_DIRECTORIES.flatMap(scanned => listSourceFiles(join(directory, scanned)))
+]
 
 const isBuiltin = specifier =>
   specifier.startsWith('node:') || BUILTINS.has(specifier.split('/')[0])
-
-const isRelative = specifier => specifier.startsWith('.')
 
 const escapesPackage = (directory, file, specifier) => {
   const target = resolve(dirname(file), specifier)
@@ -69,10 +90,9 @@ const readManifest = directory => JSON.parse(readFileSync(join(directory, 'packa
 const declaredNames = manifest =>
   new Set(DEPENDENCY_FIELDS.flatMap(field => Object.keys(manifest[field] ?? {})))
 
-const checkPackage = directory => {
+export const checkPackage = (directory, allowed = ALLOWED_UNDECLARED[basename(directory)] ?? {}) => {
   const manifest = readManifest(directory)
   const declared = declaredNames(manifest)
-  const allowed = ALLOWED_UNDECLARED[basename(directory)] ?? {}
   const violations = []
 
   for (const file of listPackageSourceFiles(directory)) {
@@ -94,18 +114,24 @@ const checkPackage = directory => {
   return violations
 }
 
-const packageDirectories = readdirSync(PACKAGES_DIR)
-  .map(name => join(PACKAGES_DIR, name))
-  .filter(
-    directory => statSync(directory).isDirectory() && existsSync(join(directory, 'package.json'))
-  )
+const listPackageDirectories = () =>
+  readdirSync(PACKAGES_DIR)
+    .map(name => join(PACKAGES_DIR, name))
+    .filter(
+      directory => statSync(directory).isDirectory() && existsSync(join(directory, 'package.json'))
+    )
 
-const violations = packageDirectories.flatMap(checkPackage)
+const main = () => {
+  const packageDirectories = listPackageDirectories()
+  const violations = packageDirectories.flatMap(directory => checkPackage(directory))
 
-if (violations.length > 0) {
-  console.error(violations.join('\n'))
-  console.error(`\n${violations.length} dependency declaration problem(s)`)
-  process.exit(1)
+  if (violations.length > 0) {
+    console.error(violations.join('\n'))
+    console.error(`\n${violations.length} dependency declaration problem(s)`)
+    process.exit(1)
+  }
+
+  console.log(`dependency declarations ok (${packageDirectories.length} packages)`)
 }
 
-console.log(`dependency declarations ok (${packageDirectories.length} packages)`)
+if (process.argv[1] === fileURLToPath(import.meta.url)) main()
