@@ -25,6 +25,9 @@ const {
 
 const ELEMENT_CLIP_ATTEMPTS = 2
 
+// No pacing on purpose: on a live page `waitUntilAuto` costs at least its
+// idle window. The runaway case was retrying a page that was gone, where the
+// wait returns instantly, so that case is classified instead.
 const captureWithNavigationRetry = async (capture, { page, goto, timeout }) => {
   const elapsed = timeSpan()
   const remaining = () => timeout - elapsed()
@@ -62,6 +65,8 @@ const checkPageReady = async (page, { isPageReady, response, screenshot, isWhite
   return !pageReadyResult.isRejected && !!pageReadyResult.value
 }
 
+// A timed-out decode rejects the whole goto.run call. Re-read the flag without
+// waiting, so a skeleton is still not ready.
 const pendingViewportImages = async (page, goto, timeout) => {
   if (timeout <= 0) return false
   const settled = await goto.run({
@@ -139,6 +144,7 @@ const waitForElement = async (page, element, captureOpts) => {
     captureOpts.clip = await readElementClip(page, element)
     if (captureOpts.clip !== null) break
   }
+  captureOpts.fullPage = false
 }
 
 const SCREENSHOT_DEFAULT_OPTS = {
@@ -486,14 +492,9 @@ const createCapture = goto => {
     scroll: timeout => resolveScrollTimeout(goto, timeout)
   }
 
-  const prepare = (
-    page,
-    url,
-    { readyBudget, document = false, waitUntil = 'auto', readyTimeout, ...opts } = {}
-  ) =>
+  const prepare = (page, url, { readyTimeout, ...opts }, { document = false, readyBudget } = {}) =>
     prepareCapture(page, url, {
       ...(document ? forDocument(opts) : opts),
-      waitUntil,
       readyTimeout: READY_BUDGETS[readyBudget] ?? readyTimeout
     })
 
@@ -506,14 +507,13 @@ const createCapture = goto => {
       { page, goto, timeout: OUTPUT_BUDGETS[budget](timeout) }
     )
 
-  const capture = (page, url, { render, ...opts }) =>
-    dismissDialogs(page, async () => {
-      const prepared = await prepare(page, url, opts)
-      const step = render(prepared)
-      return step === undefined ? prepared.screenshot : output(page, step, opts)
-    })
+  const capture = (page, url, opts, { render, ...control }) =>
+    dismissDialogs(page, async () =>
+      render(await prepare(page, url, opts, control), step => output(page, step, opts))
+    )
 
-  capture.prepare = (page, url, opts) => dismissDialogs(page, () => prepare(page, url, opts))
+  capture.prepare = (page, url, opts, control) =>
+    dismissDialogs(page, () => prepare(page, url, opts, control))
   capture.output = (page, step, opts) => dismissDialogs(page, () => output(page, step, opts))
   return capture
 }
@@ -539,7 +539,7 @@ module.exports = ({ goto, ...gotoOpts }) => {
       const shoot = screenshotOpts => async () =>
         page.screenshot(await fullPageScreenshotOpts(page, screenshotOpts))
 
-      const render = ({ captureOpts, isReady }) => {
+      const outputStep = ({ captureOpts, isReady }) => {
         if (waitUntil !== 'auto') {
           return { expand: opts.fullPage, take: shoot({ ...opts, ...captureOpts }) }
         }
@@ -552,21 +552,17 @@ module.exports = ({ goto, ...gotoOpts }) => {
         }
       }
 
-      const screenshot = await capture(page, url, {
-        ...opts,
-        codeScheme,
-        waitUntil,
-        isPageReady,
-        document: false,
-        readyBudget: undefined,
-        render
-      })
+      const render = async (prepared, output) => {
+        const step = outputStep(prepared)
+        const screenshot = step === undefined ? prepared.screenshot : await output(step)
+        const image =
+          Object.keys(overlayOpts).length === 0
+            ? screenshot
+            : await overlay(screenshot, { ...opts, ...overlayOpts, viewport: page.viewport() })
+        return encodeScreenshot(image, encoding)
+      }
 
-      const image =
-        Object.keys(overlayOpts).length === 0
-          ? screenshot
-          : await overlay(screenshot, { ...opts, ...overlayOpts, viewport: page.viewport() })
-      return encodeScreenshot(image, encoding)
+      return capture(page, url, { ...opts, codeScheme, waitUntil, isPageReady }, { render })
     }
   }
 }

@@ -32,7 +32,13 @@ const printOpts = ({
 
 const printStep = (page, opts) => ({ expand: true, take: () => page.pdf(printOpts(opts)) })
 
-const PREPARE_OPTS = { document: true, readyBudget: 'load' }
+const prepareOpts = ({
+  waitUntil = PDF_DEFAULT_OPTS.waitUntil,
+  isPageReady = PDF_DEFAULT_OPTS.isPageReady,
+  ...opts
+}) => ({ ...opts, waitUntil, isPageReady })
+
+const PREPARE_CONTROL = { document: true, readyBudget: 'load' }
 
 module.exports = ({ goto, ...gotoOpts } = {}) => {
   goto = goto || createGoto(gotoOpts)
@@ -41,9 +47,13 @@ module.exports = ({ goto, ...gotoOpts } = {}) => {
   const pdf =
     page =>
       (url, opts = {}) =>
-        capture(page, url, { ...opts, ...PREPARE_OPTS, render: () => printStep(page, opts) })
+        capture(page, url, prepareOpts(opts), {
+          ...PREPARE_CONTROL,
+          render: (prepared, output) => output(printStep(page, opts))
+        })
 
-  pdf.prepare = (page, url, opts = {}) => capture.prepare(page, url, { ...opts, ...PREPARE_OPTS })
+  pdf.prepare = (page, url, opts = {}) =>
+    capture.prepare(page, url, prepareOpts(opts), PREPARE_CONTROL)
   pdf.render = (page, opts = {}) => capture.output(page, printStep(page, opts), opts)
   return pdf
 }

@@ -58,3 +58,14 @@ test('element screenshot throws when the re-query fails after the node detached'
   await t.throwsAsync(capture(page), { message: /detached/ })
   t.is(page.screenshots.length, 0)
 })
+
+test('createPrepare hands an element capture its clip as a viewport capture', async t => {
+  const prepare = createScreenshot.createPrepare(createGoto())
+
+  const { captureOpts } = await prepare(createPage([BOX]), 'https://example.com', {
+    waitUntil: 'load',
+    element: '#card'
+  })
+
+  t.deepEqual(captureOpts, { clip: BOX, fullPage: false })
+})
