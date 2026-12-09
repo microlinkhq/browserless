@@ -3,7 +3,6 @@
 const { default: test } = require('ava')
 const { MockLanguageModelV4 } = require('ai/test')
 const agent = require('..')
-const { costOf, createProfiling } = require('../src/profiling')
 const { Page, state, answer, decisionModel, mockModels, RULES, DATA } = require('./fixtures/page')
 
 const GOAL = 'find cheapest bmw x3'
@@ -13,7 +12,7 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 
 const gateway = (cost, generationId) => ({ gateway: { cost, generationId } })
 
-const pricedDecisions = (operations, { delayMs = 0 } = {}) =>
+const pricedDecisions = (operations, { delayMs = 0, usd = '0.000131292' } = {}) =>
   decisionModel(async ({ questions }) => {
     await sleep(delayMs)
     return {
@@ -24,7 +23,7 @@ const pricedDecisions = (operations, { delayMs = 0 } = {}) =>
         })
       ),
       usage: { inputTokens: 3126, outputTokens: 206, totalTokens: 3332 },
-      providerMetadata: gateway('0.000131292', 'gen_decision'),
+      providerMetadata: gateway(usd, 'gen_decision'),
       warnings: []
     }
   })
@@ -50,7 +49,8 @@ const evaluator = ({
   choice = 'yes',
   probabilities = { yes: 0.92, no: 0.08 },
   fail,
-  delayMs = 0
+  delayMs = 0,
+  usd = '0.00001344'
 } = {}) => {
   const calls = []
   const model = decisionModel(async options => {
@@ -60,7 +60,7 @@ const evaluator = ({
     return {
       answers: { passed: { type: 'choice', choice, probabilities } },
       usage: { inputTokens: 320, outputTokens: 31, totalTokens: 351 },
-      providerMetadata: gateway('0.00001344', 'gen_evaluation'),
+      providerMetadata: gateway(usd, 'gen_evaluation'),
       warnings: []
     }
   })
@@ -251,20 +251,15 @@ test('a blocked run reports the cost it already spent through its profiling', as
 
 test('a run blocked before any page was observed has no accuracy and calls no evaluator', async t => {
   const judge = evaluator()
-  const profiling = createProfiling({
-    goal: GOAL,
-    state: undefined,
-    trace: [],
-    calls: [],
-    totalMs: 5,
-    evaluator: judge.model,
-    timeout: 1000
+  const result = await run(new Page([new Error('Protocol error: Target closed')]), [], {
+    evaluator: judge.model
   })
-  const { accuracy, cost, timing, error } = await profiling()
+  t.is(result.status, 'error')
+  const { accuracy, cost, timing, error } = await result.profiling()
   t.is(accuracy, undefined)
   t.is(error, undefined)
   t.is(cost.calls, 0)
-  t.is(timing.totalMs, 5)
+  t.true(Number.isInteger(timing.totalMs))
   t.is(judge.calls.length, 0)
 })
 
@@ -285,10 +280,17 @@ test('an invalid evaluator does not affect rules and extract', async t => {
   t.is(result.status, 'success')
 })
 
-test('usd totals are rounded to remove float noise only', t => {
-  const calls = [{ usd: 0.000131292 }, { usd: 0.0000304 }, { usd: 0.00001344 }]
-  t.is(costOf(calls).usd, 0.000175132)
-  t.is(costOf([{ usd: 1e-11 }]).usd, 1e-11)
+test('usd totals are rounded to remove float noise only', async t => {
+  const page = new Page([state(), state('bmw x3')])
+  const typed = await run(page, ['TYPE_TEXT', 'DONE'], { evaluator: evaluator().model })
+  t.is((await typed.profiling()).cost.usd, 0.000306424)
+  const tiny = await agent.goal(new Page(), GOAL, {
+    decisions: pricedDecisions(['DONE'], { usd: '1e-11' }),
+    text: pricedText('{"text":"bmw x3"}'),
+    evaluator: evaluator({ usd: '0' }).model,
+    waitMs: 0
+  })
+  t.is((await tiny.profiling()).cost.usd, 1e-11)
 })
 
 const INSTRUCTION = 'get the cars'
