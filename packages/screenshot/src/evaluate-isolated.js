@@ -10,11 +10,7 @@ const evaluateIsolated = (page, pageFunction, ...args) =>
 // can't be shared across evaluates by reference. The helper source is composed
 // in front of `fn` on the Node side (no in-page eval, so page CSP is untouched).
 const withPageHelpers = (helpers, fn) =>
-  Object.defineProperty(
-    // eslint-disable-next-line no-new-func
-    new Function(`${helpers.join('\n')}\nreturn (${fn}).apply(null, arguments)`),
-    'name',
-    { value: fn.name }
-  )
+  // eslint-disable-next-line no-new-func
+  new Function(`${helpers.join('\n')}\nreturn (${fn}).apply(null, arguments)`)
 
 module.exports = { evaluateIsolated, withPageHelpers }

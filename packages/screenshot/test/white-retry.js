@@ -3,7 +3,7 @@
 const { default: test } = require('ava')
 
 const createScreenshot = require('..')
-const { CONTEXT_DESTROYED, createGoto, createPage, images } = require('./helpers/fake')
+const { CONTEXT_DESTROYED, createGoto, createPage, images } = require('@browserless/test/fake')
 
 const sequence = shots => {
   let calls = 0

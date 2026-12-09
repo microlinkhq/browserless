@@ -4,7 +4,7 @@ const { default: test } = require('ava')
 const sharp = require('sharp')
 
 const createSettle = require('../src/settle')
-const { createPage } = require('./helpers/fake')
+const { createPage } = require('@browserless/test/fake')
 
 const SHORT_WAIT_MS = 300
 

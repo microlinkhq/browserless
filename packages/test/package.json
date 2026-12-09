@@ -7,7 +7,8 @@
     ".": "./src/index.js",
     "./create": "./src/create.js",
     "./suite": "./src/suite.js",
-    "./perf": "./src/perf.js"
+    "./perf": "./src/perf.js",
+    "./fake": "./src/fake.js"
   },
   "author": {
     "email": "hello@microlink.io",
@@ -41,6 +42,7 @@
     "img-diff-js": "latest",
     "pdf-parse": "latest",
     "puppeteer": "26",
+    "sharp": "~0.35.5",
     "signal-exit": "latest",
     "temperment": "latest"
   },

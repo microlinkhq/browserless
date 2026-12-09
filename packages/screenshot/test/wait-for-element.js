@@ -3,7 +3,7 @@
 const { default: test } = require('ava')
 
 const createScreenshot = require('..')
-const { createGoto, createPage: createFakePage } = require('./helpers/fake')
+const { createGoto, createPage: createFakePage } = require('@browserless/test/fake')
 
 const BOX = { x: 10, y: 20, width: 320, height: 120 }
 

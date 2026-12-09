@@ -39,6 +39,37 @@ const EMPTY_VIEWPORT = { ...QUIET_VIEWPORT, coverage: 0, sinceMutation: 0 }
 
 const VISUAL_VIEWPORT = { x: 0, y: 0, width: 1280, height: 800 }
 
+const PAGE_FUNCTION_DEFAULTS = {
+  'document.fonts.ready': () => undefined,
+  disconnectSettleTracker: () => undefined,
+  expandTallestScroller: () => undefined,
+  isScrollLocked: () => undefined,
+  measureOverflowHeight: () => undefined,
+  readDocumentScrollSize: () => undefined,
+  readPageMeta: () => undefined,
+  readViewport: () => QUIET_VIEWPORT,
+  readVisualViewport: () => VISUAL_VIEWPORT,
+  scanViewportImages: () => undefined,
+  scrollDocument: () => undefined,
+  scrollToTop: () => undefined,
+  scrollViewportAndBack: () => undefined,
+  waitForDomStability: () => undefined
+}
+
+const COMPOSED_PAGE_FUNCTION = /\nreturn \((?:async )?function (\w+)/
+
+const pageFunctionName = pageFunction => {
+  if (typeof pageFunction !== 'function') return pageFunction
+  if (pageFunction.name !== 'anonymous') return pageFunction.name
+  return String(pageFunction).match(COMPOSED_PAGE_FUNCTION)?.[1]
+}
+
+const assertKnownPageFunction = name => {
+  if (!Object.hasOwn(PAGE_FUNCTION_DEFAULTS, name)) {
+    throw new TypeError(`fake page: unknown page function \`${name}\``)
+  }
+}
+
 const createPage = ({
   screenshot,
   pdf = async () => Buffer.from('pdf'),
@@ -46,19 +77,20 @@ const createPage = ({
   pageFunctions = {},
   ...methods
 } = {}) => {
+  Object.keys(pageFunctions).forEach(assertKnownPageFunction)
   const listeners = new Map()
   const evaluated = []
   const handlers = {
+    ...PAGE_FUNCTION_DEFAULTS,
     readViewport: () => (settles ? QUIET_VIEWPORT : EMPTY_VIEWPORT),
-    readVisualViewport: () => VISUAL_VIEWPORT,
     ...pageFunctions
   }
 
-  const evaluate = async (pageFunction, ...args) => {
-    const name = typeof pageFunction === 'function' ? pageFunction.name : pageFunction
+  const evaluate = (pageFunction, ...args) => {
+    const name = pageFunctionName(pageFunction)
+    assertKnownPageFunction(name)
     evaluated.push(name)
-    const handler = handlers[name]
-    return handler ? handler(...args) : undefined
+    return new Promise(resolve => resolve(handlers[name](...args)))
   }
 
   const frame = { isolatedRealm: () => ({ evaluate }) }

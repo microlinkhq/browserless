@@ -9,7 +9,7 @@ const {
   createPage,
   images,
   withNavigation
-} = require('@browserless/screenshot/test/helpers/fake')
+} = require('@browserless/test/fake')
 
 const createPdf = require('..')
 

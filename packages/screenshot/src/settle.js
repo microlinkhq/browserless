@@ -589,7 +589,7 @@ const createSettle = page => {
   }
 
   const disconnect = () =>
-    evaluateIsolated(page, () => {
+    evaluateIsolated(page, function disconnectSettleTracker () {
       if (!window.__browserlessSettle) return
       window.__browserlessSettle.disconnect()
       delete window.__browserlessSettle
