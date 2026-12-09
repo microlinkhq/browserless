@@ -111,15 +111,14 @@ const benchmark = async ({
 }
 
 const main = async () => {
-  const [url] = cli.input
-  if (!url) throw new TypeError('Need to provide an URL as target.')
-
   const { method, concurrency, iterations, ...opts } = cli.flags
-
-  if (!method) throw new TypeError('Need to provide a method to run.')
   if ('firefox' in opts) {
     throw new TypeError('`--firefox` was removed: browserless drives Chrome through CDP-only APIs.')
   }
+
+  const [url] = cli.input
+  if (!url) throw new TypeError('Need to provide an URL as target.')
+  if (!method) throw new TypeError('Need to provide a method to run.')
 
   const puppeteer = require('puppeteer')
 

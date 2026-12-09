@@ -8,30 +8,30 @@ const path = require('node:path')
 const CLI = path.join(__dirname, '../src/index.js')
 const FIREFOX_REMOVED = /`--firefox` was removed/
 
-const runCli = flags =>
-  spawnSync(
-    process.execPath,
-    [CLI, 'https://example.com', '--method', 'html', '--strategy', 'unknown', ...flags],
-    { encoding: 'utf8' }
-  )
+const TARGET_URL = 'https://example.com'
 
-for (const flags of [
-  ['--firefox'],
-  ['--firefox=true'],
-  ['--firefox=false'],
-  ['--firefox', 'false'],
-  ['--firefox=0'],
-  ['--no-firefox']
+const runCli = args =>
+  spawnSync(process.execPath, [CLI, ...args, '--strategy', 'unknown'], { encoding: 'utf8' })
+
+for (const args of [
+  [TARGET_URL, '--method', 'html', '--firefox'],
+  [TARGET_URL, '--method', 'html', '--firefox=true'],
+  [TARGET_URL, '--method', 'html', '--firefox=false'],
+  [TARGET_URL, '--method', 'html', '--firefox', 'false'],
+  [TARGET_URL, '--method', 'html', '--firefox=0'],
+  [TARGET_URL, '--method', 'html', '--no-firefox'],
+  ['--firefox', TARGET_URL, '--method', 'html'],
+  [TARGET_URL, '--firefox']
 ]) {
-  test(`${flags.join(' ')} fails as a removed flag`, () => {
-    const { status, stderr } = runCli(flags)
+  test(`${args.join(' ')} fails as a removed flag`, () => {
+    const { status, stderr } = runCli(args)
     assert.equal(status, 1)
     assert.match(stderr, FIREFOX_REMOVED)
   })
 }
 
 test('without --firefox the run goes past the flag check', () => {
-  const { status, stderr } = runCli([])
+  const { status, stderr } = runCli([TARGET_URL, '--method', 'html'])
   assert.equal(status, 1)
   assert.doesNotMatch(stderr, FIREFOX_REMOVED)
   assert.match(stderr, /strategy/)
