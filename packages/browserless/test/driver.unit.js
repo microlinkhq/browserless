@@ -104,10 +104,8 @@ test('force close kills the process instead of calling browser.close', async t =
 })
 
 test('spawn resolves puppeteer, then puppeteer-core, when none is given', async t => {
-  const requireOneOfPath = require.resolve('require-one-of', {
-    paths: [require.resolve('../src/driver')]
-  })
   const driverPath = require.resolve('../src/driver')
+  const requireOneOfPath = require.resolve('require-one-of', { paths: [driverPath] })
   const original = require.cache[requireOneOfPath]
   let candidates
   require.cache[requireOneOfPath] = {
