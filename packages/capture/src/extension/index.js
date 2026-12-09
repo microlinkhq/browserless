@@ -28,7 +28,7 @@ const runWithDuration = async (label, fn, fields) => {
   }
 }
 
-const createRecordingSession = ({ wss }) => {
+const createRecordingSession = ({ wss, index }) => {
   const { promise, resolve, reject } = Promise.withResolvers()
   let socket
   let isSettled = false
@@ -48,7 +48,9 @@ const createRecordingSession = ({ wss }) => {
     resolve(value)
   }
 
-  const onConnection = ws => {
+  const onConnection = (ws, req) => {
+    const url = new URL(req.url, 'ws://127.0.0.1')
+    if (url.searchParams.get('index') !== String(index)) return
     socket = ws
     socket
       .on('message', buffer => chunks.push(buffer))
@@ -125,7 +127,7 @@ const runExtension = async (page, opts, viewport, { onStarted }) => {
     ;({ wss, port } = wsServer)
     if (!targetId) throw new Error('Cannot resolve page target id.')
 
-    recordingPromise = createRecordingSession({ wss })
+    recordingPromise = createRecordingSession({ wss, index })
 
     const tabId = await runWithDuration(
       'extension.getTabIdFromTargetId',

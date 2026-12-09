@@ -2345,7 +2345,7 @@ test('a video that changes its source starts the new one at zero', async t => {
   t.true(state.time > 0 && state.time <= state.elapsed + 50, JSON.stringify(state))
 })
 
-test('an abort leaves no frame timer behind', async t => {
+test.serial('an abort leaves no frame timer behind', async t => {
   const frameTimeout = 54321
   const timers = new Set()
   const { setTimeout: realSetTimeout, clearTimeout: realClearTimeout } = globalThis

@@ -3,6 +3,8 @@
 const fs = require('fs/promises')
 const path = require('path')
 const os = require('os')
+const { once } = require('events')
+const { WebSocket } = require('ws')
 const { default: test } = require('ava')
 
 const createCapture = require('..')
@@ -39,6 +41,20 @@ test('returns the video the extension streamed', async t => {
   t.deepEqual(buffer, Buffer.from('ab'))
   t.is(gotoCalls.length, 1)
   t.is(gotoCalls[0].url, 'https://example.com')
+})
+
+test('ignores a client that connects with another recording index', async t => {
+  const strayClient = async ({ port, index }) => {
+    const socket = new WebSocket(`ws://127.0.0.1:${port}/?index=${index + 1}`)
+    await once(socket, 'open')
+    socket.send('foreign')
+    socket.close()
+    await once(socket, 'close')
+  }
+
+  const buffer = await record(createPage({ browser: createBrowser({ onStart: strayClient }) }))
+
+  t.deepEqual(buffer, Buffer.from('ab'))
 })
 
 test('stops the recording once the capture ends', async t => {

@@ -1,7 +1,5 @@
 'use strict'
 
-'use strict'
-
 const { execFileSync } = require('child_process')
 const { default: test } = require('ava')
 

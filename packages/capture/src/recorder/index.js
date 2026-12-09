@@ -33,11 +33,13 @@ const waitForWritable = stdin =>
 const createFrameMuxer = ({ stdin, fps, durationMs }) => {
   let firstTs
   let last = null
+  // ffmpeg's stdin dies with EPIPE on early abort or crash; the failure surfaces via the `output` promise in record().
   let writable = true
   const stopWriting = () => (writable = false)
   stdin.once('error', stopWriting)
   stdin.once('close', stopWriting)
 
+  // Cleared only while it is still the settled promise, so a later emit that extended the chain is not clobbered.
   let tail = null
 
   const chain = emitPromise => {

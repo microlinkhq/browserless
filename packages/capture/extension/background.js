@@ -56,6 +56,7 @@ const getMediaStreamId = tabId =>
   })
 
 const getOffscreenContexts = async offscreenUrl => {
+  if (typeof chrome.runtime.getContexts !== 'function') return []
   return chrome.runtime
     .getContexts({
       contextTypes: ['OFFSCREEN_DOCUMENT'],
