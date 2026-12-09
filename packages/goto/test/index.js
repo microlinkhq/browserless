@@ -458,18 +458,28 @@ test('stubStylesheets never overrides a request `onPageRequest` aborts', async t
   t.deepEqual(requests, [])
 })
 
-test('`onPageRequest` runs once per request when a page navigates again', async t => {
-  const browserless = await getBrowserContext(t)
-  const url = await runServer(t, ({ res }) => {
+const htmlServer = t =>
+  runServer(t, ({ res }) => {
     res.setHeader('content-type', 'text/html')
     res.end('<html><body><h1>ok</h1></body></html>')
   })
 
+const recordDocumentsInto = urls => req => {
+  if (req.resourceType() === 'document') urls.push(req.url())
+  return req.continue(req.continueRequestOverrides(), 0)
+}
+
+const failInterceptionSetup = page => {
+  page.setRequestInterception = () => Promise.reject(new Error('interception setup failed'))
+  return () => delete page.setRequestInterception
+}
+
+test('`onPageRequest` runs once per request when a page navigates again', async t => {
+  const browserless = await getBrowserContext(t)
+  const url = await htmlServer(t)
+
   const documentUrls = []
-  const onPageRequest = req => {
-    if (req.resourceType() === 'document') documentUrls.push(req.url())
-    return req.continue(req.continueRequestOverrides(), 0)
-  }
+  const onPageRequest = recordDocumentsInto(documentUrls)
 
   const navigateTwice = browserless.withPage((page, goto) => async () => {
     const first = new URL('/first', url).href
@@ -486,23 +496,23 @@ test('`onPageRequest` runs once per request when a page navigates again', async 
 
 test('a later `onPageRequest` replaces the earlier one on the same page', async t => {
   const browserless = await getBrowserContext(t)
-  const url = await runServer(t, ({ res }) => {
-    res.setHeader('content-type', 'text/html')
-    res.end('<html><body><h1>ok</h1></body></html>')
-  })
+  const url = await htmlServer(t)
 
   const urlsSeenBy = { earlier: [], later: [] }
-  const recordInto = urls => req => {
-    if (req.resourceType() === 'document') urls.push(req.url())
-    return req.continue(req.continueRequestOverrides(), 0)
-  }
-
   const navigate = browserless.withPage((page, goto) => async () => {
     const first = new URL('/first', url).href
     const second = new URL('/second', url).href
     const third = new URL('/third', url).href
-    await goto(page, { url: first, adblock: false, onPageRequest: recordInto(urlsSeenBy.earlier) })
-    await goto(page, { url: second, adblock: false, onPageRequest: recordInto(urlsSeenBy.later) })
+    await goto(page, {
+      url: first,
+      adblock: false,
+      onPageRequest: recordDocumentsInto(urlsSeenBy.earlier)
+    })
+    await goto(page, {
+      url: second,
+      adblock: false,
+      onPageRequest: recordDocumentsInto(urlsSeenBy.later)
+    })
     const { response } = await goto(page, { url: third, adblock: false })
     return { first, second, third, status: response.status() }
   })
@@ -513,22 +523,6 @@ test('a later `onPageRequest` replaces the earlier one on the same page', async 
   t.deepEqual(urlsSeenBy.later, [second, third])
   t.is(status, 200)
 })
-
-const htmlServer = t =>
-  runServer(t, ({ res }) => {
-    res.setHeader('content-type', 'text/html')
-    res.end('<html><body><h1>ok</h1></body></html>')
-  })
-
-const recordDocumentsInto = urls => req => {
-  if (req.resourceType() === 'document') urls.push(req.url())
-  return req.continue(req.continueRequestOverrides(), 0)
-}
-
-const failInterceptionSetup = page => {
-  page.setRequestInterception = () => Promise.reject(new Error('interception setup failed'))
-  return () => delete page.setRequestInterception
-}
 
 test('`onPageRequest` keeps its place before request listeners added after the first goto', async t => {
   const browserless = await getBrowserContext(t)
