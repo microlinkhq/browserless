@@ -14,29 +14,47 @@ const { setTimeout: delay } = require('timers/promises')
 const { getDeviceSize, record } = require('../recorder')
 const createCapture = require('../create-capture')
 const { EMPTY_VIDEO_MESSAGE, NOOP } = require('../constants')
+const frameIsGone = require('../frame-is-gone')
+
+const MIN_FRAME_STALL_MS = 1000
+const FRAME_STALL_INTERVALS = 4
+
+class FrameStalledError extends Error {}
+
+const shootWithin = (page, frameOptions, ms) => {
+  let timer
+  const stalled = new Promise((resolve, reject) => {
+    timer = setTimeout(() => reject(new FrameStalledError()), ms)
+  })
+  return Promise.race([page.screenshot(frameOptions), stalled]).finally(() => clearTimeout(timer))
+}
+
+const isSkippableFrameError = error => error instanceof FrameStalledError || frameIsGone(error)
 
 const startSource = ({ page, muxer, fps, quality }) => {
   const capture = new AbortController()
   const frameOptions = { type: 'jpeg', quality, optimizeForSpeed: true }
   const intervalMs = Math.max(1, Math.round(1000 / fps))
+  const stallMs = Math.max(MIN_FRAME_STALL_MS, intervalMs * FRAME_STALL_INTERVALS)
 
   const polling = (async () => {
     while (!capture.signal.aborted) {
       const startedAt = Date.now()
       try {
-        const frame = await page.screenshot(frameOptions)
+        const frame = await shootWithin(page, frameOptions, stallMs)
         muxer.write(frame, Date.now() / 1000)
       } catch (error) {
-        // Navigations transiently destroy the execution context; skip that frame.
+        if (!isSkippableFrameError(error)) throw error
       }
       const remaining = intervalMs - (Date.now() - startedAt)
       if (remaining > 0) await delay(remaining, undefined, { signal: capture.signal }).catch(NOOP)
     }
   })()
+  polling.catch(NOOP)
 
   return async () => {
     capture.abort()
-    await polling.catch(NOOP)
+    await polling
   }
 }
 

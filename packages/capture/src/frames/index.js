@@ -7,6 +7,7 @@ const debug = require('debug-logfmt')('browserless:capture')
 const createCapture = require('../create-capture')
 const { even, openEncoder } = require('../recorder')
 const { DEFAULT, DEFAULT_QUALITY, NOOP } = require('../constants')
+const frameIsGone = require('../frame-is-gone')
 const { TIMEWEB } = require('./timeweb')
 
 const FRAME_TIMEOUT = 5000
@@ -35,16 +36,6 @@ const goToVirtualTime = async (frame, ms, mark) =>
     },
     { ms, mark }
   )
-
-const frameIsGone = error => {
-  const message = String(error && error.message)
-  return (
-    message.includes('Execution context was destroyed') ||
-    message.includes('Execution context is not available in detached frame') ||
-    message.includes('Frame was detached') ||
-    message.includes('Attempted to use detached Frame')
-  )
-}
 
 const settledWithin = (work, ms) => {
   let timer
