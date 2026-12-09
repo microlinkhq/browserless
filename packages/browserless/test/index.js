@@ -418,7 +418,7 @@ test('ensure to close browser', async t => {
 })
 
 test("don't respawn after close", async t => {
-  const script = path.join(__dirname, '../../../packages/benchmark/src/screenshot/speed.js')
+  const script = path.join(__dirname, 'fixtures/screenshot-example.js')
   const { exitCode } = await $(`node ${script}`)
   t.is(exitCode, 0)
 })
