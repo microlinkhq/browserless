@@ -49,7 +49,7 @@
     "src"
   ],
   "scripts": {
-    "test": "exit 0"
+    "test": "node --test"
   },
   "license": "MIT"
 }

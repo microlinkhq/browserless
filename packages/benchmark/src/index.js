@@ -117,7 +117,7 @@ const main = async () => {
   const { method, concurrency, iterations, ...opts } = cli.flags
 
   if (!method) throw new TypeError('Need to provide a method to run.')
-  if (opts.firefox) {
+  if ('firefox' in opts) {
     throw new TypeError('`--firefox` was removed: browserless drives Chrome through CDP-only APIs.')
   }
 
