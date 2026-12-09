@@ -3,10 +3,11 @@
 const agentRuntime = require('./runtime')
 const pageOutline = require('./outline')
 const { BlockedError, StaleDecisionError } = require('./errors')
-const { SETTLE_LIMITS, OUTLINE_LIMITS } = require('./defaults')
 const { setTimeout: sleep } = require('node:timers/promises')
 
 const KEYBOARD_TARGET = { focused: true }
+const SETTLE_LIMITS = { autocompleteMs: 200, defaultMs: 50, minFrames: 2 }
+const OUTLINE_LIMITS = { characters: 60000, text: 80, attribute: 80, siblings: 3 }
 const NAVIGATION_LIMIT_MS = 1500
 const NAVIGATION_POLL_MS = 50
 const BUSY_LIMIT_MS = 3000
@@ -25,7 +26,7 @@ const TARGET_GONE = new RegExp(
 )
 
 // Puppeteer's isolated world shares the DOM and hides its window from page scripts.
-const agentWorld = page => page.mainFrame().isolatedRealm()
+const agentWorld = page => page.mainFrame?.().isolatedRealm?.() ?? page
 
 const inPage = (page, method, ...args) => agentWorld(page).evaluate(agentRuntime, method, ...args)
 
@@ -119,4 +120,12 @@ const input = async (page, state, action, text) => {
 const execute = (page, state, action, text) =>
   action.kind === 'scroll' ? scroll(page, state, action) : input(page, state, action, text)
 
-module.exports = { readStableOutline, observe, execute, settle, pageChanged }
+module.exports = {
+  readStableOutline,
+  observe,
+  execute,
+  settle,
+  pageChanged,
+  SETTLE_LIMITS,
+  OUTLINE_LIMITS
+}

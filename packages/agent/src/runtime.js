@@ -703,7 +703,6 @@ module.exports = function agentRuntime (method, ...args) {
       })
 
     return {
-      nodes,
       element: node => nodes.get(node) || null,
       snapshot,
       targetFresh,
