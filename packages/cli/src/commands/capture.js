@@ -30,12 +30,14 @@ const launchOptions = ({ headless, mode: requestedMode }) => {
   }
 }
 
+const suggestedType = type => {
+  const normalized = capture.normalizeType(type)
+  return capture.TYPES.includes(normalized) ? normalized : capture.DEFAULT.type
+}
+
 module.exports = async ({ url, browserless, opts }) => {
   const { path: outputPath, mode: requestedMode, ...captureOpts } = opts
   const mode = resolveMode(requestedMode)
-
-  const type = captureOpts.type && String(captureOpts.type).toLowerCase()
-  const suggestedType = capture.TYPES.includes(type) ? type : capture.DEFAULT.type
 
   const browser = await browserless.browser()
   const page = await browser.defaultBrowserContext().newPage()
@@ -53,9 +55,12 @@ module.exports = async ({ url, browserless, opts }) => {
 
   const preview = outputPath
     ? `saved at ${process.cwd()}/${outputPath}`
-    : `captured ${prettyBytes(video.length)} (use --path=./capture.${suggestedType} to persist)`
+    : `captured ${prettyBytes(video.length)} (use --path=./capture.${suggestedType(
+      captureOpts.type
+    )} to persist)`
 
   return [video, preview]
 }
 
 module.exports.launchOptions = launchOptions
+module.exports.suggestedType = suggestedType
