@@ -50,6 +50,7 @@
     "unique-random-array": "~3.0.0"
   },
   "devDependencies": {
+    "@browserless/lighthouse": "workspace:*",
     "ava": "8"
   },
   "engines": {
@@ -58,6 +59,14 @@
   "files": [
     "src"
   ],
+  "peerDependencies": {
+    "@browserless/lighthouse": ">=14"
+  },
+  "peerDependenciesMeta": {
+    "@browserless/lighthouse": {
+      "optional": true
+    }
+  },
   "scripts": {
     "test": "ava"
   },

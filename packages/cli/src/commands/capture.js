@@ -1,28 +1,44 @@
 'use strict'
 
+const { defaultArgs } = require('browserless').driver
 const capture = require('@browserless/capture')
 const prettyBytes = require('pretty-bytes')
 
-// Mode is selected at `require` time. Map the `--mode` flag onto each capture
-// entry point so the CLI keeps runtime selection without a dispatch in the lib.
-const MODE_ENTRYPOINTS = {
-  extension: capture,
-  screencast: require('@browserless/capture/screencast'),
-  screenshot: require('@browserless/capture/screenshot')
+const DEFAULT_MODE = 'extension'
+
+const assertMode = mode => {
+  if (!capture.MODES.includes(mode)) {
+    throw new TypeError(
+      `Unknown capture mode "${mode}". Expected one of: ${capture.MODES.join(', ')}.`
+    )
+  }
+}
+
+const launchOptions = ({ headless, mode = DEFAULT_MODE }) => {
+  assertMode(mode)
+  if (mode !== 'extension') return {}
+  return {
+    headless: headless === false ? false : 'new',
+    args: [
+      ...defaultArgs,
+      `--allowlisted-extension-id=${capture.extensionId}`,
+      `--disable-extensions-except=${capture.extensionPath}`,
+      `--load-extension=${capture.extensionPath}`
+    ],
+    ignoreDefaultArgs: ['--disable-extensions']
+  }
 }
 
 module.exports = async ({ url, browserless, opts }) => {
-  const { path: outputPath, mode, ...captureOpts } = opts
+  const { path: outputPath, mode = DEFAULT_MODE, ...captureOpts } = opts
+  assertMode(mode)
 
   const type = captureOpts.type && String(captureOpts.type).toLowerCase()
-
-  const suggestedType =
-    { matroska: 'mkv', mkv: 'mkv', mp4: 'mp4', webm: 'webm' }[type] ||
-    (captureOpts.mimeType && captureOpts.mimeType.includes('mp4') ? 'mp4' : capture.DEFAULT.type)
+  const suggestedType = capture.TYPES.includes(type) ? type : capture.DEFAULT.type
 
   const browser = await browserless.browser()
   const page = await browser.defaultBrowserContext().newPage()
-  const createCapture = MODE_ENTRYPOINTS[mode] || MODE_ENTRYPOINTS.extension
+  const createCapture = require(`@browserless/capture/${mode}`)
   const capturer = createCapture({ goto: browserless.goto })
   let video
   try {
@@ -40,3 +56,5 @@ module.exports = async ({ url, browserless, opts }) => {
 
   return [video, preview]
 }
+
+module.exports.launchOptions = launchOptions

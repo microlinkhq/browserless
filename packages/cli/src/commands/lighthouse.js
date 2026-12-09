@@ -1,21 +1,25 @@
 'use strict'
 
-const { existsSync } = require('fs')
-const { resolve } = require('path')
+const LIGHTHOUSE_PACKAGE = '@browserless/lighthouse'
 
-const lighthousePath = resolve(__dirname, '../../../lighthouse/src')
+const isInstalled = () => {
+  try {
+    require.resolve(LIGHTHOUSE_PACKAGE)
+    return true
+  } catch {
+    return false
+  }
+}
 
-let createLighthouse
-
-if (existsSync(lighthousePath)) {
-  createLighthouse = require(lighthousePath)
-} else {
-  console.error('The @browserless/lighthouse package is not installed.')
-  console.error('Please install it by running: npm install -g @browserless/lighthouse')
+if (!isInstalled()) {
+  console.error(`The ${LIGHTHOUSE_PACKAGE} package is not installed.`)
+  console.error(`Please install it by running: npm install -g ${LIGHTHOUSE_PACKAGE}`)
   process.exit(1)
 }
 
-module.exports = async ({ url, browserless, opts }) => {
+const createLighthouse = require(LIGHTHOUSE_PACKAGE)
+
+module.exports = async ({ url, browserless }) => {
   const lighthouse = createLighthouse(async teardown => {
     teardown(() => browserless.destroyContext())
     return browserless
