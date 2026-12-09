@@ -40,12 +40,13 @@ const captureWithNavigationRetry = async (capture, { page, goto, timeout }) => {
   }
 }
 
-const getPageMeta = page =>
-  evaluateIsolated(page, () => ({
-    title: document.title || '',
-    bodyText: document.body ? document.body.innerText || '' : '',
-    url: window.location.href || ''
-  }))
+const readPageMeta = () => ({
+  title: document.title || '',
+  bodyText: document.body ? document.body.innerText || '' : '',
+  url: window.location.href || ''
+})
+
+const getPageMeta = page => evaluateIsolated(page, readPageMeta)
 
 const defaultIsPageReady = ({ isWhite }) => !isWhite
 
@@ -82,8 +83,8 @@ const NUDGE_FRAME_MS = 100
 const nudgeViewport = page =>
   evaluateIsolated(
     page,
-    timeoutMs =>
-      new Promise(resolve => {
+    function scrollViewportAndBack (timeoutMs) {
+      return new Promise(resolve => {
         const root = document.scrollingElement || document.documentElement
         const behaviorNode = document.documentElement
         const previousHeight = root.style.height
@@ -119,7 +120,8 @@ const nudgeViewport = page =>
         } catch {
           finish()
         }
-      }),
+      })
+    },
     NUDGE_FRAME_MS
   )
 
@@ -206,13 +208,13 @@ const intersectClip = (clip, viewport) => {
   }
 }
 
+const readDocumentScrollSize = () => ({
+  width: document.documentElement.scrollWidth,
+  height: document.documentElement.scrollHeight
+})
+
 const readDocumentSize = async page => {
-  const size = await pReflect(
-    evaluateIsolated(page, () => ({
-      width: document.documentElement.scrollWidth,
-      height: document.documentElement.scrollHeight
-    }))
-  )
+  const size = await pReflect(evaluateIsolated(page, readDocumentScrollSize))
   if (size.isRejected || size.value == null) return null
   const { width, height } = size.value
   return width > 0 && height > 0 ? size.value : null

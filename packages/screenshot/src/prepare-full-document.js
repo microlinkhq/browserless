@@ -31,8 +31,8 @@ const evaluateInPage = (page, fn, ...args) =>
 const waitForOverflowHeight = (page, timeout = OVERFLOW_WAIT_MS) =>
   evaluateInPage(
     page,
-    (timeout, minPx) =>
-      new Promise(resolve => {
+    function measureOverflowHeight (timeout, minPx) {
+      return new Promise(resolve => {
         const started = Date.now()
         let last = 0
         let stable = 0
@@ -52,10 +52,15 @@ const waitForOverflowHeight = (page, timeout = OVERFLOW_WAIT_MS) =>
           setTimeout(tick, tall ? 100 : 150)
         }
         tick()
-      }),
+      })
+    },
     timeout,
     OVERFLOW_MIN_PX
   )
+
+function scrollToTop () {
+  window.scrollTo(0, 0)
+}
 
 function isScrollLocked (minPx) {
   const root = document.scrollingElement || document.documentElement
@@ -70,7 +75,7 @@ function isScrollLocked (minPx) {
 const expandOverflow = (page, minPx = OVERFLOW_MIN_PX) =>
   evaluateInPage(
     page,
-    minPx => {
+    function expandTallestScroller (minPx) {
       const scroll = findTallestOverflowScroller(minPx)
       if (!scroll) return false
       let el = scroll
@@ -145,8 +150,8 @@ const scrollFullPageToLoadContent = async (page, timeout) => {
 
   const scroll = await evaluateInPage(
     page,
-    (scrollBudget, stepMs, minPx) =>
-      new Promise(resolve => {
+    function scrollDocument (scrollBudget, stepMs, minPx) {
+      return new Promise(resolve => {
         const doc = () => document.scrollingElement || document.documentElement
         let root = null
         let pageHeight = doc() ? doc().scrollHeight : 0
@@ -204,7 +209,8 @@ const scrollFullPageToLoadContent = async (page, timeout) => {
           return waitForRoot()
         }
         scrollNext()
-      }),
+      })
+    },
     scrollBudget,
     SCROLL_STEP_MS,
     OVERFLOW_MIN_PX
@@ -272,7 +278,7 @@ const prepareFullDocument = async (page, { goto, timeout, scrolled = false } = {
       timeout: goto.timeouts.action(timeout),
       detectFor: locked.value === true ? LOCKED_CONSENT_DETECTION_MS : 0
     })
-    await pReflect(evaluateIsolated(page, () => window.scrollTo(0, 0)))
+    await pReflect(evaluateIsolated(page, scrollToTop))
     debug('prepareFullDocument:consent', { duration: elapsed() })
   }
 
