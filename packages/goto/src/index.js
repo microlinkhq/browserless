@@ -485,7 +485,11 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
     }
 
     if (withAdblock) {
-      prePromises.push(...adblock.enableBlockingInPage(page, run, actionTimeout))
+      const { autoconsent, engine } = adblock.enableBlockingInPage(page, actionTimeout)
+      prePromises.push(
+        run({ fn: autoconsent, timeout: actionTimeout, debug: 'autoconsent:setup' }),
+        run({ fn: engine, timeout: actionTimeout, debug: 'adblock' })
+      )
       prePromises.push(
         run({
           fn: dismiss.setup(page),

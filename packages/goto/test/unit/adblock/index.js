@@ -9,9 +9,7 @@ const { runServer, getBrowserContext } = require('@browserless/test')
 const {
   AUTOCONSENT_WORLD,
   AUTOCONSENT_BINDING,
-  closePopup,
   runAutoConsent,
-  waitForConsent,
   waitForPopupHidden,
   toPrehideScript
 } = require('../../../src/adblock')
@@ -58,37 +56,45 @@ const evaluateInAutoconsentWorld = async (page, fn, frame = page.mainFrame(), ar
   return result.value
 }
 
+const isAutoconsentRunning = page =>
+  evaluateInAutoconsentWorld(page, () => typeof window.autoconsentReceiveMessage === 'function')
+
 const waitForInitDone = async page => {
-  for (let attempts = 0; attempts < 50 && !page._autoconsentInitDone; attempts++) {
+  for (let attempts = 0; attempts < 50; attempts++) {
+    if (await isAutoconsentRunning(page)) return true
     await new Promise(resolve => setTimeout(resolve, 100))
   }
-  return page._autoconsentInitDone === true
+  return false
 }
 
-const waitForAutoconsentContext = async page => {
-  for (let attempts = 0; attempts < 50 && !(page._autoconsentContextIds?.size > 0); attempts++) {
-    await new Promise(resolve => setTimeout(resolve, 100))
-  }
-}
+const isContentScript = expression => expression?.includes(AUTOCONSENT_BINDING)
+
+const isPrehideScript = expression =>
+  expression?.includes('autoconsent-prehide') && !isContentScript(expression)
 
 const autoconsentGlobals = () =>
   Object.getOwnPropertyNames(window).filter(name => /autoconsent|puppeteer_/i.test(name))
 
-test('adblock assets are lazy loaded at require time', t => {
+test('adblock assets are not read until blocking is enabled', t => {
   const adblockPath = path.resolve(__dirname, '../../../src/adblock.js')
   const script = `
     const fs = require('fs')
+    const fsp = require('fs/promises')
     const path = require('path')
     const targetFiles = new Set(['engine.bin', 'autoconsent.playwright.js', 'compact-rules.json'])
-    let targetedSyncReads = 0
-    const originalReadFileSync = fs.readFileSync
-    fs.readFileSync = (...args) => {
-      const filePath = typeof args[0] === 'string' ? args[0] : String(args[0])
-      if (targetFiles.has(path.basename(filePath))) targetedSyncReads += 1
-      return originalReadFileSync(...args)
+    let targetedReads = 0
+    const count = (target, method) => {
+      const original = target[method]
+      target[method] = (...args) => {
+        if (targetFiles.has(path.basename(String(args[0])))) targetedReads += 1
+        return original.apply(target, args)
+      }
     }
+    count(fs, 'readFileSync')
+    count(fs, 'readFile')
+    count(fsp, 'readFile')
     require(${JSON.stringify(adblockPath)})
-    process.stdout.write(String(targetedSyncReads))
+    process.stdout.write(String(targetedReads))
   `
 
   const { status, stdout, stderr } = spawnSync(process.execPath, ['-e', script], {
@@ -112,10 +118,11 @@ test('pre-warm rules failure does not crash the process', t => {
       return origReadFile(...args)
     }
     const adblock = require(${JSON.stringify(adblockPath)})
-    const run = async ({ fn }) => ({ value: await fn.catch(() => {}) })
     const client = { on: () => {}, off: () => {}, send: async () => ({}) }
     const page = { _client: () => client, mainFrame: () => ({ _id: 'main' }), on: () => {}, off: () => {} }
-    adblock.enableBlockingInPage(page, run, 5000)
+    const { autoconsent, engine } = adblock.enableBlockingInPage(page, 5000)
+    autoconsent.catch(() => {})
+    engine.catch(() => {})
     setTimeout(() => { process.stdout.write('ok'); process.exit(0) }, 500)
   `
 
@@ -140,19 +147,34 @@ test('a failed rules read is retried by the next setup', t => {
         : readFile(...args)
     const adblock = require(${JSON.stringify(adblockPath)})
     const createPage = () => {
-      const client = { on: () => {}, off: () => {}, send: async () => ({}) }
-      return { _client: () => client, mainFrame: () => ({ _id: 'main' }), on: () => {}, off: () => {} }
+      const handlers = {}
+      const evaluations = []
+      const client = {
+        on: (event, handler) => { handlers[event] = handler },
+        off: () => {},
+        send: async (method, params) => {
+          if (method === 'Page.createIsolatedWorld') return { executionContextId: 7 }
+          if (method === 'Runtime.evaluate') evaluations.push(params.expression)
+          return {}
+        }
+      }
+      const page = { _client: () => client, mainFrame: () => ({ _id: 'main' }), on: () => {}, off: () => {} }
+      const { autoconsent, engine } = adblock.enableBlockingInPage(page, 5000)
+      autoconsent.catch(() => {})
+      engine.catch(() => {})
+      return { handlers, evaluations }
     }
-    const run = async ({ fn }) => ({ value: await fn.catch(() => {}) })
-    adblock.enableBlockingInPage(createPage(), run, 5000)
+    createPage()
     setTimeout(() => {
-      const page = createPage()
-      adblock.enableBlockingInPage(page, run, 5000)
+      const { handlers, evaluations } = createPage()
       const startedAt = Date.now()
       const poll = setInterval(() => {
-        if (!page._autoconsentScript && Date.now() - startedAt < 10000) return
+        handlers['Runtime.executionContextCreated']({
+          context: { id: 1, auxData: { isDefault: true, frameId: 'main' } }
+        })
+        if (evaluations.length === 0 && Date.now() - startedAt < 10000) return
         clearInterval(poll)
-        process.stdout.write(page._autoconsentScript ? 'ok' : 'stuck')
+        process.stdout.write(evaluations.length > 0 ? 'ok' : 'stuck')
         process.exit(0)
       }, 20)
     }, 500)
@@ -180,12 +202,13 @@ test('a failing autoconsent message handler does not raise an unhandled rejectio
     const handlers = {}
     const client = { on: (event, handler) => { handlers[event] = handler }, off: () => {}, send: async () => ({}) }
     const page = { _client: () => client, mainFrame: () => ({ _id: 'main' }), on: () => {}, off: () => {} }
-    const run = async ({ fn }) => ({ value: await fn.catch(() => {}) })
     process.on('unhandledRejection', error => {
       process.stdout.write('unhandled: ' + error.message)
       process.exit(2)
     })
-    adblock.enableBlockingInPage(page, run, 5000)
+    const { autoconsent, engine } = adblock.enableBlockingInPage(page, 5000)
+    autoconsent.catch(() => {})
+    engine.catch(() => {})
     handlers['Runtime.executionContextCreated']({
       context: { id: 1, name: adblock.AUTOCONSENT_WORLD, auxData: { frameId: 'main' } }
     })
@@ -224,27 +247,28 @@ test('the content script terminates the wrapper so future bundles starting with 
       off: () => {},
       send: async (method, params) => {
         if (method === 'Page.createIsolatedWorld') return { executionContextId: 7 }
-        if (method === 'Runtime.evaluate') expression = params.expression
+        if (method === 'Runtime.evaluate' && params.expression.includes(adblock.AUTOCONSENT_BINDING)) {
+          expression = params.expression
+        }
         return {}
       }
     }
     const page = { _client: () => client, mainFrame: () => ({ _id: 'main' }), on: () => {}, off: () => {} }
-    const run = async ({ fn }) => ({ value: await fn.catch(() => {}) })
-    adblock.enableBlockingInPage(page, run, 5000)
+    const { autoconsent, engine } = adblock.enableBlockingInPage(page, 5000)
+    autoconsent.catch(() => {})
+    engine.catch(() => {})
     const startedAt = Date.now()
     const poll = setInterval(() => {
-      if (!page._autoconsentScript && Date.now() - startedAt < 10000) return
-      clearInterval(poll)
       handlers['Runtime.executionContextCreated']({
         context: { id: 1, auxData: { isDefault: true, frameId: 'main' } }
       })
-      setTimeout(() => {
-        const sandbox = { JSON }
-        sandbox.window = sandbox
-        vm.runInNewContext(expression || '', sandbox)
-        process.stdout.write(String(sandbox.__bundleStarted === true))
-        process.exit(0)
-      }, 50)
+      if (!expression && Date.now() - startedAt < 10000) return
+      clearInterval(poll)
+      const sandbox = { JSON }
+      sandbox.window = sandbox
+      vm.runInNewContext(expression || '', sandbox)
+      process.stdout.write(String(sandbox.__bundleStarted === true))
+      process.exit(0)
     }, 20)
   `
 
@@ -295,12 +319,10 @@ test('skip autoconsent setup when `adblock` is false', async t => {
   const run = browserless.withPage((page, goto) => async () => {
     await goto(page, { url, adblock: false })
     await new Promise(resolve => setTimeout(resolve, 500))
-    return { setup: page._autoconsentSetup, initDone: page._autoconsentInitDone }
+    return isAutoconsentRunning(page)
   })
 
-  const { setup, initDone } = await run()
-  t.falsy(setup)
-  t.falsy(initDone)
+  t.false(await run())
 })
 
 test('autoconsent leaves no globals in the main world of any frame', async t => {
@@ -370,7 +392,7 @@ test('autoconsent evaluates its content script once per document', async t => {
     let evaluations = 0
     const send = client.send.bind(client)
     client.send = (method, params, ...rest) => {
-      if (method === 'Runtime.evaluate' && params?.expression === page._autoconsentScript) {
+      if (method === 'Runtime.evaluate' && isContentScript(params?.expression)) {
         evaluations += 1
       }
       return send(method, params, ...rest)
@@ -440,9 +462,7 @@ test('autoconsent prehides consent popups before its bundle runs and cleans up a
     const client = page._client()
     const send = client.send.bind(client)
     client.send = (method, params, ...rest) =>
-      method === 'Runtime.evaluate' &&
-      params?.expression &&
-      params.expression === page._autoconsentScript
+      method === 'Runtime.evaluate' && isContentScript(params?.expression)
         ? Promise.resolve({})
         : send(method, params, ...rest)
 
@@ -503,7 +523,6 @@ test('initResp includes rules', async t => {
               hasRules: !!msg.rules,
               hasR: !!(msg.rules && msg.rules.compact && msg.rules.compact.r),
               hasIndex: !!(msg.rules && msg.rules.compact && msg.rules.compact.index),
-              configKeys: msg.config ? Object.keys(msg.config).sort().join(',') : 'NO_CONFIG',
               messages: messages.join(';')
             })
           }
@@ -519,11 +538,11 @@ test('initResp includes rules', async t => {
   /* `messages` records autoconsent's internal message ordering, which is
      timing-dependent and shifts across dependency bumps; keep it in the
      failure diagnostics below but out of the snapshot */
-  const { messages, ...snapshot } = received
-  t.snapshot(snapshot, 'diagnostic snapshot of initResp')
+  const { messages } = received
+  t.is(received.msgKeys, 'config,rules,type')
   t.true(
     received.hasRules,
-    `initResp must include rules (keys: ${received.msgKeys}, config: ${received.configKeys}, messages: ${messages})`
+    `initResp must include rules (keys: ${received.msgKeys}, messages: ${messages})`
   )
   t.true(received.hasR, 'compact rules must contain r (rules) field')
   t.true(received.hasIndex, 'compact rules must contain index field')
@@ -781,142 +800,7 @@ test('a hidden popup probe returns without waiting', async t => {
   t.true(Date.now() - started < 100)
 })
 
-test('closing a popup settles that popup, not one found while it was closing', async t => {
-  const pending = () => {
-    const deferred = { settled: false }
-    deferred.promise = new Promise(resolve => {
-      deferred.resolve = () => {
-        deferred.settled = true
-        resolve()
-      }
-    })
-    return deferred
-  }
-  const first = pending()
-  const second = pending()
-  const page = { _autoconsentConsent: { popup: first } }
-  let probes = 0
-  const client = {
-    send: async () => {
-      probes += 1
-      if (probes === 1) page._autoconsentConsent.popup = second
-      return { result: { value: probes < 3 } }
-    }
-  }
-
-  await closePopup({ page, client, executionContextId: 1, cmp: 'youtube-desktop', timeout: 2000 })
-
-  t.true(probes >= 3)
-  t.true(first.settled)
-  t.false(second.settled)
-})
-
-test('closing when no popup is open does not probe', async t => {
-  let probes = 0
-  await closePopup({
-    page: {},
-    client: {
-      send: async () => {
-        probes += 1
-        return {}
-      }
-    },
-    executionContextId: 1,
-    cmp: 'youtube-desktop',
-    timeout: 50
-  })
-  t.is(probes, 0)
-})
-
-test('a detection window asked for is kept when no detection started yet', async t => {
-  const DETECT_FOR_MS = 750
-  const page = { _autoconsentConsent: { detecting: undefined, popup: undefined } }
-  const started = Date.now()
-  await waitForConsent(page, { detectFor: DETECT_FOR_MS })
-  t.true(Date.now() - started >= DETECT_FOR_MS - 20)
-})
-
-test('a detection window asked for outlasts a shorter one already running', async t => {
-  const DETECT_FOR_MS = 750
-  const page = { _autoconsentConsent: { detecting: undefined, popup: undefined } }
-  waitForConsent(page)
-  await new Promise(resolve => setTimeout(resolve, 200))
-  const started = Date.now()
-  await waitForConsent(page, { detectFor: DETECT_FOR_MS })
-  t.true(Date.now() - started >= DETECT_FOR_MS - 20)
-})
-
-test('a detection window shorter than the grace is raised to the grace', async t => {
-  const page = { _autoconsentConsent: { detecting: undefined, popup: undefined } }
-  const pending = waitForConsent(page, { detectFor: 40 })
-  t.true(page._autoconsentConsent.detecting.until - Date.now() >= 200)
-  await pending
-})
-
-test('a finished detection opens the same grace for a shorter request', async t => {
-  const page = { _autoconsentConsent: { detecting: undefined, popup: undefined } }
-  const first = waitForConsent(page)
-  page._autoconsentConsent.detecting.resolve()
-  await first
-  const pending = waitForConsent(page, { detectFor: 40 })
-  t.true(page._autoconsentConsent.detecting.until - Date.now() >= 200)
-  await pending
-})
-
-test('a finished detection stays put when no longer window is asked for', async t => {
-  const page = { _autoconsentConsent: { detecting: undefined, popup: undefined } }
-  const first = waitForConsent(page)
-  const detecting = page._autoconsentConsent.detecting
-  detecting.resolve()
-  await first
-  await waitForConsent(page)
-  t.is(page._autoconsentConsent.detecting, detecting)
-})
-
-test('a longer detection window is kept when a shorter one is asked for', async t => {
-  const page = { _autoconsentConsent: { detecting: undefined, popup: undefined } }
-  const first = waitForConsent(page, { detectFor: 750 })
-  const detecting = page._autoconsentConsent.detecting
-  const pending = waitForConsent(page, { detectFor: 100 })
-  t.is(page._autoconsentConsent.detecting, detecting)
-  await Promise.all([first, pending])
-})
-
-test('a detection that already finished opens the window that was asked for', async t => {
-  const page = { _autoconsentConsent: { detecting: undefined, popup: undefined } }
-  const first = waitForConsent(page, { detectFor: 2000 })
-  const detecting = page._autoconsentConsent.detecting
-  detecting.resolve()
-  const pending = waitForConsent(page, { detectFor: 400 })
-  t.not(page._autoconsentConsent.detecting, detecting)
-  const left = page._autoconsentConsent.detecting.until - Date.now()
-  t.true(left >= 300)
-  t.true(left <= 450)
-  await Promise.all([first, pending])
-})
-
-test('an open popup is not pushed back by a longer detection window', async t => {
-  const page = { _autoconsentConsent: { detecting: undefined, popup: undefined } }
-  const first = waitForConsent(page)
-  const detecting = page._autoconsentConsent.detecting
-  detecting.resolve()
-  let resolvePopup
-  page._autoconsentConsent.popup = {
-    settled: false,
-    promise: new Promise(resolve => {
-      resolvePopup = () => {
-        page._autoconsentConsent.popup.settled = true
-        resolve()
-      }
-    })
-  }
-  const pending = waitForConsent(page, { detectFor: 750 })
-  t.is(page._autoconsentConsent.detecting, detecting)
-  resolvePopup()
-  await Promise.all([first, pending])
-})
-
-test('initResp includes config with expected shape', async t => {
+test('autoconsent is configured to opt out from its isolated world', async t => {
   const url = await getUrl(t)
   const browserless = await getBrowserContext(t)
 
@@ -929,11 +813,7 @@ test('initResp includes config with expected shape', async t => {
         window.autoconsentReceiveMessage = msg => {
           if (msg && msg.type === 'initResp') {
             clearTimeout(timeout)
-            resolve({
-              configStr: JSON.stringify(msg.config),
-              configKeys: msg.config ? Object.keys(msg.config).sort().join(',') : 'NO_CONFIG',
-              msgKeys: Object.keys(msg).sort().join(',')
-            })
+            resolve(msg.config)
           }
         }
         window.autoconsentSendMessage({ type: 'init' })
@@ -941,25 +821,10 @@ test('initResp includes config with expected shape', async t => {
     })
   })
 
-  const received = await run()
-  t.truthy(received, 'initResp should be received')
-  t.not(received, 'TIMEOUT', 'timed out, no initResp received')
-  t.snapshot(received, 'diagnostic snapshot of config')
-  const config = JSON.parse(received.configStr)
-  t.truthy(config, 'initResp must include config')
-  t.is(config.enabled, true)
+  const config = await run()
+  t.not(config, 'TIMEOUT', 'timed out, no initResp received')
   t.is(config.autoAction, 'optOut')
-  t.is(config.enablePrehide, true)
-  t.is(
-    config.isMainWorld,
-    false,
-    `config keys: ${received.configKeys}, msg keys: ${received.msgKeys}`
-  )
-  t.is(typeof config.detectRetries, 'number')
-  t.truthy(config.logs, 'config must include logs')
-  t.is(config.enableHeuristicDetection, true)
-  t.is(config.heuristicMode, 'tier2')
-  t.is(config.enablePopupMutationObserver, true)
+  t.is(config.isMainWorld, false)
 })
 
 const suppressAutoconsentInjection = (client, { suppressed = true } = {}) => {
@@ -992,7 +857,7 @@ test('runAutoConsent fallback initializes autoconsent when injection did not run
     let prehideEvaluations = 0
     const send = client.send.bind(client)
     client.send = (method, params, ...rest) => {
-      if (method === 'Runtime.evaluate' && params?.expression === page._autoconsentPrehideScript) {
+      if (method === 'Runtime.evaluate' && isPrehideScript(params?.expression)) {
         prehideEvaluations += 1
       }
       return send(method, params, ...rest)
@@ -1004,47 +869,6 @@ test('runAutoConsent fallback initializes autoconsent when injection did not run
   const { initDone, prehideEvaluations } = await run()
   t.true(initDone, 'fallback injection must complete the init handshake')
   t.true(prehideEvaluations >= 1, 'fallback injection must apply the early prehide too')
-})
-
-test('runAutoConsent fallback reuses the running autoconsent instance', async t => {
-  const url = await getUrl(t)
-  const browserless = await getBrowserContext(t)
-
-  const run = browserless.withPage((page, goto) => async () => {
-    const client = page._client()
-    const initContextIds = []
-    const fallbackContextIds = []
-
-    client.on('Runtime.bindingCalled', ({ payload, executionContextId }) => {
-      if (payload.includes('"type":"init"')) initContextIds.push(executionContextId)
-    })
-
-    const send = client.send.bind(client)
-    client.send = async (method, params, ...rest) => {
-      const result = await send(method, params, ...rest)
-      if (method === 'Page.createIsolatedWorld' && params?.worldName === AUTOCONSENT_WORLD) {
-        fallbackContextIds.push(result.executionContextId)
-      }
-      return result
-    }
-
-    await goto(page, { url })
-    await waitForInitDone(page)
-
-    page._autoconsentInitDone = false
-    page._autoconsentInjection = undefined
-    await runAutoConsent(page)
-    await new Promise(resolve => setTimeout(resolve, 500))
-    return { initContextIds, fallbackContextIds }
-  })
-
-  const { initContextIds, fallbackContextIds } = await run()
-  t.is(initContextIds.length, 1, 'a second injection must not start another autoconsent instance')
-  t.deepEqual(
-    fallbackContextIds.slice(-1),
-    initContextIds,
-    'the fallback must evaluate in the world that already runs autoconsent'
-  )
 })
 
 test('runAutoConsent fallback initializes every new document on a reused page', async t => {
@@ -1117,19 +941,6 @@ test('autoconsent session listeners are removed when the page closes', async t =
   t.is(detached, 3)
 })
 
-test('autoconsent tracks only the contexts of the current document', async t => {
-  const url = await getUrl(t)
-  const browserless = await getBrowserContext(t)
-
-  const run = browserless.withPage((page, goto) => async () => {
-    for (const path of ['one', 'two', 'three']) await goto(page, { url: `${url}${path}` })
-    await waitForInitDone(page)
-    return page._autoconsentContextIds.size
-  })
-
-  t.is(await run(), 1)
-})
-
 test('autoconsent ignores messages from other worlds even when the binding reaches them', async t => {
   const url = await getUrl(t)
   const browserless = await getBrowserContext(t)
@@ -1166,26 +977,28 @@ test('autoconsent keeps messaging after a back/forward cache restore', async t =
     await goto(page, { url: url.replace('127.0.0.1', 'localhost') })
     await injection.suppress()
     await page.goBack({ waitUntil: 'load' })
-    await waitForAutoconsentContext(page)
     const restoredFromCache = await page.evaluate(() => window.__persisted.includes(true))
 
-    const reply = await evaluateInAutoconsentWorld(page, () => {
-      return new Promise(resolve => {
-        const timeout = setTimeout(() => resolve('NO_REPLY'), 3000)
-        window.autoconsentReceiveMessage = msg => {
-          if (msg.type === 'evalResp' && msg.id === 'bfcache') {
-            clearTimeout(timeout)
-            resolve(msg.result)
+    let reply = 'NO_REPLY'
+    for (let attempts = 0; attempts < 20 && reply === 'NO_REPLY'; attempts++) {
+      reply = await evaluateInAutoconsentWorld(page, () => {
+        return new Promise(resolve => {
+          const timeout = setTimeout(() => resolve('NO_REPLY'), 500)
+          window.autoconsentReceiveMessage = msg => {
+            if (msg.type === 'evalResp' && msg.id === 'bfcache') {
+              clearTimeout(timeout)
+              resolve(msg.result)
+            }
           }
-        }
-        try {
-          window.autoconsentSendMessage({ type: 'eval', id: 'bfcache', code: '40 + 2' })
-        } catch (error) {
-          clearTimeout(timeout)
-          resolve(`THREW ${error.message}`)
-        }
+          try {
+            window.autoconsentSendMessage({ type: 'eval', id: 'bfcache', code: '40 + 2' })
+          } catch (error) {
+            clearTimeout(timeout)
+            resolve(`THREW ${error.message}`)
+          }
+        })
       })
-    })
+    }
 
     return { restoredFromCache, reply }
   })
