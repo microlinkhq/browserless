@@ -46,7 +46,7 @@ const createGetDevice = ({
   lossyDeviceName = true
 } = {}) => {
   const { KnownDevices: puppeteerDevices } = puppeteer
-  const chromeVersion = puppeteer.PUPPETEER_REVISIONS.chrome
+  const chromeVersion = puppeteer.PUPPETEER_REVISIONS?.chrome
   const devices = withChromeVersion({ ...puppeteerDevices, ...customDevices }, chromeVersion)
   const deviceDescriptors = Object.keys(devices)
 

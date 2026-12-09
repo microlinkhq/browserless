@@ -169,3 +169,8 @@ test('lossy matching can be switched off', t => {
   t.truthy(exact({ device: 'Macbook Pro 13' }).viewport)
   t.deepEqual(exact({ device: 'macbook pro 13' }), { userAgent: undefined, viewport: undefined })
 })
+
+test('resolves a device when puppeteer exposes no PUPPETEER_REVISIONS', t => {
+  const getDevice = createGetDevice({ puppeteer: {} })
+  t.truthy(getDevice({ device: 'Macbook Pro 13' }).viewport)
+})
