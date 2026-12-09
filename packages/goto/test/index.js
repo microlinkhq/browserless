@@ -608,6 +608,30 @@ test('a goto after a failed interception setup routes requests to `onPageRequest
   t.is(status, 200)
 })
 
+test('a failed interception setup detaches the abortTypes listener before navigating', async t => {
+  const browserless = await getBrowserContext(t)
+  const url = await htmlServer(t)
+
+  const navigate = browserless.withPage((page, goto) => async () => {
+    await goto(page, { url, adblock: false })
+    const listenerCountsDuringNavigation = []
+    const countListeners = () => listenerCountsDuringNavigation.push(page.listenerCount('request'))
+    page.on('request', countListeners)
+    const listenersBefore = page.listenerCount('request')
+    const restoreInterceptionSetup = failInterceptionSetup(page)
+    const { response } = await goto(page, { url, adblock: false, abortTypes: ['image'] })
+    restoreInterceptionSetup()
+    page.off('request', countListeners)
+    return { listenersBefore, listenerCountsDuringNavigation, status: response?.status() }
+  })
+
+  const { listenersBefore, listenerCountsDuringNavigation, status } = await navigate()
+
+  t.true(listenerCountsDuringNavigation.length > 0)
+  t.true(listenerCountsDuringNavigation.every(count => count === listenersBefore))
+  t.is(status, 200)
+})
+
 test('waits interception setup before starting navigation', async t => {
   const browserless = await getBrowserContext(t)
   const imageData =
