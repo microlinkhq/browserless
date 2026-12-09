@@ -81,4 +81,4 @@ const scanWithRules = withImageRules(scanViewportImages)
 const waitForViewportImages = (page, { decode = true } = {}) =>
   evaluateIsolated(page, scanWithRules, decode, MIN_IMAGE_SIDE)
 
-module.exports = { waitForViewportImages, withImageRules, isPendingSettleImage, MIN_IMAGE_SIDE }
+module.exports = { waitForViewportImages, withImageRules, MIN_IMAGE_SIDE }

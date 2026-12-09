@@ -1,11 +1,13 @@
 'use strict'
 
+/* global isPendingSettleImage */
+
 const debug = require('debug-logfmt')('browserless:screenshot:settle')
 const { setTimeout: delay } = require('node:timers/promises')
 const sharp = require('sharp')
 
 const { evaluateIsolated } = require('./evaluate-isolated')
-const { withImageRules, isPendingSettleImage } = require('./viewport-images')
+const { withImageRules } = require('./viewport-images')
 const timeSpan = require('./time-span')
 
 const SETTLE_CAP_MS = 3000
