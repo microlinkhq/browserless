@@ -465,9 +465,9 @@ test('`onPageRequest` runs once per request when a page navigates again', async 
     res.end('<html><body><h1>ok</h1></body></html>')
   })
 
-  const callsByUrl = new Map()
+  const documentUrls = []
   const onPageRequest = req => {
-    callsByUrl.set(req.url(), (callsByUrl.get(req.url()) || 0) + 1)
+    if (req.resourceType() === 'document') documentUrls.push(req.url())
     return req.continue(req.continueRequestOverrides(), 0)
   }
 
@@ -481,8 +481,7 @@ test('`onPageRequest` runs once per request when a page navigates again', async 
 
   const { first, second } = await navigateTwice()
 
-  t.is(callsByUrl.get(first), 1)
-  t.is(callsByUrl.get(second), 1)
+  t.deepEqual(documentUrls, [first, second])
 })
 
 test('a later `onPageRequest` replaces the earlier one on the same page', async t => {
