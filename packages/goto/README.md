@@ -103,7 +103,7 @@ await goto(page, { url: 'https://example.com', waitUntil: ['load', 'domcontentlo
 
 Auto mode waits for `load`, then for the network to settle the way Puppeteer's `networkidle2` does: at most 2 requests in flight for 500 ms. The part of that window the page was already quiet for before the wait started is credited, so a page that settled early does not pay the full window.
 
-Pass `waitUntilAuto` to replace that last step. `goto` calls it as `waitUntilAuto(page, { response, timeout })`, where `response` is the navigation response and `timeout` the time left for the wait. It returns a promise settled with `p-reflect`'s shape, `{ isFulfilled, isRejected, ... }`, as the default does. The default, exposed as `goto.waitUntilAuto`, also takes `credit: false` to ask for the full window with no credit.
+Pass `waitUntilAuto` to replace that last step. `goto` calls it as `waitUntilAuto(page, { response, timeout })`, where `response` is the navigation response and `timeout` is the navigation timeout `page.goto` got, a fixed budget rather than the time left. It returns a promise settled with `p-reflect`'s shape, `{ isFulfilled, isRejected, ... }`, as the default does. The default, exposed as `goto.waitUntilAuto`, also takes `credit: false` to ask for the full window with no credit.
 
 ### Built-in Ad Blocker
 

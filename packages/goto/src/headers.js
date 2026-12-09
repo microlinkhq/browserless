@@ -22,9 +22,10 @@ const splitHeaders = (rawHeaders, deviceUserAgent) => {
   return { cookie, userAgent, extra }
 }
 
-const hasExtraHeaders = ({ cookie, userAgent, extra }) => {
-  const coveredByUserAgentOverride = !cookie && userAgent ? 1 : 0
-  return Object.keys(extra).length > coveredByUserAgentOverride
-}
+const isUserAgentAlone = ({ cookie, userAgent, extra }) =>
+  !cookie && Boolean(userAgent) && Object.keys(extra).length === 1
+
+const hasExtraHeaders = headers =>
+  Object.keys(headers.extra).length > 0 && !isUserAgentAlone(headers)
 
 module.exports = { splitHeaders, hasExtraHeaders }
