@@ -45,14 +45,16 @@ test('spawn does not override the browser user agent', async t => {
 })
 
 test('spawn keeps user ignoreDefaultArgs as is', async t => {
-  let launchOptions
-  const puppeteer = createFakePuppeteer(options => {
-    launchOptions = options
-  })
+  const launched = []
+  const puppeteer = createFakePuppeteer(options => launched.push(options))
 
   await driver.spawn({ puppeteer, ignoreDefaultArgs: ['--foo'] })
+  await driver.spawn({ puppeteer, ignoreDefaultArgs: true })
 
-  t.deepEqual(launchOptions.ignoreDefaultArgs, ['--foo'])
+  t.deepEqual(
+    launched.map(options => options.ignoreDefaultArgs),
+    [['--foo'], true]
+  )
 })
 
 test('force close kills the process instead of calling browser.close', async t => {
@@ -75,15 +77,4 @@ test('force close kills the process instead of calling browser.close', async t =
 
   t.false(closed)
   t.is(killed, 'SIGKILL')
-})
-
-test('spawn preserves ignoreDefaultArgs=true', async t => {
-  let launchOptions
-  const puppeteer = createFakePuppeteer(options => {
-    launchOptions = options
-  })
-
-  await driver.spawn({ puppeteer, ignoreDefaultArgs: true })
-
-  t.true(launchOptions.ignoreDefaultArgs)
 })

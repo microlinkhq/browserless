@@ -1,20 +1,20 @@
 'use strict'
 
 const { setTimeout } = require('timers/promises')
+const { mock } = require('node:test')
 const { request } = require('http')
 const $ = require('tinyspawn')
 const path = require('path')
-const { default: ava } = require('ava')
+const { default: test } = require('ava')
 
 const { runServer, createBrowser, getBrowserContext, getBrowser } = require('@browserless/test')
+const { contextDisconnected, protocolError } = require('@browserless/errors')
 const { detectBuild, parseGalliumVersion } = require('../src/report')
-
-const test = process.env.CI ? ava.serial : ava
+const { createFakeBrowser, installFakeDriver, fakePage } = require('./helpers/fake-browser')
 
 const BACKOFF_GAP_MS = 200
 
 test('detectBuild distinguishes testing builds from branded Chrome', t => {
-  // Chrome for Testing (puppeteer cache) -> 'chrome-for-testing'
   t.is(
     detectBuild('/root/.cache/chrome/linux-150.0.7871.24/chrome-linux64/chrome'),
     'chrome-for-testing'
@@ -29,13 +29,11 @@ test('detectBuild distinguishes testing builds from branded Chrome', t => {
     detectBuild('C:\\Users\\x\\.cache\\chrome\\win64-150\\chrome-win64\\chrome.exe'),
     'chrome-for-testing'
   )
-  // chrome-headless-shell / Chromium
   t.is(
     detectBuild('/root/.cache/chrome-headless-shell/linux-150/chrome-headless-shell'),
     'chrome-headless-shell'
   )
   t.is(detectBuild('/usr/lib/chromium/chromium'), 'Chromium')
-  // Branded Google Chrome must NOT be misreported as a testing build.
   t.is(detectBuild('/opt/google/chrome/chrome'), null)
   t.is(detectBuild('C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'), null)
   t.is(detectBuild('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'), null)
@@ -49,9 +47,7 @@ test('parseGalliumVersion reads the loaded Mesa version from the .so filename', 
     parseGalliumVersion(['libGLX_mesa.so.0', 'libgallium-26.1.3.so', 'libEGL_mesa.so.0']),
     '26.1.3'
   )
-  // Two-component versions are valid too.
   t.is(parseGalliumVersion(['libgallium-25.0.so']), '25.0')
-  // No versioned gallium driver present -> null (caller falls back to dpkg).
   t.is(parseGalliumVersion(['libgallium.so', 'libGLX_mesa.so.0']), null)
   t.is(parseGalliumVersion([]), null)
 })
@@ -461,55 +457,8 @@ test('respawn under `Protocol error (Target.createBrowserContext): Target closed
   }
 })
 
-const mockContext = () => ({
-  id: 'ctx',
-  close: () => Promise.resolve(),
-  newPage: () =>
-    Promise.resolve({
-      _client: () => ({ id: () => 'page-id' }),
-      close: () => Promise.resolve(),
-      isClosed: () => false
-    })
-})
-
-const mockBrowser = (t, createBrowserContext) => {
-  const browserlessFactory = require('..')
-  const { driver } = browserlessFactory
-  const originalSpawn = driver.spawn
-  const originalClose = driver.close
-  const state = { spawned: 0, closeCalls: [] }
-
-  driver.spawn = () => {
-    state.spawned += 1
-    const attempt = state.spawned
-    return Promise.resolve({
-      process: () => ({ pid: attempt }),
-      connected: true,
-      once: () => {},
-      version: () => Promise.resolve('mock'),
-      createBrowserContext: () => createBrowserContext(attempt),
-      close: () => Promise.resolve(),
-      disconnect: () => Promise.resolve()
-    })
-  }
-
-  driver.close = (subprocess, opts) => {
-    state.closeCalls.push(opts)
-    return Promise.resolve(subprocess.close && subprocess.close())
-  }
-
-  t.teardown(() => {
-    driver.spawn = originalSpawn
-    driver.close = originalClose
-  })
-
-  const browser = browserlessFactory({ timeout: 200 })
-  t.teardown(browser.close)
-  return { browser, state }
-}
-
 test('a call that finishes after the browser closes rejects', async t => {
-  const { browser } = mockBrowser(t, () => Promise.resolve(mockContext()))
+  const { browser } = createFakeBrowser(t, { timeout: 200 })
   const browserless = await browser.createContext({ timeout: 5000 })
 
   const outcome = await browserless
@@ -523,7 +472,7 @@ test('a call that finishes after the browser closes rejects', async t => {
 })
 
 test('a browser closed while a retry waits does not start another attempt', async t => {
-  const { browser } = mockBrowser(t, () => Promise.resolve(mockContext()))
+  const { browser } = createFakeBrowser(t, { timeout: 200 })
   const browserless = await browser.createContext({ timeout: 5000 })
   let attempts = 0
   let closing
@@ -547,10 +496,11 @@ const evaluateOk = async browser => {
 }
 
 test('respawn when createBrowserContext does not answer', async t => {
-  const context = mockContext()
-  const { browser, state } = mockBrowser(t, attempt =>
-    attempt === 1 ? new Promise(() => {}) : Promise.resolve(context)
-  )
+  const { browser, state } = createFakeBrowser(t, {
+    timeout: 200,
+    createBrowserContext: ({ attempt, newContext }) =>
+      attempt === 1 ? new Promise(() => {}) : Promise.resolve(newContext())
+  })
 
   t.is(await evaluateOk(browser), 'ok')
   t.is(state.spawned, 2)
@@ -558,22 +508,26 @@ test('respawn when createBrowserContext does not answer', async t => {
 })
 
 test('respawn when createBrowserContext hits the protocol timeout', async t => {
-  const context = mockContext()
   const protocolTimeout = new Error(
     "Protocol error (Target.createBrowserContext): Target.createBrowserContext timed out. Increase the 'protocolTimeout' setting in launch/connect calls for a higher timeout if needed."
   )
   protocolTimeout.name = 'ProtocolError'
 
-  const { browser, state } = mockBrowser(t, attempt =>
-    attempt === 1 ? Promise.reject(protocolTimeout) : Promise.resolve(context)
-  )
+  const { browser, state } = createFakeBrowser(t, {
+    timeout: 200,
+    createBrowserContext: ({ attempt, newContext }) =>
+      attempt === 1 ? Promise.reject(protocolTimeout) : Promise.resolve(newContext())
+  })
 
   t.is(await evaluateOk(browser), 'ok')
   t.is(state.spawned, 2)
 })
 
 test('a failed createBrowserContext does not respawn', async t => {
-  const { browser, state } = mockBrowser(t, () => Promise.reject(new Error('proxy rejected')))
+  const { browser, state } = createFakeBrowser(t, {
+    timeout: 200,
+    createBrowserContext: () => Promise.reject(new Error('proxy rejected'))
+  })
   const error = await evaluateOk(browser).catch(err => err)
 
   t.is(error.message, 'proxy rejected')
@@ -582,22 +536,19 @@ test('a failed createBrowserContext does not respawn', async t => {
 
 test('a context created after the timeout is closed', async t => {
   const LATE_MS = 400
-  let closed = 0
-  const lateContext = () => setTimeout(LATE_MS, { ...mockContext(), close: async () => closed++ })
-
-  const { browser, state } = mockBrowser(t, lateContext)
+  const { browser, state } = createFakeBrowser(t, {
+    timeout: 200,
+    createBrowserContext: ({ newContext }) => setTimeout(LATE_MS, newContext())
+  })
   const error = await evaluateOk(browser).catch(err => err)
   await setTimeout(LATE_MS)
 
   t.is(error.name, 'TimeoutError')
   t.is(state.spawned, 2)
-  t.is(closed, 2)
+  t.is(state.contextsClosed, 2)
 })
 
 test('respawn under `Protocol error (Target.createTarget): Target closed`', async t => {
-  /**
-   * It simulates te context is created but the URL is not set yet
-   */
   const browserlessFactory = createBrowser()
   t.teardown(browserlessFactory.close)
 
@@ -639,54 +590,19 @@ test('respawn under `Protocol error (Target.createTarget): Failed to find browse
 })
 
 test('withPage timeout cleanup should not emit unhandled rejections', async t => {
-  const browserlessFactory = require('..')
-  const { driver } = browserlessFactory
-
-  const originalSpawn = driver.spawn
-  const originalClose = driver.close
-
-  let pid = 1000
-
-  driver.spawn = () => {
-    let clientCalls = 0
-    let isClosed = false
-
-    const page = {
-      _client: () => {
+  const { browser } = createFakeBrowser(t, {
+    timeout: 30,
+    newPage: browser => {
+      const page = fakePage(browser)
+      let clientCalls = 0
+      page._client = () => {
         clientCalls += 1
         if (clientCalls === 1) return { id: () => 'page-id' }
         throw new Error('client disposed')
-      },
-      close: () => Promise.resolve().then(() => (isClosed = true)),
-      isClosed: () => isClosed
+      }
+      return page
     }
-
-    const browserContext = {
-      id: 'ctx-1',
-      close: () => Promise.resolve(),
-      newPage: () => Promise.resolve(page)
-    }
-
-    return Promise.resolve({
-      process: () => ({ pid: ++pid }),
-      connected: true,
-      once: () => {},
-      version: () => Promise.resolve('mock'),
-      createBrowserContext: () => Promise.resolve(browserContext),
-      close: () => Promise.resolve(),
-      disconnect: () => Promise.resolve()
-    })
-  }
-
-  driver.close = subprocess => Promise.resolve(subprocess.close && subprocess.close())
-
-  t.teardown(() => {
-    driver.spawn = originalSpawn
-    driver.close = originalClose
   })
-
-  const browser = browserlessFactory({ timeout: 30 })
-  t.teardown(browser.close)
 
   const browserless = await browser.createContext({ retry: 0 })
 
@@ -706,125 +622,32 @@ test('withPage timeout cleanup should not emit unhandled rejections', async t =>
   t.falsy(unhandledError, unhandledError && unhandledError.message)
 })
 
-test('withPage clears timeout cleanup timer after success', async t => {
-  const browserlessFactory = require('..')
-  const { driver } = browserlessFactory
-
-  const originalSpawn = driver.spawn
-  const originalClose = driver.close
-  const originalSetTimeout = global.setTimeout
-  const originalClearTimeout = global.clearTimeout
-
-  const closePageTimers = new Set()
-  const clearedClosePageTimers = new Set()
-  let pid = 2000
-
-  global.setTimeout = (fn, timeout, ...args) => {
-    const timer = originalSetTimeout(fn, timeout, ...args)
-    if (typeof fn === 'function' && fn.toString().includes('closePage(page, name)')) {
-      closePageTimers.add(timer)
-    }
-    return timer
-  }
-
-  global.clearTimeout = timer => {
-    if (closePageTimers.has(timer)) clearedClosePageTimers.add(timer)
-    return originalClearTimeout(timer)
-  }
-
-  driver.spawn = () => {
-    let isClosed = false
-
-    const page = {
-      _client: () => ({ id: () => 'page-id' }),
-      close: () => Promise.resolve().then(() => (isClosed = true)),
-      isClosed: () => isClosed
-    }
-
-    const browserContext = {
-      id: 'ctx-2',
-      close: () => Promise.resolve(),
-      newPage: () => Promise.resolve(page)
-    }
-
-    return Promise.resolve({
-      process: () => ({ pid: ++pid }),
-      connected: true,
-      once: () => {},
-      version: () => Promise.resolve('mock'),
-      createBrowserContext: () => Promise.resolve(browserContext),
-      close: () => Promise.resolve(),
-      disconnect: () => Promise.resolve()
+test('withPage leaves no page-close timer behind after success', async t => {
+  const TIMEOUT_MS = 1000
+  let closeCalls = 0
+  const { browser } = createFakeBrowser(t, {
+    timeout: TIMEOUT_MS,
+    newPage: browser => ({
+      ...fakePage(browser),
+      close: async () => {
+        closeCalls += 1
+      },
+      isClosed: () => false
     })
-  }
-
-  driver.close = subprocess => Promise.resolve(subprocess.close && subprocess.close())
-
-  t.teardown(() => {
-    driver.spawn = originalSpawn
-    driver.close = originalClose
-    global.setTimeout = originalSetTimeout
-    global.clearTimeout = originalClearTimeout
   })
 
-  const browser = browserlessFactory({ timeout: 1000 })
-  t.teardown(browser.close)
-
   const browserless = await browser.createContext({ retry: 0 })
-  const evaluate = browserless.withPage(() => async () => 'ok', { timeout: 1000 })
-  const result = await evaluate()
+  mock.timers.enable({ apis: ['setTimeout'] })
+  t.teardown(() => mock.timers.reset())
+  const result = await browserless.withPage(() => async () => 'ok', { timeout: TIMEOUT_MS })()
+  mock.timers.tick(TIMEOUT_MS * 2)
 
   t.is(result, 'ok')
-  t.true(closePageTimers.size > 0)
-  t.true(
-    [...closePageTimers].every(timer => clearedClosePageTimers.has(timer)),
-    `all cleanup timers should be cleared: created=${closePageTimers.size}, cleared=${clearedClosePageTimers.size}`
-  )
+  t.is(closeCalls, 1)
 })
 
 test('withPage does not retry non-transient errors', async t => {
-  const browserlessFactory = require('..')
-  const { driver } = browserlessFactory
-
-  const originalSpawn = driver.spawn
-  const originalClose = driver.close
-  let pid = 3000
-
-  driver.spawn = () => {
-    let isClosed = false
-
-    const page = {
-      _client: () => ({ id: () => 'page-id' }),
-      close: () => Promise.resolve().then(() => (isClosed = true)),
-      isClosed: () => isClosed
-    }
-
-    const browserContext = {
-      id: 'ctx-3',
-      close: () => Promise.resolve(),
-      newPage: () => Promise.resolve(page)
-    }
-
-    return Promise.resolve({
-      process: () => ({ pid: ++pid }),
-      connected: true,
-      once: () => {},
-      version: () => Promise.resolve('mock'),
-      createBrowserContext: () => Promise.resolve(browserContext),
-      close: () => Promise.resolve(),
-      disconnect: () => Promise.resolve()
-    })
-  }
-
-  driver.close = subprocess => Promise.resolve(subprocess.close && subprocess.close())
-
-  t.teardown(() => {
-    driver.spawn = originalSpawn
-    driver.close = originalClose
-  })
-
-  const browser = browserlessFactory({ timeout: 500 })
-  t.teardown(browser.close)
+  const { browser } = createFakeBrowser(t, { timeout: 500 })
   const browserless = await browser.createContext({ retry: 2 })
 
   let attempts = 0
@@ -842,500 +665,86 @@ test('withPage does not retry non-transient errors', async t => {
   t.is(error.message, 'boom')
 })
 
-test('withPage retries transient context disconnections', async t => {
-  const browserlessFactory = require('..')
-  const { contextDisconnected } = require('@browserless/errors')
-  const { driver } = browserlessFactory
+const TRANSIENT_FAILURES = [
+  ['withPage retries transient context disconnections', () => contextDisconnected()],
+  [
+    'withPage retries a raw ConnectionClosedError',
+    () => Object.assign(new Error('Connection closed.'), { name: 'ConnectionClosedError' })
+  ],
+  ['withPage retries transient protocol errors', () => protocolError({ message: 'Target closed' })],
+  [
+    'withPage retries on "Session closed" error',
+    () => new Error('Session closed. Most likely the page has been closed.')
+  ],
+  [
+    'withPage retries on "Attempted to use detached Frame" error',
+    () => new Error("Attempted to use detached Frame 'BF1FB34FC20107D5D21C354065F61277'.")
+  ]
+]
 
-  const originalSpawn = driver.spawn
-  const originalClose = driver.close
-  let pid = 4000
-  let createBrowserContextCalls = 0
-  let contextCloseCalls = 0
+for (const [title, createFailure] of TRANSIENT_FAILURES) {
+  test(title, async t => {
+    const { browser, state } = createFakeBrowser(t)
+    const browserless = await browser.createContext({ retry: 1 })
 
-  driver.spawn = () => {
-    let isClosed = false
-
-    const page = {
-      _client: () => ({ id: () => 'page-id' }),
-      close: () => Promise.resolve().then(() => (isClosed = true)),
-      isClosed: () => isClosed
-    }
-
-    return Promise.resolve({
-      process: () => ({ pid: ++pid }),
-      connected: true,
-      once: () => {},
-      version: () => Promise.resolve('mock'),
-      createBrowserContext: () => {
-        createBrowserContextCalls += 1
-        return Promise.resolve({
-          id: `ctx-${pid}-${createBrowserContextCalls}`,
-          close: () => {
-            contextCloseCalls += 1
-            return Promise.resolve()
-          },
-          newPage: () => Promise.resolve(page)
-        })
+    let attempts = 0
+    const evaluate = browserless.withPage(
+      () => async () => {
+        attempts += 1
+        if (attempts === 1) throw createFailure()
+        return 'ok'
       },
-      close: () => Promise.resolve(),
-      disconnect: () => Promise.resolve()
-    })
-  }
+      { timeout: 3000 }
+    )
 
-  driver.close = subprocess => Promise.resolve(subprocess.close && subprocess.close())
+    t.is(await evaluate(), 'ok')
+    t.is(attempts, 2)
+    t.is(state.contextsOpened, 2)
+    t.is(state.contextsClosed, 1)
 
-  t.teardown(() => {
-    driver.spawn = originalSpawn
-    driver.close = originalClose
+    await browserless.destroyContext()
+    t.is(state.contextsClosed, 2)
   })
+}
 
-  const browser = browserlessFactory({ timeout: 3000 })
-  t.teardown(browser.close)
-  const browserless = await browser.createContext({ retry: 1 })
-
-  let attempts = 0
-  const evaluate = browserless.withPage(
-    () => async () => {
-      attempts += 1
-      if (attempts === 1) throw contextDisconnected()
-      return 'ok'
-    },
-    { timeout: 3000 }
-  )
-
-  const result = await evaluate()
-
-  t.is(result, 'ok')
-  t.is(attempts, 2)
-  t.is(createBrowserContextCalls, 2)
-  t.is(contextCloseCalls, 1)
-
-  await browserless.destroyContext()
-  t.is(contextCloseCalls, 2)
-})
-
-test('withPage retries a raw ConnectionClosedError', async t => {
-  const browserlessFactory = require('..')
-  const { driver } = browserlessFactory
-
-  const originalSpawn = driver.spawn
-  const originalClose = driver.close
-  let pid = 5000
-  let createBrowserContextCalls = 0
-  let contextCloseCalls = 0
-
-  driver.spawn = () => {
-    let isClosed = false
-
-    const page = {
-      _client: () => ({ id: () => 'page-id' }),
-      close: () => Promise.resolve().then(() => (isClosed = true)),
-      isClosed: () => isClosed
+test('closing a page after the browser disconnected does not respawn the browser', async t => {
+  const { browser, state } = createFakeBrowser(t, {
+    timeout: 500,
+    newPage: (browser, state) => {
+      state.connected = false
+      return fakePage(browser)
     }
-
-    return Promise.resolve({
-      process: () => ({ pid: ++pid }),
-      connected: true,
-      once: () => {},
-      version: () => Promise.resolve('mock'),
-      createBrowserContext: () => {
-        createBrowserContextCalls += 1
-        return Promise.resolve({
-          id: `ctx-${pid}-${createBrowserContextCalls}`,
-          close: () => {
-            contextCloseCalls += 1
-            return Promise.resolve()
-          },
-          newPage: () => Promise.resolve(page)
-        })
-      },
-      close: () => Promise.resolve(),
-      disconnect: () => Promise.resolve()
-    })
-  }
-
-  driver.close = subprocess => Promise.resolve(subprocess.close && subprocess.close())
-
-  t.teardown(() => {
-    driver.spawn = originalSpawn
-    driver.close = originalClose
   })
-
-  const browser = browserlessFactory({ timeout: 3000 })
-  t.teardown(browser.close)
-  const browserless = await browser.createContext({ retry: 1 })
-
-  let attempts = 0
-  const evaluate = browserless.withPage(
-    () => async () => {
-      attempts += 1
-      if (attempts === 1) {
-        const error = new Error('Connection closed.')
-        error.name = 'ConnectionClosedError'
-        throw error
-      }
-      return 'ok'
-    },
-    { timeout: 3000 }
-  )
-
-  const result = await evaluate()
-
-  t.is(result, 'ok')
-  t.is(attempts, 2)
-  t.is(createBrowserContextCalls, 2)
-  t.is(contextCloseCalls, 1)
-
-  await browserless.destroyContext()
-  t.is(contextCloseCalls, 2)
-})
-
-test('withPage retries transient protocol errors', async t => {
-  const browserlessFactory = require('..')
-  const { protocolError } = require('@browserless/errors')
-  const { driver } = browserlessFactory
-
-  const originalSpawn = driver.spawn
-  const originalClose = driver.close
-  let pid = 4050
-
-  driver.spawn = () => {
-    let isClosed = false
-
-    const page = {
-      _client: () => ({ id: () => 'page-id' }),
-      close: () => Promise.resolve().then(() => (isClosed = true)),
-      isClosed: () => isClosed
-    }
-
-    const browserContext = {
-      id: `ctx-${pid}`,
-      close: () => Promise.resolve(),
-      newPage: () => Promise.resolve(page)
-    }
-
-    return Promise.resolve({
-      process: () => ({ pid: ++pid }),
-      connected: true,
-      once: () => {},
-      version: () => Promise.resolve('mock'),
-      createBrowserContext: () => Promise.resolve(browserContext),
-      close: () => Promise.resolve(),
-      disconnect: () => Promise.resolve()
-    })
-  }
-
-  driver.close = subprocess => Promise.resolve(subprocess.close && subprocess.close())
-
-  t.teardown(() => {
-    driver.spawn = originalSpawn
-    driver.close = originalClose
-  })
-
-  const browser = browserlessFactory({ timeout: 3000 })
-  t.teardown(browser.close)
-  const browserless = await browser.createContext({ retry: 1 })
-
-  let attempts = 0
-  const evaluate = browserless.withPage(
-    () => async () => {
-      attempts += 1
-      if (attempts === 1) throw protocolError({ message: 'Target closed' })
-      return 'ok'
-    },
-    { timeout: 3000 }
-  )
-
-  const result = await evaluate()
-
-  t.is(result, 'ok')
-  t.is(attempts, 2)
-})
-
-test('withPage retries on "Session closed" error', async t => {
-  const browserlessFactory = require('..')
-  const { driver } = browserlessFactory
-
-  const originalSpawn = driver.spawn
-  const originalClose = driver.close
-  let pid = 4100
-
-  driver.spawn = () => {
-    let isClosed = false
-
-    const page = {
-      _client: () => ({ id: () => 'page-id' }),
-      close: () => Promise.resolve().then(() => (isClosed = true)),
-      isClosed: () => isClosed
-    }
-
-    const browserContext = {
-      id: `ctx-${pid}`,
-      close: () => Promise.resolve(),
-      newPage: () => Promise.resolve(page)
-    }
-
-    return Promise.resolve({
-      process: () => ({ pid: ++pid }),
-      connected: true,
-      once: () => {},
-      version: () => Promise.resolve('mock'),
-      createBrowserContext: () => Promise.resolve(browserContext),
-      close: () => Promise.resolve(),
-      disconnect: () => Promise.resolve()
-    })
-  }
-
-  driver.close = subprocess => Promise.resolve(subprocess.close && subprocess.close())
-
-  t.teardown(() => {
-    driver.spawn = originalSpawn
-    driver.close = originalClose
-  })
-
-  const browser = browserlessFactory({ timeout: 3000 })
-  t.teardown(browser.close)
-  const browserless = await browser.createContext({ retry: 1 })
-
-  let attempts = 0
-  const evaluate = browserless.withPage(
-    () => async () => {
-      attempts += 1
-      if (attempts === 1) throw new Error('Session closed. Most likely the page has been closed.')
-      return 'recovered'
-    },
-    { timeout: 3000 }
-  )
-
-  const result = await evaluate()
-
-  t.is(result, 'recovered')
-  t.is(attempts, 2)
-})
-
-test('withPage retries on "Attempted to use detached Frame" error', async t => {
-  const browserlessFactory = require('..')
-  const { driver } = browserlessFactory
-
-  const originalSpawn = driver.spawn
-  const originalClose = driver.close
-  let pid = 4200
-
-  driver.spawn = () => {
-    let isClosed = false
-
-    const page = {
-      _client: () => ({ id: () => 'page-id' }),
-      close: () => Promise.resolve().then(() => (isClosed = true)),
-      isClosed: () => isClosed
-    }
-
-    const browserContext = {
-      id: `ctx-${pid}`,
-      close: () => Promise.resolve(),
-      newPage: () => Promise.resolve(page)
-    }
-
-    return Promise.resolve({
-      process: () => ({ pid: ++pid }),
-      connected: true,
-      once: () => {},
-      version: () => Promise.resolve('mock'),
-      createBrowserContext: () => Promise.resolve(browserContext),
-      close: () => Promise.resolve(),
-      disconnect: () => Promise.resolve()
-    })
-  }
-
-  driver.close = subprocess => Promise.resolve(subprocess.close && subprocess.close())
-
-  t.teardown(() => {
-    driver.spawn = originalSpawn
-    driver.close = originalClose
-  })
-
-  const browser = browserlessFactory({ timeout: 3000 })
-  t.teardown(browser.close)
-  const browserless = await browser.createContext({ retry: 1 })
-
-  let attempts = 0
-  const evaluate = browserless.withPage(
-    () => async () => {
-      attempts += 1
-      if (attempts === 1) {
-        throw new Error("Attempted to use detached Frame 'BF1FB34FC20107D5D21C354065F61277'.")
-      }
-      return 'recovered'
-    },
-    { timeout: 3000 }
-  )
-
-  const result = await evaluate()
-
-  t.is(result, 'recovered')
-  t.is(attempts, 2)
-})
-
-test('withPage close does not respawn browser for metadata logging', async t => {
-  const browserlessFactory = require('..')
-  const { driver } = browserlessFactory
-
-  const originalSpawn = driver.spawn
-  const originalClose = driver.close
-  let pid = 4500
-  let spawnCount = 0
-
-  driver.spawn = () => {
-    spawnCount += 1
-    let isConnected = true
-    let isClosed = false
-
-    const page = {
-      _client: () => ({ id: () => 'page-id' }),
-      close: () => Promise.resolve().then(() => (isClosed = true)),
-      isClosed: () => isClosed
-    }
-
-    const browserContext = {
-      id: `ctx-${pid}`,
-      close: () => Promise.resolve(),
-      newPage: () => {
-        isConnected = false
-        return Promise.resolve(page)
-      }
-    }
-
-    return Promise.resolve({
-      process: () => ({ pid: ++pid }),
-      get connected () {
-        return isConnected
-      },
-      once: () => {},
-      version: () => Promise.resolve('mock'),
-      createBrowserContext: () => Promise.resolve(browserContext),
-      close: () => Promise.resolve(),
-      disconnect: () => Promise.resolve()
-    })
-  }
-
-  driver.close = subprocess => Promise.resolve(subprocess.close && subprocess.close())
-
-  t.teardown(() => {
-    driver.spawn = originalSpawn
-    driver.close = originalClose
-  })
-
-  const browser = browserlessFactory({ timeout: 500 })
-  t.teardown(browser.close)
-
   const browserless = await browser.createContext({ retry: 0 })
-  const evaluate = browserless.withPage(() => async () => 'ok', { timeout: 500 })
-  const result = await evaluate()
 
-  t.is(result, 'ok')
-  t.is(spawnCount, 1)
+  t.is(await browserless.withPage(() => async () => 'ok', { timeout: 500 })(), 'ok')
+  t.is(state.spawned, 1)
 })
 
-test('withPage create does not respawn browser for metadata logging', async t => {
-  const browserlessFactory = require('..')
-  const { driver } = browserlessFactory
-
-  const originalSpawn = driver.spawn
-  const originalClose = driver.close
-  let pid = 5000
-  let spawnCount = 0
-  let isConnected = true
-
-  driver.spawn = () => {
-    spawnCount += 1
-    let isClosed = false
-
-    const page = {
-      _client: () => ({ id: () => 'page-id' }),
-      close: () => Promise.resolve().then(() => (isClosed = true)),
-      isClosed: () => isClosed
-    }
-
-    const browserContext = {
-      id: `ctx-${pid}`,
-      close: () => Promise.resolve(),
-      newPage: () => Promise.resolve(page)
-    }
-
-    return Promise.resolve({
-      process: () => ({ pid: ++pid }),
-      get connected () {
-        return isConnected
-      },
-      once: () => {},
-      version: () => Promise.resolve('mock'),
-      createBrowserContext: () => Promise.resolve(browserContext),
-      close: () => Promise.resolve(),
-      disconnect: () => Promise.resolve()
-    })
-  }
-
-  driver.close = subprocess => Promise.resolve(subprocess.close && subprocess.close())
-
-  t.teardown(() => {
-    driver.spawn = originalSpawn
-    driver.close = originalClose
-  })
-
-  const browser = browserlessFactory({ timeout: 500 })
-  t.teardown(browser.close)
-
+test('creating a page after the browser disconnected does not respawn the browser', async t => {
+  const { browser, state } = createFakeBrowser(t, { timeout: 500 })
   const browserless = await browser.createContext({ retry: 0 })
   await browserless.context()
+  state.connected = false
 
-  isConnected = false
-  const evaluate = browserless.withPage(() => async () => 'ok', { timeout: 500 })
-  const result = await evaluate()
-
-  t.is(result, 'ok')
-  t.is(spawnCount, 1)
+  t.is(await browserless.withPage(() => async () => 'ok', { timeout: 500 })(), 'ok')
+  t.is(state.spawned, 1)
 })
 
 test('lock is scoped per browserless instance', async t => {
-  const browserlessFactory = require('..')
-  const { driver } = browserlessFactory
-
-  const originalSpawn = driver.spawn
-  const originalClose = driver.close
-
-  let pid = 1000
-
-  driver.spawn = ({ instance } = {}) =>
-    setTimeout(instance === 'slow' ? 500 : 0).then(() => ({
-      pid: ++pid,
-      close: () => Promise.resolve(),
-      connected: true,
-      once: () => {},
-      version: () => Promise.resolve('mock')
-    }))
-
-  driver.close = subprocess => Promise.resolve(subprocess.close && subprocess.close())
-
-  t.teardown(() => {
-    driver.spawn = originalSpawn
-    driver.close = originalClose
+  const SLOW_SPAWN_MS = 500
+  const { launch } = installFakeDriver(t, {
+    spawnDelay: ({ instance }) => (instance === 'slow' ? SLOW_SPAWN_MS : 0)
   })
 
-  const slow = browserlessFactory({ instance: 'slow' })
-  const fast = browserlessFactory({ instance: 'fast' })
-
-  t.teardown(slow.close)
-  t.teardown(fast.close)
+  const slow = launch({ instance: 'slow' })
+  const fast = launch({ instance: 'fast' })
 
   const slowBrowser = slow.browser()
-
   await setTimeout(50)
-
   const startedAt = Date.now()
   await fast.browser()
   const elapsed = Date.now() - startedAt
-
   await slowBrowser
 
   t.true(elapsed < 150, `fast instance was blocked for ${elapsed}ms`)
