@@ -19,16 +19,20 @@ test('load default by default', async t => {
 })
 
 test('invalid preset', async t => {
-  const config = await getConfig({ preset: 'notexist' })
-  t.snapshot(config)
+  await t.throwsAsync(getConfig({ preset: 'notexist' }), {
+    instanceOf: TypeError,
+    message: 'Unknown Lighthouse preset `notexist`'
+  })
 })
 
 test('invalid preset with settings', async t => {
-  const config = await getConfig({
-    preset: 'notexist',
-    skipAudits: ['uses-http2', 'bf-cache']
-  })
-  t.snapshot(config)
+  await t.throwsAsync(
+    getConfig({
+      preset: 'desktp',
+      skipAudits: ['uses-http2', 'bf-cache']
+    }),
+    { instanceOf: TypeError, message: 'Unknown Lighthouse preset `desktp`' }
+  )
 })
 
 configs.forEach(preset => {
