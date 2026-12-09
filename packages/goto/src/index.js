@@ -67,15 +67,24 @@ const METRICS_OVERRIDE = 'Emulation.setDeviceMetricsOverride'
 
 const screensByConnection = new WeakMap()
 
-const pageRequestHandlers = new WeakMap()
+const pageRequestRoutes = new WeakMap()
 
-const setPageRequestHandler = (page, onPageRequest) => {
-  const previous = pageRequestHandlers.get(page)
-  if (previous) page.off('request', previous)
-  const handler = req => onPageRequest(req, page)
-  pageRequestHandlers.set(page, handler)
-  page.on('request', handler)
-  return handler
+const routePageRequests = (page, onPageRequest) => {
+  const existingRoute = pageRequestRoutes.get(page)
+  if (existingRoute) {
+    existingRoute.onPageRequest = onPageRequest
+    return
+  }
+
+  const route = { onPageRequest }
+  const listener = req => route.onPageRequest(req, page)
+  pageRequestRoutes.set(page, route)
+  page.on('request', listener)
+
+  return () => {
+    pageRequestRoutes.delete(page)
+    page.off('request', listener)
+  }
 }
 
 const screenFor = (screen, params) =>
@@ -450,11 +459,14 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
 
     const abortTypesSet = abortTypes.length > 0 ? new Set(abortTypes) : null
 
-    const requestHandlers = []
+    const undoOnInterceptionFailure = []
     let abortTypesHandler
     let disableInterceptionForAbortTypes = false
 
-    if (onPageRequest) requestHandlers.push(setPageRequestHandler(page, onPageRequest))
+    if (onPageRequest) {
+      const unroute = routePageRequests(page, onPageRequest)
+      if (unroute) undoOnInterceptionFailure.push(unroute)
+    }
 
     if (abortTypes.length > 0) {
       abortTypesHandler = req => {
@@ -476,17 +488,17 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
       }
 
       page.on('request', abortTypesHandler)
-      requestHandlers.push(abortTypesHandler)
+      undoOnInterceptionFailure.push(() => page.off('request', abortTypesHandler))
     }
 
-    if (requestHandlers.length > 0) {
+    if (onPageRequest || abortTypesHandler) {
       prePromises.push(
         run({
           fn: page.setRequestInterception(true),
           debug: 'enableInterception'
         }).then(result => {
           if (result.isRejected) {
-            requestHandlers.forEach(handler => page.off('request', handler))
+            undoOnInterceptionFailure.forEach(undo => undo())
           } else if (abortTypesHandler && !withAdblock && !onPageRequest) {
             disableInterceptionForAbortTypes = true
           }
