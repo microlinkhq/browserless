@@ -59,6 +59,13 @@ test('element screenshot throws when the re-query fails after the node detached'
   t.is(page.screenshots.length, 0)
 })
 
+test('element screenshot throws instead of capturing the viewport when the selector never appears', async t => {
+  const timedOut = new Error('Waiting for selector `#card` failed: Waiting failed: 1000ms exceeded')
+  const page = createPage([timedOut])
+  await t.throwsAsync(capture(page), { message: /#card/ })
+  t.is(page.screenshots.length, 0)
+})
+
 test('createPrepare hands an element capture its clip as a viewport capture', async t => {
   const prepare = createScreenshot.createPrepare(createGoto())
 

@@ -341,6 +341,10 @@ const createPrepare = goto => {
       throw new Error(`Element \`${element}\` detached before its clip could be read`)
     }
 
+    if (element && !fullPage && captureOpts.clip === undefined) {
+      throw new Error(`Element \`${element}\` was not visible before the timeout`)
+    }
+
     return captureOpts
   }
 

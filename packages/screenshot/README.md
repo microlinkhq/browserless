@@ -123,6 +123,8 @@ const buffer = await browserless.screenshot(url, {
 })
 ```
 
+If the element never becomes visible within the timeout, or it is removed from the page before it can be measured, `screenshot` throws instead of capturing the viewport.
+
 ### Full Page Screenshots
 
 Capture the entire scrollable page with lazy-loaded content:
