@@ -27,6 +27,8 @@ const withIsolatedEvaluate = frame =>
     }
   })
 
+let loadedEngine
+
 const getEngine = lazy(() =>
   fs.readFile(path.resolve(__dirname, './engine.bin')).then(buffer => {
     const engine = PuppeteerBlocker.deserialize(new Uint8Array(buffer))
@@ -34,6 +36,7 @@ const getEngine = lazy(() =>
     engine.onFrameNavigated = frame => onFrameNavigated(withIsolatedEvaluate(frame))
     engine.on('request-blocked', ({ url }) => debug('block', url))
     engine.on('request-redirected', ({ url }) => debug('redirect', url))
+    loadedEngine = engine
     return engine
   })
 )
@@ -556,21 +559,16 @@ const runAutoConsent = async page => {
   )
 }
 
-const pagesWithBlocking = new WeakSet()
-
-const isBlockingInPage = page => pagesWithBlocking.has(page)
+const isBlockingInPage = page => loadedEngine?.isBlockingEnabled(page) === true
 
 const enableBlockingInPage = (page, timeout) => {
   getAutoconsentRules().catch(() => {})
-  pagesWithBlocking.add(page)
 
-  page.disableAdblock = () => {
-    pagesWithBlocking.delete(page)
-    return getEngine()
+  page.disableAdblock = () =>
+    getEngine()
       .then(engine => engine.disableBlockingInPage(page, { keepRequestInterception: true }))
       .then(() => debug('disabled'))
       .catch(() => {})
-  }
 
   return {
     autoconsent: setupAutoConsent(page, timeout),

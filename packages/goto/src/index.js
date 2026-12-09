@@ -464,7 +464,7 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
 
     const undoOnInterceptionFailure = []
     let abortTypesHandler
-    let disableInterceptionForAbortTypes = false
+    let interceptionEnabledForAbortTypes = false
 
     if (onPageRequest) {
       const unroute = routePageRequests(page, onPageRequest)
@@ -502,8 +502,8 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
         }).then(result => {
           if (result.isRejected) {
             undoOnInterceptionFailure.forEach(undo => undo())
-          } else if (abortTypesHandler && !keepsRequestInterception(page)) {
-            disableInterceptionForAbortTypes = true
+          } else if (abortTypesHandler) {
+            interceptionEnabledForAbortTypes = true
           }
           return result
         })
@@ -729,7 +729,7 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
       return { response, device, error }
     } finally {
       if (abortTypesHandler) page.off('request', abortTypesHandler)
-      if (disableInterceptionForAbortTypes) {
+      if (interceptionEnabledForAbortTypes && !keepsRequestInterception(page)) {
         await pReflect(page.setRequestInterception(false))
       }
     }
