@@ -231,6 +231,8 @@ const scrollFullPageToLoadContent = async (page, timeout) => {
 
 const resolveScrollTimeout = (goto, timeout) => goto.timeouts.goto(timeout)
 
+// A hydrate scroll spends up to half the remaining budget and the capture after
+// it still needs time. Below this there is not enough left for both.
 const HYDRATE_MIN_BUDGET_MS = 1000
 const HYDRATE_MAX_SCROLL_MS = 5000
 

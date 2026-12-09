@@ -12,8 +12,10 @@ function isRendered (el) {
   )
 }
 
-function isPendingReadinessImage (el, viewW, viewH, minSide) {
-  const { top, left, bottom, right, width, height } = el.getBoundingClientRect()
+// A finished broken image is not pending: waiting will not load it. Opacity is
+// ignored so a fade-in hero still counts.
+function isPendingReadinessImage (el, rect, viewW, viewH, minSide) {
+  const { top, left, bottom, right, width, height } = rect
   if (width < minSide || height < minSide) return false
   if (bottom <= 0 || right <= 0 || top >= viewH || left >= viewW) return false
   if (!isRendered(el)) return false
@@ -48,7 +50,8 @@ async function scanViewportImages (shouldDecode, minSide) {
   let pending = false
 
   for (const el of document.querySelectorAll('img:not([aria-hidden="true"])')) {
-    const { top, left, bottom, right, width, height } = el.getBoundingClientRect()
+    const rect = el.getBoundingClientRect()
+    const { top, left, bottom, right, width, height } = rect
     if (
       shouldDecode &&
       el.naturalWidth > 0 &&
@@ -63,7 +66,7 @@ async function scanViewportImages (shouldDecode, minSide) {
     ) {
       decodes.push(el.decode())
     }
-    if (!pending && isPendingReadinessImage(el, viewW, viewH, minSide)) pending = true
+    if (!pending && isPendingReadinessImage(el, rect, viewW, viewH, minSide)) pending = true
   }
 
   if (shouldDecode) await Promise.all(decodes).catch(() => {})
