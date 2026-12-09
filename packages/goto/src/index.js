@@ -67,6 +67,17 @@ const METRICS_OVERRIDE = 'Emulation.setDeviceMetricsOverride'
 
 const screensByConnection = new WeakMap()
 
+const pageRequestHandlers = new WeakMap()
+
+const setPageRequestHandler = (page, onPageRequest) => {
+  const previous = pageRequestHandlers.get(page)
+  if (previous) page.off('request', previous)
+  const handler = req => onPageRequest(req, page)
+  pageRequestHandlers.set(page, handler)
+  page.on('request', handler)
+  return handler
+}
+
 const screenFor = (screen, params) =>
   screen && screen.width >= params.width ? screen : getScreen(params)
 
@@ -443,11 +454,7 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
     let abortTypesHandler
     let disableInterceptionForAbortTypes = false
 
-    if (onPageRequest) {
-      const onPageRequestHandler = req => onPageRequest(req, page)
-      page.on('request', onPageRequestHandler)
-      requestHandlers.push(onPageRequestHandler)
-    }
+    if (onPageRequest) requestHandlers.push(setPageRequestHandler(page, onPageRequest))
 
     if (abortTypes.length > 0) {
       abortTypesHandler = req => {

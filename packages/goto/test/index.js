@@ -458,6 +458,33 @@ test('stubStylesheets never overrides a request `onPageRequest` aborts', async t
   t.deepEqual(requests, [])
 })
 
+test('`onPageRequest` runs once per request when a page navigates again', async t => {
+  const browserless = await getBrowserContext(t)
+  const url = await runServer(t, ({ res }) => {
+    res.setHeader('content-type', 'text/html')
+    res.end('<html><body><h1>ok</h1></body></html>')
+  })
+
+  const callsByUrl = new Map()
+  const onPageRequest = req => {
+    callsByUrl.set(req.url(), (callsByUrl.get(req.url()) || 0) + 1)
+    return req.continue(req.continueRequestOverrides(), 0)
+  }
+
+  const navigateTwice = browserless.withPage((page, goto) => async () => {
+    const first = new URL('/first', url).href
+    const second = new URL('/second', url).href
+    await goto(page, { url: first, adblock: false, onPageRequest })
+    await goto(page, { url: second, adblock: false, onPageRequest })
+    return { first, second }
+  })
+
+  const { first, second } = await navigateTwice()
+
+  t.is(callsByUrl.get(first), 1)
+  t.is(callsByUrl.get(second), 1)
+})
+
 test('waits interception setup before starting navigation', async t => {
   const browserless = await getBrowserContext(t)
   const imageData =
