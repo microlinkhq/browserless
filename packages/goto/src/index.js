@@ -509,10 +509,10 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
           debug: 'enableInterception'
         }).then(result => {
           if (result.isRejected) {
-            if (pageRequestClaim) pageRequestClaim.release()
+            pageRequestClaim?.release()
             if (abortTypesHandler) page.off('request', abortTypesHandler)
           } else {
-            if (pageRequestClaim) pageRequestClaim.confirm()
+            pageRequestClaim?.confirm()
             if (abortTypesHandler) interceptionEnabledForAbortTypes = true
           }
           return result
