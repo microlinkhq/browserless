@@ -489,12 +489,12 @@ const createCapture = goto => {
   const prepare = (
     page,
     url,
-    { readyBudget = 'step', document = false, waitUntil = 'auto', ...opts } = {}
+    { readyBudget, document = false, waitUntil = 'auto', readyTimeout, ...opts } = {}
   ) =>
     prepareCapture(page, url, {
       ...(document ? forDocument(opts) : opts),
       waitUntil,
-      readyTimeout: READY_BUDGETS[readyBudget]
+      readyTimeout: READY_BUDGETS[readyBudget] ?? readyTimeout
     })
 
   const output = (page, { expand = false, take, budget = 'action' }, { timeout } = {}) =>
@@ -557,6 +557,8 @@ module.exports = ({ goto, ...gotoOpts }) => {
         codeScheme,
         waitUntil,
         isPageReady,
+        document: false,
+        readyBudget: undefined,
         render
       })
 
