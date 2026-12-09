@@ -572,7 +572,12 @@ const enableBlockingInPage = (page, timeout) => {
 
   return {
     autoconsent: setupAutoConsent(page, timeout),
-    engine: getEngine().then(engine => engine.enableBlockingInPage(page))
+    engine: getEngine().then(engine =>
+      engine.enableBlockingInPage(page).catch(async error => {
+        await engine.disableBlockingInPage(page, { keepRequestInterception: true }).catch(() => {})
+        throw error
+      })
+    )
   }
 }
 

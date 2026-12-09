@@ -684,6 +684,26 @@ test('an abortTypes goto turns interception off when adblock is disabled during 
   t.is(await navigate(), 200)
 })
 
+test('an abortTypes goto turns interception off when adblock failed to start on the page', async t => {
+  const browserless = await getBrowserContext(t)
+  const url = await htmlServer(t)
+
+  const navigate = browserless.withPage((page, goto) => async () => {
+    const restoreInterceptionSetup = failInterceptionSetup(page)
+    await goto(page, { url: new URL('/first', url).href })
+    restoreInterceptionSetup()
+    await goto(page, { url: new URL('/second', url).href, adblock: false, abortTypes: ['image'] })
+    const { response } = await goto(page, {
+      url: new URL('/third', url).href,
+      adblock: false,
+      timeout: 5000
+    })
+    return response?.status()
+  })
+
+  t.is(await navigate(), 200)
+})
+
 test('a goto without abortTypes leaves interception the caller enabled on', async t => {
   const browserless = await getBrowserContext(t)
   const url = await htmlServer(t)
