@@ -469,6 +469,9 @@ const recordDocumentsInto = urls => req => {
   return req.continue(req.continueRequestOverrides(), 0)
 }
 
+const plainGotoStatus = (goto, page, url) =>
+  goto(page, { url, adblock: false, timeout: 5000 }).then(({ response }) => response?.status())
+
 const failInterceptionSetup = page => {
   page.setRequestInterception = () => Promise.reject(new Error('interception setup failed'))
   return () => delete page.setRequestInterception
@@ -631,12 +634,7 @@ test('an abortTypes goto keeps interception on for adblock enabled by an earlier
   const navigate = browserless.withPage((page, goto) => async () => {
     await goto(page, { url: new URL('/first', url).href })
     await goto(page, { url: new URL('/second', url).href, adblock: false, abortTypes: ['image'] })
-    const { response } = await goto(page, {
-      url: new URL('/third', url).href,
-      adblock: false,
-      timeout: 5000
-    })
-    return response?.status()
+    return plainGotoStatus(goto, page, new URL('/third', url).href)
   })
 
   t.is(await navigate(), 200)
@@ -650,12 +648,7 @@ test('an abortTypes goto turns interception off once adblock is disabled', async
     await goto(page, { url: new URL('/first', url).href })
     await page.disableAdblock()
     await goto(page, { url: new URL('/second', url).href, adblock: false, abortTypes: ['image'] })
-    const { response } = await goto(page, {
-      url: new URL('/third', url).href,
-      adblock: false,
-      timeout: 5000
-    })
-    return response?.status()
+    return plainGotoStatus(goto, page, new URL('/third', url).href)
   })
 
   t.is(await navigate(), 200)
@@ -673,12 +666,7 @@ test('an abortTypes goto turns interception off when adblock is disabled during 
       abortTypes: ['image'],
       waitUntilAuto: () => page.disableAdblock()
     })
-    const { response } = await goto(page, {
-      url: new URL('/third', url).href,
-      adblock: false,
-      timeout: 5000
-    })
-    return response?.status()
+    return plainGotoStatus(goto, page, new URL('/third', url).href)
   })
 
   t.is(await navigate(), 200)
@@ -693,12 +681,7 @@ test('an abortTypes goto turns interception off when adblock failed to start on 
     await goto(page, { url: new URL('/first', url).href })
     restoreInterceptionSetup()
     await goto(page, { url: new URL('/second', url).href, adblock: false, abortTypes: ['image'] })
-    const { response } = await goto(page, {
-      url: new URL('/third', url).href,
-      adblock: false,
-      timeout: 5000
-    })
-    return response?.status()
+    return plainGotoStatus(goto, page, new URL('/third', url).href)
   })
 
   t.is(await navigate(), 200)
@@ -713,12 +696,7 @@ test('a goto without abortTypes leaves interception the caller enabled on', asyn
     await page.setRequestInterception(true)
     page.on('request', recordDocumentsInto(documentUrls))
     await goto(page, { url: new URL('/first', url).href, adblock: false })
-    const { response } = await goto(page, {
-      url: new URL('/second', url).href,
-      adblock: false,
-      timeout: 5000
-    })
-    return response?.status()
+    return plainGotoStatus(goto, page, new URL('/second', url).href)
   })
 
   t.is(await navigate(), 200)
