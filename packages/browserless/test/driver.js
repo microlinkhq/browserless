@@ -5,48 +5,55 @@ const psList = require('ps-list')
 const { default: test } = require('ava')
 const browserless = require('..')
 
-const isCI = !!process.env.CI
-
-const getChromiumPs = async () => {
-  const ps = await psList()
-  return ps.filter(ps => ps.cmd.includes('Google Chrome for Testing')).length
+const getProcessTree = async rootPid => {
+  const processes = await psList()
+  const tree = new Set([rootPid])
+  let size
+  do {
+    size = tree.size
+    for (const { pid, ppid } of processes) if (tree.has(ppid)) tree.add(pid)
+  } while (tree.size !== size)
+  return processes.filter(({ pid }) => tree.has(pid)).map(({ pid }) => pid)
 }
 
-;(isCI ? test.skip : test)('.close() will kill process and subprocess', async t => {
-  const initialPs = await getChromiumPs()
+const isAlive = pid => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
 
+const launchBrowserTree = async t => {
   const browserlessFactory = createBrowser()
   t.teardown(browserlessFactory.close)
-
   const browserPid = (await browserlessFactory.browser()).process().pid
+  const pids = await getProcessTree(browserPid)
+  return { browserlessFactory, browserPid, pids }
+}
 
-  t.truthy((await psList()).find(ps => ps.pid === browserPid))
-
-  const runningPs = await getChromiumPs()
+test('.close() kills the browser process and its subprocesses', async t => {
+  const { browserlessFactory, browserPid, pids } = await launchBrowserTree(t)
+  t.true(pids.includes(browserPid))
+  t.true(pids.length > 1)
 
   const browserless = await browserlessFactory.createContext()
-
-  t.is(runningPs, await getChromiumPs())
-
   await browserless.destroyContext()
-
-  t.is(runningPs, await getChromiumPs())
+  t.true(isAlive(browserPid))
 
   await browserlessFactory.close()
 
-  t.is(initialPs, await getChromiumPs())
+  t.deepEqual(pids.filter(isAlive), [])
 })
-;(isCI ? test.skip : test)('.close() is idempotency', async t => {
-  const initialPs = await getChromiumPs()
 
-  const browserlessFactory = createBrowser()
-  t.is(await getChromiumPs(), 1)
+test('.close() is idempotent', async t => {
+  const { browserlessFactory, pids } = await launchBrowserTree(t)
 
   await browserlessFactory.close()
-  t.is(await getChromiumPs(), initialPs)
+  await t.notThrowsAsync(browserlessFactory.close())
 
-  await browserlessFactory.close()
-  t.is(await getChromiumPs(), initialPs)
+  t.deepEqual(pids.filter(isAlive), [])
 })
 
 test('default args keep standard Web APIs exposed', async t => {

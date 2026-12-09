@@ -5,6 +5,19 @@ const debug = require('debug-logfmt')('browserless')
 const requireOneOf = require('require-one-of')
 const pReflect = require('p-reflect')
 
+// Route WebGL through ANGLE -> system OpenGL, which resolves to Mesa llvmpipe
+// (software). On a GPU-less host this renders WebGL ~4x faster than the
+// SwiftShader fallback (measured: ~7s vs ~30s for a 3D chart). Requires Mesa
+// (libgl1-mesa-dri) installed and a display (Xvfb) so ANGLE can bind a GL
+// surface; see .github/workflows for the CI setup. Do NOT add
+// --disable-gpu/--in-process-gpu: they force the SwiftShader path and disable
+// the GL surface respectively. Linux only: on macOS ANGLE has no GL backend,
+// and the flag leaves no WebGL context at all (Chrome's default is Metal).
+const linuxOnlyArgs =
+  process.platform === 'linux'
+    ? ['--use-angle=gl'] // https://chromium.googlesource.com/angle/angle/+/main/doc/DevSetup.md
+    : []
+
 // flags explained: https://peter.sh/experiments/chromium-command-line-switches
 // features explained: https://niek.github.io/chrome-features/
 // popular flags: https://github.com/GoogleChrome/chrome-launcher/blob/main/docs/chrome-flags-for-tools.md
@@ -27,14 +40,7 @@ const defaultArgs = [
   '--no-startup-window',
   `--enable-features=${['SharedArrayBuffer'].join(',')}`,
   '--no-zygote', // https://source.chromium.org/search?q=lang:cpp+symbol:kNoZygote&ss=chromium
-  // Route WebGL through ANGLE -> system OpenGL, which resolves to Mesa llvmpipe
-  // (software). On a GPU-less host this renders WebGL ~4x faster than the
-  // SwiftShader fallback (measured: ~7s vs ~30s for a 3D chart). Requires Mesa
-  // (libgl1-mesa-dri) installed and a display (Xvfb) so ANGLE can bind a GL
-  // surface; see .github/workflows for the CI setup. Do NOT add
-  // --disable-gpu/--in-process-gpu: they force the SwiftShader path and disable
-  // the GL surface respectively.
-  '--use-angle=gl', // https://chromium.googlesource.com/angle/angle/+/main/doc/DevSetup.md
+  ...linuxOnlyArgs,
   `--disable-features=${[
     'AudioServiceOutOfProcess',
     'CalculateNativeWinOcclusion',
