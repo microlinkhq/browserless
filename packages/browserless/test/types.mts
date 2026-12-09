@@ -1,5 +1,5 @@
 import createBrowser from '../index.js'
-import type { HTTPResponse, Page } from 'puppeteer'
+import type { HTTPResponse, Page, PDFMargin, Viewport } from 'puppeteer'
 
 declare function onExit (handler: (code: number | null | undefined, signal: NodeJS.Signals | null) => true | void): void
 
@@ -17,6 +17,24 @@ export type DeclaredKeys = [
   Assert<DeclaresAll<createBrowser.Context, 'respawn' | 'context' | 'browser' | 'evaluate' | 'goto' | 'html' | 'page' | 'pdf' | 'screenshot' | 'text' | 'getDevice' | 'report' | 'destroyContext' | 'withPage'>>,
   Assert<DeclaresAll<createBrowser.Browserless, 'createContext' | 'respawn' | 'browser' | 'close' | 'isClosed'>>,
   Assert<DeclaresAll<createBrowser.HardwareInfo, 'browser' | 'environment' | 'os' | 'cpu' | 'memory' | 'gpu' | 'performance'>>
+]
+
+type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false
+
+export type AcceptedValues = [
+  Assert<Equal<createBrowser.LaunchOptions['headless'], boolean | 'shell' | undefined>>,
+  Assert<Equal<createBrowser.LaunchOptions['mode'], 'launch' | 'connect' | undefined>>,
+  Assert<Equal<createBrowser.GotoOptions['waitUntil'], 'auto' | 'load' | 'domcontentloaded' | 'networkidle0' | 'networkidle2' | undefined>>,
+  Assert<Equal<createBrowser.ScreenshotOptions['type'], 'png' | 'jpeg' | 'webp' | undefined>>,
+  Assert<Equal<createBrowser.ScreenshotOptions['encoding'], 'binary' | 'base64' | undefined>>,
+  Assert<Equal<createBrowser.ScreenshotOptions['codeScheme'], string | false | undefined>>,
+  Assert<Equal<createBrowser.PdfOptions['margin'], PDFMargin | string | undefined>>,
+  Assert<Equal<createBrowser.GotoResult['response'], HTTPResponse | null | undefined>>,
+  Assert<Equal<createBrowser.GotoResult['error'], Error | undefined>>,
+  Assert<Equal<createBrowser.Device['userAgent'], string | undefined>>,
+  Assert<Equal<createBrowser.Device['viewport'], Partial<Viewport> | undefined>>,
+  Assert<Equal<ReturnType<createBrowser.Browserless['respawn']>, false | Promise<unknown>>>,
+  Assert<Equal<createBrowser.HardwareInfo['gpu']['type'], 'hardware' | 'software' | null>>
 ]
 
 async function check () {
