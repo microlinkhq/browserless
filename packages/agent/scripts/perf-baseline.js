@@ -7,7 +7,7 @@ const agentRuntime = require('../src/runtime')
 const pageOutline = require('../src/outline')
 const { evaluateRules } = require('../src/rules')
 const { buildRequest } = require('../src/model')
-const { OUTLINE_LIMITS } = require('../src/defaults')
+const { OUTLINE_LIMITS } = require('../src/browser')
 const pages = require('./pages')
 const { percentile } = require('./stats')
 
