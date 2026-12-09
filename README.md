@@ -304,7 +304,7 @@ A call whose function has not returned yet rejects with an `AbortError` instead 
 const { onExit } = require('signal-exit')
 // automatically teardown resources after
 // `process.exit` is called
-onExit(browser.close)
+onExit(() => { browser.close() })
 ```
 
 ## Built-in
@@ -965,7 +965,7 @@ const { writeFile } = require('fs/promises')
 const { onExit } = require('signal-exit')
 
 const browser = createBrowser()
-onExit(browser.close)
+onExit(() => { browser.close() })
 
 const lighthouse = createLighthouse(async teardown => {
   const browserless = await browser.createContext()

@@ -31,7 +31,9 @@ module.exports = opts => {
 
   const createBrowser = () => {
     const browser = require('browserless')(opts)
-    onExit(browser.close)
+    onExit(() => {
+      browser.close()
+    })
     // The shared browser stays open until the process exits. AVA 6+ no longer
     // exits the worker for us, so close it from a completion handler.
     if (!exitRegistered) {
