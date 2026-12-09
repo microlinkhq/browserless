@@ -11,18 +11,16 @@ const isWhiteScreenshot = require('./is-white-screenshot')
 const createSettle = require('./settle')
 const { evaluateIsolated } = require('./evaluate-isolated')
 const waitForPrism = require('./pretty')
-const prettyTimeSpan = require('./time-span')
+const timeSpan = require('./time-span')
 const overlay = require('./overlay')
-const { waitForDomStability } = require('./wait-for-dom')
 const {
   expandOverflow,
+  waitForDomStability,
   scrollFullPageToLoadContent,
   prepareFullDocument,
   resolveScrollTimeout,
   tryHydrateScroll
 } = require('./prepare-full-document')
-
-const timeSpan = require('@kikobeats/time-span')()
 
 const ELEMENT_CLIP_ATTEMPTS = 2
 
@@ -213,7 +211,6 @@ const waitForElement = async (page, element, captureOpts) => {
     captureOpts.clip = await readElementClip(page, element)
     if (captureOpts.clip !== null) break
   }
-  captureOpts.fullPage = false
 }
 
 const SCREENSHOT_DEFAULT_OPTS = {
@@ -481,7 +478,7 @@ const createPrepare = goto => {
     }
   ) => {
     const stepTimeout = goto.timeouts.action(opts.timeout)
-    const duration = prettyTimeSpan()
+    const duration = timeSpan()
 
     if (waitUntil !== 'auto') {
       const { response } = await goto(page, { ...opts, url, waitUntil })

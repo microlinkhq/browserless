@@ -13,15 +13,11 @@ let themeIndex
 const GET_THEME_INDEX = () => {
   const automadRoot = path.dirname(require.resolve('automad-prism-themes/package.json'))
   const { themesDirectory } = require('automad-prism-themes')
-  const prismRoot = path.dirname(require.resolve('prism-themes/package.json'))
   const { themesDirectory: prismThemesDirectory } = require('prism-themes')
 
-  const dirs = [
-    themesDirectory,
-    path.resolve(automadRoot, 'dist'),
-    prismThemesDirectory,
-    path.resolve(prismRoot, 'themes')
-  ].filter(dir => dir && existsSync(dir))
+  const dirs = [themesDirectory, path.resolve(automadRoot, 'dist'), prismThemesDirectory].filter(
+    dir => dir && existsSync(dir)
+  )
 
   const index = new NullProtoObj()
   for (const dir of dirs) {

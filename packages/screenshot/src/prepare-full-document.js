@@ -3,8 +3,8 @@
 const debug = require('debug-logfmt')('browserless:prepare')
 const pReflect = require('p-reflect')
 
-const { waitForDomStability } = require('./wait-for-dom')
 const { evaluateIsolated } = require('./evaluate-isolated')
+const timeSpan = require('./time-span')
 
 const SCROLL_STEP_MS = 50
 const OVERFLOW_MIN_PX = 200
@@ -101,10 +101,41 @@ const expandOverflow = (page, minPx = OVERFLOW_MIN_PX) =>
     minPx
   )
 
+const waitForDomStability = ({ idle, timeout } = {}) =>
+  new Promise(resolve => {
+    if (!document.body) return resolve({ status: 'no-body' })
+
+    let lastChange = performance.now()
+    const observer = new window.MutationObserver(() => {
+      lastChange = performance.now()
+    })
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: false,
+      characterData: false
+    })
+
+    const deadline = performance.now() + timeout
+
+    ;(function check () {
+      const now = performance.now()
+      if (now - lastChange >= idle) {
+        observer.disconnect()
+        return resolve({ status: 'idle' })
+      }
+      if (now >= deadline) {
+        observer.disconnect()
+        return resolve({ status: 'timeout' })
+      }
+      window.requestAnimationFrame(check)
+    })()
+  })
+
 const settleDom = async (page, { idle, timeout }, label) => {
-  const started = Date.now()
+  const duration = timeSpan()
   const result = await evaluateIsolated(page, waitForDomStability, { idle, timeout })
-  debug(label, { ...result, duration: Date.now() - started })
+  debug(label, { ...result, duration: duration() })
 }
 
 const isCompleteScroll = scroll =>
@@ -116,7 +147,7 @@ const scrollFullPageToLoadContent = async (page, timeout) => {
   const preQuiet = Math.min(PRE_QUIET_MS, Math.floor(timeout / 20))
   const postQuiet = Math.min(POST_QUIET_MS, Math.floor(timeout / 20))
   const scrollBudget = Math.max(0, timeout - preQuiet - postQuiet)
-  const started = Date.now()
+  const duration = timeSpan()
 
   if (preQuiet > 0) {
     await settleDom(page, { idle: preQuiet / 2, timeout: preQuiet }, 'waitForDomStability:pre')
@@ -190,7 +221,7 @@ const scrollFullPageToLoadContent = async (page, timeout) => {
     SCROLL_STEP_MS,
     OVERFLOW_MIN_PX
   )
-  debug('scrollFullPage', { ...scroll, duration: Date.now() - started })
+  debug('scrollFullPage', { ...scroll, duration: duration() })
 
   if (postQuiet > 0) {
     await settleDom(
@@ -201,7 +232,7 @@ const scrollFullPageToLoadContent = async (page, timeout) => {
   }
 
   const hydrated = isCompleteScroll(scroll)
-  return { ...scroll, hydrated, duration: Date.now() - started }
+  return { ...scroll, hydrated, duration: duration() }
 }
 
 const resolveScrollTimeout = (goto, timeout) =>
@@ -228,7 +259,7 @@ const tryHydrateScroll = async (page, remaining) => {
 
 const prepareFullDocument = async (page, { goto, timeout, scrolled = false } = {}) => {
   const scrollTimeout = resolveScrollTimeout(goto, timeout)
-  const elapsed = require('@kikobeats/time-span')({ format: n => Math.round(n) })()
+  const elapsed = timeSpan()
 
   if (!scrolled) {
     const height = await pReflect(
@@ -268,6 +299,7 @@ const prepareFullDocument = async (page, { goto, timeout, scrolled = false } = {
 }
 
 module.exports = {
+  waitForDomStability,
   expandOverflow,
   scrollFullPageToLoadContent,
   prepareFullDocument,

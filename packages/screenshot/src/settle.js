@@ -5,6 +5,7 @@ const { setTimeout: delay } = require('node:timers/promises')
 const sharp = require('sharp')
 
 const { evaluateIsolated } = require('./evaluate-isolated')
+const timeSpan = require('./time-span')
 
 const SETTLE_CAP_MS = 3000
 const POLL_MS = 50
@@ -482,9 +483,6 @@ const createCanvasTracker = page => {
       const session = cdp
       cdp = undefined
       return session && session.detach().catch(() => {})
-    },
-    close () {
-      return this.drop()
     }
   }
 }
@@ -562,8 +560,7 @@ const createSettle = page => {
 
   const wait = async ({ timeout = SETTLE_CAP_MS } = {}) => {
     const cap = Number.isFinite(timeout) ? Math.min(SETTLE_CAP_MS, timeout) : SETTLE_CAP_MS
-    const startedAt = Date.now()
-    const elapsed = () => Date.now() - startedAt
+    const elapsed = timeSpan()
     const seen = new Set()
     let settled = false
     while (true) {
@@ -606,7 +603,7 @@ const createSettle = page => {
         disconnect().catch(() => {}),
         STOP_TIMEOUT_MS
       ),
-      canvas.close()
+      canvas.drop()
     ])
   }
 
