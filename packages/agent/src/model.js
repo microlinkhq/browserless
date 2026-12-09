@@ -18,18 +18,16 @@ const {
   GOAL_EVALUATION
 } = require('./questions')
 const { BlockedError } = require('./errors')
+const { validateChoice } = require('./choice')
 
-const PROBABILITY_SUM_TOLERANCE = 0.02
-const WINNER_TOLERANCE = 1e-6
-const REASONING_LEVELS = ['provider-default', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh']
 const TEXT_MAX_OUTPUT_TOKENS = 1024
 const DECISION_MAX_OUTPUT_TOKENS = 256
 const RULES_MAX_OUTPUT_TOKENS = 2048
 const TEXT_MAX_LENGTH = 2000
-const MIN_DECIMALS_FOR_ROUNDING_TOLERANCE = 2
 const MAX_RETRIES = 0
 const DECISION_HISTORY_LENGTH = 10
 const TEXT_HISTORY_LENGTH = 6
+const SELECT_OPTION_SEPARATOR = ' → '
 
 const FIELD_VALUE_SCHEMA = jsonSchema({
   type: 'object',
@@ -38,35 +36,7 @@ const FIELD_VALUE_SCHEMA = jsonSchema({
   additionalProperties: false
 })
 
-const roundingTolerance = (optionCount, rounding) => {
-  const decimals = rounding?.probabilityDecimals
-  return Number.isInteger(decimals) && decimals >= MIN_DECIMALS_FOR_ROUNDING_TOLERANCE
-    ? (optionCount * 10 ** -decimals) / 2
-    : 0
-}
-
-const isProbability = value => typeof value === 'number' && value >= 0 && value <= 1
-
-const isWinningDistribution = (answer, ids, rounding) => {
-  const probabilities = answer?.probabilities
-  if (!probabilities || !ids.includes(answer.choice)) return false
-  if (Object.keys(probabilities).length !== ids.length) return false
-  if (!ids.every(id => Object.hasOwn(probabilities, id))) return false
-  const values = Object.values(probabilities)
-  if (!values.every(isProbability)) return false
-  const sum = values.reduce((total, value) => total + value, 0)
-  const sumTolerance = Math.max(PROBABILITY_SUM_TOLERANCE, roundingTolerance(ids.length, rounding))
-  if (Math.abs(sum - 1) > sumTolerance) return false
-  return probabilities[answer.choice] >= Math.max(...values) - WINNER_TOLERANCE
-}
-
 const invalidDecision = () => new TypeError('Invalid decisions response; no action executed.')
-
-const validateChoice = (answer, ids, rounding, invalid = invalidDecision) => {
-  if (!isWinningDistribution(answer, ids, rounding)) throw invalid()
-  const { choice, probabilities } = answer
-  return { choice, probabilities, confidence: probabilities[choice] }
-}
 
 const OPERATION_DESCRIPTIONS = {
   CLICK: 'Click an element, button, menu option, autocomplete suggestion, or calendar day.',
@@ -75,6 +45,20 @@ const OPERATION_DESCRIPTIONS = {
   SELECT: 'Select an observed dropdown value.',
   SUBMIT: 'Press Enter in a field that already holds the needed value, to submit it.'
 }
+
+const shownValue = action => action.current_value ?? action.value
+
+const offeredLabel = action =>
+  action.option === undefined
+    ? action.label
+    : action.label + SELECT_OPTION_SEPARATOR + action.option
+
+const stateOf = action => ({
+  checked: action.checked,
+  selected: action.selected,
+  expanded: action.expanded,
+  pressed: action.pressed
+})
 
 const actionSpace = actions => {
   const elements = []
@@ -93,13 +77,10 @@ const actionSpace = actions => {
       indices.set(action.node, index)
       elements.push({
         index,
-        label: action.kind === 'select' ? action.label.split(' → ')[0] : action.label,
+        label: action.label,
         role: action.role,
-        value: action.current_value ?? action.value,
-        checked: action.checked,
-        selected: action.selected,
-        expanded: action.expanded,
-        pressed: action.pressed,
+        value: shownValue(action),
+        ...stateOf(action),
         operations: [],
         options: []
       })
@@ -110,7 +91,7 @@ const actionSpace = actions => {
     let target = index
     if (operation === 'SELECT') {
       target = `${index}:${element.options.length + 1}`
-      element.options.push({ index: target, label: action.label, value: action.value })
+      element.options.push({ index: target, label: offeredLabel(action), value: action.value })
     }
     ;(targets[operation] ||= {})[target] = action
   }
@@ -152,13 +133,10 @@ const buildRequest = (state, goal, history) => {
         Object.entries(candidates).map(([index, a]) => [
           index,
           {
-            element: `[${index}] ${a.label}`,
-            current_value: a.current_value ?? a.value ?? '',
+            element: `[${index}] ${offeredLabel(a)}`,
+            current_value: shownValue(a) ?? '',
             role: a.role,
-            checked: a.checked,
-            selected: a.selected,
-            expanded: a.expanded,
-            pressed: a.pressed
+            ...stateOf(a)
           }
         ])
       ),
@@ -216,14 +194,22 @@ const metered = async (options, kind, call) => {
   return result
 }
 
-const decide = async (state, goal, history, model, options) => {
-  const { space, operations, request } = buildRequest(state, goal, history)
-  const { answers, rounding } = await withinTimeout(options, abortSignal =>
-    metered(options, 'decision', () =>
+const askChoices = (kind, model, request, options) =>
+  withinTimeout(options, abortSignal =>
+    metered(options, kind, () =>
       decideWithModel({ model, ...request, maxRetries: MAX_RETRIES, abortSignal })
     )
   )
-  const answer = validateChoice(answers?.operation, Object.keys(operations), rounding)
+
+const decide = async (state, goal, history, model, options) => {
+  const { space, operations, request } = buildRequest(state, goal, history)
+  const { answers, rounding } = await askChoices('decision', model, request, options)
+  const answer = validateChoice(
+    answers?.operation,
+    Object.keys(operations),
+    rounding,
+    invalidDecision
+  )
   const operation = answer.choice
   let targetAnswer
   let action = space.controls[operation]
@@ -231,7 +217,8 @@ const decide = async (state, goal, history, model, options) => {
     targetAnswer = validateChoice(
       answers?.[`${operation.toLowerCase()}_target`],
       Object.keys(space.targets[operation]),
-      rounding
+      rounding,
+      invalidDecision
     )
     action = space.targets[operation][targetAnswer.choice]
   }
@@ -248,17 +235,29 @@ const decide = async (state, goal, history, model, options) => {
 const invalidFieldValue = () =>
   new TypeError('Text helper returned no valid field value; nothing typed.')
 
-const generateObject = async (request, invalidOutput, options, kind) => {
-  try {
-    const { output } = await metered(options, kind, () => generateText(request))
-    return output
-  } catch (error) {
-    if (NoObjectGeneratedError.isInstance(error) || NoOutputGeneratedError.isInstance(error)) {
-      throw invalidOutput(error)
+const askObject = (kind, { model, system, prompt, output, maxOutputTokens, invalid }, options) =>
+  withinTimeout(options, async abortSignal => {
+    try {
+      const result = await metered(options, kind, () =>
+        generateText({
+          model,
+          system,
+          prompt,
+          output,
+          maxOutputTokens,
+          maxRetries: MAX_RETRIES,
+          reasoning: options.reasoning,
+          abortSignal
+        })
+      )
+      return result.output
+    } catch (error) {
+      if (NoObjectGeneratedError.isInstance(error) || NoOutputGeneratedError.isInstance(error)) {
+        throw invalid(error)
+      }
+      throw error
     }
-    throw error
-  }
-}
+  })
 
 const languageDecisionSchema = operations =>
   jsonSchema({
@@ -272,22 +271,17 @@ const languageDecisionSchema = operations =>
   })
 
 const askLanguageModel = (request, operationIds, model, options) =>
-  withinTimeout(options, abortSignal =>
-    generateObject(
-      {
-        model,
-        system: LANGUAGE_DECISION,
-        prompt: JSON.stringify(request),
-        output: Output.object({ schema: languageDecisionSchema(operationIds) }),
-        maxOutputTokens: DECISION_MAX_OUTPUT_TOKENS,
-        maxRetries: MAX_RETRIES,
-        reasoning: options.reasoning,
-        abortSignal
-      },
-      invalidDecision,
-      options,
-      'decision'
-    )
+  askObject(
+    'decision',
+    {
+      model,
+      system: LANGUAGE_DECISION,
+      prompt: JSON.stringify(request),
+      output: Output.object({ schema: languageDecisionSchema(operationIds) }),
+      maxOutputTokens: DECISION_MAX_OUTPUT_TOKENS,
+      invalid: invalidDecision
+    },
+    options
   )
 
 const decideWithLanguageModel = async (state, goal, history, model, options) => {
@@ -314,34 +308,29 @@ const isFieldValue = output =>
   output.text.length <= TEXT_MAX_LENGTH
 
 const fieldText = async (goal, action, state, history, model, options) => {
-  const output = await withinTimeout(options, abortSignal =>
-    generateObject(
-      {
-        model,
-        system: TEXT_VALUE,
-        prompt: JSON.stringify({
-          goal,
-          field: {
-            id: action.id,
-            node: action.node,
-            label: action.label,
-            role: action.role,
-            value: action.value,
-            context: state.scopes?.[action.node] ?? ''
-          },
-          page: { title: state.title, text: state.text },
-          recent_actions: history.slice(-TEXT_HISTORY_LENGTH)
-        }),
-        output: Output.object({ schema: FIELD_VALUE_SCHEMA }),
-        maxOutputTokens: TEXT_MAX_OUTPUT_TOKENS,
-        maxRetries: MAX_RETRIES,
-        reasoning: options.reasoning,
-        abortSignal
-      },
-      invalidFieldValue,
-      options,
-      'text'
-    )
+  const output = await askObject(
+    'text',
+    {
+      model,
+      system: TEXT_VALUE,
+      prompt: JSON.stringify({
+        goal,
+        field: {
+          id: action.id,
+          node: action.node,
+          label: action.label,
+          role: action.role,
+          value: action.value,
+          context: state.scopes[action.node] ?? ''
+        },
+        page: { title: state.title, text: state.text },
+        recent_actions: history.slice(-TEXT_HISTORY_LENGTH)
+      }),
+      output: Output.object({ schema: FIELD_VALUE_SCHEMA }),
+      maxOutputTokens: TEXT_MAX_OUTPUT_TOKENS,
+      invalid: invalidFieldValue
+    },
+    options
   )
   if (output?.text === null) {
     throw new BlockedError('model_blocked', 'The goal does not say what to type in this field.')
@@ -354,22 +343,17 @@ const invalidRules = cause =>
   new TypeError('The model did not write usable extraction rules.', { cause })
 
 const writeRules = (instruction, outline, fields, model, options) =>
-  withinTimeout(options, abortSignal =>
-    generateObject(
-      {
-        model,
-        system: RULES_WRITER,
-        prompt: JSON.stringify({ instruction, fields, page: outline }),
-        output: Output.json(),
-        maxOutputTokens: RULES_MAX_OUTPUT_TOKENS,
-        maxRetries: MAX_RETRIES,
-        reasoning: options.reasoning,
-        abortSignal
-      },
-      invalidRules,
-      options,
-      'rules'
-    )
+  askObject(
+    'rules',
+    {
+      model,
+      system: RULES_WRITER,
+      prompt: JSON.stringify({ instruction, fields, page: outline }),
+      output: Output.json(),
+      maxOutputTokens: RULES_MAX_OUTPUT_TOKENS,
+      invalid: invalidRules
+    },
+    options
   )
 
 const GOAL_VERDICTS = {
@@ -404,11 +388,7 @@ const evaluationRequest = (state, goal, history) =>
   })
 
 const evaluateGoal = async (request, model, options) => {
-  const { answers, rounding } = await withinTimeout(options, abortSignal =>
-    metered(options, 'evaluation', () =>
-      decideWithModel({ model, ...request, maxRetries: MAX_RETRIES, abortSignal })
-    )
-  )
+  const { answers, rounding } = await askChoices('evaluation', model, request, options)
   const { choice, probabilities } = validateChoice(
     answers?.passed,
     Object.keys(GOAL_VERDICTS),
@@ -419,13 +399,10 @@ const evaluateGoal = async (request, model, options) => {
 }
 
 module.exports = {
-  REASONING_LEVELS,
   evaluateGoal,
   evaluationRequest,
   writeRules,
   invalidRules,
-  validateChoice,
-  actionSpace,
   buildRequest,
   decide,
   decideWithLanguageModel,

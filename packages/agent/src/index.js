@@ -1,14 +1,7 @@
 'use strict'
 
 const { observe, execute, settle, pageChanged, readStableOutline } = require('./browser')
-const {
-  decide,
-  decideWithLanguageModel,
-  fieldText,
-  writeRules,
-  invalidRules,
-  REASONING_LEVELS
-} = require('./model')
+const { decide, decideWithLanguageModel, fieldText, writeRules, invalidRules } = require('./model')
 const {
   applyRules,
   assertRules,
@@ -19,13 +12,10 @@ const {
 } = require('./rules')
 const { BlockedError, StaleDecisionError } = require('./errors')
 const { createProfiling, createExtractProfiling } = require('./profiling')
+const DEFAULTS = require('./defaults')
+const { setTimeout: sleep } = require('node:timers/promises')
 
-const DEFAULT_LIMITS = { maxSteps: 60, maxDecisions: 120, waitMs: 100, timeout: 25000 }
 const MINIMUM_LIMITS = { maxSteps: 1, maxDecisions: 1, waitMs: 0, timeout: 1 }
-const DEFAULT_TEXT_MODEL = 'openai/gpt-6-luna'
-const DEFAULT_DECISION_MODEL = 'typesafe-ai/jev'
-const DEFAULT_EVALUATOR = 'typesafe-ai/jev'
-const DEFAULT_REASONING = 'none'
 const SUCCESS = 'success'
 const ERROR = 'error'
 const MAX_UNCHANGED_ACTIONS = 3
@@ -48,16 +38,16 @@ const withDefaults = (options, defaults) =>
   Object.fromEntries(Object.entries(defaults).map(([key, value]) => [key, options[key] ?? value]))
 
 const resolveOptions = options => {
-  const limits = withDefaults(options, DEFAULT_LIMITS)
+  const limits = withDefaults(options, DEFAULTS.LIMITS)
   for (const [key, minimum] of Object.entries(MINIMUM_LIMITS)) {
     if (!Number.isSafeInteger(limits[key]) || limits[key] < minimum) {
       throw new TypeError(`${key} must be an integer of at least ${minimum}.`)
     }
   }
-  const decisions = options.decisions ?? DEFAULT_DECISION_MODEL
+  const decisions = options.decisions ?? DEFAULTS.DECISION_MODEL
   const models = {
     decisions: decisions === false ? undefined : decisions,
-    text: options.text ?? DEFAULT_TEXT_MODEL
+    text: options.text ?? DEFAULTS.TEXT_MODEL
   }
   for (const [key, model] of Object.entries(models)) {
     const required = key === 'text'
@@ -65,9 +55,9 @@ const resolveOptions = options => {
       throw new TypeError(`${key} must be a model id or an AI SDK model.`)
     }
   }
-  const reasoning = options.reasoning ?? DEFAULT_REASONING
-  if (!REASONING_LEVELS.includes(reasoning)) {
-    throw new TypeError(`reasoning must be one of: ${REASONING_LEVELS.join(', ')}.`)
+  const reasoning = options.reasoning ?? DEFAULTS.REASONING
+  if (!DEFAULTS.REASONING_LEVELS.includes(reasoning)) {
+    throw new TypeError(`reasoning must be one of: ${DEFAULTS.REASONING_LEVELS.join(', ')}.`)
   }
   return { ...limits, models, reasoning }
 }
@@ -76,10 +66,10 @@ const blockingSurface = state => {
   if (VERIFICATION_WALL.test(state.text)) {
     return ['captcha', 'A possible human-verification wall is visible; no bypass attempted.']
   }
-  if (state.unsupported?.includes('password')) {
+  if (state.unsupported.includes('password')) {
     return ['login_wall', 'A visible password field requires manual login.']
   }
-  if (state.unsupported?.length) {
+  if (state.unsupported.length) {
     return ['unsupported_surface', `Visible unsupported surface: ${state.unsupported.join(', ')}.`]
   }
 }
@@ -107,7 +97,7 @@ const goal = async (page, goal, options = {}) => {
   }
   if (activePages.has(page)) throw new TypeError('A goal is already running on this page.')
   const { maxSteps, maxDecisions, waitMs, timeout, models, reasoning } = resolveOptions(options)
-  const evaluator = options.evaluator ?? DEFAULT_EVALUATOR
+  const evaluator = options.evaluator ?? DEFAULTS.EVALUATOR
   if (!isModel(evaluator)) throw new TypeError('evaluator must be a model id or an AI SDK model.')
   const calls = []
   const request = {
@@ -140,7 +130,7 @@ const goal = async (page, goal, options = {}) => {
     popup = true
   }
   const blocked = (reason, message) => {
-    throw new BlockedError(reason, message, trace)
+    throw new BlockedError(reason, message)
   }
   activePages.add(page)
   page.on('popup', onPopup)
@@ -179,7 +169,7 @@ const goal = async (page, goal, options = {}) => {
         return { status: SUCCESS, steps, decisions, trace, profiling: profiling() }
       }
       if (decision.operation === 'BLOCKED') {
-        await new Promise(resolve => setTimeout(resolve, BLOCKED_RECHECK_MS))
+        await sleep(BLOCKED_RECHECK_MS)
         const recheck = await observe(page)
         if (!pageChanged(state, recheck)) {
           blocked('model_blocked', 'The model found no supported operation to progress.')
@@ -206,35 +196,40 @@ const goal = async (page, goal, options = {}) => {
       if (popup) {
         blocked('unsupported_surface', 'A popup appeared during the decision; no input executed.')
       }
-      try {
-        await execute(page, state, decision.action, text, waitMs)
-      } catch (error) {
-        if (!(error instanceof StaleDecisionError)) throw error
-        entry.stale = true
-        const target = staleTargetKey(decision)
-        staleDecisions = target === staleTarget ? staleDecisions + 1 : 1
-        staleTarget = target
-        if (staleDecisions >= MAX_STALE_DECISIONS_PER_TARGET) {
-          blocked(
-            'stale_target',
-            `${MAX_STALE_DECISIONS_PER_TARGET} consecutive decisions chose a target that failed its freshness check.`
-          )
+      const waits = decision.action.kind === 'wait'
+      if (waits) {
+        await sleep(waitMs)
+      } else {
+        try {
+          await execute(page, state, decision.action, text)
+        } catch (error) {
+          if (!(error instanceof StaleDecisionError)) throw error
+          entry.stale = true
+          const target = staleTargetKey(decision)
+          staleDecisions = target === staleTarget ? staleDecisions + 1 : 1
+          staleTarget = target
+          if (staleDecisions >= MAX_STALE_DECISIONS_PER_TARGET) {
+            blocked(
+              'stale_target',
+              `${MAX_STALE_DECISIONS_PER_TARGET} consecutive decisions chose a target that failed its freshness check.`
+            )
+          }
+          state = await observe(page)
+          continue
         }
-        state = await observe(page)
-        continue
+        await settle(page, decision.action)
       }
       staleTarget = undefined
       steps++
-      if (decision.action.kind !== 'wait') await settle(page, decision.action)
       const next = await observe(page)
       entry.pageChanged = pageChanged(state, next)
       unchanged = entry.pageChanged ? 0 : unchanged + 1
       if (entry.pageChanged) ineffectiveActions.clear()
-      else if (decision.action.kind !== 'wait') ineffectiveActions.add(actionKey(decision.action))
+      else if (!waits) ineffectiveActions.add(actionKey(decision.action))
       state = next
     }
   } catch (error) {
-    if (error instanceof BlockedError && error.trace.length === 0) error.trace = trace
+    if (error instanceof BlockedError) error.trace = trace
     return { status: ERROR, error: asError(error), steps, decisions, trace, profiling: profiling() }
   } finally {
     page.off('popup', onPopup)
@@ -268,22 +263,25 @@ const rulesFor = async (
 }
 
 const extractArguments = (input, rest) => {
-  const fromInstruction = typeof input === 'string'
-  const [fields, options = {}] = fromInstruction ? rest : [undefined, rest[0]]
-  if (!fromInstruction) {
+  const [fields, options = {}] = typeof input === 'string' ? rest : [undefined, rest[0]]
+  return { fields, options }
+}
+
+const extractPlan = (input, fields, options) => {
+  if (typeof input !== 'string') {
     const usesBuiltInEngine = options.extractor === undefined
-    return { rules: usesBuiltInEngine ? assertRules(input) : input, options }
+    return { rules: usesBuiltInEngine ? assertRules(input) : input }
   }
   if (!isInstruction(input)) {
     throw new TypeError('extract requires rules or a nonempty instruction.')
   }
   if (fields !== undefined) assertRules(fields, 'rules')
-  return { instruction: input, fields, options, resolved: resolveOptions(options) }
+  return { instruction: input, resolved: resolveOptions(options) }
 }
 
-const extract = async (page, input, ...rest) => {
+const extractWith = async (page, input, fields, options) => {
   if (!isPage(page)) throw new TypeError('extract requires a Puppeteer page.')
-  const { instruction, fields, rules, options, resolved } = extractArguments(input, rest)
+  const { instruction, rules, resolved } = extractPlan(input, fields, options)
   const { extractor = applyRules } = options
   const calls = []
   const started = performance.now()
@@ -308,6 +306,11 @@ const extract = async (page, input, ...rest) => {
   }
 }
 
+const extract = (page, input, ...rest) => {
+  const { fields, options } = extractArguments(input, rest)
+  return extractWith(page, input, fields, options)
+}
+
 const agent = (page, defaults = {}) => {
   if (!isPage(page)) throw new TypeError('agent requires a Puppeteer page.')
   const isHostEngine = typeof page.extract === 'function' && !ownExtractMethods.has(page.extract)
@@ -315,10 +318,10 @@ const agent = (page, defaults = {}) => {
   const extractor = defaults.extractor ?? (hostExtract && ((_, rules) => hostExtract(rules)))
   const settings = extractor ? { ...defaults, extractor } : defaults
   const withSettings = options => ({ ...settings, ...withoutNullish(options) })
-  const extractMethod = (input, ...rest) =>
-    typeof input === 'string'
-      ? extract(page, input, rest[0], withSettings(rest[1]))
-      : extract(page, input, withSettings(rest[0]))
+  const extractMethod = (input, ...rest) => {
+    const { fields, options } = extractArguments(input, rest)
+    return extractWith(page, input, fields, withSettings(options))
+  }
   ownExtractMethods.add(extractMethod)
   return Object.assign(page, {
     goal: (text, options) => goal(page, text, withSettings(options)),

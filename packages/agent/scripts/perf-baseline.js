@@ -3,22 +3,19 @@
 const { createServer } = require('node:http')
 const puppeteer = require('puppeteer')
 
-const snapshot = require('../src/snapshot')
+const agentRuntime = require('../src/runtime')
 const pageOutline = require('../src/outline')
 const { evaluateRules } = require('../src/rules')
 const { buildRequest } = require('../src/model')
+const { OUTLINE_LIMITS } = require('../src/defaults')
+const pages = require('./pages')
+const { percentile } = require('./stats')
 
-const OUTLINE_LIMITS = { characters: 60000, text: 80, attribute: 80, siblings: 3 }
 const WARMUP = 5
 const ITERATIONS = 30
 const RULES = {
   title: { selector: 'h1,h2', attr: 'text', type: 'string' },
   links: { selectorAll: 'a[href]', attr: 'href', type: 'url' }
-}
-
-const percentile = (values, fraction) => {
-  const sorted = [...values].sort((a, b) => a - b)
-  return sorted[Math.min(sorted.length - 1, Math.ceil(sorted.length * fraction) - 1)]
 }
 
 const summarize = values => {
@@ -31,45 +28,7 @@ const summarize = values => {
   }
 }
 
-const listings = () => {
-  const cards = Array.from({ length: 80 }, (_, index) => {
-    const price = 12000 + index * 137
-    return `<article class="card">
-      <a href="/item/${index}"><h2>BMW X3 ${2018 + (index % 8)} ${index}</h2></a>
-      <p class="price">${price} €</p>
-      <p>${'Leather seats, navigation, service history. '.repeat(6)}</p>
-      <button type="button">Save ${index}</button>
-    </article>`
-  }).join('')
-  return `<!doctype html><html><head><title>Listings</title></head><body>
-    <form><input aria-label="Search"><button type="submit">Search</button></form>
-    <main>${cards}</main></body></html>`
-}
-
-const grid = () => {
-  const cells = Array.from(
-    { length: 400 },
-    (_, index) =>
-      `<a href="/i/${index}"><span>Item ${index} bmw</span></a><button type="button">Item ${index} bmw</button>`
-  ).join('')
-  return `<!doctype html><html><head><title>Grid</title>
-    <style>body{margin:0;font:11px/1.1 sans-serif}#grid{display:flex;flex-wrap:wrap}a,button{width:90px;height:18px}</style>
-    </head><body><div id="grid">${cells}</div></body></html>`
-}
-
-const longDocument = () => {
-  const blocks = Array.from(
-    { length: 2000 },
-    (_, index) =>
-      `<p>Paragraph ${index}. ${'The quick brown fox jumps over the lazy dog. '.repeat(
-        4
-      )} <a href="/p/${index}">link ${index}</a></p>`
-  ).join('')
-  return `<!doctype html><html><head><title>Long</title></head><body>
-    <input aria-label="Search"><button>Go</button>${blocks}</body></html>`
-}
-
-const listen = pages =>
+const listen = () =>
   new Promise(resolve => {
     const server = createServer((request, response) => {
       const name = request.url.slice(1) || 'listings'
@@ -103,7 +62,7 @@ const measure = async page => {
   const roundTrip = []
   for (let index = 0; index < WARMUP + ITERATIONS; index++) {
     const started = performance.now()
-    const state = await page.evaluate(snapshot)
+    const state = await page.evaluate(agentRuntime, 'snapshot')
     if (index >= WARMUP) roundTrip.push({ ms: performance.now() - started, state })
   }
   const state = roundTrip[0].state
@@ -113,7 +72,7 @@ const measure = async page => {
     textChars: state.text.length,
     snapshotBytes: Buffer.byteLength(JSON.stringify(state)),
     guardsBytes: Buffer.byteLength(JSON.stringify(state.guards)),
-    snapshotInPageMs: summarize(await time(page, snapshot)),
+    snapshotInPageMs: summarize(await time(page, agentRuntime, 'snapshot')),
     snapshotRoundTripMs: summarize(roundTrip.map(sample => sample.ms)),
     outlineMs: summarize(await time(page, pageOutline, OUTLINE_LIMITS)),
     rulesMs: summarize(await time(page, evaluateRules, RULES)),
@@ -134,8 +93,7 @@ const measure = async page => {
 }
 
 const main = async () => {
-  const pages = { listings: listings(), grid: grid(), long: longDocument() }
-  const server = await listen(pages)
+  const server = await listen()
   try {
     const { port } = server.address()
     const browser = await puppeteer.launch({

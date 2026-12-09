@@ -7,6 +7,7 @@ const os = require('os')
 const fs = require('fs')
 
 const compare = require('../scripts/compare')
+const DEFAULTS = require('../src/defaults')
 
 const SETUP = { decisions: 'typesafe-ai/jev', text: 'openai/gpt-6-luna', reasoning: 'none' }
 
@@ -125,7 +126,9 @@ test('the cost that was reported is kept apart from the total, with the runs tha
 })
 
 test('without model flags the one setup is the package defaults', t => {
-  t.deepEqual(compare.setupsFrom({}), [SETUP])
+  t.deepEqual(compare.setupsFrom({}), [
+    { decisions: DEFAULTS.DECISION_MODEL, text: DEFAULTS.TEXT_MODEL, reasoning: DEFAULTS.REASONING }
+  ])
 })
 
 test('none as the decision model lets the language model decide', t => {

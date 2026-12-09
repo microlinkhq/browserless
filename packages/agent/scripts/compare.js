@@ -6,12 +6,14 @@ const path = require('path')
 const os = require('os')
 const fs = require('fs')
 
-const { REASONING_LEVELS } = require('../src/model')
+const DEFAULTS = require('../src/defaults')
 const agent = require('..')
+const { percentile } = require('./stats')
 
-const DEFAULT_DECISIONS = 'typesafe-ai/jev'
-const DEFAULT_TEXT = 'openai/gpt-6-luna'
-const DEFAULT_REASONING = 'none'
+const DEFAULT_DECISIONS = DEFAULTS.DECISION_MODEL
+const DEFAULT_TEXT = DEFAULTS.TEXT_MODEL
+const DEFAULT_REASONING = DEFAULTS.REASONING
+const { REASONING_LEVELS } = DEFAULTS
 const DEFAULT_RUNS = 5
 const LANGUAGE_MODEL_DECIDES = 'none'
 const DONE = 'done'
@@ -96,12 +98,6 @@ const median = values => {
   const sorted = [...values].sort((a, b) => a - b)
   const middle = Math.floor(sorted.length / 2)
   return sorted.length % 2 === 1 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2
-}
-
-const percentile = (values, fraction) => {
-  if (values.length === 0) return undefined
-  const sorted = [...values].sort((a, b) => a - b)
-  return sorted[Math.max(0, Math.ceil(sorted.length * fraction) - 1)]
 }
 
 const rounded = (value, decimals) =>
