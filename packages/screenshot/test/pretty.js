@@ -140,3 +140,19 @@ test("don't prettify `text/plain` when markup is HTML", async t => {
 
   t.snapshot(html)
 })
+
+test('apply `animations` and `mediaType` again after prettifying', async t => {
+  const page = await getPage(t)
+
+  const response = {
+    text: () => JSON.stringify({ hello: 'world' }),
+    headers: () => ({ 'content-type': 'application/json; charset=utf-8' })
+  }
+
+  const opts = { codeScheme: 'ghcolors', animations: false, mediaType: 'print' }
+  await pretty(page, response, opts)
+
+  const html = await page.content()
+  t.true(html.includes('animation-duration: 0s !important'))
+  t.true(await page.evaluate(() => window.matchMedia('print').matches))
+})
