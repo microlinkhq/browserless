@@ -64,7 +64,8 @@
     "src"
   ],
   "scripts": {
-    "test": "ava"
+    "test": "ava",
+    "test:e2e": "EVASIONS_E2E=1 ava test/evasions-e2e.js"
   },
   "license": "MIT",
   "ava": {
