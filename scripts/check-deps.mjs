@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { builtinModules } from 'node:module'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -117,12 +117,10 @@ export const checkPackage = (directory, allowed = ALLOWED_UNDECLARED[basename(di
 export const listPackageDirectories = (packagesDirectory = PACKAGES_DIR) =>
   readdirSync(packagesDirectory)
     .map(name => join(packagesDirectory, name))
-    .filter(
-      directory => statSync(directory).isDirectory() && existsSync(join(directory, 'package.json'))
-    )
+    .filter(directory => existsSync(join(directory, 'package.json')))
 
-const main = () => {
-  const packageDirectories = listPackageDirectories()
+const main = packagesDirectory => {
+  const packageDirectories = listPackageDirectories(packagesDirectory)
   const violations = packageDirectories.flatMap(directory => checkPackage(directory))
 
   if (violations.length > 0) {
@@ -134,4 +132,4 @@ const main = () => {
   console.log(`dependency declarations ok (${packageDirectories.length} packages)`)
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) main()
+if (process.argv[1] === fileURLToPath(import.meta.url)) main(process.argv[2])

@@ -1,5 +1,5 @@
 /* eslint-disable no-template-curly-in-string */
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -162,7 +162,24 @@ test('a package is a directory holding a package.json', () => {
   ])
 })
 
+const SCRIPT = fileURLToPath(new URL('./check-deps.mjs', import.meta.url))
+
 test('running the script checks the repository', () => {
-  const script = fileURLToPath(new URL('./check-deps.mjs', import.meta.url))
-  assert.match(execFileSync(process.execPath, [script], { encoding: 'utf8' }), /^dependency declarations ok \(\d+ packages\)/)
+  assert.match(
+    execFileSync(process.execPath, [SCRIPT], { encoding: 'utf8' }),
+    /^dependency declarations ok \(\d+ packages\)/
+  )
+})
+
+test('running the script fails on an undeclared package', () => {
+  const packagesDirectory = join(fixtures, 'failing')
+  mkdirSync(join(packagesDirectory, 'broken', 'src'), { recursive: true })
+  writeFileSync(join(packagesDirectory, 'broken', 'package.json'), '{"name":"broken"}')
+  writeFileSync(join(packagesDirectory, 'broken', 'src', 'index.js'), "require('left-pad')")
+  const { status, stderr } = spawnSync(process.execPath, [SCRIPT, packagesDirectory], {
+    encoding: 'utf8'
+  })
+  assert.equal(status, 1)
+  assert.match(stderr, /"left-pad" is not declared in broken\/package\.json/)
+  assert.match(stderr, /1 dependency declaration problem\(s\)/)
 })
