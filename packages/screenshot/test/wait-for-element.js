@@ -1,5 +1,6 @@
 'use strict'
 
+const { getBrowserContext, runServer } = require('@browserless/test')
 const { default: test } = require('ava')
 
 const createScreenshot = require('..')
@@ -57,6 +58,53 @@ test('element screenshot throws when the re-query fails after the node detached'
   const page = createPage([null, timedOut])
   await t.throwsAsync(capture(page), { message: /detached/ })
   t.is(page.screenshots.length, 0)
+})
+
+test('element screenshot throws instead of capturing the viewport when the selector never appears', async t => {
+  const timedOut = new Error('Waiting for selector `#card` failed: Waiting failed: 1000ms exceeded')
+  const page = createPage([timedOut])
+  const error = await t.throwsAsync(capture(page))
+  t.is(error.message, `Element \`#card\` was not visible: ${timedOut.message}`)
+  t.is(error.cause, timedOut)
+  t.is(page.screenshots.length, 0)
+})
+
+const HIDDEN_CARD = '<!doctype html><body><div id="card" style="display:none">card</div></body>'
+
+const shootElement = async (t, element, waitUntil) => {
+  const browserless = await getBrowserContext(t)
+  const url = await runServer(t, ({ res }) => {
+    res.setHeader('content-type', 'text/html')
+    res.end(HIDDEN_CARD)
+  })
+  return browserless.withPage(
+    (page, goto) => async () =>
+      createScreenshot({ goto })(page)(url, { adblock: false, element, timeout: 5500, waitUntil })
+  )()
+}
+
+const ACTION_TIMEOUT_MESSAGE = 'Promise timed out after 500 milliseconds'
+
+for (const waitUntil of ['load', 'auto']) {
+  for (const element of ['#card', '#card[']) {
+    test(`a real page throws when \`${element}\` never becomes visible (waitUntil: ${waitUntil})`, async t => {
+      const error = await t.throwsAsync(shootElement(t, element, waitUntil))
+      t.is(error.message, `Element \`${element}\` was not visible: ${ACTION_TIMEOUT_MESSAGE}`)
+      t.is(error.cause.message, ACTION_TIMEOUT_MESSAGE)
+    })
+  }
+}
+
+test('a full page screenshot ignores an element that never appears', async t => {
+  const page = createPage([new Error('Waiting failed: 1000ms exceeded')])
+  await createScreenshot({ goto: createGoto() })(page)('https://example.com', {
+    waitUntil: 'load',
+    element: '#card',
+    fullPage: true,
+    codeScheme: false
+  })
+  t.is(page.waitForSelectorCalls, 0)
+  t.is(page.screenshots.length, 1)
 })
 
 test('createPrepare hands an element capture its clip as a viewport capture', async t => {
