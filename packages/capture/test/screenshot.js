@@ -59,11 +59,16 @@ test('frames are jpeg screenshots taken for speed at the requested quality', asy
   t.deepEqual(requests[0], { format: 'jpeg', quality: 42, optimizeForSpeed: true })
 })
 
-test('a frame error that is not a navigation fails the capture', async t => {
+test('a frame error that is not a navigation fails the capture once it stops', async t => {
+  const unhandled = []
+  const onUnhandledRejection = error => unhandled.push(error)
+  process.on('unhandledRejection', onUnhandledRejection)
+  t.teardown(() => process.off('unhandledRejection', onUnhandledRejection))
   const targetClosed = new Error('Protocol error (Page.captureScreenshot): Target closed')
   const page = createShootingPage(call => (call < 2 ? FRAME : Promise.reject(targetClosed)))
   const error = await t.throwsAsync(capture(page))
   t.is(error, targetClosed)
+  t.deepEqual(unhandled, [])
 })
 
 for (const message of FRAME_GONE_MESSAGES) {
