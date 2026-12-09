@@ -287,6 +287,8 @@ const prepareFullDocument = async (page, { goto, timeout, scrolled = false } = {
 }
 
 module.exports = {
+  OVERFLOW_MIN_PX,
+  findTallestOverflowScroller,
   waitForDomStability,
   expandOverflow,
   scrollFullPageToLoadContent,
