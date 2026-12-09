@@ -123,8 +123,8 @@ test('report() returns browser, GPU backend and host CPU', async t => {
   t.false(/swiftshader/i.test(gpu.webgl.v1.unmaskedRenderer), gpu.webgl.v1.unmaskedRenderer)
   t.true(Array.isArray(gpu.webgl.v1.extensions))
   t.true(gpu.webgl.v1.capabilities.maxTextureSize > 0)
-  // --use-angle=gl resolves to Mesa llvmpipe on the GPU-less Linux target (CI
-  // under Xvfb); native GL elsewhere, so pin the software path only on CI.
+  // --use-angle=gl (Linux only) resolves to Mesa llvmpipe on the GPU-less Linux
+  // target (CI under Xvfb); other hosts differ, so pin the software path on CI.
   if (process.env.CI) {
     t.is(gpu.vendor, 'Mesa', gpu.webgl.v1.unmaskedRenderer)
     t.is(gpu.device, 'llvmpipe', gpu.webgl.v1.unmaskedRenderer)

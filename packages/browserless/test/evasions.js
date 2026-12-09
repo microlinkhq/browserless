@@ -160,9 +160,9 @@ test('webgl renderer goes through ANGLE (Mesa llvmpipe on CI)', async t => {
     t.true(renderer.startsWith('ANGLE ('), `${type}: ${renderer}`)
     t.false(renderer.includes('SwiftShader'), `${type}: ${renderer}`)
 
-    // --use-angle=gl binds to the host's system GL: Mesa llvmpipe on the
-    // GPU-less Linux target (CI under Xvfb), but native GL on macOS/Windows or
-    // hardware-accelerated hosts. Pin the whole llvmpipe string only on CI; the
+    // --use-angle=gl (Linux only) binds to the host's system GL: Mesa
+    // llvmpipe on the GPU-less Linux target (CI under Xvfb), hardware GL on
+    // other Linux hosts, and Chrome's default backend (Metal/D3D11) elsewhere. Pin the whole llvmpipe string only on CI; the
     // `LLVM x.y.z, N bits` token tracks the runner's Mesa/LLVM build so it is
     // normalized out, and everything else is compared exactly.
     if (isCI) {
