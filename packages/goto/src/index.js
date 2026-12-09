@@ -499,7 +499,7 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
         }).then(result => {
           if (result.isRejected) {
             undoOnInterceptionFailure.forEach(undo => undo())
-          } else if (abortTypesHandler && !withAdblock && !onPageRequest) {
+          } else if (abortTypesHandler && !withAdblock && !pageRequestRoutes.has(page)) {
             disableInterceptionForAbortTypes = true
           }
           return result

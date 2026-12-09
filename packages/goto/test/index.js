@@ -608,6 +608,28 @@ test('a goto after a failed interception setup routes requests to `onPageRequest
   t.is(status, 200)
 })
 
+test('an abortTypes goto keeps interception on for an `onPageRequest` set by an earlier goto', async t => {
+  const browserless = await getBrowserContext(t)
+  const url = await htmlServer(t)
+  const documentUrls = []
+  const onPageRequest = recordDocumentsInto(documentUrls)
+
+  const navigate = browserless.withPage((page, goto) => async () => {
+    const first = new URL('/first', url).href
+    const third = new URL('/third', url).href
+    await goto(page, { url: first, adblock: false, onPageRequest })
+    await goto(page, { url: new URL('/second', url).href, adblock: false, abortTypes: ['image'] })
+    const { response } = await goto(page, { url: third, adblock: false, timeout: 5000 })
+    return { first, third, status: response?.status() }
+  })
+
+  const { first, third, status } = await navigate()
+
+  t.is(documentUrls[0], first)
+  t.is(documentUrls.at(-1), third)
+  t.is(status, 200)
+})
+
 test('a failed interception setup detaches the abortTypes listener before navigating', async t => {
   const browserless = await getBrowserContext(t)
   const url = await htmlServer(t)
