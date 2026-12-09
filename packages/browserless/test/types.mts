@@ -3,8 +3,25 @@ import type { HTTPResponse, Page } from 'puppeteer'
 
 declare function onExit (handler: (code: number | null | undefined, signal: NodeJS.Signals | null) => true | void): void
 
+type Declared<T, K extends string> = K extends keyof T ? (unknown extends T[K] ? false : true) : false
+type DeclaresAll<T, K extends string> = false extends (K extends string ? Declared<T, K> : never) ? false : true
+type Assert<T extends true> = T
+
+export type DeclaredKeys = [
+  Assert<DeclaresAll<createBrowser.BrowserlessOptions, 'timeout' | 'headless' | 'args' | 'executablePath' | 'mode' | 'proxyServer' | 'proxyBypassList'>>,
+  Assert<DeclaresAll<createBrowser.ContextOptions, 'retry' | 'timeout' | 'proxyServer' | 'proxyBypassList' | 'downloadBehavior'>>,
+  Assert<DeclaresAll<createBrowser.GotoOptions, 'waitUntil' | 'timeout' | 'headers' | 'device' | 'adblock' | 'flattenShadowDOM'>>,
+  Assert<DeclaresAll<createBrowser.ScreenshotOptions, 'type' | 'quality' | 'fullPage' | 'element' | 'clip' | 'omitBackground' | 'encoding' | 'codeScheme' | 'overlay'>>,
+  Assert<DeclaresAll<createBrowser.PdfOptions, 'margin' | 'format' | 'waitUntil'>>,
+  Assert<DeclaresAll<createBrowser.GotoResult, 'response' | 'device' | 'error'>>,
+  Assert<DeclaresAll<createBrowser.Context, 'respawn' | 'context' | 'browser' | 'evaluate' | 'goto' | 'html' | 'page' | 'pdf' | 'screenshot' | 'text' | 'getDevice' | 'report' | 'destroyContext' | 'withPage'>>,
+  Assert<DeclaresAll<createBrowser.Browserless, 'createContext' | 'respawn' | 'browser' | 'close' | 'isClosed'>>,
+  Assert<DeclaresAll<createBrowser.HardwareInfo, 'browser' | 'environment' | 'os' | 'cpu' | 'memory' | 'gpu' | 'performance'>>
+]
+
 async function check () {
-  const browser = createBrowser({ timeout: 25000, headless: true, args: ['--no-sandbox'] })
+  const browser = createBrowser({ timeout: 25000, headless: 'shell', args: ['--no-sandbox'] })
+  const headful = createBrowser({ headless: false })
   // @ts-expect-error the factory returns the instance, not a promise
   void browser.then
 
@@ -64,8 +81,9 @@ async function check () {
   await context.destroyContext()
   await browser.close()
   const closed: boolean = browser.isClosed()
+  const driver: unknown = createBrowser.driver
 
-  void [buffer, base64, binary, unknownEncoding, height, pdf, pdfWithMargin, html, text, title, firstName, userAgent, width, cores, closed]
+  void [buffer, base64, binary, unknownEncoding, height, pdf, pdfWithMargin, html, text, title, firstName, userAgent, width, cores, closed, driver, headful]
 }
 
 void check
