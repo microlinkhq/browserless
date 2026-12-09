@@ -1,22 +1,13 @@
 'use strict'
 
-// Shared ffmpeg recording pipeline for the frame-based modes (screencast and
-// screenshot). Both feed real per-frame timestamps into a constant-fps Matroska
-// muxer that ffmpeg encodes; they differ only in how frames are sourced and how
-// the output is sized, which the caller supplies via `getSize`/`startSource`.
-
-const { setTimeout: delay } = require('timers/promises')
-const fs = require('fs/promises')
-const debug = require('debug-logfmt')('browserless:capture')
-
 const { writeHeader, writeClusterHeader } = require('./ebml')
 const { getOutputArgs, spawnFfmpeg } = require('./ffmpeg')
-const { DEFAULT, NOOP } = require('../constants')
+const openRecordingWindow = require('../recording-window')
+const { DEFAULT, DEFAULT_QUALITY, NOOP } = require('../constants')
 
 // vp8/h264 require even dimensions.
 const even = value => Math.round(value) & ~1
 
-// Device-pixel output size: what `page.screenshot` returns for this viewport.
 const getDeviceSize = viewport => {
   const dpr = Math.max(Number(viewport.deviceScaleFactor) || 1, 1)
   return { width: even(viewport.width * dpr), height: even(viewport.height * dpr) }
@@ -42,31 +33,15 @@ const waitForWritable = stdin =>
 const createFrameMuxer = ({ stdin, fps, durationMs }) => {
   let firstTs
   let last = null
-  // Stop writing once ffmpeg's stdin dies (EPIPE on early abort / crash); the
-  // underlying failure surfaces via the `output` promise in record(). Without
-  // this, a write after error/close throws or is silently dropped mid-frame.
+  // ffmpeg's stdin dies with EPIPE on early abort or crash; the failure surfaces via the `output` promise in record().
   let writable = true
   const stopWriting = () => (writable = false)
   stdin.once('error', stopWriting)
   stdin.once('close', stopWriting)
 
-  // Serialize emits only while one is awaiting backpressure, so callers that
-  // don't await `write()` (screenshot polling) or `flush()` racing an in-flight
-  // write can't interleave cluster headers/payloads. When stdin accepts writes
-  // synchronously, `write()` still returns undefined and screencast keeps its
-  // sync-ack fast path.
-  //
-  // `tail` settles when the in-flight emit chain has fully drained, and is
-  // cleared with an identity guard so a later emit that extends the chain isn't
-  // clobbered: clearing only when the still-current tail is the one that
-  // settled keeps the queue intact until the LAST emit drains.
+  // Cleared only while it is still the settled promise, so a later emit that extended the chain is not clobbered.
   let tail = null
 
-  // Park `emitPromise` as the new `tail` so the next emit chains directly on it
-  // (queued emits run the instant it drains, no extra microtask hop), and clear
-  // `tail` on a side-channel once it drains — only if no later emit has extended
-  // the chain. The side-channel handles rejection both ways so a failed emit
-  // neither leaks an unhandled rejection nor stalls the queue.
   const chain = emitPromise => {
     tail = emitPromise
     const reset = () => {
@@ -91,16 +66,12 @@ const createFrameMuxer = ({ stdin, fps, durationMs }) => {
   }
 
   const enqueueEmit = (buffer, frameNumber) => {
-    // Fast path: nothing in flight and the write drains synchronously — return
-    // undefined so screencast acks without a Promise/microtask hop per frame.
     if (!tail) {
       const result = emitNow(buffer, frameNumber)
       if (!result || typeof result.then !== 'function') return result
       return chain(Promise.resolve(result))
     }
 
-    // An emit is still draining: run this one only after the chain settles, so
-    // its writes can't race ahead of an in-flight emit awaiting backpressure.
     return chain(
       tail.then(
         () => emitNow(buffer, frameNumber),
@@ -121,8 +92,6 @@ const createFrameMuxer = ({ stdin, fps, durationMs }) => {
       // few frames past the deadline that would otherwise lengthen the video.
       if ((tsSeconds - firstTs) * 1000 > durationMs) return
       const frameNumber = Math.floor((tsSeconds - firstTs) * fps)
-      // A frame held on screen (no repaint) keeps its slot, so its real duration
-      // is preserved instead of being collapsed.
       const prev = last
       last = { buffer, frameNumber }
       if (prev && frameNumber !== prev.frameNumber) {
@@ -142,69 +111,68 @@ const createFrameMuxer = ({ stdin, fps, durationMs }) => {
   }
 }
 
-// Run a frame-based capture end to end. `getSize(viewport)` returns the encoded
-// `{ width, height }`; `startSource({ page, muxer, width, height, fps, quality })`
-// begins producing frames into `muxer.write(buffer, tsSeconds)` and resolves to a
-// `stop()` that halts it. `label` tags errors/logs to the calling mode.
-const record = async (page, opts, viewport, { onStarted, getSize, startSource, label }) => {
+const openEncoder = ({
+  type,
+  width,
+  height,
+  fps,
+  duration,
+  encoder,
+  ffmpegPath,
+  timeout,
+  pageColors
+}) => {
+  const { stdin, output } = spawnFfmpeg({
+    ffmpegPath,
+    args: getOutputArgs({ type, width, height, fps, encoder, pageColors }),
+    timeout
+  })
+  const muxer = createFrameMuxer({ stdin, fps, durationMs: duration })
+  stdin.write(writeHeader(width, height))
+  return { muxer, output, end: () => stdin.end() }
+}
+
+const record = async (page, opts, viewport, { onStarted, getSize, startSource }) => {
   const {
-    path: outputPath,
     duration = DEFAULT.duration,
     fps = DEFAULT.fps,
     type = DEFAULT.type,
     encoder,
-    quality = 90,
+    quality = DEFAULT_QUALITY,
     ffmpegPath
   } = opts
-
-  // These modes capture video only; mirror the extension mode's "must
-  // capture something" guard rather than silently producing video.
-  if (opts.video === false) {
-    throw new TypeError(`The ${label} mode captures video; \`video\` cannot be disabled.`)
-  }
-
   const { width, height } = getSize(viewport)
 
-  const { stdin, output } = spawnFfmpeg({
+  const { muxer, output, end } = openEncoder({
+    type,
+    width,
+    height,
+    fps,
+    duration,
+    encoder,
     ffmpegPath,
-    args: getOutputArgs({ type, width, height, fps, encoder }),
     // Bound the whole process so a stuck ffmpeg can't hang the capture: the
     // recording window (`duration`) plus generous headroom for the post-
     // `stdin.end()` encode flush (slower than realtime for heavy encoders).
     timeout: Math.ceil(duration * 2) + 10_000
   })
 
-  const muxer = createFrameMuxer({ stdin, fps, durationMs: duration })
-  stdin.write(writeHeader(width, height))
-
-  let captureError
-  let navigation = Promise.resolve()
-  let stop = NOOP
-  // Bounds the recording window; aborted early if navigation fails so a goto
-  // error surfaces immediately instead of after the full `duration`.
-  const recordingWindow = new AbortController()
-  try {
-    // The viewport is already applied (by `prepareViewport`) before the first
-    // frame, so frames are captured at the intended size from the start; goto
-    // re-applies it idempotently during navigation.
-    stop = await startSource({ page, muxer, width, height, fps, quality })
-
-    // The source is rolling: only now kick off navigation so the page's load and
-    // intro animations are captured from the first frame. Navigation runs
-    // concurrently — it does not extend the recording window (so the clip stays
-    // bounded to `duration` on slow loads), but a failure ends it early.
-    navigation = Promise.resolve(onStarted?.()).catch(error => {
-      captureError = error
-      recordingWindow.abort()
-    })
-    await delay(duration, undefined, { signal: recordingWindow.signal }).catch(NOOP)
-  } catch (error) {
-    captureError = captureError || error
-  } finally {
-    await stop()
-    await muxer.flush()
-    stdin.end()
-  }
+  let stopSource = NOOP
+  const recording = await openRecordingWindow({
+    duration,
+    onStarted,
+    start: async () => {
+      stopSource = await startSource({ page, muxer, width, height, fps, quality })
+    },
+    stop: async () => {
+      try {
+        await stopSource()
+        await muxer.flush()
+      } finally {
+        end()
+      }
+    }
+  })
 
   let buffer
   try {
@@ -212,23 +180,10 @@ const record = async (page, opts, viewport, { onStarted, getSize, startSource, l
   } catch (error) {
     // Prefer the underlying capture/navigation failure over a downstream ffmpeg
     // error (a non-zero exit is expected when an early abort leaves little data).
-    throw captureError || error
+    throw recording.failure() || error
   }
-  // Let navigation settle before returning so the caller doesn't tear the page
-  // down mid-navigation (goto has its own timeout, so this can't hang).
-  await navigation
-  if (captureError) throw captureError
-
-  if (buffer.length === 0) {
-    throw new Error('No video data was captured. Increase `duration` or verify the page renders.')
-  }
-
-  if (outputPath) {
-    await fs.writeFile(outputPath, buffer)
-    debug(`${label}.writeFile`, { outputPath, bytes: buffer.length })
-  }
-
+  await recording.settle()
   return buffer
 }
 
-module.exports = { even, getDeviceSize, createFrameMuxer, record }
+module.exports = { even, getDeviceSize, createFrameMuxer, openEncoder, record }

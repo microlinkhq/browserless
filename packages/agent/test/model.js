@@ -1,14 +1,8 @@
 'use strict'
 
 const { default: test } = require('ava')
-const {
-  validateChoice,
-  actionSpace,
-  buildRequest,
-  decide,
-  decideWithLanguageModel,
-  fieldText
-} = require('../src/model')
+const { decide, decideWithLanguageModel, fieldText } = require('../src/model')
+const { validateChoice: validate } = require('../src/choice')
 const { BlockedError } = require('../src/errors')
 const { APICallError } = require('ai')
 const { state, answer, decisionModel, textModel, mockModels } = require('./fixtures/page')
@@ -31,6 +25,28 @@ const mockAnswers = () => ({
 })
 
 const REQUEST = { timeout: 1000, reasoning: 'none' }
+
+const invalidChoice = () => new TypeError('Invalid choice.')
+
+const validateChoice = (answer, ids, rounding) => validate(answer, ids, rounding, invalidChoice)
+
+const choosing = (operation, target) =>
+  decisionModel(async ({ questions }) => ({
+    answers: Object.fromEntries(
+      Object.entries(questions).map(([key, question]) => {
+        const ids = Object.keys(question.criteria)
+        return [key, answer(key === 'operation' ? operation : target, ids)]
+      })
+    ),
+    warnings: []
+  }))
+
+const offeredTo = async (observed, history = [], answers = {}) => {
+  const { decisions, calls } = mockModels(['DONE'], { targets: answers })
+  await decide(observed, 'cars', history, decisions, REQUEST)
+  const [{ state: parts, questions }] = calls
+  return { request: parts[0].value, questions }
+}
 const OPERATIONS = ['TYPE_TEXT', 'CLICK', 'WAIT', 'DONE', 'BLOCKED']
 
 test('strict choice contract accepts a normalized winning member', t => {
@@ -75,36 +91,50 @@ test('probability sum tolerance grows with the rounding the provider reports', t
   })
 })
 
-test('three ID layers: one model index for two actions on one DOM node', t => {
-  const space = actionSpace(state().actions)
-  t.is(space.elements.length, 1)
-  t.is(space.targets.TYPE_TEXT['1'].id, 'e1')
-  t.is(space.targets.CLICK['1'].id, 'e2')
-})
-
-test('select options have distinct indices for the same retained node', t => {
-  const space = actionSpace(
-    ['cheap', 'recent'].map((value, i) => ({
-      id: `e${i + 1}`,
-      node: 7,
-      kind: 'select',
-      label: `Sort → ${value}`,
-      value
-    }))
-  )
-  t.deepEqual(Object.keys(space.targets.SELECT), ['1:1', '1:2'])
-  t.is(space.targets.SELECT['1:2'].value, 'recent')
-  t.is(space.elements[0].label, 'Sort')
-})
-
-test('a literal arrow in a control label is kept', t => {
-  const space = actionSpace([
-    { id: 'e1', node: 1, kind: 'click', role: 'button', label: 'Move → Inbox', value: '' },
-    { id: 'e2', node: 2, kind: 'click', role: 'button', label: 'Move → Archive', value: '' }
-  ])
+test('select options of one control are one element with an offered target each', async t => {
+  const sort = ['cheap', 'recent'].map((value, i) => ({
+    id: `e${i + 1}`,
+    node: 7,
+    role: 'combobox',
+    kind: 'select',
+    label: 'Sort',
+    option: value,
+    value
+  }))
+  const { request, questions } = await offeredTo({ ...state(), actions: sort })
   t.deepEqual(
-    space.elements.map(element => element.label),
+    request.elements.map(element => element.label),
+    ['Sort']
+  )
+  t.deepEqual(
+    Object.values(questions.select_target.criteria).map(criteria => criteria.element),
+    ['[1:1] Sort → cheap', '[1:2] Sort → recent']
+  )
+  const decision = await decide(
+    { ...state(), actions: sort },
+    'cars',
+    [],
+    choosing('SELECT', '1:2'),
+    REQUEST
+  )
+  t.is(decision.action.value, 'recent')
+})
+
+test('a literal arrow in a control label is kept', async t => {
+  const { request, questions } = await offeredTo({
+    ...state(),
+    actions: [
+      { id: 'e1', node: 1, kind: 'click', role: 'button', label: 'Move → Inbox', value: '' },
+      { id: 'e2', node: 2, kind: 'click', role: 'button', label: 'Move → Archive', value: '' }
+    ]
+  })
+  t.deepEqual(
+    request.elements.map(element => element.label),
     ['Move → Inbox', 'Move → Archive']
+  )
+  t.deepEqual(
+    Object.values(questions.click_target.criteria).map(criteria => criteria.element),
+    ['[1] Move → Inbox', '[2] Move → Archive']
   )
 })
 
@@ -303,18 +333,19 @@ test('a failing text model is not retried', async t => {
   t.is(models.calls.length, 1)
 })
 
-test('recent actions tell the model which decisions were discarded as stale', t => {
+test('recent actions tell the model which decisions were discarded as stale', async t => {
   const history = [
     { operation: 'TYPE_TEXT', action: 'e1', text: 'bmw x3', stale: true },
     { operation: 'CLICK', action: 'e2', pageChanged: true }
   ]
-  t.deepEqual(buildRequest(state(), 'cars', history).request.state.recent_actions, [
+  const { request } = await offeredTo(state(), history)
+  t.deepEqual(request.recent_actions, [
     { operation: 'TYPE_TEXT', action: 'e1', text: 'bmw x3', stale: true },
     { operation: 'CLICK', action: 'e2', page_changed: true }
   ])
 })
 
-test('SUBMIT is offered with its own target question and a description', t => {
+test('SUBMIT is offered with its own target question', async t => {
   const populated = state()
   populated.actions.push({
     id: 'e3',
@@ -324,12 +355,13 @@ test('SUBMIT is offered with its own target question and a description', t => {
     kind: 'submit',
     value: 'bmw x3'
   })
-  const { request, space } = buildRequest(populated, 'cars', [])
-  t.regex(request.questions.operation.criteria.SUBMIT, /Press Enter/)
-  t.regex(request.questions.operation.criteria.CLICK, /Click an element/)
-  t.deepEqual(Object.keys(request.questions.submit_target.criteria), ['1'])
-  t.is(space.targets.SUBMIT['1'].id, 'e3')
-  t.deepEqual(request.state.elements[0].operations, ['TYPE_TEXT', 'CLICK', 'SUBMIT'])
+  const { request, questions } = await offeredTo(populated)
+  t.regex(questions.operation.criteria.SUBMIT, /Press Enter/)
+  t.regex(questions.operation.criteria.CLICK, /Click an element/)
+  t.deepEqual(Object.keys(questions.submit_target.criteria), ['1'])
+  t.deepEqual(request.elements[0].operations, ['TYPE_TEXT', 'CLICK', 'SUBMIT'])
+  const decision = await decide(populated, 'cars', [], choosing('SUBMIT', '1'), REQUEST)
+  t.is(decision.action.id, 'e3')
 })
 
 test('rounding only widens the tolerance when it is an integer of two or more decimals', t => {

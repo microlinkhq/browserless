@@ -38,11 +38,8 @@ module.exports = (page, opts) => {
       return ackIfActive(sessionId)
     }
 
-    // Common path: onFrame did nothing async (e.g. muxer.write applied no
-    // backpressure). Ack synchronously — no Promise/microtask hop per frame.
     if (!result || typeof result.then !== 'function') return ackIfActive(sessionId)
 
-    // Backpressure path: defer the ack until the frame is consumed.
     return Promise.resolve(result)
       .catch(() => {})
       .then(() => ackIfActive(sessionId))

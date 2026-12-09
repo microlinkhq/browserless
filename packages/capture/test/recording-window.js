@@ -1,0 +1,72 @@
+'use strict'
+
+const { default: test } = require('ava')
+
+const openRecordingWindow = require('../src/recording-window')
+
+const LONG_WINDOW_MS = 10000
+
+const recordingWindow = ({ start = async () => {}, stop = async () => {}, ...opts } = {}) =>
+  openRecordingWindow({ duration: 0, start, stop, ...opts })
+
+test('a failed navigation ends the recording window early', async t => {
+  const navigationError = new Error('navigation failed')
+  const startedAt = Date.now()
+
+  const window = await recordingWindow({
+    duration: LONG_WINDOW_MS,
+    onStarted: async () => {
+      throw navigationError
+    }
+  })
+
+  t.true(Date.now() - startedAt < LONG_WINDOW_MS / 2)
+  t.is(window.failure(), navigationError)
+  await t.throwsAsync(window.settle(), { is: navigationError })
+})
+
+test('a recorder that fails to start is the failure, and the recorder is still stopped', async t => {
+  const startError = new Error('start failed')
+  let stops = 0
+
+  const window = await recordingWindow({
+    start: async () => {
+      throw startError
+    },
+    stop: async () => {
+      stops++
+    }
+  })
+
+  t.is(stops, 1)
+  t.is(window.failure(), startError)
+})
+
+test('a recorder that fails to stop is the failure', async t => {
+  const stopError = new Error('stop failed')
+
+  const window = await recordingWindow({
+    stop: async () => {
+      throw stopError
+    }
+  })
+
+  t.is(window.failure(), stopError)
+  await t.throwsAsync(window.settle(), { is: stopError })
+})
+
+test('the first failure wins over a later stop failure', async t => {
+  const navigationError = new Error('navigation failed')
+
+  const window = await recordingWindow({
+    untilLoaded: true,
+    onStarted: async () => {
+      throw navigationError
+    },
+    stop: async () => {
+      throw new Error('stop failed')
+    }
+  })
+
+  t.is(window.failure(), navigationError)
+})

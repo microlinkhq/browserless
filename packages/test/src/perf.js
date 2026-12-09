@@ -5,7 +5,6 @@ const { readFileSync } = require('node:fs')
 const path = require('node:path')
 const vm = require('node:vm')
 
-// Same page, interleaved, so a slow runner slows the base and the pull request together.
 // The 10% band is timer noise, matching the agent snapshot gate.
 const slowerThanBase = (head, base) => head > base * 1.1 && head > base + 1
 

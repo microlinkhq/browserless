@@ -1,28 +1,16 @@
 'use strict'
 
-const pReflect = require('p-reflect')
 const { default: test } = require('ava')
 
 const createScreenshot = require('..')
+const { createGoto, createPage: createFakePage } = require('@browserless/test/fake')
 
 const BOX = { x: 10, y: 20, width: 320, height: 120 }
 
-const createGoto = () => {
-  const goto = async () => ({ response: { headers: () => ({}) } })
-  goto.run = ({ fn }) => pReflect(fn)
-  goto.timeouts = { action: () => 1000, goto: () => 1000 }
-  goto.waitUntilAuto = async () => {}
-  return goto
-}
-
 const createPage = boxes => {
-  const page = {
+  const page = createFakePage({
     waitForSelectorCalls: 0,
     screenshots: [],
-    on: () => {},
-    off: () => {},
-    isClosed: () => false,
-    evaluate: async () => undefined,
     waitForSelector: async () => {
       const box = boxes[Math.min(page.waitForSelectorCalls++, boxes.length - 1)]
       if (box instanceof Error) throw box
@@ -32,7 +20,7 @@ const createPage = boxes => {
       page.screenshots.push(opts)
       return Buffer.from('shot')
     }
-  }
+  })
   return page
 }
 
@@ -69,4 +57,15 @@ test('element screenshot throws when the re-query fails after the node detached'
   const page = createPage([null, timedOut])
   await t.throwsAsync(capture(page), { message: /detached/ })
   t.is(page.screenshots.length, 0)
+})
+
+test('createPrepare hands an element capture its clip as a viewport capture', async t => {
+  const prepare = createScreenshot.createPrepare(createGoto())
+
+  const { captureOpts } = await prepare(createPage([BOX]), 'https://example.com', {
+    waitUntil: 'load',
+    element: '#card'
+  })
+
+  t.deepEqual(captureOpts, { clip: BOX, fullPage: false })
 })

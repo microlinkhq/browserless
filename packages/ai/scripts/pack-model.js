@@ -6,15 +6,12 @@ const os = require('node:os')
 
 const { createReadStream, createWriteStream, existsSync, statSync } = require('node:fs')
 
-const { hasFile } = require('../src/find-dir')
-const { credentials, objectUrl, uploadFile } = require('./util')
+const { ADAPTATIONS, featureDir } = require('../src/adaptations')
+const { chromeSupport, hasFile } = require('../src/find-dir')
+const { localHeader, centralHeader, endRecord } = require('../src/zip')
+const { credentials, objectUrl, uploadFile } = require('../src/r2')
 
 const ZIP32_MAX = 0xffffffff
-
-const chromeSupport = (...parts) =>
-  process.platform === 'darwin'
-    ? path.join(os.homedir(), 'Library', 'Application Support', 'Google', 'Chrome', ...parts)
-    : undefined
 
 const parseArgs = argv => {
   const extra = argv.slice(2).filter(flag => flag !== '--upload')
@@ -33,12 +30,6 @@ const parseArgs = argv => {
   }
 }
 
-const ADAPTATIONS = [
-  { name: 'prompt', target: 49 },
-  { name: 'summarize', target: 51 },
-  { name: 'detect', target: 2 }
-]
-
 const resolveModelDir = root => {
   const dir = hasFile(root, 'weights.bin')
   if (!dir) throw new Error(`No weights.bin under ${root}`)
@@ -48,42 +39,12 @@ const resolveModelDir = root => {
   return dir
 }
 
-const resolveFeatureDir = (root, { name, target }) =>
-  hasFile(path.join(root, name), 'model-info.pb') ||
-  hasFile(path.join(root, String(target)), 'model-info.pb')
-
 const crcAndSize = async file => {
   const { size } = statSync(file)
   if (size > ZIP32_MAX) throw new Error(`${file} is too large for ZIP32`)
   let crc = 0
   for await (const chunk of createReadStream(file)) crc = crc32(chunk, crc)
   return { size, crc }
-}
-
-const localHeader = (name, { size, crc }) => {
-  const nameBuf = Buffer.from(name)
-  const header = Buffer.alloc(30)
-  header.writeUInt32LE(0x04034b50, 0)
-  header.writeUInt16LE(20, 4)
-  header.writeUInt32LE(crc, 14)
-  header.writeUInt32LE(size, 18)
-  header.writeUInt32LE(size, 22)
-  header.writeUInt16LE(nameBuf.length, 26)
-  return Buffer.concat([header, nameBuf])
-}
-
-const centralHeader = (name, { size, crc, offset }) => {
-  const nameBuf = Buffer.from(name)
-  const header = Buffer.alloc(46)
-  header.writeUInt32LE(0x02014b50, 0)
-  header.writeUInt16LE(20, 4)
-  header.writeUInt16LE(20, 6)
-  header.writeUInt32LE(crc, 16)
-  header.writeUInt32LE(size, 20)
-  header.writeUInt32LE(size, 24)
-  header.writeUInt16LE(nameBuf.length, 28)
-  header.writeUInt32LE(offset, 42)
-  return Buffer.concat([header, nameBuf])
 }
 
 const write = (stream, buf) =>
@@ -116,13 +77,7 @@ const writeZip = async (dest, entries) => {
     centralSize += header.length
   }
 
-  const end = Buffer.alloc(22)
-  end.writeUInt32LE(0x06054b50, 0)
-  end.writeUInt16LE(centrals.length, 8)
-  end.writeUInt16LE(centrals.length, 10)
-  end.writeUInt32LE(centralSize, 12)
-  end.writeUInt32LE(offset, 16)
-  await write(out, end)
+  await write(out, endRecord({ count: centrals.length, centralSize, centralOffset: offset }))
 
   await new Promise((resolve, reject) => out.end(err => (err ? reject(err) : resolve())))
 }
@@ -142,7 +97,7 @@ const main = async () => {
 
   let packed = 0
   for (const feature of ADAPTATIONS) {
-    const dir = resolveFeatureDir(opts.adaptation, feature)
+    const dir = featureDir(opts.adaptation, feature)
     if (!dir) continue
     packed++
     for (const name of ['model.tflite', 'model-info.pb', 'on_device_model_execution_config.pb']) {

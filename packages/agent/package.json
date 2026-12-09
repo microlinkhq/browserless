@@ -33,7 +33,8 @@
     "@browserless/cli": "workspace:*",
     "ava": "8",
     "jsdom": "31",
-    "puppeteer": "26"
+    "puppeteer": "26",
+    "typescript": "~7.0.2"
   },
   "engines": {
     "node": ">= 24"
@@ -44,7 +45,7 @@
     "LICENSE.md"
   ],
   "scripts": {
-    "test": "ava",
+    "test": "tsc -p test && ava",
     "start": "browserless exec examples/wallapop.js --no-headless",
     "benchmark": "browserless exec scripts/benchmark.js",
     "perf": "node scripts/perf-baseline.js",

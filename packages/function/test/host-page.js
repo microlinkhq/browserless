@@ -2,7 +2,9 @@
 
 const { default: test } = require('ava')
 
-const { needsBrowser, buildTemplate } = require('../src/function')
+const buildTemplate = require('../src/template')
+
+const { needsBrowser } = buildTemplate
 const createFunction = require('..')({})
 
 const noBrowser = () => {

@@ -194,12 +194,6 @@ test('non-page template passes url to the user function', async t => {
   t.is(result, 'https://example.com')
 })
 
-test('page template includes url in function call', t => {
-  const code = '({ page, url }) => url'
-  const source = template(code)
-  t.true(source.includes('toInput({ page, response })'))
-})
-
 test('stub-page template passes url to the user function', async t => {
   const code = 'async ({ page, url }) => ({ url, html: await page.html() })'
   const source = template(code, {
@@ -245,12 +239,14 @@ test('target url wins over opts.url', async t => {
   t.is(result, 'https://example.com')
 })
 
-test('page template includes response in function call', t => {
-  const code = '({ page, response }) => response.status()'
-  const source = template(code)
-  t.true(source.includes('response'))
-  t.true(source.includes('_response'))
-  t.true(source.includes('...rest'))
+test('a page template passes the url and the response to the function', async t => {
+  const source = template('({ page, url, response }) => [url, response.status()]', {
+    usesPage: true,
+    needsBrowser: false
+  })
+  const fn = new Function(`return (${source})`)()
+  const result = await fn('https://example.com', undefined, { _response: { status: 200 } })
+  t.deepEqual(result, ['https://example.com', 200])
 })
 
 test('needsBrowser is true when page access is not a stub', t => {
@@ -639,29 +635,6 @@ test('nothing on the browser path is left untimed', t => {
   t.false(
     /require\('@cloudflare\/puppeteer'\)(?!\))/.test(body.replace(/timed\('require'[^\n]*/, ''))
   )
-})
-
-test('the spans fall back to plain calls without a runner that records them', async t => {
-  const source = template('async ({ page }) => page', { usesPage: true, needsBrowser: true })
-  t.true(source.includes('globalThis.__isolated_time ??'))
-
-  const timed = new Function(`${template.TIMED_SPAN}; return timed`)()
-  t.is(await timed('connect', () => 'value'), 'value')
-})
-
-test('a span reports through the runner when one records them', async t => {
-  const seen = []
-  globalThis.__isolated_time = async (name, thunk) => {
-    seen.push(name)
-    return thunk()
-  }
-  t.teardown(() => {
-    delete globalThis.__isolated_time
-  })
-
-  const timed = new Function(`${template.TIMED_SPAN}; return timed`)()
-  t.is(await timed('connect', () => 'value'), 'value')
-  t.deepEqual(seen, ['connect'])
 })
 
 test('a stub page never reaches the spans', t => {

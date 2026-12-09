@@ -4,6 +4,7 @@ const { experimental_decide: decide } = require('ai')
 const { createTypeSafeAi } = require('@ai-sdk/typesafe-ai')
 
 const { askLanguageModel } = require('../src/model')
+const { percentile } = require('./stats')
 const agent = require('..')
 
 const DEFAULT_URL = 'https://wallapop.com'
@@ -17,11 +18,6 @@ const REQUEST = { timeout: 25000, reasoning: 'none' }
 const NINETIETH = 0.9
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
-
-const percentile = (values, fraction) => {
-  const sorted = [...values].sort((a, b) => a - b)
-  return sorted[Math.min(sorted.length - 1, Math.ceil(sorted.length * fraction) - 1)]
-}
 
 const latency = values =>
   values.length === 0

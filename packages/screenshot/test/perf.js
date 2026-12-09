@@ -1,6 +1,5 @@
 'use strict'
 
-const { readFileSync } = require('node:fs')
 const { createRequire } = require('node:module')
 const { getPage } = require('@browserless/test')
 const { default: test } = require('ava')
@@ -40,7 +39,7 @@ test.serial('screenshot hot paths stay at or under the pull request base', async
   }
   const overflowBase = baseSource('packages/screenshot/src/prepare-full-document.js')
   if (overflowBase) {
-    const headFile = readFileSync(require.resolve('../src/prepare-full-document'), 'utf8')
+    const { findTallestOverflowScroller, OVERFLOW_MIN_PX } = require('../src/prepare-full-document')
     const page = await getPage(t)
     await page.setViewport({ width: 1280, height: 800 })
     await page.setContent(denseHtml())
@@ -48,10 +47,10 @@ test.serial('screenshot hot paths stay at or under the pull request base', async
       name: 'overflow',
       ...(await timeInPage(
         page,
-        pageFn(headFile, 'function findTallestOverflowScroller', '\nconst evaluateInPage'),
+        expression(findTallestOverflowScroller.toString()),
         pageFn(overflowBase, 'function findTallestOverflowScroller', '\nconst evaluateInPage'),
         {
-          headArgs: [namedConst(headFile, 'OVERFLOW_MIN_PX')],
+          headArgs: [OVERFLOW_MIN_PX],
           baseArgs: [namedConst(overflowBase, 'OVERFLOW_MIN_PX')]
         }
       ))

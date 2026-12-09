@@ -9,6 +9,11 @@ const cacheRoot = () =>
     ? path.join(process.env.XDG_CACHE_HOME, 'browserless-ai')
     : path.join(os.homedir(), '.cache', 'browserless-ai')
 
+const chromeSupport = (...parts) =>
+  process.platform === 'darwin'
+    ? path.join(os.homedir(), 'Library', 'Application Support', 'Google', 'Chrome', ...parts)
+    : undefined
+
 const findDir = (root, predicate) => {
   if (!existsSync(root)) return
   if (predicate(root)) return root
@@ -25,4 +30,4 @@ const findDir = (root, predicate) => {
 
 const hasFile = (root, file) => findDir(root, current => existsSync(path.join(current, file)))
 
-module.exports = { cacheRoot, findDir, hasFile }
+module.exports = { cacheRoot, chromeSupport, findDir, hasFile }

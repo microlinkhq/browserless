@@ -9,30 +9,7 @@ const driver = require('./driver')
 
 const execFileAsync = promisify(execFile)
 
-// Inspect the hardware the browser actually renders on: the browser build, the
-// GPU/WebGL/WebGPU backends (resolved at runtime, in-page), and the host
-// environment / OS / CPU / memory (from Node). Optionally runs a small
-// deterministic WebGL benchmark (`report({ benchmark: true })`).
-//
-// GPU: the ANGLE renderer string (e.g. "ANGLE (Mesa, llvmpipe (LLVM 15.0.7 256
-// bits), OpenGL 4.5)") is parsed into normalized fields:
-//   - vendor / device       the GL vendor and renderer device.
-//   - type                  'software' (llvmpipe/swiftshader CPU path) or 'hardware';
-//                           a swiftshader device is the slow (~4x) fallback we
-//                           must never silently hit.
-//   - graphics              { translationLayer, name, version } — ANGLE translates
-//                           to a graphics API (OpenGL/Vulkan/Metal/Direct3D11/12).
-//                           Structured so new APIs need no schema change.
-//   - mesa / llvm / simdWidth   software-stack detail; `mesa` is NOT in the string
-//                           (ANGLE drops it), so it is read from the host package.
-// Per-version `webgl.v1`/`webgl.v2` keep the raw UNMASKED strings, the renderer
-// `capabilities` (GL MAX_* parameters) and the supported-extension list.
-//
-// memory.total is in BYTES. OS distro gates the available Mesa/LLVM (e.g. Ubuntu
-// 22.04 caps at Mesa 23.2.1 / LLVM 15). See ./driver.js and the HardwareInfo type
-// in ../../index.d.ts.
-
-const DEFAULT_ARGS = new Set(driver.defaultArgs || [])
+const DEFAULT_ARGS = new Set(driver.defaultArgs)
 
 const CAPABILITY_ENUMS = [
   'MAX_TEXTURE_SIZE',
@@ -155,7 +132,7 @@ const runBenchmark = () => {
       gl.drawArrays(gl.TRIANGLES, 0, 3)
       gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px) // force the frame to complete
     }
-    for (let i = 0; i < 3; i++) frame(i) // warmup
+    for (let i = 0; i < 3; i++) frame(i)
     const start = performance.now()
     for (let i = 0; i < FRAMES; i++) frame(i)
     const totalMs = performance.now() - start
@@ -178,7 +155,6 @@ const matchOr = (re, str) => {
   return m ? m[1] : null
 }
 
-// Split on top-level commas only (ignore those nested in parentheses).
 const splitTop = str => {
   const out = []
   let depth = 0
@@ -209,7 +185,7 @@ const parseRenderer = renderer => {
   if (wrapped && parts.length >= 3) {
     vendor = parts[0]
     rendererPart = parts.slice(1, -1).join(', ')
-    apiPart = parts[parts.length - 1] // "OpenGL 4.5" / "Vulkan 1.3.0" / "SwiftShader driver-5.0.0"
+    apiPart = parts[parts.length - 1]
   }
 
   const bits = matchOr(/(\d+) bits/, rendererPart)
@@ -217,7 +193,7 @@ const parseRenderer = renderer => {
     translationLayer: wrapped ? 'ANGLE' : null,
     vendor,
     renderer: rendererPart.replace(/\s*\(LLVM[^)]*\)/, '').trim() || null,
-    api: apiPart ? apiPart.split(/\s+/)[0] : null, // OpenGL / Vulkan / Metal / Direct3D11 / SwiftShader
+    api: apiPart ? apiPart.split(/\s+/)[0] : null,
     apiVersion: matchOr(/(\d+(?:\.\d+)+)/, apiPart),
     llvm: matchOr(/LLVM ([\d.]+)/, rendererPart),
     simdWidth: bits ? Number(bits) : null,
@@ -225,16 +201,13 @@ const parseRenderer = renderer => {
   }
 }
 
-// Directories where the loaded Mesa Gallium driver may live. The multiarch path
-// is resolved at runtime so this works on amd64 and arm64 without a hardcode.
 const GALLIUM_LIB_DIRS = [
   `/usr/lib/${process.arch === 'arm64' ? 'aarch64' : 'x86_64'}-linux-gnu`,
   '/usr/lib',
   '/usr/local/lib'
 ]
 
-// Modern Mesa ships the version in the shared-object filename, e.g.
-// `libgallium-26.1.3.so`. Pure so it can be unit-tested without a filesystem.
+// Modern Mesa ships the version in the shared-object filename (libgallium-26.1.3.so)
 const parseGalliumVersion = filenames => {
   for (const name of filenames) {
     const m = /^libgallium-(\d+\.\d+(?:\.\d+)?)\.so$/.exec(name)
@@ -253,12 +226,10 @@ const readMesaVersion = async () => {
     try {
       const version = parseGalliumVersion(readdirSync(dir))
       if (version) return version
-    } catch {
-      // dir absent / unreadable — try the next candidate.
-    }
+    } catch {}
   }
   try {
-    // Default output is `<name>\t<version>`; take the version field.
+    // dpkg-query prints `<name>\t<version>`
     const { stdout } = await execFileAsync('dpkg-query', ['-W', 'libgl1-mesa-dri'], {
       timeout: 1000
     })
@@ -270,17 +241,20 @@ const readMesaVersion = async () => {
 }
 
 const readGpu = async page => {
-  const contexts = await page.evaluate(readBackend, CAPABILITY_ENUMS) // { v1, v2 }
+  const contexts = await page.evaluate(readBackend, CAPABILITY_ENUMS)
   const webgpu = await page.evaluate(readWebGPU)
   const parsed = parseRenderer(contexts.v1.unmaskedRenderer || contexts.v2.unmaskedRenderer || null)
+  // ANGLE drops mesa from the renderer string, so it is read from the host
   const mesa = parsed.vendor === 'Mesa' ? await readMesaVersion() : null
   return {
     vendor: parsed.vendor ?? null,
-    device: parsed.renderer ?? null, // "renderer" means different things per driver
+    device: parsed.renderer ?? null,
+    // a swiftshader device is the ~4x slower software fallback
     type: parsed.renderer ? (parsed.software ? 'software' : 'hardware') : null,
     graphics: {
-      translationLayer: parsed.translationLayer ?? null, // ANGLE (not a graphics driver)
-      name: parsed.api ?? null, // OpenGL / Vulkan / Metal / Direct3D11 / Direct3D12
+      // ANGLE is a translation layer, not a graphics driver
+      translationLayer: parsed.translationLayer ?? null,
+      name: parsed.api ?? null,
       version: parsed.apiVersion ?? null
     },
     ...(mesa ? { mesa } : {}),
@@ -291,7 +265,6 @@ const readGpu = async page => {
   }
 }
 
-// The full launch command line, via CDP; null if unavailable.
 const readCommandLine = async browser => {
   try {
     const cdp = await browser.target().createCDPSession()
@@ -306,9 +279,6 @@ const readCommandLine = async browser => {
   }
 }
 
-// Drop the executable path, positional URL and env-specific / sensitive flags
-// (data dirs, extension paths, debug ports, logging), keeping the rendering-
-// relevant switches useful for debugging regressions.
 const OMIT_ARG =
   /^--(user-data-dir|data-path|disk-cache-dir|load-extension|disable-extensions-except|allowlisted-extension-id|remote-debugging-port|remote-debugging-pipe|crash-dumps-dir|log-file|enable-logging|flag-switches-begin|flag-switches-end|field-trial-handle|variations-)/
 
@@ -337,7 +307,7 @@ const readBrowser = async page => {
     // detect headless from the launch command line, falling back to the string.
     const argv = await readCommandLine(browser)
     const headless = argv ? argv.some(arg => /^--headless/.test(arg)) : /headless/i.test(product)
-    const execPath = (typeof browser.process === 'function' && browser.process()?.spawnfile) || ''
+    const execPath = browser.process()?.spawnfile || ''
     const channel = matchOr(/\b(stable|beta|dev|canary|unstable)\b/i, execPath)
     const build = detectBuild(execPath)
     const args = argv ? sanitizeArgs(argv) : null
@@ -347,9 +317,6 @@ const readBrowser = async page => {
       headless,
       ...(channel ? { channel: channel.toLowerCase() } : {}),
       ...(build ? { build } : {}),
-      // arguments: full sanitized command line; customArguments: only the flags
-      // this app intentionally adds (driver.defaultArgs), excluding Chromium/
-      // Puppeteer defaults — the ones to check when debugging config changes.
       ...(args
         ? { arguments: args, customArguments: args.filter(arg => DEFAULT_ARGS.has(arg)) }
         : {})
@@ -359,7 +326,6 @@ const readBrowser = async page => {
   }
 }
 
-// Distro pretty name (e.g. "Ubuntu 22.04.4 LTS"); null off Linux or if absent.
 const readDistro = () => {
   try {
     const line = readFileSync('/etc/os-release', 'utf8')
@@ -398,57 +364,51 @@ const readEnvironment = flags => ({
     /docker|kubepods|containerd|lxc|crio/i.test(readCgroup())
 })
 
-// All CPU feature flags (e.g. sse4_2, avx, avx2). Best-effort from /proc/cpuinfo
-// (Linux only); undefined elsewhere.
-const readFlags = () => {
+const readCpuInfo = () => {
   try {
-    const line = readFileSync('/proc/cpuinfo', 'utf8')
-      .split('\n')
-      .find(l => /^(flags|Features)\b/.test(l))
-    if (!line) return undefined
-    const flags = line.split(':')[1].trim().split(/\s+/)
-    return flags.length ? flags : undefined
+    return readFileSync('/proc/cpuinfo', 'utf8').split('\n')
   } catch {
-    return undefined
+    return []
   }
 }
 
-// Physical core count from /proc/cpuinfo: unique (physical id, core id) pairs.
-// undefined off Linux or when topology is hidden (then we fall back to threads).
-const readCoreCount = () => {
-  try {
-    const ids = new Set()
-    let phys = '0'
-    for (const line of readFileSync('/proc/cpuinfo', 'utf8').split('\n')) {
-      if (line.startsWith('physical id')) phys = line.split(':')[1].trim()
-      else if (line.startsWith('core id')) ids.add(`${phys}:${line.split(':')[1].trim()}`)
-    }
-    return ids.size || undefined
-  } catch {
-    return undefined
-  }
+const readCpuInfoValue = line => line.split(':')[1]?.trim()
+
+const readFlags = cpuInfo => {
+  const line = cpuInfo.find(l => /^(flags|Features)\b/.test(l))
+  const value = line && readCpuInfoValue(line)
+  if (value === undefined) return undefined
+  const flags = value.split(/\s+/)
+  return flags.length ? flags : undefined
 }
 
-// os.cpus() reports speed 0 in many containers/VMs; fall back to /proc/cpuinfo.
-const readMhz = () => {
-  try {
-    const line = readFileSync('/proc/cpuinfo', 'utf8')
-      .split('\n')
-      .find(l => l.startsWith('cpu MHz'))
-    const mhz = line ? Math.round(parseFloat(line.split(':')[1])) : NaN
-    return Number.isFinite(mhz) && mhz > 0 ? mhz : undefined
-  } catch {
-    return undefined
+const readCoreCount = cpuInfo => {
+  const ids = new Set()
+  let phys = '0'
+  for (const line of cpuInfo) {
+    if (!line.startsWith('physical id') && !line.startsWith('core id')) continue
+    const value = readCpuInfoValue(line)
+    if (value === undefined) return undefined
+    if (line.startsWith('physical id')) phys = value
+    else ids.add(`${phys}:${value}`)
   }
+  return ids.size || undefined
 }
 
-const readCpu = flags => {
+// os.cpus() reports speed 0 in many containers/VMs
+const readMhz = cpuInfo => {
+  const line = cpuInfo.find(l => l.startsWith('cpu MHz'))
+  const mhz = line ? Math.round(parseFloat(line.split(':')[1])) : NaN
+  return Number.isFinite(mhz) && mhz > 0 ? mhz : undefined
+}
+
+const readCpu = (cpuInfo, flags) => {
   const cpus = os.cpus() || []
   const threads = cpus.length
-  const speed = cpus[0]?.speed || readMhz() // omit when unknown rather than report 0
+  const speed = cpus[0]?.speed || readMhz(cpuInfo)
   return {
     model: cpus[0]?.model,
-    cores: readCoreCount() ?? threads,
+    cores: readCoreCount(cpuInfo) ?? threads,
     threads,
     ...(speed ? { speed } : {}),
     arch: process.arch,
@@ -459,14 +419,15 @@ const readCpu = flags => {
 const report =
   page =>
     async ({ benchmark = false } = {}) => {
-      const flags = readFlags()
+      const cpuInfo = readCpuInfo()
+      const flags = readFlags(cpuInfo)
       const [browser, gpu] = await Promise.all([readBrowser(page), readGpu(page)])
       const result = {
         browser,
         environment: readEnvironment(flags),
         os: readOsInfo(),
-        cpu: readCpu(flags),
-        memory: { total: os.totalmem() }, // bytes
+        cpu: readCpu(cpuInfo, flags),
+        memory: { total: os.totalmem() },
         gpu
       }
       if (benchmark) {
@@ -480,3 +441,5 @@ module.exports = report
 module.exports.parseRenderer = parseRenderer
 module.exports.parseGalliumVersion = parseGalliumVersion
 module.exports.detectBuild = detectBuild
+module.exports.readFlags = readFlags
+module.exports.readCoreCount = readCoreCount

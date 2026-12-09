@@ -4,7 +4,7 @@ const { runServer, getBrowserContext, getBrowserWSEndpoint } = require('@browser
 const puppeteer = require('puppeteer')
 const { default: test } = require('ava')
 
-const { getClientHints } = require('../src/client-hints')
+const HOST_PLATFORM = require('./fixtures/host-platform')
 
 test('setup `scripts`', async t => {
   const browserless = await getBrowserContext(t)
@@ -78,9 +78,8 @@ test('Chrome user agent sends matching client hints', async t => {
 
   t.true(requests[0]['sec-ch-ua'].includes(`"Google Chrome";v="${major}"`))
   t.true(state.brands.some(({ brand, version }) => brand === 'Google Chrome' && version === major))
-  const { platform, userAgentMetadata } = getClientHints(state.userAgent)
-  t.is(state.hints.platform, userAgentMetadata.platform)
-  t.is(state.platform, platform)
+  t.is(state.hints.platform, HOST_PLATFORM.clientHint)
+  t.is(state.platform, HOST_PLATFORM.navigator)
 })
 
 test('Windows and Linux user agents send matching client hints', async t => {
@@ -158,11 +157,9 @@ test('non Chrome user agents get no fabricated client hints', async t => {
 })
 
 test('handle page disconnections', async t => {
-  t.plan(1)
+  t.plan(2)
   const browserless = await getBrowserContext(t, { retry: 0 })
-  const onPageRequest = req => {
-    console.log('req.url', req.url)
-  }
+  const onPageRequest = () => {}
   const intercept = browserless.withPage((page, goto) => async url => {
     await page.close()
 
@@ -173,6 +170,7 @@ test('handle page disconnections', async t => {
     })
 
     t.deepEqual(Object.keys(result), ['response', 'device', 'error'])
+    t.truthy(result.error)
   })
 
   await intercept('chrome://version')
@@ -241,8 +239,6 @@ test('handle page.goto hanging', async t => {
 test('goto timeout resolves response as undefined (not a settlement object)', async t => {
   const browserless = await getBrowserContext(t)
   const url = await runServer(t, () => {
-    // accept the connection but never send headers/body: page.goto gets no
-    // navigation response, so stopLoadingOnTimeout wins the race on timeout
     return new Promise(() => {})
   })
 
@@ -252,36 +248,23 @@ test('goto timeout resolves response as undefined (not a settlement object)', as
   })
 
   const response = await run()
-  // on timeout there is no navigation response: must be falsy, never the
-  // `{ isFulfilled, value, ... }` object that `pReflect` would otherwise leak
   t.falsy(response)
 })
 
 test('abortTypes keeps behavior with duplicated resource types', async t => {
   const browserless = await getBrowserContext(t)
-  const url = await runServer(t, ({ res }) => {
+  let imageRequests = 0
+  const url = await runServer(t, ({ req, res }) => {
+    if (req.url === '/asset.png') imageRequests += 1
     res.setHeader('content-type', 'text/html')
     res.end('<html><body><img src="/asset.png"><h1>ok</h1></body></html>')
   })
 
-  const run = browserless.withPage((page, goto) => async () => {
-    const outcomes = []
+  await browserless.withPage((page, goto) => async () => {
+    await goto(page, { url, abortTypes: ['image', 'image', 'font'] })
+  })()
 
-    await goto(page, {
-      url,
-      abortTypes: ['image', 'image', 'font'],
-      onPageRequest: req => {
-        const resourceType = req.resourceType()
-        if (resourceType !== 'image') return
-        outcomes.push(resourceType)
-      }
-    })
-
-    return outcomes
-  })
-
-  const outcomes = await run()
-  t.true(outcomes.length >= 1)
+  t.is(imageRequests, 0)
 })
 
 test('abortTypes is scoped per goto call on the same page', async t => {
@@ -565,20 +548,22 @@ test('supports waitForSelector and waitForFunction in the same navigation', asyn
     `)
   })
 
-  const run = browserless.withPage(
-    (page, goto) => async () =>
-      goto(page, {
-        url,
-        waitUntil: 'load',
-        adblock: false,
-        waitForSelector: '#late',
-        waitForFunction: () => window.__ready === true,
-        timeout: 2000
-      })
-  )
+  const run = browserless.withPage((page, goto) => async () => {
+    await goto(page, {
+      url,
+      waitUntil: 'load',
+      adblock: false,
+      waitForSelector: '#late',
+      waitForFunction: () => window.__ready === true,
+      timeout: 2000
+    })
+    return page.evaluate(() => ({
+      late: Boolean(document.getElementById('late')),
+      ready: window.__ready === true
+    }))
+  })
 
-  const { response } = await run()
-  t.true(response.ok())
+  t.deepEqual(await run(), { late: true, ready: true })
 })
 
 const readEmulation = page =>

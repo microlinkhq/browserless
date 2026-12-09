@@ -60,9 +60,4 @@ module.exports = async uint8array => {
   return isWhiteSampledImage(data, info)
 }
 
-module.exports.SAMPLE_PERCENTAGE = SAMPLE_PERCENTAGE
-module.exports.SAMPLE_STEP_SIZE = SAMPLE_STEP_SIZE
-module.exports.WHITE_PIXEL_THRESHOLD = WHITE_PIXEL_THRESHOLD
-module.exports.WHITE_COLOR_VARIANCE_TOLERANCE = WHITE_COLOR_VARIANCE_TOLERANCE
-module.exports.blendOnWhite = blendOnWhite
 module.exports.isWhiteSampledImage = isWhiteSampledImage

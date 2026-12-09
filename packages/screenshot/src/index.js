@@ -9,28 +9,25 @@ const pReflect = require('p-reflect')
 const isTransientContextLoss = require('./is-transient-context-loss')
 const isWhiteScreenshot = require('./is-white-screenshot')
 const createSettle = require('./settle')
+const { waitForViewportImages } = require('./viewport-images')
 const { evaluateIsolated } = require('./evaluate-isolated')
 const waitForPrism = require('./pretty')
-const prettyTimeSpan = require('./time-span')
+const timeSpan = require('./time-span')
 const overlay = require('./overlay')
-const { waitForDomStability } = require('./wait-for-dom')
 const {
   expandOverflow,
+  waitForDomStability,
   scrollFullPageToLoadContent,
   prepareFullDocument,
   resolveScrollTimeout,
   tryHydrateScroll
 } = require('./prepare-full-document')
 
-const timeSpan = require('@kikobeats/time-span')()
-
 const ELEMENT_CLIP_ATTEMPTS = 2
 
-// No pacing here on purpose: `waitUntilAuto` is a network-idle wait, which on a
-// live page costs at least its idle window (~500ms) and at most what is left of
-// the budget. The runaway case was never a fast loop — it was retrying a page
-// that was gone, where the wait returns instantly. Classify that and the loop
-// paces itself on real work.
+// No pacing on purpose: on a live page `waitUntilAuto` costs at least its
+// idle window. The runaway case was retrying a page that was gone, where the
+// wait returns instantly, so that case is classified instead.
 const captureWithNavigationRetry = async (capture, { page, goto, timeout }) => {
   const elapsed = timeSpan()
   const remaining = () => timeout - elapsed()
@@ -46,12 +43,13 @@ const captureWithNavigationRetry = async (capture, { page, goto, timeout }) => {
   }
 }
 
-const getPageMeta = page =>
-  evaluateIsolated(page, () => ({
-    title: document.title || '',
-    bodyText: document.body ? document.body.innerText || '' : '',
-    url: window.location.href || ''
-  }))
+const readPageMeta = () => ({
+  title: document.title || '',
+  bodyText: document.body ? document.body.innerText || '' : '',
+  url: window.location.href || ''
+})
+
+const getPageMeta = page => evaluateIsolated(page, readPageMeta)
 
 const defaultIsPageReady = ({ isWhite }) => !isWhite
 
@@ -67,68 +65,8 @@ const checkPageReady = async (page, { isPageReady, response, screenshot, isWhite
   return !pageReadyResult.isRejected && !!pageReadyResult.value
 }
 
-// One pass over on-screen images. A rendered bitmap fully inside the viewport
-// is decoded so the shot does not land mid-decode. Chrome never settles that
-// decode while the load is unfinished, so an image that draws nothing is left
-// alone: an empty box, a `visibility: hidden` slide (including one hidden by an
-// ancestor), or `content-visibility: hidden` on the image or an ancestor. A
-// visible image that intersects the viewport and has not loaded is pending:
-// the auto retry treats that as not ready. A finished broken image is not
-// pending — waiting will not load it. Opacity is ignored so a fade-in hero
-// still counts. Callers that only need the decode ignore the flag.
-const waitForViewportImages = (page, { decode = true } = {}) =>
-  evaluateIsolated(
-    page,
-    async shouldDecode => {
-      const viewH = window.innerHeight || document.documentElement.clientHeight
-      const viewW = window.innerWidth || document.documentElement.clientWidth
-      const decodes = []
-      let pending = false
-      const rendered = el =>
-        (typeof el.checkVisibility !== 'function' ||
-          el.checkVisibility({ visibilityProperty: true })) &&
-        window.getComputedStyle(el).contentVisibility !== 'hidden'
-
-      for (const el of document.querySelectorAll('img:not([aria-hidden="true"])')) {
-        const { top, left, bottom, right, width, height } = el.getBoundingClientRect()
-        const hasPixels = el.naturalWidth > 0 && el.naturalHeight > 0
-
-        if (
-          shouldDecode &&
-          hasPixels &&
-          width > 0 &&
-          height > 0 &&
-          top >= 0 &&
-          left >= 0 &&
-          bottom <= viewH &&
-          right <= viewW &&
-          rendered(el)
-        ) {
-          decodes.push(el.decode())
-        }
-
-        if (pending || width < 32 || height < 32) continue
-        if (bottom <= 0 || right <= 0 || top >= viewH || left >= viewW) continue
-        if (!rendered(el)) continue
-
-        const src = el.currentSrc || el.getAttribute('src') || ''
-        const lazy =
-          el.getAttribute('data-src') ||
-          el.getAttribute('data-srcset') ||
-          el.getAttribute('data-lazy-src')
-        if ((src === '' || src.startsWith('data:')) && lazy) pending = true
-        else if (!hasPixels && !el.complete) pending = true
-      }
-
-      // A rejected decode must not hide a sibling that is still pending.
-      if (shouldDecode) await Promise.all(decodes).catch(() => {})
-      return pending
-    },
-    decode
-  )
-
-// A timed-out decode rejects the whole call. Re-read the flag without waiting,
-// so a skeleton is still not ready.
+// A timed-out decode rejects the whole goto.run call. Re-read the flag without
+// waiting, so a skeleton is still not ready.
 const pendingViewportImages = async (page, goto, timeout) => {
   if (timeout <= 0) return false
   const settled = await goto.run({
@@ -146,20 +84,12 @@ const pendingViewportImages = async (page, goto, timeout) => {
 // delivering frames entirely, so the gesture must still restore and resolve.
 const NUDGE_FRAME_MS = 100
 
-/**
- * One viewport of scroll and back, so an intersection observer on a hero
- * requests its asset before the readiness check. The document is stretched
- * for the gesture when the page itself does not overflow. The scroll is
- * instant: `scroll-behavior: smooth` must not leave the shot mid-animation.
- *
- * @param {import('puppeteer').Page} page
- * @returns {Promise<void>}
- */
+// The scroll is instant: `scroll-behavior: smooth` would leave the shot mid-animation.
 const nudgeViewport = page =>
   evaluateIsolated(
     page,
-    timeoutMs =>
-      new Promise(resolve => {
+    function scrollViewportAndBack (timeoutMs) {
+      return new Promise(resolve => {
         const root = document.scrollingElement || document.documentElement
         const behaviorNode = document.documentElement
         const previousHeight = root.style.height
@@ -195,7 +125,8 @@ const nudgeViewport = page =>
         } catch {
           finish()
         }
-      }),
+      })
+    },
     NUDGE_FRAME_MS
   )
 
@@ -283,13 +214,13 @@ const intersectClip = (clip, viewport) => {
   }
 }
 
+const readDocumentScrollSize = () => ({
+  width: document.documentElement.scrollWidth,
+  height: document.documentElement.scrollHeight
+})
+
 const readDocumentSize = async page => {
-  const size = await pReflect(
-    evaluateIsolated(page, () => ({
-      width: document.documentElement.scrollWidth,
-      height: document.documentElement.scrollHeight
-    }))
-  )
+  const size = await pReflect(evaluateIsolated(page, readDocumentScrollSize))
   if (size.isRejected || size.value == null) return null
   const { width, height } = size.value
   return width > 0 && height > 0 ? size.value : null
@@ -370,7 +301,10 @@ const viewportProbe = opts => {
   return opts.omitBackground ? viewportCapture(opts) : PROBE_OPTS
 }
 
-const actionTimeout = ({ stepTimeout }) => stepTimeout
+const READY_BUDGETS = {
+  step: ({ stepTimeout }) => stepTimeout,
+  load: ({ timeout, stepTimeout }) => timeout ?? stepTimeout
+}
 
 const createPrepare = goto => {
   const beforeCapture = async (page, response, opts, timeout) => {
@@ -475,13 +409,13 @@ const createPrepare = goto => {
       waitUntil,
       isPageReady = defaultIsPageReady,
       probe = viewportProbe,
-      readyTimeout = actionTimeout,
+      readyTimeout = READY_BUDGETS.step,
       codeScheme,
       ...opts
     }
   ) => {
     const stepTimeout = goto.timeouts.action(opts.timeout)
-    const duration = prettyTimeSpan()
+    const duration = timeSpan()
 
     if (waitUntil !== 'auto') {
       const { response } = await goto(page, { ...opts, url, waitUntil })
@@ -545,9 +479,48 @@ const dismissDialogs = async (page, fn) => {
   }
 }
 
+const forDocument = ({ element, codeScheme, omitBackground, ...opts }) => ({
+  ...opts,
+  fullPage: true
+})
+
+const createCapture = goto => {
+  const prepareCapture = createPrepare(goto)
+
+  const OUTPUT_BUDGETS = {
+    action: timeout => goto.timeouts.action(timeout),
+    scroll: timeout => resolveScrollTimeout(goto, timeout)
+  }
+
+  const prepare = (page, url, { readyTimeout, ...opts }, { document = false, readyBudget } = {}) =>
+    prepareCapture(page, url, {
+      ...(document ? forDocument(opts) : opts),
+      readyTimeout: READY_BUDGETS[readyBudget] ?? readyTimeout
+    })
+
+  const output = (page, { expand = false, take, budget = 'action' }, { timeout } = {}) =>
+    captureWithNavigationRetry(
+      async () => {
+        if (expand) await pReflect(expandOverflow(page))
+        return take()
+      },
+      { page, goto, timeout: OUTPUT_BUDGETS[budget](timeout) }
+    )
+
+  const capture = (page, url, opts, { render, ...control }) =>
+    dismissDialogs(page, async () =>
+      render(await prepare(page, url, opts, control), step => output(page, step, opts))
+    )
+
+  capture.prepare = (page, url, opts, control) =>
+    dismissDialogs(page, () => prepare(page, url, opts, control))
+  capture.output = (page, step, opts) => dismissDialogs(page, () => output(page, step, opts))
+  return capture
+}
+
 module.exports = ({ goto, ...gotoOpts }) => {
   goto = goto || createGoto(gotoOpts)
-  const prepare = createPrepare(goto)
+  const capture = createCapture(goto)
 
   return function screenshot (page) {
     return async (
@@ -563,52 +536,38 @@ module.exports = ({ goto, ...gotoOpts }) => {
     ) => {
       if (opts.quality !== undefined && !isLossy(opts)) opts.quality = undefined
 
-      const captureExpanded = (expand, screenshotOpts, timeout) =>
-        captureWithNavigationRetry(
-          async () => {
-            if (expand) await pReflect(expandOverflow(page))
-            return page.screenshot(await fullPageScreenshotOpts(page, screenshotOpts))
-          },
-          { page, goto, timeout }
-        )
+      const shoot = screenshotOpts => async () =>
+        page.screenshot(await fullPageScreenshotOpts(page, screenshotOpts))
 
-      return dismissDialogs(page, async () => {
-        const {
-          captureOpts,
-          isReady,
-          screenshot: probe
-        } = await prepare(page, url, {
-          ...opts,
-          codeScheme,
-          waitUntil,
-          isPageReady
-        })
-
-        let screenshot = probe
+      const outputStep = ({ captureOpts, isReady }) => {
         if (waitUntil !== 'auto') {
-          screenshot = await captureExpanded(
-            opts.fullPage,
-            { ...opts, ...captureOpts },
-            goto.timeouts.action(opts.timeout)
-          )
-        } else if (opts.fullPage) {
-          screenshot = await captureExpanded(
-            isReady,
-            { ...opts, fullPage: true },
-            resolveScrollTimeout(goto, opts.timeout)
-          )
+          return { expand: opts.fullPage, take: shoot({ ...opts, ...captureOpts }) }
         }
+        if (opts.fullPage) {
+          return {
+            expand: isReady,
+            take: shoot({ ...opts, fullPage: true }),
+            budget: 'scroll'
+          }
+        }
+      }
 
+      const render = async (prepared, output) => {
+        const step = outputStep(prepared)
+        const screenshot = step === undefined ? prepared.screenshot : await output(step)
         const image =
           Object.keys(overlayOpts).length === 0
             ? screenshot
             : await overlay(screenshot, { ...opts, ...overlayOpts, viewport: page.viewport() })
         return encodeScreenshot(image, encoding)
-      })
+      }
+
+      return capture(page, url, { ...opts, codeScheme, waitUntil, isPageReady }, { render })
     }
   }
 }
 
+module.exports.createCapture = createCapture
 module.exports.createPrepare = createPrepare
 module.exports.dismissDialogs = dismissDialogs
 module.exports.captureWithNavigationRetry = captureWithNavigationRetry

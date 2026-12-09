@@ -223,6 +223,88 @@ test('a hung or failed browser version lookup runs once per browser', async t =>
   }
 })
 
+test('a browser version lookup slower than one navigation budget still reaches later navigations', async t => {
+  const userAgentOverrides = []
+  const browser = {
+    version: () => new Promise(resolve => setTimeout(resolve, 300, 'HeadlessChrome/999.0.0.0'))
+  }
+  const page = createMockPage({ browser, userAgentOverrides })
+
+  await goto(page, {
+    url: 'about:blank',
+    headers: { 'user-agent': macUserAgent('152.0.0.0') },
+    timeout: 1000,
+    waitUntil: 'load',
+    adblock: false
+  })
+  await goto(page, { url: 'about:blank', waitUntil: 'load', adblock: false })
+
+  t.is(userAgentOverrides[0].userAgentMetadata.fullVersion, '152.0.0.0')
+  t.true(userAgentOverrides[1].userAgent.includes('Chrome/999.0.0.0'))
+  t.is(userAgentOverrides[1].userAgentMetadata.fullVersion, '999.0.0.0')
+})
+
+test('a default device navigation waits for the browser version however short its timeout', async t => {
+  const userAgentOverrides = []
+  const browser = {
+    version: () => new Promise(resolve => setTimeout(resolve, 300, 'HeadlessChrome/999.0.0.0'))
+  }
+  const page = createMockPage({ browser, userAgentOverrides })
+
+  await goto(page, { url: 'about:blank', timeout: 1000, waitUntil: 'load', adblock: false })
+
+  t.true(userAgentOverrides[0].userAgent.includes('Chrome/999.0.0.0'))
+})
+
+test('a failed browser version lookup does not stop a default device navigation', async t => {
+  const userAgentOverrides = []
+  const browser = { version: () => Promise.reject(new Error('Target closed')) }
+  const page = createMockPage({ browser, userAgentOverrides })
+
+  await goto(page, { url: 'about:blank', waitUntil: 'load', adblock: false })
+
+  t.is(userAgentOverrides.length, 1)
+  t.true(userAgentOverrides[0].userAgent.startsWith('Mozilla/5.0'))
+})
+
+test('a navigation without a device or a viewport leaves the viewport alone', async t => {
+  const browser = { version: () => Promise.resolve('Chrome/152.0.7977.83') }
+  const page = createMockPage({ browser, userAgentOverrides: [] })
+  const connection = {}
+  page._client = () => ({ send: () => Promise.resolve(), connection: () => connection })
+  const viewports = []
+  page.setViewport = viewport => {
+    viewports.push(viewport)
+    return Promise.resolve()
+  }
+  const navigate = viewport =>
+    goto(page, { url: 'about:blank', device: '', viewport, waitUntil: 'load', adblock: false })
+
+  await navigate(undefined)
+  await navigate({})
+  await navigate({ width: 800, height: 600 })
+
+  t.deepEqual(viewports, [{ width: 800, height: 600 }])
+})
+
+test('a flattenShadowDOM failure is returned as the navigation error', async t => {
+  const browser = { version: () => Promise.resolve('Chrome/152.0.7977.83') }
+  const page = createMockPage({ browser, userAgentOverrides: [] })
+  const flattenError = new Error('flatten failed')
+  page.mainFrame = () => ({
+    isolatedRealm: () => ({ evaluate: () => Promise.reject(flattenError) })
+  })
+
+  const { error } = await goto(page, {
+    url: 'about:blank',
+    flattenShadowDOM: true,
+    waitUntil: 'load',
+    adblock: false
+  })
+
+  t.is(error, flattenError)
+})
+
 test('a reduced user agent header gets the browser full version on the first navigation', async t => {
   const userAgentOverrides = []
   const browser = { version: () => Promise.resolve('Chrome/152.0.7977.83') }
@@ -245,4 +327,24 @@ test('non Chrome user agents get no client hints', t => {
   ]
 
   for (const userAgent of userAgents) t.deepEqual(getClientHints(userAgent), {}, userAgent)
+})
+
+test('the headers the caller passes are left untouched', async t => {
+  const userAgentOverrides = []
+  const browser = { version: () => Promise.resolve('Chrome/152.0.7977.83') }
+  const page = createMockPage({ browser, userAgentOverrides })
+  const headers = Object.freeze({ 'x-foo': 'bar' })
+
+  await goto(page, { url: 'about:blank', headers, waitUntil: 'load', adblock: false })
+
+  t.deepEqual(headers, { 'x-foo': 'bar' })
+  t.true(userAgentOverrides[0].userAgent.includes('Chrome/152.0.7977.83'))
+})
+
+test('a fuzzy default device resolves the same viewport as its exact name', t => {
+  const exact = createGoto({ timeout: 10000, defaultDevice: 'Macbook Pro 13' })
+  const fuzzy = createGoto({ timeout: 10000, defaultDevice: 'macbook pro 13' })
+
+  t.truthy(exact.defaultViewport)
+  t.deepEqual(fuzzy.defaultViewport, exact.defaultViewport)
 })

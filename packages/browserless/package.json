@@ -49,10 +49,20 @@
     "superlock": "~1.4.2"
   },
   "devDependencies": {
+    "@browserless/test": "workspace:*",
+    "async-listen": "latest",
     "ava": "8",
     "ps-list": "7",
     "puppeteer": "26",
     "tinyspawn": "latest"
+  },
+  "peerDependencies": {
+    "puppeteer-core": "26"
+  },
+  "peerDependenciesMeta": {
+    "puppeteer-core": {
+      "optional": true
+    }
   },
   "engines": {
     "node": ">= 24"
@@ -62,7 +72,8 @@
     "src"
   ],
   "scripts": {
-    "test": "ava"
+    "test": "ava",
+    "test:e2e": "EVASIONS_E2E=1 ava test/evasions-e2e.js"
   },
   "license": "MIT",
   "ava": {

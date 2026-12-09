@@ -1,6 +1,11 @@
 'use strict'
 
-const { ensureError, browserTimeout, contextDisconnected } = require('@browserless/errors')
+const {
+  ensureError,
+  browserTimeout,
+  contextDisconnected,
+  isRetryable
+} = require('@browserless/errors')
 const createScreenshot = require('@browserless/screenshot')
 const debug = require('debug-logfmt')('browserless')
 const createGoto = require('@browserless/goto')
@@ -138,11 +143,10 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
       const duration = debug.duration('createPage')
       const browserContext = await getBrowserContext()
       const page = await browserContext.newPage()
-      const browser = typeof page.browser === 'function' ? page.browser() : undefined
       const metadata = {
         id: page._client().id(),
         contextId: browserContext.id,
-        browserPid: browser ? driver.pid(browser) : undefined
+        browserPid: driver.pid(page.browser())
       }
       pageMetadata.set(page, metadata)
       duration({ name, ...metadata })
@@ -177,7 +181,7 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
                 debug('closePage:timeout:error', { message, code, name })
               })
             }, timeout)
-            if (typeof timer.unref === 'function') timer.unref()
+            timer.unref()
             return timer
           }
 
@@ -187,9 +191,6 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
             closePageTimeout = startCloseTimeout()
             const value = await fn(page, goto)(...args)
             if (isAbandoned()) throw contextDisconnected()
-            // A timeout already rejected the caller, who never received this
-            // page. Retaining it would clear the in-call watchdog and arm a
-            // new one with nobody holding the page.
             if (keepPage && !isRejected) isRetained = true
             else await closePage(page, `${name}:success`)
             return value
@@ -197,10 +198,6 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
             await closePage(page, `${name}:error`)
             if (!isRejected) throw ensureError(error)
           } finally {
-            // The in-call watchdog ends with the call. A retained page gets a
-            // fresh window of this same timeout, measured from handover.
-            // The owner has to finish or close the page inside that window.
-            // Failed attempts already closed their page, so only the last one retains.
             if (closePageTimeout) clearTimeout(closePageTimeout)
             if (isRetained) startCloseTimeout()
           }
@@ -213,15 +210,9 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
               debug('onFailedAttempt', { name: error.name, code: error.code, isRejected })
               if (error.name === 'AbortError') throw error
               if (isRejected) throw new AbortError()
-              const isRetryable =
-                error.code === 'EBRWSRCONTEXTCONNRESET' || error.code === 'EPROTOCOL'
-              if (!isRetryable) throw error
+              if (!isRetryable(error)) throw error
               if (isAbandoned()) throw new AbortError()
               const { message, attemptNumber, retriesLeft } = error
-              // Every attempt builds its own page, so both codes are retryable
-              // inside the existing context: `EBRWSRCONTEXTCONNRESET` covers a
-              // closed page, a detached frame and a destroyed execution context,
-              // which a fresh page recovers from.
               const previousContextPromise = _contextPromise
               _contextPromise = newBrowserContext()
               await pReflect(previousContextPromise.then(ctx => ctx.close()))
@@ -239,8 +230,6 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
     }
 
     const evaluate = (fn, gotoOpts) => {
-      // Both belong to withPage, so they are pulled out rather than spread into
-      // the navigation options.
       const { keepPage, ...navigateOpts } = gotoOpts ?? {}
 
       return withPage(

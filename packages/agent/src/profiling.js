@@ -75,4 +75,4 @@ const createExtractProfiling = ({ rules, calls, totalMs }) => {
   return async () => report
 }
 
-module.exports = { createProfiling, createExtractProfiling, costOf, timingOf }
+module.exports = { createProfiling, createExtractProfiling }

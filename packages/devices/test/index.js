@@ -43,6 +43,13 @@ test('support lossy device name', t => {
   t.deepEqual(getDevice({ device: 'macboo pro' }), device)
 })
 
+const MAC_UA_TOKEN = 'Macintosh; Intel Mac OS X 10_15_7'
+const WINDOWS_UA_TOKEN = 'Windows NT 10.0; Win64; x64'
+const LINUX_UA_TOKEN = 'X11; Linux x86_64'
+
+const desktopChrome = (platform, version) =>
+  `Mozilla/5.0 (${platform}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${version} Safari/537.36`
+
 test('aligns Chrome user agents with the installed Puppeteer', t => {
   const chromeVersion = '149.0.7827.22'
   const getDevice = createGetDevice({
@@ -66,52 +73,36 @@ test('aligns Chrome user agents with the installed Puppeteer', t => {
   })
 
   t.is(getDevice.chromeVersion, chromeVersion)
-  t.is(
-    getDevice({ device: 'Macbook Pro 13' }).userAgent,
-    createGetDevice.desktopUserAgent(chromeVersion)
-  )
+  t.true(getDevice({ device: 'Macbook Pro 13' }).userAgent.includes(`Chrome/${chromeVersion}`))
   t.true(getDevice({ device: 'Galaxy S8' }).userAgent.includes(`Chrome/${chromeVersion}`))
   t.false(getDevice({ device: 'iPhone 13' }).userAgent.includes('Chrome/'))
 })
 
 test('the desktop user agent follows the host operating system', t => {
-  const chromeVersion = '152.0.7977.83'
   const { desktopUserAgent, hostDesktopPlatform } = createGetDevice
-  const asUserAgent = platform =>
-    `Mozilla/5.0 (${platform}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${chromeVersion} Safari/537.36`
+  const chromeVersion = '152.0.7977.83'
 
-  t.is(
-    desktopUserAgent(chromeVersion, hostDesktopPlatform('darwin')),
-    asUserAgent('Macintosh; Intel Mac OS X 10_15_7')
-  )
-  t.is(
-    desktopUserAgent(chromeVersion, hostDesktopPlatform('win32')),
-    asUserAgent('Windows NT 10.0; Win64; x64')
-  )
+  t.is(hostDesktopPlatform('darwin'), MAC_UA_TOKEN)
+  t.is(hostDesktopPlatform('win32'), WINDOWS_UA_TOKEN)
+  t.is(hostDesktopPlatform('linux'), LINUX_UA_TOKEN)
+  t.is(hostDesktopPlatform('freebsd'), LINUX_UA_TOKEN)
   t.is(
     desktopUserAgent(chromeVersion, hostDesktopPlatform('linux')),
-    asUserAgent('X11; Linux x86_64')
+    'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.7977.83 Safari/537.36'
   )
-  t.is(hostDesktopPlatform('freebsd'), hostDesktopPlatform('linux'))
-  t.is(desktopUserAgent(chromeVersion), asUserAgent(hostDesktopPlatform(process.platform)))
-})
-
-test('the Linux platform token stays frozen on every architecture', t => {
-  const { hostDesktopPlatform } = createGetDevice
-
-  t.is(hostDesktopPlatform('linux'), 'X11; Linux x86_64')
-  t.is(hostDesktopPlatform('freebsd'), 'X11; Linux x86_64')
-  t.false(hostDesktopPlatform('linux').includes('aarch64'))
-  t.is(hostDesktopPlatform('darwin'), 'Macintosh; Intel Mac OS X 10_15_7')
-  t.is(hostDesktopPlatform('win32'), 'Windows NT 10.0; Win64; x64')
+  t.is(
+    desktopUserAgent(chromeVersion, hostDesktopPlatform('darwin')),
+    desktopChrome(MAC_UA_TOKEN, chromeVersion)
+  )
 })
 
 test('the default device advertises the host operating system', t => {
   const getDevice = createGetDevice()
   const { userAgent } = getDevice({ device: 'Macbook Pro 13' })
+  const expectedPlatform = { darwin: MAC_UA_TOKEN, win32: WINDOWS_UA_TOKEN }[process.platform]
 
-  t.is(userAgent, createGetDevice.desktopUserAgent(getDevice.chromeVersion))
-  t.true(userAgent.includes(createGetDevice.hostDesktopPlatform(process.platform)))
+  t.true(userAgent.includes(`(${expectedPlatform ?? LINUX_UA_TOKEN})`))
+  t.true(userAgent.includes(`Chrome/${getDevice.chromeVersion}`))
 })
 
 test('does not ship a frozen Chrome 62 user agent', t => {
@@ -121,4 +112,77 @@ test('does not ship a frozen Chrome 62 user agent', t => {
   t.true(userAgent.includes(`Chrome/${getDevice.chromeVersion}`))
   t.false(userAgent.includes('Chrome/62'))
   t.false(userAgent.includes('10_12_6'))
+})
+
+test('the browser Chrome version replaces the device one', t => {
+  const getDevice = createGetDevice()
+  const { userAgent } = getDevice({ device: 'Macbook Pro 13' }, { chromeVersion: '151.0.1.2' })
+
+  t.true(userAgent.includes('Chrome/151.0.1.2 '))
+  t.false(userAgent.includes(getDevice.chromeVersion))
+})
+
+test('a user agent the caller sent is not rewritten to the browser version', t => {
+  const getDevice = createGetDevice()
+  const { userAgent: deviceUserAgent } = getDevice({ device: 'Macbook Pro 13' })
+
+  t.is(
+    getDevice(
+      { device: 'Macbook Pro 13', headers: { 'user-agent': 'googlebot' } },
+      { chromeVersion: '151.0.1.2' }
+    ).userAgent,
+    deviceUserAgent
+  )
+  t.is(
+    getDevice({ headers: { 'user-agent': 'googlebot' } }, { chromeVersion: '151.0.1.2' }).userAgent,
+    'googlebot'
+  )
+})
+
+test('a device without a Chrome user agent is left alone by the browser version', t => {
+  const getDevice = createGetDevice()
+  const { userAgent } = getDevice({ device: 'iPhone 13' }, { chromeVersion: '151.0.1.2' })
+
+  t.false(userAgent.includes('Chrome/'))
+})
+
+test('a misspelled default device still resolves to a viewport', t => {
+  const getDevice = createGetDevice()
+
+  t.deepEqual(
+    getDevice({ device: 'macbook pro 13' }).viewport,
+    getDevice.findDevice('Macbook Pro 13').viewport
+  )
+})
+
+test('findDevice matches exactly unless asked to be lossy', t => {
+  const getDevice = createGetDevice()
+
+  t.truthy(getDevice.findDevice('Macbook Pro 13'))
+  t.is(getDevice.findDevice('macbook pro 13'), undefined)
+  t.is(getDevice.findDevice('macbook pro 13', true), getDevice.findDevice('Macbook Pro 13'))
+})
+
+test('lossy matching can be switched off', t => {
+  const exact = createGetDevice({ lossyDeviceName: false })
+
+  t.truthy(exact({ device: 'Macbook Pro 13' }).viewport)
+  t.deepEqual(exact({ device: 'macbook pro 13' }), { userAgent: undefined, viewport: undefined })
+})
+
+test('resolves a device when puppeteer exposes no PUPPETEER_REVISIONS', t => {
+  const getDevice = createGetDevice({ puppeteer: {} })
+  t.truthy(getDevice({ device: 'Macbook Pro 13' }).viewport)
+})
+
+test('a device without a user agent keeps the one the caller sent', t => {
+  const getDevice = createGetDevice({ puppeteer: {} })
+  const headers = { 'user-agent': 'googlebot' }
+
+  t.is(getDevice.findDevice('Macbook Pro 13').userAgent, undefined)
+  t.is(getDevice({ device: 'Macbook Pro 13', headers }).userAgent, 'googlebot')
+  t.is(
+    getDevice({ device: 'Macbook Pro 13', headers }, { chromeVersion: '151.0.1.2' }).userAgent,
+    'googlebot'
+  )
 })

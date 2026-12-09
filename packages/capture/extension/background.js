@@ -66,7 +66,6 @@ const getOffscreenContexts = async offscreenUrl => {
 }
 
 const ensureOffscreenDocument = async () => {
-  if (!chrome.offscreen || typeof chrome.offscreen.createDocument !== 'function') return
   if (offscreenDocumentPromise) return offscreenDocumentPromise
 
   offscreenDocumentPromise = (async () => {
@@ -109,7 +108,5 @@ globalThis.START_RECORDING = async settings => {
 }
 
 globalThis.STOP_RECORDING = async index => {
-  try {
-    await sendToOffscreen({ action: 'STOP_RECORDING', index })
-  } catch (error) {}
+  await sendToOffscreen({ action: 'STOP_RECORDING', index })
 }

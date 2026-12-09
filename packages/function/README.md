@@ -391,11 +391,13 @@ This is an **extended functionality package**. It is not wired into `browserless
 
 ### Dependencies
 
+`browserless` is an optional peer dependency: install it when you rely on the default `getBrowserless`.
+
 | Package | Purpose |
 |---------|---------|
 | `@browserless/errors` | Error normalization and typed errors |
 | `isolated-function` | Secure sandboxed execution via child processes |
-| `require-one-of` | Auto-detects browserless installation |
+| `require-one-of` | Resolves the `browserless` peer dependency when `getBrowserless` is omitted |
 | `acorn` / `acorn-walk` | AST parsing to detect page usage in code |
 
 ## License

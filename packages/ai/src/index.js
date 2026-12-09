@@ -6,7 +6,9 @@ const path = require('node:path')
 const fs = require('node:fs')
 const os = require('node:os')
 
-const { cacheRoot, hasFile } = require('./find-dir')
+const { ADAPTATIONS, featureDir } = require('./adaptations')
+const { localHeader, centralHeader, endRecord } = require('./zip')
+const { cacheRoot, chromeSupport, hasFile } = require('./find-dir')
 const runAi = require('./run-ai')
 
 const withContext = async (getBrowserless, fn) => {
@@ -73,59 +75,24 @@ const zipStore = entries => {
   const centrals = []
   let offset = 0
   for (const [name, data] of entries) {
-    const nameBuf = Buffer.from(name)
-    const crc = crc32(data)
-    const local = Buffer.alloc(30)
-    local.writeUInt32LE(0x04034b50, 0)
-    local.writeUInt16LE(20, 4)
-    local.writeUInt32LE(crc, 14)
-    local.writeUInt32LE(data.length, 18)
-    local.writeUInt32LE(data.length, 22)
-    local.writeUInt16LE(nameBuf.length, 26)
-    locals.push(local, nameBuf, data)
-    const central = Buffer.alloc(46)
-    central.writeUInt32LE(0x02014b50, 0)
-    central.writeUInt16LE(20, 4)
-    central.writeUInt16LE(20, 6)
-    central.writeUInt32LE(crc, 16)
-    central.writeUInt32LE(data.length, 20)
-    central.writeUInt32LE(data.length, 24)
-    central.writeUInt16LE(nameBuf.length, 28)
-    central.writeUInt32LE(offset, 42)
-    centrals.push(central, nameBuf)
-    offset += 30 + nameBuf.length + data.length
+    const info = { size: data.length, crc: crc32(data), offset }
+    const local = localHeader(name, info)
+    locals.push(local, data)
+    centrals.push(centralHeader(name, info))
+    offset += local.length + data.length
   }
   const localBuf = Buffer.concat(locals)
   const centralBuf = Buffer.concat(centrals)
-  const end = Buffer.alloc(22)
-  end.writeUInt32LE(0x06054b50, 0)
-  end.writeUInt16LE(entries.length, 8)
-  end.writeUInt16LE(entries.length, 10)
-  end.writeUInt32LE(centralBuf.length, 12)
-  end.writeUInt32LE(localBuf.length, 16)
-  return Buffer.concat([localBuf, centralBuf, end])
+  return Buffer.concat([
+    localBuf,
+    centralBuf,
+    endRecord({
+      count: entries.length,
+      centralSize: centralBuf.length,
+      centralOffset: localBuf.length
+    })
+  ])
 }
-
-const ADAPTATIONS = [
-  {
-    name: 'prompt',
-    target: 49,
-    flag: 'OPTIMIZATION_TARGET_MODEL_EXECUTION_FEATURE_PROMPT_API',
-    skipSafety: true
-  },
-  {
-    name: 'summarize',
-    target: 51,
-    flag: 'OPTIMIZATION_TARGET_MODEL_EXECUTION_FEATURE_SUMMARIZE',
-    skipSafety: true
-  },
-  {
-    name: 'detect',
-    target: 2,
-    flag: 'OPTIMIZATION_TARGET_LANGUAGE_DETECTION',
-    skipSafety: false
-  }
-]
 
 const packAdaptation = (dir, { name, skipSafety }) => {
   const dest = path.join(
@@ -155,19 +122,12 @@ const resolveAdaptations = adaptationPath => {
 
   const pairs = []
   for (const feature of ADAPTATIONS) {
-    const dir =
-      hasFile(path.join(adaptationPath, feature.name), 'model-info.pb') ||
-      hasFile(path.join(adaptationPath, String(feature.target)), 'model-info.pb')
+    const dir = featureDir(adaptationPath, feature)
     if (dir) pairs.push(`${feature.flag}${OVERRIDE_SEP}${packAdaptation(dir, feature)}`)
     debug('adaptation', { name: feature.name, dir: dir || false })
   }
   return pairs
 }
-
-const chromeSupport = (...parts) =>
-  process.platform === 'darwin'
-    ? path.join(os.homedir(), 'Library', 'Application Support', 'Google', 'Chrome', ...parts)
-    : undefined
 
 const resolveModelPath = dir => {
   if (dir) return hasFile(dir, 'weights.bin')
@@ -224,7 +184,6 @@ const launch = ({
     protocolTimeout,
     ...(userDataDir && { userDataDir }),
     ...(process.env.BROWSERLESS_AI_DUMPIO && { dumpio: true }),
-    ...(process.env.CI && { headless: false }),
     args
   }
 }
@@ -273,7 +232,7 @@ const createMethods = getBrowserless => {
             await new Promise(resolve => setTimeout(resolve, 2000))
             continue
           }
-          const apis = available.apis || available
+          const { apis } = available
           const pending = ['languageModel', 'summarizer', 'languageDetector'].some(
             api => apis[api] === 'downloading'
           )
@@ -281,8 +240,8 @@ const createMethods = getBrowserless => {
           await new Promise(resolve => setTimeout(resolve, 2000))
         }
         if (!available) throw lastError || new Error('capabilities timed out')
-        debug('capabilities', available.apis || available, available.env)
-        return available.apis || available
+        debug('capabilities', available.apis, available.env)
+        return available.apis
       })
   }
 }
@@ -304,7 +263,7 @@ module.exports = createAi
 module.exports.launch = launch
 module.exports.unpack = require('./unpack')
 module.exports.download = dest => {
-  const { credentials, downloadFile } = require('../scripts/util')
+  const { credentials, downloadFile } = require('./r2')
   const env = credentials()
   if (!env.endpoint || !env.bucket || !env.accessKey || !env.secretKey) {
     throw new Error('set R2_ENDPOINT, R2_ACCESS_KEY_ID, and R2_SECRET_ACCESS_KEY')

@@ -42,7 +42,9 @@
     "require-one-of": "~1.0.25"
   },
   "devDependencies": {
+    "@browserless/test": "workspace:*",
     "ava": "8",
+    "browserless": "workspace:*",
     "lodash": "latest"
   },
   "engines": {
@@ -59,5 +61,13 @@
     "serial": true,
     "timeout": "2m",
     "workerThreads": false
+  },
+  "peerDependenciesMeta": {
+    "browserless": {
+      "optional": true
+    }
+  },
+  "peerDependencies": {
+    "browserless": ">=14"
   }
 }

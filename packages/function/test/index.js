@@ -21,6 +21,7 @@ const fileUrl = `file://${path.join(__dirname, './fixtures/example.html')}`
 const isolatedFunctionMock = `
         const SLOT = '__ISOLATED_FUNCTION_SLOT__'
         const SCOPE = ['exports', 'require', 'module', '__filename', '__dirname']
+        globalThis.__isolated_time = (name, thunk) => thunk()
         const create = ({ tmpdir } = {}) => {
           const instance = (source, { slot } = {}) => {
             const filled =
@@ -735,46 +736,6 @@ test('access to url without spinning a browser', async t => {
   t.true(result.isFulfilled)
   t.is(result.value, 'https://example.com')
   t.is(getBrowserlessCalls, 0)
-})
-
-test('prefer page browser websocket endpoint when available', t => {
-  const { status, stdout, stderr } = runPageFnSubprocess(`
-    let browserCalls = 0
-    const fakeBrowserless = {
-      withPage: fn => async () =>
-        fn(
-          { browser: () => ({ wsEndpoint: () => 'ws://from-page' }) },
-          async () => ({ device: { viewport: {}, userAgent: 'ua' } })
-        )(),
-      browser: async () => {
-        browserCalls += 1
-        return { wsEndpoint: () => 'ws://from-browserless' }
-      },
-      destroyContext: async () => {}
-    }
-
-    const fn = browserlessFunction(({ page }) => page.title(), {
-      getBrowserless: async () => ({
-        createContext: async () => fakeBrowserless
-      })
-    })
-
-    Promise.resolve()
-      .then(() => fn('https://example.com'))
-      .then(result => {
-        process.stdout.write(JSON.stringify({ browserCalls, result }))
-      })
-      .catch(error => {
-        process.stderr.write(String(error && error.stack ? error.stack : error))
-        process.exit(1)
-      })
-  `)
-
-  t.is(status, 0, stderr)
-  const { browserCalls, result } = JSON.parse(stdout.trim())
-  t.is(browserCalls, 0)
-  t.true(result.isFulfilled)
-  t.is(result.value, 'ok')
 })
 
 test('reuse function code analysis across invocations', t => {

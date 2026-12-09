@@ -2,7 +2,7 @@
 
 const debug = require('debug-logfmt')('browserless:ai')
 const createAi = require('..')
-const { credentials } = require('./util')
+const { credentials } = require('../src/r2')
 
 const main = async () => {
   const env = credentials()

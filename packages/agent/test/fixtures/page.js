@@ -1,16 +1,6 @@
 'use strict'
 
 const { EventEmitter } = require('node:events')
-const { StaleDecisionError } = require('../../src/errors')
-const {
-  selectContents,
-  settled,
-  untilIdle,
-  waitForNavigation,
-  pageOutline,
-  clickLabelIfCovered
-} = require('../../src/browser')
-const { evaluateRules } = require('../../src/rules')
 const { MockLanguageModelV4 } = require('ai/test')
 
 const RULES = { title: { selector: 'h1', attr: 'text' } }
@@ -31,8 +21,9 @@ const state = (text = 'Search cars') => ({
   text,
   w: 800,
   h: 600,
-  pageKey: [1],
+  timeOrigin: 1,
   guards: { 1: ['identity', 'context'] },
+  scopes: {},
   unsupported: [],
   actions: [
     { id: 'e1', node: 1, role: 'searchbox', label: 'Search', kind: 'fill', value: '' },
@@ -49,6 +40,7 @@ class Page extends EventEmitter {
     this.reads = 0
     this.inputs = []
     this.guards = []
+    this.freshnessChecks = []
     this.disposals = 0
     this.settles = 0
     this.clickErrors = []
@@ -64,31 +56,53 @@ class Page extends EventEmitter {
     }
   }
 
-  async evaluate (fn, ...args) {
-    if (fn === settled || fn === untilIdle || fn === waitForNavigation) {
-      if (fn === settled) this.settles++
-      return
+  mainFrame () {
+    return { isolatedRealm: () => this.isolatedRealm }
+  }
+
+  get isolatedRealm () {
+    const page = this
+    const runtime = {
+      snapshot: () => {
+        const next = page.states[Math.min(page.reads++, page.states.length - 1)]
+        if (next instanceof Error) throw next
+        return next
+      },
+      targetFresh: (state, action, requirements) => {
+        page.freshnessChecks.push(requirements)
+        return page.guards.length ? page.guards.shift() : true
+      },
+      selectContents: () => page.inputs.push({ selectContents: true }),
+      clickLabelIfCovered: () => null,
+      settled: () => {
+        page.settles++
+      },
+      untilIdle: () => {},
+      waitForNavigation: () => {}
     }
-    if (fn === pageOutline) {
+    return {
+      evaluate: async (fn, method, ...args) => runtime[method](...args),
+      evaluateHandle: async () => {
+        if (page.handleErrors.length) throw new Error(page.handleErrors.shift())
+        return page.elementHandle()
+      }
+    }
+  }
+
+  async evaluate (fn, ...args) {
+    if (fn.name === 'pageOutline') {
       return this.outlines.length > 1 ? this.outlines.shift() : this.outlines[0]
     }
-    if (fn === evaluateRules) {
+    if (fn.name === 'evaluateRules') {
       this.appliedRules.push(args[0])
       return { values: this.data, invalidSelectors: this.invalidSelectors }
     }
-    const index = Math.min(this.reads++, this.states.length - 1)
-    return this.states[index]
+    throw new Error(`The fake page cannot evaluate ${fn.name}.`)
   }
 
-  async evaluateHandle () {
-    if (this.handleErrors.length) throw new Error(this.handleErrors.shift())
+  elementHandle () {
     const page = this
     const element = {
-      evaluate: async fn => {
-        if (fn === selectContents) return page.inputs.push({ selectContents: true })
-        if (fn === clickLabelIfCovered) return false
-        return page.guards.length ? page.guards.shift() : true
-      },
       focus: async () => {
         if (page.onFocus) page.onFocus()
       },
@@ -216,6 +230,5 @@ module.exports = {
   answer,
   decisionModel,
   textModel,
-  mockModels,
-  StaleDecisionError
+  mockModels
 }

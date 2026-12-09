@@ -1,5 +1,6 @@
 'use strict'
 
+const fs = require('fs/promises')
 const debug = require('debug-logfmt')('browserless:capture')
 const createGoto = require('@browserless/goto')
 
@@ -11,37 +12,42 @@ const createGoto = require('@browserless/goto')
 // otherwise a custom `device` overconstrains against the browser's default
 // viewport and fails before navigation begins.
 const prepareViewport = async (goto, page, opts) => {
-  if (typeof goto.getDevice === 'function') {
-    const device = goto.getDevice({
-      headers: { ...(opts.headers || {}) },
-      device: opts.device ?? goto.defaultDevice,
-      viewport: opts.viewport
-    })
-    if (device && device.viewport) {
-      await page.setViewport(device.viewport)
-      return device.viewport
-    }
-  }
-  return page.viewport()
+  const { viewport } = goto.getDevice({
+    device: opts.device ?? goto.defaultDevice,
+    viewport: opts.viewport
+  })
+  if (!viewport) return page.viewport()
+  await page.setViewport(viewport)
+  return viewport
 }
 
-// Build the public capture factory for a given mode. Each mode is published as
-// its own entry point and wraps its runner with this shared "navigate
-// concurrently inside the recording window" flow, so the selected mode is
-// explicit at `require` time rather than dispatched from an option at call time.
+const assertVideoEnabled = (mode, opts) => {
+  if (opts.video === false) {
+    throw new TypeError(`The ${mode} mode captures video; \`video\` cannot be disabled.`)
+  }
+}
+
+const writeOutput = async (mode, outputPath, buffer) => {
+  await fs.writeFile(outputPath, buffer)
+  debug('writeFile', { mode, outputPath, bytes: buffer.length })
+}
+
 module.exports =
-  (runMode, mode) =>
+  ({ mode, run, videoOnly, emptyBufferMessage }) =>
     ({ goto, ...gotoOpts } = {}) => {
       goto = goto || createGoto(gotoOpts)
       return function capture (page) {
         return async (url, opts = {}) => {
+          if (videoOnly) assertVideoEnabled(mode, opts)
           const duration = debug.duration({ url })
           const viewport = await prepareViewport(goto, page, opts)
-          const result = await runMode(page, opts, viewport, {
+          const buffer = await run(page, opts, viewport, {
             onStarted: () => goto(page, { ...opts, url, animations: true })
           })
+          if (emptyBufferMessage && buffer.length === 0) throw new Error(emptyBufferMessage)
+          if (opts.path) await writeOutput(mode, opts.path, buffer)
           duration.info({ mode })
-          return result
+          return buffer
         }
       }
     }

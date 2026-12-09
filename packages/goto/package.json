@@ -42,7 +42,10 @@
     "tough-cookie": "~6.1.0"
   },
   "devDependencies": {
-    "ava": "8"
+    "@browserless/test": "workspace:*",
+    "ava": "8",
+    "browserless": "workspace:*",
+    "debug": "~4.4.3"
   },
   "engines": {
     "node": ">= 24"

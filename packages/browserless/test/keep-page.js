@@ -6,7 +6,7 @@ const { default: test } = require('ava')
 
 const browserless = getBrowser()
 
-const fileUrl = `file://${path.join(__dirname, '../../function/test/fixtures/example.html')}`
+const fileUrl = `file://${path.join(__dirname, 'fixtures/example.html')}`
 
 const countPages = async context => (await (await context.browser()).pages()).length
 

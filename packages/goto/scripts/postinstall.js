@@ -10,7 +10,17 @@ const { promisify } = require('util')
 const got = require('@kikobeats/got')
 const fs = require('fs')
 
-const { HAGEZI_MULTI_PRO_URL, toThirdPartyRules } = require('./hagezi')
+const HAGEZI_MULTI_PRO_URL =
+  'https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/pro.txt'
+
+const DOMAIN_RULE = /^\|\|[^$]+\^$/
+
+const toThirdPartyRules = list =>
+  list
+    .split('\n')
+    .map(line => line.trim())
+    .filter(line => DOMAIN_RULE.test(line))
+    .map(rule => `${rule}$third-party`)
 
 const writeFile = promisify(fs.writeFile)
 
@@ -20,7 +30,6 @@ const DOWNLOAD_TIMEOUT = 60000
 
 const download = url => got(url, { timeout: DOWNLOAD_TIMEOUT })
 
-// Lightweight `fetch` polyfill on top of `got` to allow consumption by adblocker
 const fetch = url =>
   Promise.resolve({
     text: () => download(url).text(),
@@ -43,7 +52,7 @@ const main = async () => {
   await writeFile(OUTPUT_FILENAME, (await buildEngine(fetch)).serialize())
 }
 
-module.exports = { buildEngine, fetch }
+module.exports = { buildEngine, fetch, toThirdPartyRules, HAGEZI_MULTI_PRO_URL }
 
 if (require.main === module) {
   main().catch(error => console.error(error) || process.exit(1))

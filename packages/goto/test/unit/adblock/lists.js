@@ -7,8 +7,11 @@ const fs = require('fs')
 const os = require('os')
 const path = require('path')
 
-const { HAGEZI_MULTI_PRO_URL, toThirdPartyRules } = require('../../../scripts/hagezi')
-const { buildEngine } = require('../../../scripts/postinstall')
+const {
+  HAGEZI_MULTI_PRO_URL,
+  buildEngine,
+  toThirdPartyRules
+} = require('../../../scripts/postinstall')
 
 const HAGEZI_LIST = [
   '[Adblock Plus]',

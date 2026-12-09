@@ -1,0 +1,3 @@
+#!/usr/bin/env node
+require('fs').writeFileSync(process.env.LAUNCH_ARGS_FILE, JSON.stringify(process.argv.slice(2)))
+process.exit(1)

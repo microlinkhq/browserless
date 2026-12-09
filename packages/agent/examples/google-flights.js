@@ -1,8 +1,7 @@
 'use strict'
 
 const agent = require('..')
-const debug = require('debug-logfmt')('browserless:agent')
-const { flat, succeeded } = require('./util')
+const { reach, succeeded } = require('./util')
 
 const DAYS_AHEAD = 30
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -21,16 +20,16 @@ module.exports = async ({ page, browserless }) => {
     url: 'https://www.google.com/travel/flights?hl=en',
     adblock: false
   })
-  const consented = await page.goal(
+  await reach(
+    page,
+    'reject cookies',
     'If a cookie consent page is shown, scroll down and reject all cookies.'
   )
-  debug('reject cookies', { status: consented.status, ...flat(await consented.profiling()) })
-  succeeded(consented)
-  const found = await page.goal(
+  await reach(
+    page,
+    'find flights',
     `Find one-way flights from Zurich to London on ${departure}, for one adult in economy. Stop when matching flight options are visible.`
   )
-  debug('find flights', { status: found.status, ...flat(await found.profiling()) })
-  succeeded(found)
 
   const { data } = succeeded(
     await page.extract('get the flights listed on the page', {

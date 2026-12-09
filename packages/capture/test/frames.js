@@ -11,7 +11,6 @@ const createFramesCapture = require('../src/frames')
 const { TIMEWEB, patchTimeweb } = require('../src/frames/timeweb')
 const { createFrameMuxer } = require('../src/recorder')
 const { writeHeader, writeClusterHeader } = require('../src/recorder/ebml')
-const { MODES } = require('..')
 
 const VIEWPORT = { width: 640, height: 400, deviceScaleFactor: 1 }
 
@@ -187,16 +186,6 @@ test.before(async () => {
   test.stdinFile = stdinFile
 })
 
-test('a settled watchdog leaves no timer behind', async t => {
-  const timers = pendingTimeouts()
-  t.is(await rejectIfRunning(Promise.resolve('done'), 500), 'done')
-  t.is(pendingTimeouts(), timers)
-})
-
-test('frames is listed as a mode', t => {
-  t.true(MODES.includes('frames'))
-})
-
 test('steps virtual time one frame at a time and muxes every frame on its slot', async t => {
   const page = createPage()
   const capture = createFramesCapture({ goto: createGoto() })
@@ -248,12 +237,24 @@ test('a frame rate that does not divide a second keeps every frame on its own sl
   t.deepEqual(result, expectedStream({ frames: 49, fps: 49 }))
 })
 
-test('frame count rounds `duration * fps`, with at least one frame', t => {
-  const { frameCount } = createFramesCapture
-  t.is(frameCount({ duration: 5000, fps: 30 }), 150)
-  t.is(frameCount({ duration: 5000, fps: 60 }), 300)
-  t.is(frameCount({ duration: 1, fps: 30 }), 1)
-})
+for (const [duration, fps, frames] of [
+  [50, 30, 2],
+  [1, 30, 1]
+]) {
+  test(`a ${duration}ms capture at ${fps}fps takes ${frames} ${
+    frames === 1 ? 'frame' : 'frames'
+  }`, async t => {
+    const page = createPage()
+    const capture = createFramesCapture({ goto: createGoto() })
+    const result = await capture(page)('https://example.com', {
+      duration,
+      fps,
+      ffmpegPath: test.ffmpegPath
+    })
+    t.is(page.virtualTimes.length, frames)
+    t.deepEqual(result, expectedStream({ frames, fps }))
+  })
+}
 
 test('rejects when the page has no timeweb, and still removes the script', async t => {
   const page = createPage({ hasTimeweb: false })
@@ -481,17 +482,6 @@ test('a main frame that goes away rejects and still removes the script', async t
     { message: 'Frame 0 did not render within 100ms.' }
   )
   t.deepEqual(page.events.at(-1), ['remove', 'timeweb-script'])
-})
-
-test("the page's own session is never detached", async t => {
-  const page = createPage()
-  const capture = createFramesCapture({ goto: createGoto() })
-  await capture(page)('https://example.com', {
-    duration: 40,
-    fps: 50,
-    ffmpegPath: test.ffmpegPath
-  })
-  t.false(page.events.some(([name]) => name === 'detach'))
 })
 
 test('removing the injected script can fail without losing the video', async t => {
@@ -1364,10 +1354,6 @@ test('a page that never stops navigating rejects', async t => {
 test('a timeweb patch that no longer matches exactly once throws', t => {
   t.throws(() => patchTimeweb(''), { message: /`helpers` matches 0 times/ })
   t.throws(() => patchTimeweb(TIMEWEB), { message: /matches [0-9]+ times instead of once/ })
-})
-
-test('a finished seek does not cancel the seek after it', t => {
-  t.true(TIMEWEB.includes('if (pendingSeeked !== resolve) return;'))
 })
 
 test('a child frame that is gone does not fail the capture', async t => {

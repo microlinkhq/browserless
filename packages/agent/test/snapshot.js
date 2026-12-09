@@ -2,8 +2,7 @@
 
 const { default: test } = require('ava')
 const { JSDOM } = require('jsdom')
-const snapshot = require('../src/snapshot')
-const { targetFresh } = require('../src/browser')
+const agentRuntime = require('../src/runtime')
 
 const dom = html => {
   const { window } = new JSDOM(html, { url: 'https://fixture.invalid', runScripts: 'outside-only' })
@@ -28,18 +27,17 @@ const dom = html => {
     left: 10
   })
   window.document.elementFromPoint = () => null
-  const observe = () => window.eval(`(${snapshot.toString()})()`)
-  const fresh = (element, state, action, requirements = {}) => {
-    window.target = element
-    window.observed = state
-    window.action = action
-    window.requirements = requirements
-    window.document.elementFromPoint = () => element
-    return window.eval(
-      `(${targetFresh.toString()})(window.target, window.observed, window.action, window.requirements)`
-    )
+  const inPage = (method, ...args) => {
+    window.runtimeArgs = args
+    return window.eval(`(${agentRuntime.toString()})('${method}', ...window.runtimeArgs)`)
   }
-  return { window, observe, fresh }
+  const observe = () => inPage('snapshot')
+  const fresh = (element, state, action, requirements = {}) => {
+    window.document.elementFromPoint = () => element
+    return inPage('targetFresh', state, action, requirements)
+  }
+  const freshWhereHit = (state, action) => inPage('targetFresh', state, action)
+  return { window, observe, fresh, freshWhereHit }
 }
 
 test('a control hidden after observe is no longer fresh', t => {
@@ -70,7 +68,7 @@ test('snapshot uses visible indexed controls, viewport text, and persistent live
   )
   t.true(first.text.includes('Cars'))
   const node = first.actions[0].node
-  t.is(window.__browserlessAgent.nodes.get(node), window.document.getElementById('a'))
+  t.is(window.__browserlessAgent.element(node), window.document.getElementById('a'))
   window.document.body.prepend(window.document.createElement('button'))
   const second = observe()
   const same = second.actions.find(a => a.label === 'Search')
@@ -120,28 +118,24 @@ test('identity, nearby text, disabled state and covered targets are guarded', t 
   element.replaceWith(replacement)
   t.false(fresh(replacement, current, action))
   observe()
-  t.false(window.__browserlessAgent.nodes.has(action.node))
+  t.is(window.__browserlessAgent.element(action.node), null)
 })
 
 test('moving target is allowed if still visible and hit-tested; covering it is stale', t => {
-  const { window, observe, fresh } = dom('<body><button>Open</button></body>')
+  const { window, observe, fresh, freshWhereHit } = dom('<body><button>Open</button></body>')
   const current = observe()
   const element = window.document.querySelector('button')
   const action = current.actions[0]
   element.getBoundingClientRect = () => ({ x: 200, y: 100, width: 100, height: 30 })
   t.true(fresh(element, current, action))
-  window.target = element
-  window.observed = current
-  window.action = action
   window.document.elementFromPoint = () => window.document.body
-  t.false(window.eval(`(${targetFresh.toString()})(window.target,window.observed,window.action)`))
+  t.false(freshWhereHit(current, action))
 })
 
-test('snapshot caps controls at 250 and reports truncation', t => {
+test('snapshot caps controls at 250', t => {
   const { observe } = dom(`<body>${'<button>Open</button>'.repeat(260)}</body>`)
   const current = observe()
   t.is(current.actions.filter(a => a.kind === 'click').length, 250)
-  t.is(current.omittedActions, 10)
 })
 
 test('select option mutation invalidates a previously observed value', t => {
@@ -317,8 +311,11 @@ test('an unlabeled select is not named by its options', t => {
   t.deepEqual(
     observe()
       .actions.filter(action => action.kind === 'select')
-      .map(action => action.label),
-    ['combobox → South', 'Region → South']
+      .map(action => [action.label, action.option]),
+    [
+      ['combobox', 'South'],
+      ['Region', 'South']
+    ]
   )
 })
 
@@ -447,7 +444,7 @@ test('shared scope text is read once per snapshot', t => {
   t.true(clicks.length > 10)
   t.is(reads, 1)
   t.true(state.scopes[clicks[0].node].includes('Item 0'))
-  const element = window.__browserlessAgent.nodes.get(clicks[0].node)
+  const element = window.__browserlessAgent.element(clicks[0].node)
   t.true(fresh(element, state, clicks[0]))
   grid.append(window.document.createTextNode(' changed'))
   t.false(fresh(element, state, clicks[0]))

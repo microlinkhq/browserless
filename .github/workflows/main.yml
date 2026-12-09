@@ -105,6 +105,9 @@ jobs:
         # libgl1-mesa-dri ships on the ubuntu-24.04 runner; only install (and
         # refresh the index) on the off chance a future image drops it.
         run: dpkg -s libgl1-mesa-dri >/dev/null 2>&1 || (sudo apt-get update && sudo apt-get install -y --no-install-recommends libgl1-mesa-dri)
+      - name: Install ffmpeg
+        if: matrix.package.name == '@browserless/capture'
+        run: command -v ffprobe >/dev/null 2>&1 || (sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg)
       - name: Cache AI model
         if: matrix.package.name == '@browserless/ai'
         uses: actions/cache@v6

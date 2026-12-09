@@ -36,8 +36,13 @@ const withChromeVersion = (source, chromeVersion) => {
   return devices
 }
 
+const resolveUserAgent = (device, ownUserAgent, browserChromeVersion) => {
+  if (!device?.userAgent) return ownUserAgent
+  return ownUserAgent ? device.userAgent : syncChromeVersion(device.userAgent, browserChromeVersion)
+}
+
 const createGetDevice = ({
-  puppeteer = requireOneOf(['puppeteer', 'puppeteer-core', 'puppeteer-firefox']),
+  puppeteer = requireOneOf(['puppeteer', 'puppeteer-core']),
   lossyDeviceName = true
 } = {}) => {
   const { KnownDevices: puppeteerDevices } = puppeteer
@@ -55,18 +60,13 @@ const createGetDevice = ({
     return devices[result.winner]
   })
 
-  const getDevices = ({ device: deviceDescriptor, headers = {}, viewport } = {}) => {
+  const getDevices = ({ device: deviceDescriptor, headers = {}, viewport } = {}, options) => {
     const device = findDevice(deviceDescriptor, lossyDeviceName)
+    const userAgent = resolveUserAgent(device, headers['user-agent'], options?.chromeVersion)
 
     return device
-      ? {
-          userAgent: device.userAgent || headers['user-agent'],
-          viewport: { ...device.viewport, ...viewport }
-        }
-      : {
-          userAgent: headers['user-agent'],
-          viewport
-        }
+      ? { userAgent, viewport: { ...device.viewport, ...viewport } }
+      : { userAgent, viewport }
   }
 
   getDevices.devices = devices

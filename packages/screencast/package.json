@@ -35,9 +35,11 @@
     "null-prototype-object": "~1.2.7"
   },
   "devDependencies": {
+    "@browserless/test": "workspace:*",
     "@kikobeats/time-span": "latest",
     "@skyra/gifenc": "latest",
     "ava": "8",
+    "browserless": "workspace:*",
     "canvas": "latest",
     "sharp": "latest"
   },
@@ -45,7 +47,6 @@
     "node": ">= 24"
   },
   "files": [
-    "scripts",
     "src"
   ],
   "scripts": {

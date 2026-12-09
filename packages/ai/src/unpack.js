@@ -19,6 +19,7 @@ const {
 
 const debug = require('debug-logfmt')('browserless:ai')
 const { hasFile, cacheRoot } = require('./find-dir')
+const { LOCAL_SIGNATURE } = require('./zip')
 
 const installed = dir => {
   if (!hasFile(dir, 'weights.bin')) return
@@ -69,7 +70,7 @@ const unzipJs = async (zipPath, dir) => {
 
     while (true) {
       const sig = await read(4, pos)
-      if (sig.length < 4 || sig.readUInt32LE(0) !== 0x04034b50) break
+      if (sig.length < 4 || sig.readUInt32LE(0) !== LOCAL_SIGNATURE) break
       const rest = await read(26, pos + 4)
       const flags = rest.readUInt16LE(2)
       const method = rest.readUInt16LE(4)

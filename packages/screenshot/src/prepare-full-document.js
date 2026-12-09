@@ -3,8 +3,8 @@
 const debug = require('debug-logfmt')('browserless:prepare')
 const pReflect = require('p-reflect')
 
-const { waitForDomStability } = require('./wait-for-dom')
-const { evaluateIsolated } = require('./evaluate-isolated')
+const { evaluateIsolated, withPageHelpers } = require('./evaluate-isolated')
+const timeSpan = require('./time-span')
 
 const SCROLL_STEP_MS = 50
 const OVERFLOW_MIN_PX = 200
@@ -14,8 +14,6 @@ const POST_QUIET_MS = 200
 const SETTLE_MS = 400
 const LOCKED_CONSENT_DETECTION_MS = 750
 
-// The single overflow scanner: the tallest whole-document element that scrolls
-// its own overflow past minPx. Runs in the page.
 function findTallestOverflowScroller (minPx) {
   let best = null
   for (const el of document.querySelectorAll('*')) {
@@ -27,21 +25,14 @@ function findTallestOverflowScroller (minPx) {
   return best
 }
 
-// An evaluate only serializes the function it is given, so an in-page helper
-// can't be shared across evaluates by reference. Compose the scanner source in
-// front of `fn` on the Node side (no in-page eval, so page CSP is untouched) to
-// give every caller the same scanner.
-const evaluateInPage = (page, fn, ...args) => {
-  const source = `${findTallestOverflowScroller}\nreturn (${fn}).apply(null, arguments)`
-  // eslint-disable-next-line no-new-func
-  return evaluateIsolated(page, new Function(source), ...args)
-}
+const evaluateInPage = (page, fn, ...args) =>
+  evaluateIsolated(page, withPageHelpers([findTallestOverflowScroller], fn), ...args)
 
 const waitForOverflowHeight = (page, timeout = OVERFLOW_WAIT_MS) =>
   evaluateInPage(
     page,
-    (timeout, minPx) =>
-      new Promise(resolve => {
+    function measureOverflowHeight (timeout, minPx) {
+      return new Promise(resolve => {
         const started = Date.now()
         let last = 0
         let stable = 0
@@ -58,14 +49,18 @@ const waitForOverflowHeight = (page, timeout = OVERFLOW_WAIT_MS) =>
             last = height
           }
           if (Date.now() - started >= timeout) return resolve(height)
-          // Shell pages grow late — poll a bit slower until content appears.
           setTimeout(tick, tall ? 100 : 150)
         }
         tick()
-      }),
+      })
+    },
     timeout,
     OVERFLOW_MIN_PX
   )
+
+function scrollToTop () {
+  window.scrollTo(0, 0)
+}
 
 function isScrollLocked (minPx) {
   const root = document.scrollingElement || document.documentElement
@@ -80,7 +75,7 @@ function isScrollLocked (minPx) {
 const expandOverflow = (page, minPx = OVERFLOW_MIN_PX) =>
   evaluateInPage(
     page,
-    minPx => {
+    function expandTallestScroller (minPx) {
       const scroll = findTallestOverflowScroller(minPx)
       if (!scroll) return false
       let el = scroll
@@ -101,10 +96,41 @@ const expandOverflow = (page, minPx = OVERFLOW_MIN_PX) =>
     minPx
   )
 
+const waitForDomStability = ({ idle, timeout } = {}) =>
+  new Promise(resolve => {
+    if (!document.body) return resolve({ status: 'no-body' })
+
+    let lastChange = performance.now()
+    const observer = new window.MutationObserver(() => {
+      lastChange = performance.now()
+    })
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: false,
+      characterData: false
+    })
+
+    const deadline = performance.now() + timeout
+
+    ;(function check () {
+      const now = performance.now()
+      if (now - lastChange >= idle) {
+        observer.disconnect()
+        return resolve({ status: 'idle' })
+      }
+      if (now >= deadline) {
+        observer.disconnect()
+        return resolve({ status: 'timeout' })
+      }
+      window.requestAnimationFrame(check)
+    })()
+  })
+
 const settleDom = async (page, { idle, timeout }, label) => {
-  const started = Date.now()
+  const duration = timeSpan()
   const result = await evaluateIsolated(page, waitForDomStability, { idle, timeout })
-  debug(label, { ...result, duration: Date.now() - started })
+  debug(label, { ...result, duration: duration() })
 }
 
 const isCompleteScroll = scroll =>
@@ -116,7 +142,7 @@ const scrollFullPageToLoadContent = async (page, timeout) => {
   const preQuiet = Math.min(PRE_QUIET_MS, Math.floor(timeout / 20))
   const postQuiet = Math.min(POST_QUIET_MS, Math.floor(timeout / 20))
   const scrollBudget = Math.max(0, timeout - preQuiet - postQuiet)
-  const started = Date.now()
+  const duration = timeSpan()
 
   if (preQuiet > 0) {
     await settleDom(page, { idle: preQuiet / 2, timeout: preQuiet }, 'waitForDomStability:pre')
@@ -124,8 +150,8 @@ const scrollFullPageToLoadContent = async (page, timeout) => {
 
   const scroll = await evaluateInPage(
     page,
-    (scrollBudget, stepMs, minPx) =>
-      new Promise(resolve => {
+    function scrollDocument (scrollBudget, stepMs, minPx) {
+      return new Promise(resolve => {
         const doc = () => document.scrollingElement || document.documentElement
         let root = null
         let pageHeight = doc() ? doc().scrollHeight : 0
@@ -173,8 +199,6 @@ const scrollFullPageToLoadContent = async (page, timeout) => {
         }
 
         measure()
-        // Viewport-sized shell with no overflow yet: brief wait for the SPA
-        // scroller before falling through to window scroll / budget exit.
         if (pageHeight <= viewport + 1 && !root) {
           const waitUntil = scrollStarted + Math.min(1000, Math.floor(scrollBudget / 4))
           const waitForRoot = () => {
@@ -185,12 +209,13 @@ const scrollFullPageToLoadContent = async (page, timeout) => {
           return waitForRoot()
         }
         scrollNext()
-      }),
+      })
+    },
     scrollBudget,
     SCROLL_STEP_MS,
     OVERFLOW_MIN_PX
   )
-  debug('scrollFullPage', { ...scroll, duration: Date.now() - started })
+  debug('scrollFullPage', { ...scroll, duration: duration() })
 
   if (postQuiet > 0) {
     await settleDom(
@@ -201,17 +226,13 @@ const scrollFullPageToLoadContent = async (page, timeout) => {
   }
 
   const hydrated = isCompleteScroll(scroll)
-  return { ...scroll, hydrated, duration: Date.now() - started }
+  return { ...scroll, hydrated, duration: duration() }
 }
 
-const resolveScrollTimeout = (goto, timeout) =>
-  typeof goto.timeouts.goto === 'function'
-    ? goto.timeouts.goto(timeout)
-    : goto.timeouts.action(timeout)
+const resolveScrollTimeout = (goto, timeout) => goto.timeouts.goto(timeout)
 
-// A hydrate scroll spends up to half the remaining budget (capped) scrolling,
-// and the capture that follows still needs time. Below HYDRATE_MIN_BUDGET_MS
-// there isn't enough left for both, so skip it.
+// A hydrate scroll spends up to half the remaining budget and the capture after
+// it still needs time. Below this there is not enough left for both.
 const HYDRATE_MIN_BUDGET_MS = 1000
 const HYDRATE_MAX_SCROLL_MS = 5000
 
@@ -228,7 +249,7 @@ const tryHydrateScroll = async (page, remaining) => {
 
 const prepareFullDocument = async (page, { goto, timeout, scrolled = false } = {}) => {
   const scrollTimeout = resolveScrollTimeout(goto, timeout)
-  const elapsed = require('@kikobeats/time-span')({ format: n => Math.round(n) })()
+  const elapsed = timeSpan()
 
   if (!scrolled) {
     const height = await pReflect(
@@ -246,19 +267,17 @@ const prepareFullDocument = async (page, { goto, timeout, scrolled = false } = {
   }
 
   const settleMs = Math.min(SETTLE_MS, Math.max(0, scrollTimeout - elapsed()))
-  if (settleMs > 0 && typeof page.waitForNetworkIdle === 'function') {
+  if (settleMs > 0) {
     await pReflect(page.waitForNetworkIdle({ idleTime: 200, concurrency: 2, timeout: settleMs }))
   }
 
-  if (typeof goto.waitForConsent === 'function') {
-    const locked = await pReflect(evaluateIsolated(page, isScrollLocked, OVERFLOW_MIN_PX))
-    await goto.waitForConsent(page, {
-      timeout: goto.timeouts.action(timeout),
-      detectFor: locked.value === true ? LOCKED_CONSENT_DETECTION_MS : 0
-    })
-    await pReflect(evaluateIsolated(page, () => window.scrollTo(0, 0)))
-    debug('prepareFullDocument:consent', { duration: elapsed() })
-  }
+  const locked = await pReflect(evaluateIsolated(page, isScrollLocked, OVERFLOW_MIN_PX))
+  await goto.waitForConsent(page, {
+    timeout: goto.timeouts.action(timeout),
+    detectFor: locked.value === true ? LOCKED_CONSENT_DETECTION_MS : 0
+  })
+  await pReflect(evaluateIsolated(page, scrollToTop))
+  debug('prepareFullDocument:consent', { duration: elapsed() })
 
   const expandResult = await pReflect(expandOverflow(page))
   const expanded = !expandResult.isRejected && expandResult.value
@@ -268,10 +287,12 @@ const prepareFullDocument = async (page, { goto, timeout, scrolled = false } = {
 }
 
 module.exports = {
+  OVERFLOW_MIN_PX,
+  findTallestOverflowScroller,
+  waitForDomStability,
   expandOverflow,
   scrollFullPageToLoadContent,
   prepareFullDocument,
   resolveScrollTimeout,
-  tryHydrateScroll,
-  isCompleteScroll
+  tryHydrateScroll
 }

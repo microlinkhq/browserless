@@ -119,10 +119,9 @@ const DELIVER_INIT_RESP = `function (initResp) {
    The injection runs after the document exists, so `window.<id>` can already
    resolve to a page element: an own `autoconsentReceiveMessage` property keeps
    autoconsent's startup guard from reading `<div id="autoconsentReceiveMessage">`.
-   The first run in a world marks `initResp` as pending; it arrives in the
-   `Runtime.callFunctionOn` queued right behind this evaluation, so prehide does
-   not wait for an init round trip and the rules are not part of the script.
-   Its `init` is marked `preinitialized` for Node to skip the reply. */
+   CDP runs the `Runtime.callFunctionOn` that carries `initResp` right behind
+   this evaluation, so a first run marks the reply pending and its `init` goes
+   out `preinitialized` for Node to skip a second reply. */
 const toContentScript = autoconsentScript => `{
   if (!Object.prototype.hasOwnProperty.call(window, 'autoconsentReceiveMessage')) {
     Object.defineProperty(window, 'autoconsentReceiveMessage', { value: undefined, writable: true, configurable: true });
@@ -251,12 +250,17 @@ const endsBefore = (deferred, ms) => !isPending(deferred) || deferred.until < Da
 
 const createConsent = () => ({ detecting: undefined, popup: undefined })
 
-const resetConsent = page => {
-  const consent = page._autoconsentConsent
-  if (!consent) return
-  consent.detecting?.resolve()
-  consent.popup?.resolve()
-  page._autoconsentConsent = undefined
+const sessions = new WeakMap()
+
+const sessionOf = page => {
+  if (!sessions.has(page)) sessions.set(page, { initDone: false })
+  return sessions.get(page)
+}
+
+const resetConsent = state => {
+  state.consent?.detecting?.resolve()
+  state.consent?.popup?.resolve()
+  state.consent = undefined
 }
 
 const waitForPopupHidden = async (client, executionContextId, selectors, timeout) => {
@@ -275,8 +279,8 @@ const waitForPopupHidden = async (client, executionContextId, selectors, timeout
   }
 }
 
-const closePopup = async ({ page, client, executionContextId, cmp, timeout }) => {
-  const popup = page._autoconsentConsent?.popup
+const closePopup = async ({ state, client, executionContextId, cmp, timeout }) => {
+  const popup = state.consent?.popup
   if (!popup) return
   const selectors = (await getPopupSelectors().catch(() => new Map())).get(cmp) || []
   if (selectors.length > 0) await waitForPopupHidden(client, executionContextId, selectors, timeout)
@@ -284,7 +288,7 @@ const closePopup = async ({ page, client, executionContextId, cmp, timeout }) =>
 }
 
 const waitForConsent = async (page, { detectFor = 0 } = {}) => {
-  const consent = page._autoconsentConsent
+  const consent = sessions.get(page)?.consent
   if (!consent) return
   const detectionMs = Math.max(POPUP_DETECTION_GRACE_MS, detectFor)
   if (!consent.detecting) startDetecting(consent, detectionMs)
@@ -384,11 +388,11 @@ const sendMessage = (client, executionContextId, message) =>
     })
     .catch(() => {})
 
-const onMessage = async ({ page, client, executionContextId, message, timeout }) => {
+const onMessage = async ({ page, state, client, executionContextId, message, timeout }) => {
   switch (message.type) {
     case 'init': {
-      page._autoconsentInitDone = true
-      page._autoconsentConsent ??= createConsent()
+      state.initDone = true
+      state.consent ??= createConsent()
       if (message.preinitialized) return
       return sendMessage(client, executionContextId, await getInitResp())
     }
@@ -403,7 +407,7 @@ const onMessage = async ({ page, client, executionContextId, message, timeout })
 
     case 'cmpDetected': {
       debug(message.type, { cmp: message.cmp })
-      const consent = page._autoconsentConsent
+      const { consent } = state
       if (!consent || isPending(consent.detecting)) break
       startDetecting(consent)
       break
@@ -411,7 +415,7 @@ const onMessage = async ({ page, client, executionContextId, message, timeout })
 
     case 'popupFound': {
       debug(message.type, { cmp: message.cmp })
-      const consent = page._autoconsentConsent
+      const { consent } = state
       if (!consent) break
       if (!isPending(consent.popup)) consent.popup = createDeferred()
       consent.detecting?.resolve()
@@ -420,11 +424,11 @@ const onMessage = async ({ page, client, executionContextId, message, timeout })
 
     case 'autoconsentDone':
       debug(message.type, { cmp: message.cmp })
-      return closePopup({ page, client, executionContextId, cmp: message.cmp, timeout })
+      return closePopup({ state, client, executionContextId, cmp: message.cmp, timeout })
 
     case 'optOutResult':
       debug(message.type, { result: message.result })
-      if (!message.result) page._autoconsentConsent?.popup?.resolve()
+      if (!message.result) state.consent?.popup?.resolve()
       break
 
     case 'autoconsentError':
@@ -443,10 +447,10 @@ const listenUntilClose = (page, client, listeners) => {
   return detach
 }
 
-const createAutoConsent = async (page, client, timeout) => {
-  const topFrameContexts = (page._autoconsentContextIds = new Set())
-  page._autoconsentInitDone = false
-  page._autoconsentInjection = undefined
+const createAutoConsent = async (page, state, client, timeout) => {
+  const topFrameContexts = new Set()
+  state.initDone = false
+  state.injection = undefined
 
   const detach = listenUntilClose(page, client, [
     [
@@ -455,12 +459,12 @@ const createAutoConsent = async (page, client, timeout) => {
         const isTopFrame = context.auxData?.frameId === page.mainFrame()._id
         if (context.name === AUTOCONSENT_WORLD) {
           if (isTopFrame) topFrameContexts.add(context.id)
-        } else if (context.auxData?.isDefault && isTopFrame && page._autoconsentScript) {
-          page._autoconsentInjection = injectContentScript(
+        } else if (context.auxData?.isDefault && isTopFrame && state.script) {
+          state.injection = injectContentScript(
             client,
             context.auxData.frameId,
-            page._autoconsentScript,
-            page._autoconsentPrehideScript
+            state.script,
+            state.prehideScript
           ).then(
             ({ exceptionDetails }) => !exceptionDetails,
             error => {
@@ -475,9 +479,9 @@ const createAutoConsent = async (page, client, timeout) => {
       'Runtime.executionContextsCleared',
       () => {
         topFrameContexts.clear()
-        resetConsent(page)
-        page._autoconsentInitDone = false
-        page._autoconsentInjection = undefined
+        resetConsent(state)
+        state.initDone = false
+        state.injection = undefined
       }
     ],
     [
@@ -486,7 +490,7 @@ const createAutoConsent = async (page, client, timeout) => {
         if (name !== AUTOCONSENT_BINDING || !topFrameContexts.has(executionContextId)) return
         const message = parseMessage(payload)
         if (message) {
-          onMessage({ page, client, executionContextId, message, timeout }).catch(error =>
+          onMessage({ page, state, client, executionContextId, message, timeout }).catch(error =>
             debug('autoconsent:error', { message: error.message })
           )
         }
@@ -494,7 +498,7 @@ const createAutoConsent = async (page, client, timeout) => {
     ]
   ])
 
-  page._autoconsentDetach = detach
+  state.detach = detach
 
   try {
     const [contentScript, prehideScript] = await Promise.all([
@@ -504,12 +508,12 @@ const createAutoConsent = async (page, client, timeout) => {
       }),
       getInitResp()
     ])
-    page._autoconsentPrehideScript = prehideScript
+    state.prehideScript = prehideScript
     await client.send('Runtime.addBinding', {
       name: AUTOCONSENT_BINDING,
       executionContextName: AUTOCONSENT_WORLD
     })
-    page._autoconsentScript = contentScript
+    state.script = contentScript
   } catch (error) {
     detach()
     throw error
@@ -520,39 +524,39 @@ const createAutoConsent = async (page, client, timeout) => {
    activated, so listeners and the binding follow the session, not the page. */
 const setupAutoConsent = (page, timeout) => {
   const client = page._client()
-  page._autoconsentTimeout = timeout
-  if (page._autoconsentSession !== client) {
-    page._autoconsentDetach?.()
-    page._autoconsentSession = client
-    page._autoconsentSetup = createAutoConsent(page, client, timeout).catch(error => {
-      if (page._autoconsentSession === client) {
-        page._autoconsentSession = undefined
-        page._autoconsentSetup = undefined
+  const state = sessionOf(page)
+  state.timeout = timeout
+  if (state.client !== client) {
+    state.detach?.()
+    state.client = client
+    state.setup = createAutoConsent(page, state, client, timeout).catch(error => {
+      if (state.client === client) {
+        state.client = undefined
+        state.setup = undefined
       }
       throw error
     })
   }
-  return page._autoconsentSetup
+  return state.setup
 }
 
-/* Fallback for documents where the injection did not run or failed.
-   `Page.createIsolatedWorld` returns the document's existing autoconsent world
+/* `Page.createIsolatedWorld` returns the document's existing autoconsent world
    when there is one, where autoconsent's own guard skips a second instance. */
 const runAutoConsent = async page => {
-  if (page._autoconsentSetup && page._client() !== page._autoconsentSession) {
-    await setupAutoConsent(page, page._autoconsentTimeout)
-  }
-  if (page._autoconsentInitDone || !page._autoconsentScript) return
-  if (await page._autoconsentInjection) return
+  const state = sessions.get(page)
+  if (!state) return
+  if (state.setup && page._client() !== state.client) await setupAutoConsent(page, state.timeout)
+  if (state.initDone || !state.script) return
+  if (await state.injection) return
   return injectContentScript(
     page._client(),
     page.mainFrame()._id,
-    page._autoconsentScript,
-    page._autoconsentPrehideScript
+    state.script,
+    state.prehideScript
   )
 }
 
-const enableBlockingInPage = (page, run, timeout) => {
+const enableBlockingInPage = (page, timeout) => {
   getAutoconsentRules().catch(() => {})
 
   page.disableAdblock = () =>
@@ -561,22 +565,13 @@ const enableBlockingInPage = (page, run, timeout) => {
       .then(() => debug('disabled'))
       .catch(() => {})
 
-  return [
-    run({
-      fn: setupAutoConsent(page, timeout),
-      timeout,
-      debug: 'autoconsent:setup'
-    }),
-    run({
-      fn: getEngine().then(engine => engine.enableBlockingInPage(page)),
-      timeout,
-      debug: 'adblock'
-    })
-  ]
+  return {
+    autoconsent: setupAutoConsent(page, timeout),
+    engine: getEngine().then(engine => engine.enableBlockingInPage(page))
+  }
 }
 
 module.exports = {
-  closePopup,
   enableBlockingInPage,
   runAutoConsent,
   waitForConsent,

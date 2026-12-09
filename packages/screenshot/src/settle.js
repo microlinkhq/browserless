@@ -1,10 +1,14 @@
 'use strict'
 
+/* global isPendingSettleImage */
+
 const debug = require('debug-logfmt')('browserless:screenshot:settle')
 const { setTimeout: delay } = require('node:timers/promises')
 const sharp = require('sharp')
 
 const { evaluateIsolated } = require('./evaluate-isolated')
+const { withImageRules } = require('./viewport-images')
+const timeSpan = require('./time-span')
 
 const SETTLE_CAP_MS = 3000
 const POLL_MS = 50
@@ -48,7 +52,7 @@ const isSameSite = (a, b) => {
   }
 }
 
-const readViewport = async (navigatingUrls = [], finishedUrls = []) => {
+async function readViewport (navigatingUrls = [], finishedUrls = []) {
   const navigating = new Set(navigatingUrls)
   const finished = new Set(finishedUrls)
   const FRAME_START_GRACE_MS = 1000
@@ -181,14 +185,10 @@ const readViewport = async (navigatingUrls = [], finishedUrls = []) => {
     }
   }
 
-  const rendered = el =>
-    (typeof el.checkVisibility !== 'function' ||
-      el.checkVisibility({ visibilityProperty: true })) &&
-    window.getComputedStyle(el).contentVisibility !== 'hidden'
   let pendingImages = 0
   for (const img of document.images) {
     if (img.naturalWidth > 0 && img.complete && isVisible(img)) cover(img.getBoundingClientRect())
-    else if (!img.complete && isMediaInViewport(img) && rendered(img)) pendingImages++
+    else if (isPendingSettleImage(img, vw, vh, MIN_MEDIA_SIDE)) pendingImages++
   }
 
   let loadingVideos = 0
@@ -417,6 +417,8 @@ const readViewport = async (navigatingUrls = [], finishedUrls = []) => {
   }
 }
 
+const readViewportWithRules = withImageRules(readViewport)
+
 const SYMPTOMS = [
   ['sparse', state => state.coverage < LOW_COVERAGE],
   ['images', state => state.pendingImages > 0],
@@ -482,9 +484,6 @@ const createCanvasTracker = page => {
       const session = cdp
       cdp = undefined
       return session && session.detach().catch(() => {})
-    },
-    close () {
-      return this.drop()
     }
   }
 }
@@ -550,7 +549,7 @@ const createSettle = page => {
   const inspect = async () => {
     const state = await evaluateIsolated(
       page,
-      readViewport,
+      readViewportWithRules,
       requests.childDocuments(),
       requests.finishedDocuments()
     )
@@ -562,8 +561,7 @@ const createSettle = page => {
 
   const wait = async ({ timeout = SETTLE_CAP_MS } = {}) => {
     const cap = Number.isFinite(timeout) ? Math.min(SETTLE_CAP_MS, timeout) : SETTLE_CAP_MS
-    const startedAt = Date.now()
-    const elapsed = () => Date.now() - startedAt
+    const elapsed = timeSpan()
     const seen = new Set()
     let settled = false
     while (true) {
@@ -593,7 +591,7 @@ const createSettle = page => {
   }
 
   const disconnect = () =>
-    evaluateIsolated(page, () => {
+    evaluateIsolated(page, function disconnectSettleTracker () {
       if (!window.__browserlessSettle) return
       window.__browserlessSettle.disconnect()
       delete window.__browserlessSettle
@@ -606,7 +604,7 @@ const createSettle = page => {
         disconnect().catch(() => {}),
         STOP_TIMEOUT_MS
       ),
-      canvas.close()
+      canvas.drop()
     ])
   }
 
@@ -614,9 +612,5 @@ const createSettle = page => {
 }
 
 module.exports = createSettle
-module.exports.symptomsOf = symptomsOf
-module.exports.isSettled = isSettled
 module.exports.isSameSite = isSameSite
-module.exports.createRequestTracker = createRequestTracker
-module.exports.createCanvasTracker = createCanvasTracker
 module.exports.SETTLE_CAP_MS = SETTLE_CAP_MS

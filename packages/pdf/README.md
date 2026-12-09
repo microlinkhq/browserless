@@ -108,7 +108,7 @@ Supported units: `px`, `in`, `cm`, `mm`
 
 ### Smart content detection
 
-A PDF is prepared exactly like a full-page screenshot: both run `createPrepare` from `@browserless/screenshot`, and only the output differs. When `waitUntil: 'auto'` (the default), the package:
+A PDF is prepared exactly like a full-page screenshot: both run `createCapture` from `@browserless/screenshot`, and only the output differs. When `waitUntil: 'auto'` (the default), the package:
 
 1. Navigates to the page and closes cookie banners
 2. Waits for the viewport to settle (loaders, skeletons, fading text, pending images)
@@ -182,10 +182,7 @@ This is a **core functionality package** for PDF generation:
 | Package | Purpose |
 |---------|---------|
 | `@browserless/goto` | Page navigation with ad blocking |
-| `@browserless/screenshot` | Readiness and blank-screen checks |
-| `@kikobeats/time-span` | Timing measurements for retry logic |
-| `debug-logfmt` | Structured debug logging |
-| `pretty-ms` | Human-readable time formatting |
+| `@browserless/screenshot` | The capture pipeline: readiness, blank-screen checks and the navigation retry |
 
 ## License
 

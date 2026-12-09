@@ -105,7 +105,9 @@ screencast.onFrame((data, metadata) => {
 
 If the callback returns a promise, the next CDP frame is acknowledged after that
 promise settles. Use this to apply backpressure when writing frames to a slow
-stream or encoder.
+stream or encoder. When the callback returns anything else, the frame is
+acknowledged synchronously, without a promise per frame, so return `undefined`
+from the callback whenever there is no backpressure to apply.
 
 | Argument | Type | Description |
 |----------|------|-------------|

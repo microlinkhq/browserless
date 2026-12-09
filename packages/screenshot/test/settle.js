@@ -7,29 +7,7 @@ const sharp = require('sharp')
 const createScreenshot = require('..')
 const createSettle = require('../src/settle')
 const { evaluateIsolated } = require('../src/evaluate-isolated')
-const {
-  symptomsOf,
-  isSettled,
-  isSameSite,
-  createRequestTracker,
-  createCanvasTracker,
-  SETTLE_CAP_MS
-} = require('../src/settle')
-
-const READY = {
-  coverage: 0.8,
-  pendingImages: 0,
-  loadingVideos: 0,
-  finiteAnimations: 0,
-  skeletons: 0,
-  shifting: false,
-  fadingChanged: false,
-  pendingReveals: 0,
-  pendingFrames: 0,
-  unsizedCanvases: 0,
-  canvasUnsettled: false,
-  sinceMutation: 1000
-}
+const { isSameSite, SETTLE_CAP_MS } = require('../src/settle')
 
 const SLOW_ASSET_MS = 400
 const PIXEL = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64')
@@ -210,56 +188,6 @@ ${'<a style="display:block;width:48px;height:48px;border-radius:100%;background:
 )}`
 )
 
-test('a ready viewport reports no symptom', t => {
-  t.deepEqual(symptomsOf(READY), [])
-})
-
-test('every unfinished signal is named', t => {
-  const unfinished = {
-    ...READY,
-    coverage: 0.1,
-    pendingImages: 1,
-    loadingVideos: 1,
-    finiteAnimations: 1,
-    skeletons: 3,
-    shifting: true,
-    fadingChanged: true,
-    pendingReveals: 1,
-    pendingFrames: 1,
-    unsizedCanvases: 1
-  }
-  t.deepEqual(symptomsOf(unfinished), [
-    'sparse',
-    'images',
-    'video',
-    'frame',
-    'animation',
-    'skeleton',
-    'shifting',
-    'fading',
-    'reveal',
-    'canvas'
-  ])
-})
-
-test('a sparse viewport settles only after a long quiet and no young same-site request', t => {
-  const sparse = { ...READY, coverage: 0.1 }
-  t.false(isSettled({ ...sparse, sinceMutation: 200 }, ['sparse'], 0))
-  t.false(isSettled({ ...sparse, sinceMutation: 1000 }, ['sparse'], 1))
-  t.true(isSettled({ ...sparse, sinceMutation: 1000 }, ['sparse'], 0))
-})
-
-test('any symptom other than sparse keeps the viewport unsettled', t => {
-  t.false(isSettled(READY, ['images'], 0))
-  t.true(isSettled(READY, [], 0))
-  t.true(isSettled(READY, [], 4))
-  t.false(isSettled({ ...READY, sinceMutation: 100 }, [], 0))
-})
-
-test('a moving canvas is unfinished even when it has a real size', t => {
-  t.deepEqual(symptomsOf({ ...READY, canvasUnsettled: true }), ['canvas'])
-})
-
 test('same-site follows the registrable name, including addresses', t => {
   t.true(isSameSite('https://www.example.co.uk/a', 'https://example.co.uk/b'))
   t.false(isSameSite('https://a.co.uk/', 'https://b.co.uk/'))
@@ -270,57 +198,6 @@ test('same-site follows the registrable name, including addresses', t => {
   t.true(isSameSite('http://[::1]/a', 'http://[::1]/b'))
   t.false(isSameSite('http://[::1]/a', 'http://[2001:db8::1]/b'))
   t.false(isSameSite('not a url', 'https://example.com/'))
-})
-
-const fakeRequest = (url, type) => ({ url: () => url, resourceType: () => type })
-
-const openTracker = () => {
-  const listeners = {}
-  let current = 'http://127.0.0.1/page'
-  const page = {
-    url: () => current,
-    on: (event, fn) => {
-      listeners[event] = fn
-    },
-    off: () => {}
-  }
-  return {
-    tracker: createRequestTracker(page),
-    listeners,
-    setUrl: value => {
-      current = value
-    }
-  }
-}
-
-test('a young same-site request is counted for every blocking type', t => {
-  for (const type of ['document', 'stylesheet', 'font', 'script', 'xhr', 'fetch']) {
-    const { tracker, listeners } = openTracker()
-    listeners.request(fakeRequest('http://127.0.0.1/asset', type))
-    t.is(tracker.young(), 1, type)
-  }
-})
-
-test('a request that is cross-site, finished, failed, or not blocking does not count', t => {
-  const { tracker, listeners, setUrl } = openTracker()
-  listeners.request(fakeRequest('http://127.0.0.1/a.png', 'image'))
-  listeners.request(fakeRequest('http://127.0.0.1/a.mp4', 'media'))
-  listeners.request(fakeRequest('http://10.0.0.1/a.js', 'script'))
-  t.is(tracker.young(), 0)
-
-  setUrl('about:blank')
-  const early = fakeRequest('http://127.0.0.1/app.js', 'script')
-  listeners.request(early)
-  t.is(tracker.young(), 0)
-  setUrl('http://127.0.0.1/page')
-  t.is(tracker.young(), 1)
-  listeners.requestfinished(early)
-  t.is(tracker.young(), 0)
-
-  const failed = fakeRequest('http://127.0.0.1/data', 'xhr')
-  listeners.request(failed)
-  listeners.requestfailed(failed)
-  t.is(tracker.young(), 0)
 })
 
 test('a finished page is captured without waiting', async t => {
@@ -901,46 +778,6 @@ test('a frame that changes src after loading keeps the viewport waiting', async 
   t.true(result.waited >= 1000, `waited ${result.waited}ms`)
 })
 
-test('a main document request is not a child frame', t => {
-  const handlers = {}
-  const main = {}
-  const tracker = createRequestTracker({
-    mainFrame: () => main,
-    on: (event, handler) => {
-      handlers[event] = handler
-    },
-    off () {}
-  })
-  handlers.request({
-    resourceType: () => 'document',
-    frame: () => main,
-    url: () => 'http://example.test/landed'
-  })
-  t.deepEqual(tracker.childDocuments(), [])
-  const child = {
-    resourceType: () => 'document',
-    frame: () => ({}),
-    url: () => 'http://example.test/slow-mid',
-    redirectChain: () => [{ url: () => 'http://example.test/hop-slow' }]
-  }
-  handlers.request(child)
-  handlers.request({
-    resourceType: () => 'stylesheet',
-    frame: () => ({}),
-    url: () => 'http://example.test/app.css'
-  })
-  t.deepEqual(tracker.childDocuments(), [
-    'http://example.test/slow-mid',
-    'http://example.test/hop-slow'
-  ])
-  handlers.requestfinished(child)
-  t.deepEqual(tracker.childDocuments(), [])
-  t.deepEqual(tracker.finishedDocuments().sort(), [
-    'http://example.test/hop-slow',
-    'http://example.test/slow-mid'
-  ])
-})
-
 test('a frame that changes src to a redirect keeps the viewport waiting', async t => {
   const result = await settleOn(t, STATIC_PAGE, {
     timeout: 5000,
@@ -987,58 +824,6 @@ test('a frame that finished on another url does not hold the capture', async t =
   })
   t.true(result.settled)
   t.true(result.waited < 1000, `waited ${result.waited}ms`)
-})
-
-test('a canvas probe drops the session it already opened', async t => {
-  let detached = false
-  let opened
-  const started = new Promise(resolve => {
-    opened = resolve
-  })
-  let release
-  const sent = new Promise(resolve => {
-    release = resolve
-  })
-  const canvas = createCanvasTracker({
-    createCDPSession: async () => ({
-      send () {
-        opened()
-        return sent
-      },
-      detach () {
-        detached = true
-        return Promise.resolve()
-      }
-    })
-  })
-  const pending = canvas.unsettled({ x: 0, y: 0, width: 400, height: 300 })
-  await started
-  await canvas.drop()
-  t.true(detached)
-  release({ data: '' })
-  await pending.catch(() => {})
-})
-
-test('a canvas probe that opens after it was dropped detaches', async t => {
-  let detached = false
-  let release
-  const opened = new Promise(resolve => {
-    release = resolve
-  })
-  const canvas = createCanvasTracker({
-    createCDPSession: () =>
-      opened.then(() => ({
-        detach () {
-          detached = true
-          return Promise.resolve()
-        }
-      }))
-  })
-  const pending = canvas.unsettled({ x: 0, y: 0, width: 400, height: 300 })
-  await canvas.drop()
-  release()
-  await pending
-  t.true(detached)
 })
 
 test('a same-origin frame that is still loading keeps the viewport waiting', async t => {

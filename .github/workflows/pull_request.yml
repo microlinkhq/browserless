@@ -23,6 +23,19 @@ jobs:
       - run: echo ${{ steps.matrix.outputs.matrix }}
     outputs:
       matrix: ${{ steps.matrix.outputs.matrix }}
+  lint:
+    if: github.ref != 'refs/heads/master'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+      - uses: pnpm/action-setup@v6
+        with:
+          version: latest
+      - run: pnpm install
+      - run: pnpm lint
   test:
     name: Test ${{ matrix.package.name }}
     needs: matrix
@@ -47,6 +60,9 @@ jobs:
         # libgl1-mesa-dri ships on the ubuntu-24.04 runner; only install (and
         # refresh the index) on the off chance a future image drops it.
         run: dpkg -s libgl1-mesa-dri >/dev/null 2>&1 || (sudo apt-get update && sudo apt-get install -y --no-install-recommends libgl1-mesa-dri)
+      - name: Install ffmpeg
+        if: matrix.package.name == '@browserless/capture'
+        run: command -v ffprobe >/dev/null 2>&1 || (sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg)
       - name: Cache AI model
         if: matrix.package.name == '@browserless/ai'
         uses: actions/cache@v6

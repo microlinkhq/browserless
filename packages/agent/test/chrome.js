@@ -4,10 +4,13 @@ const { execFileSync } = require('node:child_process')
 const { createServer } = require('node:http')
 const { default: test } = require('ava')
 const puppeteer = require('puppeteer')
-const { observe, execute, settle, settled, pageOutline, agentWorld } = require('../src/browser')
-const snapshot = require('../src/snapshot')
+const { observe, execute, settle, SETTLE_LIMITS, OUTLINE_LIMITS } = require('../src/browser')
+const agentRuntime = require('../src/runtime')
+const pageOutline = require('../src/outline')
 const { applyRules } = require('../src/rules')
 const { StaleDecisionError } = require('../src/errors')
+const BENCHMARK_PAGES = require('../scripts/pages')
+const { percentile } = require('../scripts/stats')
 
 const GENERATED_TEXT = 'bmw x3'
 
@@ -173,15 +176,12 @@ test('a page script cannot swap the node the agent clicks', async t => {
   const action = state.actions.find(item => item.kind === 'click' && item.label === 'Ok')
   await page.evaluate(() => {
     window.__browserlessAgent = {
-      nodes: { get: () => document.getElementById('bad') },
-      guard: () => null,
-      contains: () => true,
-      elementFromPoint: () => document.getElementById('bad'),
-      closest: () => null,
-      activeElement: () => document.getElementById('bad')
+      element: () => document.getElementById('bad'),
+      targetFresh: () => true,
+      clickLabelIfCovered: () => null
     }
   })
-  await execute(page, state, action, undefined, 0)
+  await execute(page, state, action)
   t.is(await page.evaluate(() => window.clicked), 'ok')
 })
 
@@ -508,44 +508,57 @@ test('styles inside a shadow root never leak into a control label', async t => {
   )
 })
 
-const SETTLE_LIMITS = { autocompleteMs: 1500, defaultMs: 50, minFrames: 2 }
+const SUGGESTION_WAIT_LIMITS = { ...SETTLE_LIMITS, autocompleteMs: 1500 }
 const CLEARLY_BEFORE_AUTOCOMPLETE_LIMIT_MS = 1000
 const SUGGESTION_DELAY_MS = 200
 
 const COMBOBOX =
   '<input role="combobox" aria-label="City" aria-controls="suggestions"><ul id="suggestions"></ul>'
 
-const settleMs = async (page, kind, label, before) => {
+const isolated = page => page.mainFrame().isolatedRealm()
+
+const settleMs = async (page, kind, label, { before, settling } = {}) => {
   const { actions } = await observe(page)
   const action = actions.find(a => a.kind === kind && a.label === label)
   if (before) await before()
   const started = Date.now()
-  await agentWorld(page).evaluate(settled, action, SETTLE_LIMITS)
+  await settling(action)
   return Date.now() - started
 }
 
+const settleLongMs = (page, kind, label, before) =>
+  settleMs(page, kind, label, {
+    before,
+    settling: action =>
+      isolated(page).evaluate(agentRuntime, 'settled', action, SUGGESTION_WAIT_LIMITS)
+  })
+
 // Arm the insert from the world that settles, on the first read of the field,
 // so the option cannot exist before that read no matter how slow the runner is.
-const revealSuggestionWhenRead = page =>
-  agentWorld(page).evaluate(delay => {
-    const field = document.querySelector('[role="combobox"]')
-    const original = field.getAttribute.bind(field)
-    field.getAttribute = name => {
-      if (!field.dataset.revealArmed) {
-        field.dataset.revealArmed = '1'
-        setTimeout(() => {
-          document.getElementById('suggestions').innerHTML = '<li role="option">Zurich</li>'
-        }, delay)
+const revealSuggestionWhenRead = (page, listId = 'suggestions') =>
+  isolated(page).evaluate(
+    (id, delay) => {
+      const field = document.querySelector('[role="combobox"]')
+      const original = field.getAttribute.bind(field)
+      field.getAttribute = name => {
+        if (!field.dataset.revealArmed) {
+          field.dataset.revealArmed = '1'
+          setTimeout(() => {
+            document.getElementById(id).innerHTML = '<li role="option">Zurich</li>'
+          }, delay)
+        }
+        return original(name)
       }
-      return original(name)
-    }
-  }, SUGGESTION_DELAY_MS)
+    },
+    listId,
+    SUGGESTION_DELAY_MS
+  )
 
 test('settling after typing in a combobox waits for its suggestions to appear', async t => {
   const page = await open(t, COMBOBOX)
-  const elapsed = await settleMs(page, 'fill', 'City', () => revealSuggestionWhenRead(page))
+  const elapsed = await settleLongMs(page, 'fill', 'City', () => revealSuggestionWhenRead(page))
   t.is(await page.$eval('#suggestions', list => list.textContent), 'Zurich')
-  t.true(elapsed < SETTLE_LIMITS.autocompleteMs, `settled after ${elapsed} ms`)
+  t.true(elapsed < SUGGESTION_WAIT_LIMITS.autocompleteMs, `settled after ${elapsed} ms`)
 })
 
 test('settling after typing in a combobox ignores options already on screen', async t => {
@@ -553,10 +566,10 @@ test('settling after typing in a combobox ignores options already on screen', as
     t,
     '<div role="option">Leftover</div><input role="combobox" aria-label="City"><ul id="suggestions"></ul>'
   )
-  const elapsed = await settleMs(page, 'fill', 'City', () => revealSuggestionWhenRead(page))
+  const elapsed = await settleLongMs(page, 'fill', 'City', () => revealSuggestionWhenRead(page))
   t.is(await page.$eval('#suggestions', list => list.textContent), 'Zurich')
   t.true(elapsed >= SUGGESTION_DELAY_MS - 40, `settled after ${elapsed} ms`)
-  t.true(elapsed < SETTLE_LIMITS.autocompleteMs, `settled after ${elapsed} ms`)
+  t.true(elapsed < SUGGESTION_WAIT_LIMITS.autocompleteMs, `settled after ${elapsed} ms`)
 })
 
 test('settling after typing finds suggestions outside an empty aria-controls root', async t => {
@@ -564,24 +577,12 @@ test('settling after typing finds suggestions outside an empty aria-controls roo
     t,
     '<input role="combobox" aria-label="City" aria-controls="empty"><span id="empty" role="listbox"></span><ul id="portal"></ul>'
   )
-  const elapsed = await settleMs(page, 'fill', 'City', () =>
-    agentWorld(page).evaluate(delay => {
-      const field = document.querySelector('[role="combobox"]')
-      const original = field.getAttribute.bind(field)
-      field.getAttribute = name => {
-        if (!field.dataset.revealArmed) {
-          field.dataset.revealArmed = '1'
-          setTimeout(() => {
-            document.getElementById('portal').innerHTML = '<li role="option">Zurich</li>'
-          }, delay)
-        }
-        return original(name)
-      }
-    }, SUGGESTION_DELAY_MS)
+  const elapsed = await settleLongMs(page, 'fill', 'City', () =>
+    revealSuggestionWhenRead(page, 'portal')
   )
   t.is(await page.$eval('#portal', list => list.textContent), 'Zurich')
   t.true(elapsed >= SUGGESTION_DELAY_MS - 40, `settled after ${elapsed} ms`)
-  t.true(elapsed < SETTLE_LIMITS.autocompleteMs, `settled after ${elapsed} ms`)
+  t.true(elapsed < SUGGESTION_WAIT_LIMITS.autocompleteMs, `settled after ${elapsed} ms`)
 })
 
 test('settling after typing finds a portal option when aria-controls already has one', async t => {
@@ -589,35 +590,23 @@ test('settling after typing finds a portal option when aria-controls already has
     t,
     '<input role="combobox" aria-label="City" aria-controls="box"><span id="box" role="listbox"><span role="option">Old</span></span><ul id="portal"></ul>'
   )
-  const elapsed = await settleMs(page, 'fill', 'City', () =>
-    agentWorld(page).evaluate(delay => {
-      const field = document.querySelector('[role="combobox"]')
-      const original = field.getAttribute.bind(field)
-      field.getAttribute = name => {
-        if (!field.dataset.revealArmed) {
-          field.dataset.revealArmed = '1'
-          setTimeout(() => {
-            document.getElementById('portal').innerHTML = '<li role="option">Zurich</li>'
-          }, delay)
-        }
-        return original(name)
-      }
-    }, SUGGESTION_DELAY_MS)
+  const elapsed = await settleLongMs(page, 'fill', 'City', () =>
+    revealSuggestionWhenRead(page, 'portal')
   )
   t.is(await page.$eval('#portal', list => list.textContent), 'Zurich')
   t.true(elapsed >= SUGGESTION_DELAY_MS - 40, `settled after ${elapsed} ms`)
-  t.true(elapsed < SETTLE_LIMITS.autocompleteMs, `settled after ${elapsed} ms`)
+  t.true(elapsed < SUGGESTION_WAIT_LIMITS.autocompleteMs, `settled after ${elapsed} ms`)
 })
 
 test('settling after typing in a combobox gives up at the autocomplete limit', async t => {
   const page = await open(t, COMBOBOX)
-  const elapsed = await settleMs(page, 'fill', 'City')
+  const elapsed = await settleMs(page, 'fill', 'City', { settling: action => settle(page, action) })
   t.true(elapsed >= SETTLE_LIMITS.autocompleteMs - 20, `settled after ${elapsed} ms`)
 })
 
 testOnIdleBrowser('settling after a click does not wait for suggestions', async t => {
   const page = await open(t, `${COMBOBOX}<button>Go</button>`)
-  const elapsed = await settleMs(page, 'click', 'Go')
+  const elapsed = await settleLongMs(page, 'click', 'Go')
   t.true(elapsed < CLEARLY_BEFORE_AUTOCOMPLETE_LIMIT_MS, `settled after ${elapsed} ms`)
 })
 
@@ -875,8 +864,6 @@ test('a value that does not fit its type is left out', async t => {
   )
 })
 
-const OUTLINE_LIMITS = { characters: 60000, text: 80, attribute: 80, siblings: 3 }
-
 test('page outline shows tags, useful attributes and short text, indented by nesting', async t => {
   const page = await open(
     t,
@@ -1053,57 +1040,50 @@ test('page outline shows the value and placeholder of inputs', async t => {
   t.true(outline.includes('placeholder="Search"'))
 })
 
-const snapshotFunction = source => source.slice(source.indexOf('function snapshot')).trim()
+const SNAPSHOT_SOURCES = [
+  { path: 'packages/agent/src/runtime.js', start: 'function agentRuntime', call: "('snapshot')" },
+  { path: 'packages/agent/src/snapshot.js', start: 'function snapshot', call: '()' }
+]
+
+const snapshotCaller = (source, { start, call }) =>
+  `() => (${source.slice(source.indexOf(start)).trim()})${call}`
 
 const baseSnapshot = () => {
   const rev = process.env.PERF_BASE || 'origin/master'
-  try {
-    return execFileSync('git', ['show', `${rev}:packages/agent/src/snapshot.js`], {
-      encoding: 'utf8'
-    })
-  } catch (error) {
-    if (process.env.PERF_BASE) throw error
-    return null
+  for (const candidate of SNAPSHOT_SOURCES) {
+    try {
+      const source = execFileSync('git', ['show', `${rev}:${candidate.path}`], {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore']
+      })
+      return snapshotCaller(source, candidate)
+    } catch {}
   }
+  if (process.env.PERF_BASE) throw new Error(`No snapshot source at ${rev}.`)
+  return null
 }
 
 // Same Chrome page, interleaved, so a slow runner slows the base and the pull request together.
-// The 10% band is timer noise. Identical snapshot source skips the timing.
+// The 10% band is timer noise.
 const slowerThanBase = (head, base) => head > base * 1.1 && head > base + 1
 
 test.serial('snapshot p50 stays at or under the pull request base', async t => {
-  const base = baseSnapshot()
-  if (!base) return t.pass()
-  const headSource = snapshotFunction(snapshot.toString())
-  const baseSource = snapshotFunction(base)
-  if (headSource === baseSource) return t.pass()
-  const listings = `<main>${Array.from(
-    { length: 80 },
-    (_, index) =>
-      `<article><a href="/item/${index}"><h2>Item ${index}</h2></a><p>${'Notes. '.repeat(
-        12
-      )}</p><button type="button">Save ${index}</button></article>`
-  ).join('')}</main>`
-  const grid = `<style>body{margin:0;font:11px/1.1 sans-serif}#grid{display:flex;flex-wrap:wrap}a,button{width:90px;height:18px}</style><div id="grid">${Array.from(
-    { length: 400 },
-    (_, index) =>
-      `<a href="/i/${index}"><span>Item ${index}</span></a><button type="button">Item ${index}</button>`
-  ).join('')}</div>`
-  const long = Array.from(
-    { length: 2000 },
-    (_, index) =>
-      `<p>Paragraph ${index}. ${'Sentence. '.repeat(8)} <a href="/p/${index}">link</a></p>`
-  ).join('')
+  const baseSource = baseSnapshot()
+  if (!baseSource) {
+    t.log('skipped: no base revision to compare against')
+    return t.pass()
+  }
+  const headSource = snapshotCaller(agentRuntime.toString(), SNAPSHOT_SOURCES[0])
+  if (headSource === baseSource) {
+    t.log('skipped: the snapshot source is unchanged')
+    return t.pass()
+  }
   const page = await browser.newPage()
   t.teardown(() => page.close())
   await page.setViewport({ width: 1280, height: 800 })
   const rows = []
-  for (const [name, html] of [
-    ['listings', listings],
-    ['grid', grid],
-    ['long', long]
-  ]) {
-    await page.setContent(`<!doctype html><body>${html}</body>`)
+  for (const [name, html] of Object.entries(BENCHMARK_PAGES)) {
+    await page.setContent(html)
     await page.evaluate(
       (head, previous) => {
         const install = (key, source) => {
@@ -1118,21 +1098,24 @@ test.serial('snapshot p50 stays at or under the pull request base', async t => {
       headSource,
       baseSource
     )
-    rows.push(
-      await page.evaluate(label => {
-        const samples = { head: [], base: [] }
-        for (let i = 0; i < 18; i++) {
-          const order = i % 2 ? ['head', 'base'] : ['base', 'head']
-          for (const which of order) {
-            const started = performance.now()
-            ;(which === 'head' ? globalThis.__snapHead : globalThis.__snapBase)()
-            if (i >= 3) samples[which].push(performance.now() - started)
-          }
+    const samples = await page.evaluate(() => {
+      const runs = { head: globalThis.__snapHead, base: globalThis.__snapBase }
+      const runtimes = {}
+      const timings = { head: [], base: [] }
+      for (let i = 0; i < 18; i++) {
+        const order = i % 2 ? ['head', 'base'] : ['base', 'head']
+        for (const which of order) {
+          window.__browserlessAgent = runtimes[which]
+          const started = performance.now()
+          runs[which]()
+          const elapsed = performance.now() - started
+          runtimes[which] = window.__browserlessAgent
+          if (i >= 3) timings[which].push(elapsed)
         }
-        const p50 = values => values.sort((a, b) => a - b)[Math.ceil(values.length * 0.5) - 1]
-        return { name: label, head: p50(samples.head), base: p50(samples.base) }
-      }, name)
-    )
+      }
+      return timings
+    })
+    rows.push({ name, head: percentile(samples.head, 0.5), base: percentile(samples.base, 0.5) })
   }
   t.log(
     rows

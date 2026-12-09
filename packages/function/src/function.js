@@ -45,11 +45,6 @@ const egressOf = endpoint => {
 
 const [nodeMajor] = process.version.slice(1).split('.').map(Number)
 
-/**
- * The template is built around `SLOT` rather than the user code, so every
- * function with the same page shape shares one bundled program and only the
- * slot is filled per call, instead of re-bundling the whole program.
- */
 module.exports =
   isolatedFunction =>
     async ({
@@ -107,12 +102,3 @@ module.exports =
       })
       return fn(url, browserWSEndpoint, opts)
     }
-
-module.exports.isUsingPage = template.isUsingPage
-module.exports.needsBrowser = template.needsBrowser
-module.exports.needsBrowserFor = template.needsBrowserFor
-module.exports.pageAccessOf = template.pageAccessOf
-module.exports.buildTemplate = template
-module.exports.inspect = template.inspect
-module.exports.PAGE_NOT_FOUND = template.PAGE_NOT_FOUND
-module.exports.RESOLVE_PAGE = template.RESOLVE_PAGE

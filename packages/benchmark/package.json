@@ -1,6 +1,6 @@
 {
   "name": "@browserless/benchmark",
-  "description": "Performance benchmarking tool for headless browser automation. Measure CPU, GPU, timing, and screenshot performance across configurations.",
+  "description": "Performance benchmarking tool for headless browser automation. Measure CPU, adblock, and screenshot performance across configurations.",
   "homepage": "https://browserless.js.org/#/?id=benchmark",
   "version": "14.9.1",
   "main": "src/index.js",
@@ -31,19 +31,16 @@
     "puppeteer"
   ],
   "devDependencies": {
-    "@kikobeats/time-span": "latest",
     "asciichart": "latest",
     "browserless": "workspace:*",
-    "debug-logfmt": "latest",
     "measured": "latest",
     "meow": "9",
     "nanobench": "latest",
     "p-all": "3",
-    "percentile": "latest",
     "pretty-ms": "7",
     "process-stats": "latest",
-    "sieve-of-eratosthenes": "latest",
-    "term-img": "latest"
+    "puppeteer": "26",
+    "sieve-of-eratosthenes": "latest"
   },
   "engines": {
     "node": ">= 24"

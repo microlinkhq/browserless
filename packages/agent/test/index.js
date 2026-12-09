@@ -2,7 +2,6 @@
 
 const { default: test } = require('ava')
 const agent = require('..')
-const { execute } = require('../src/browser')
 const {
   orThrow,
   Page,
@@ -34,6 +33,17 @@ test('DONE returns trace and does not touch the page', async t => {
   t.is(result.trace[0].confidence, 1)
   t.deepEqual(page.inputs, [])
   t.is(page.listenerCount('popup'), 0)
+})
+
+test('a page without mainFrame runs goal on the page itself', async t => {
+  const page = new Page()
+  const world = page.isolatedRealm
+  page.mainFrame = undefined
+  page.evaluate = (fn, ...args) => world.evaluate(fn, ...args)
+  page.evaluateHandle = () => world.evaluateHandle()
+  const result = await run(page, ['CLICK', 'DONE'])
+  t.is(result.status, 'success')
+  t.is(page.reads, 2)
 })
 
 test('click then done uses a retained handle and disposes it', async t => {
@@ -203,9 +213,9 @@ for (const [reason, changes] of [
 
 test('popup is blocked and never followed', async t => {
   const page = new Page([state(), state('Updated')])
-  const click = page.evaluateHandle.bind(page)
-  page.evaluateHandle = async () => {
-    const handle = await click()
+  const elementHandle = page.elementHandle.bind(page)
+  page.elementHandle = () => {
+    const handle = elementHandle()
     handle.asElement().click = async () => page.emit('popup', {})
     return handle
   }
@@ -214,17 +224,42 @@ test('popup is blocked and never followed', async t => {
   t.is(page.listenerCount('popup'), 0)
 })
 
-test('scroll freshness requires the observed marker', async t => {
-  const page = new Page([state('changed')])
-  await t.throwsAsync(execute(page, state(), { kind: 'scroll', delta: 560 }, undefined, 0), {
-    name: 'StaleDecisionError'
-  })
+const scrollable = text => {
+  const observed = state(text)
+  observed.actions.push({ id: 'scroll_down', kind: 'scroll', label: 'Scroll down', delta: 560 })
+  return observed
+}
+
+test('a scroll is discarded when the page changed since it was observed', async t => {
+  const page = new Page([scrollable(), scrollable('changed')])
+  const result = await run(page, ['SCROLL_DOWN', 'DONE'])
+  t.true(result.trace[0].stale)
   t.deepEqual(page.inputs, [])
 })
 
+test('a scroll on an unchanged page moves the wheel by the observed delta', async t => {
+  const page = new Page([scrollable(), scrollable(), scrollable('Scrolled')])
+  const result = await run(page, ['SCROLL_DOWN', 'DONE'])
+  t.false(!!result.trace[0].stale)
+  t.deepEqual(page.inputs, [{ deltaY: 560 }])
+})
+
 test('select uses Puppeteer select with observed value', async t => {
-  const page = new Page()
-  await execute(page, state(), { kind: 'select', node: 1, value: 'cheap' }, undefined, 0)
+  const selectable = text => {
+    const observed = state(text)
+    observed.actions.unshift({
+      id: 'e0',
+      node: 2,
+      role: 'combobox',
+      label: 'Sort',
+      option: 'Cheapest',
+      kind: 'select',
+      value: 'cheap'
+    })
+    return observed
+  }
+  const page = new Page([selectable(), selectable('Sorted')])
+  await run(page, ['SELECT', 'DONE'])
   t.deepEqual(page.inputs, [{ select: 'cheap' }])
 })
 
@@ -305,20 +340,8 @@ test('a discarded stale decision is reported to the next decision request', asyn
 
 test('typing requires keyboard focus on every check after focusing', async t => {
   const page = new Page([state(), state('bmw x3')])
-  const requirements = []
-  const evaluateHandle = page.evaluateHandle.bind(page)
-  page.evaluateHandle = async () => {
-    const handle = await evaluateHandle()
-    const element = handle.asElement()
-    const evaluate = element.evaluate
-    element.evaluate = async (fn, ...args) => {
-      if (args.length) requirements.push(args[2])
-      return evaluate(fn)
-    }
-    return handle
-  }
   await run(page, ['TYPE_TEXT', 'DONE'])
-  t.deepEqual(requirements, [{}, { focused: true }, { focused: true }])
+  t.deepEqual(page.freshnessChecks, [{}, { focused: true }, { focused: true }])
 })
 
 const populatedState = () => {

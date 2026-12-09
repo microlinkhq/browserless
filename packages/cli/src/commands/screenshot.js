@@ -29,7 +29,7 @@ const BACKGROUNDS = [
 const randBackground = uniqueRandomArray(BACKGROUNDS)
 
 module.exports = async ({ url, browserless, opts, isPageReady }) => {
-  if (typeof isPageReady === 'function') opts.isPageReady = isPageReady
+  opts.isPageReady = isPageReady
 
   if (opts.background === 'unsplash') {
     dset(opts, 'overlay.background', 'https://picsum.photos/1920/1080')
