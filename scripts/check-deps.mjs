@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const PACKAGES_DIR = join(ROOT, 'packages')
-const SCANNED_DIRECTORIES = ['src', 'test', 'scripts', 'examples', 'benchmarks']
+const SCANNED_DIRECTORIES = ['src', 'test', 'scripts', 'examples', 'benchmarks', 'extension']
 const DEPENDENCY_FIELDS = [
   'dependencies',
   'devDependencies',
@@ -17,7 +17,7 @@ const IGNORED_DIRECTORIES = new Set(['node_modules', 'dist', 'build', 'snapshots
 
 const ALLOWED_UNDECLARED = {
   benchmark: {
-    'puppeteer-firefox': 'required by src/index.js for the Firefox run; declaration filed as an issue'
+    'puppeteer-firefox': 'required by src/index.js for the Firefox run; tracked in #1094'
   }
 }
 
@@ -28,6 +28,16 @@ const DYNAMIC_IMPORT = /\bimport\(\s*(['"])([^'"\n]+)\1\s*\)/g
 const SPECIFIER_PATTERNS = [REQUIRE_CALL, IMPORT_FROM, IMPORT_SIDE_EFFECT, DYNAMIC_IMPORT]
 
 const BUILTINS = new Set(builtinModules)
+
+const listRootSourceFiles = directory =>
+  readdirSync(directory, { withFileTypes: true })
+    .filter(entry => entry.isFile() && SOURCE_FILE.test(entry.name))
+    .map(entry => join(directory, entry.name))
+
+const listPackageSourceFiles = directory => [
+  ...listRootSourceFiles(directory),
+  ...SCANNED_DIRECTORIES.flatMap(scanned => listSourceFiles(join(directory, scanned)))
+]
 
 const listSourceFiles = directory => {
   if (!existsSync(directory)) return []
@@ -65,21 +75,19 @@ const checkPackage = directory => {
   const allowed = ALLOWED_UNDECLARED[basename(directory)] ?? {}
   const violations = []
 
-  for (const scanned of SCANNED_DIRECTORIES) {
-    for (const file of listSourceFiles(join(directory, scanned))) {
-      const location = relative(ROOT, file)
-      for (const specifier of specifiersOf(readFileSync(file, 'utf8'))) {
-        if (isRelative(specifier)) {
-          if (escapesPackage(directory, file, specifier)) {
-            violations.push(`${location}: relative "${specifier}" escapes the package`)
-          }
-          continue
+  for (const file of listPackageSourceFiles(directory)) {
+    const location = relative(ROOT, file)
+    for (const specifier of specifiersOf(readFileSync(file, 'utf8'))) {
+      if (isRelative(specifier)) {
+        if (escapesPackage(directory, file, specifier)) {
+          violations.push(`${location}: relative "${specifier}" escapes the package`)
         }
-        if (isBuiltin(specifier) || specifier.startsWith('/')) continue
-        const name = packageNameOf(specifier)
-        if (name === manifest.name || declared.has(name) || name in allowed) continue
-        violations.push(`${location}: "${name}" is not declared in ${basename(directory)}/package.json`)
+        continue
       }
+      if (isBuiltin(specifier) || specifier.startsWith('/')) continue
+      const name = packageNameOf(specifier)
+      if (name === manifest.name || declared.has(name) || name in allowed) continue
+      violations.push(`${location}: "${name}" is not declared in ${basename(directory)}/package.json`)
     }
   }
 
