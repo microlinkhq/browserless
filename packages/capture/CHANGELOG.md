@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [15.0.6](https://github.com/microlinkhq/browserless/compare/v15.0.5...v15.0.6) (2026-12-09)
+
+### Bug Fixes
+
+* **capture:** fail screenshot recordings on real frame errors, skip stalled frames ([#1109](https://github.com/microlinkhq/browserless/issues/1109)) ([33f8fb0](https://github.com/microlinkhq/browserless/commit/33f8fb0ded307211cca659e6a756493cee2b012e)), closes [#1093](https://github.com/microlinkhq/browserless/issues/1093)
+
 ## [15.0.5](https://github.com/microlinkhq/browserless/compare/v15.0.4...v15.0.5) (2026-12-09)
 
 **Note:** Version bump only for package @browserless/capture
