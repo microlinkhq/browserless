@@ -3,98 +3,57 @@
 const vm = require('vm')
 const { default: test } = require('ava')
 
-const { prepareFullDocument, isCompleteScroll } = require('../src/prepare-full-document')
+const { prepareFullDocument } = require('../src/prepare-full-document')
+const { tryHydrateScroll } = require('..')
+const { CONTEXT_DESTROYED, createGoto, createPage } = require('./helpers/fake')
 
 test('prepareFullDocument tolerates navigation during the scroll', async t => {
-  const goto = {
-    timeouts: {
-      action: () => 1000,
-      goto: () => 1000
-    }
+  const navigating = async () => {
+    throw new Error(CONTEXT_DESTROYED)
   }
+  const page = createPage({
+    mainFrame: () => ({ isolatedRealm: () => ({ evaluate: navigating }) })
+  })
 
-  const page = {
-    evaluate: async () => {
-      throw new Error('Execution context was destroyed, most likely because of a navigation.')
-    }
-  }
-
-  const result = await prepareFullDocument(page, { goto, timeout: 1000 })
+  const result = await prepareFullDocument(page, { goto: createGoto(), timeout: 1000 })
   t.is(result.expanded, false)
   t.is(result.scrolled, false)
   t.true(typeof result.duration === 'number')
 })
 
-test('isCompleteScroll requires reaching the document end', t => {
-  t.false(
-    isCompleteScroll({
-      hasOverflow: true,
-      pageHeight: 4000,
-      viewport: 800,
-      scrolledPx: 800
-    })
-  )
-  t.true(
-    isCompleteScroll({
-      hasOverflow: true,
-      pageHeight: 4000,
-      viewport: 800,
-      scrolledPx: 3200
-    })
-  )
-  t.false(
-    isCompleteScroll({
-      hasOverflow: false,
-      pageHeight: 4000,
-      viewport: 800,
-      scrolledPx: 4000
-    })
-  )
+const hydrateWith = scroll =>
+  tryHydrateScroll(createPage({ pageFunctions: { scrollDocument: () => scroll } }), 2000)
+
+test('a hydrate scroll counts only when it reached the document end', async t => {
+  const scroll = { hasOverflow: true, pageHeight: 4000, viewport: 800 }
+  t.false((await hydrateWith({ ...scroll, scrolledPx: 800 })).hydrated)
+  t.true((await hydrateWith({ ...scroll, scrolledPx: 3200 })).hydrated)
+  t.false((await hydrateWith({ ...scroll, hasOverflow: false, scrolledPx: 4000 })).hydrated)
 })
 
-test('prepareFullDocument skips scroll only after a complete hydrate', async t => {
-  const goto = {
-    timeouts: {
-      action: () => 1000,
-      goto: () => 1000
-    }
-  }
+test('a hydrate scroll is skipped when too little budget is left', async t => {
+  const page = createPage()
+  const result = await tryHydrateScroll(page, 1000)
+  t.false(result.hydrated)
+  t.false(page.evaluated.includes('scrollDocument'))
+})
 
-  let evaluateCalls = 0
-  const page = {
-    evaluate: async () => {
-      evaluateCalls += 1
-      return false
-    },
-    waitForNetworkIdle: async () => {}
-  }
+test('prepareFullDocument scrolls the document unless a hydrate scroll already did', async t => {
+  const scrolling = ['measureOverflowHeight', 'scrollDocument']
 
-  const partial = await prepareFullDocument(page, {
-    goto,
+  const fresh = createPage()
+  t.is((await prepareFullDocument(fresh, { goto: createGoto(), timeout: 1000 })).scrolled, false)
+  t.true(scrolling.every(name => fresh.evaluated.includes(name)))
+
+  const hydrated = createPage()
+  const result = await prepareFullDocument(hydrated, {
+    goto: createGoto(),
     timeout: 1000,
-    scrolled: isCompleteScroll({
-      hasOverflow: true,
-      pageHeight: 4000,
-      viewport: 800,
-      scrolledPx: 800
-    })
+    scrolled: true
   })
-  t.is(partial.scrolled, false)
-  t.true(evaluateCalls > 0)
-
-  evaluateCalls = 0
-  const complete = await prepareFullDocument(page, {
-    goto,
-    timeout: 1000,
-    scrolled: isCompleteScroll({
-      hasOverflow: true,
-      pageHeight: 4000,
-      viewport: 800,
-      scrolledPx: 3200
-    })
-  })
-  t.is(complete.scrolled, true)
-  t.is(evaluateCalls, 1)
+  t.is(result.scrolled, true)
+  t.false(scrolling.some(name => hydrated.evaluated.includes(name)))
+  t.true(hydrated.evaluated.includes('expandTallestScroller'))
 })
 
 test('prepareFullDocument returns to the top after consent', async t => {

@@ -1,0 +1,408 @@
+'use strict'
+
+const { runServer, getBrowserContext } = require('@browserless/test')
+const { default: test } = require('ava')
+
+const {
+  CONTEXT_DESTROYED,
+  createGoto,
+  createPage,
+  images,
+  withNavigation
+} = require('@browserless/screenshot/test/helpers/fake')
+
+const createPdf = require('..')
+
+const COMPLETE_SCROLL = { hasOverflow: true, pageHeight: 5000, viewport: 800, scrolledPx: 4200 }
+
+const probeSequence = shots => {
+  let calls = 0
+  const screenshot = async () => {
+    const shot = shots[Math.min(calls++, shots.length - 1)]
+    if (shot instanceof Error) throw shot
+    return shot
+  }
+  screenshot.calls = () => calls
+  return screenshot
+}
+
+const scrollRecorder = (order, scroll) => ({
+  waitForDomStability: () => {
+    order.push('scroll')
+    return { status: 'idle' }
+  },
+  ...(scroll ? { scrollDocument: () => scroll } : {})
+})
+
+test('waitUntil auto re-waits a white page and prints the final pdf once', async t => {
+  const { white, red } = await images()
+  let pdfCalls = 0
+  const screenshot = probeSequence([white, red])
+  const page = createPage({ screenshot, pdf: async () => Buffer.from(`pdf-${++pdfCalls}`) })
+  const goto = createGoto({ action: 500, loadTimeout: 5000 })
+
+  const buffer = await createPdf({ goto })(page)('https://example.com', { timeout: 500 })
+
+  t.deepEqual(buffer, Buffer.from('pdf-1'))
+  t.is(screenshot.calls(), 2)
+  t.is(goto.waits.length, 1)
+  t.true(goto.waits.every(opts => opts.credit === false))
+})
+
+test('the readiness probe is a viewport capture that writes no file, even for a transparent pdf', async t => {
+  const { red } = await images()
+  const probes = []
+  const printed = []
+  const page = createPage({
+    screenshot: async opts => {
+      probes.push(opts)
+      return red
+    },
+    pdf: async opts => {
+      printed.push(opts)
+      return Buffer.from('pdf')
+    }
+  })
+
+  await createPdf({ goto: createGoto({ action: 500 }) })(page)('https://example.com', {
+    timeout: 500,
+    omitBackground: true,
+    path: '/tmp/out.pdf'
+  })
+
+  t.is(probes.length, 1)
+  t.falsy(probes[0].fullPage)
+  t.falsy(probes[0].omitBackground)
+  t.is(probes[0].path, undefined)
+  t.is(printed[0].omitBackground, true)
+  t.is(printed[0].path, '/tmp/out.pdf')
+})
+
+test('a ready page is scrolled as a full document before printing', async t => {
+  const order = []
+  const page = createPage({
+    pageFunctions: scrollRecorder(order),
+    pdf: async () => {
+      order.push('pdf')
+      return Buffer.from('pdf')
+    }
+  })
+
+  await createPdf({ goto: createGoto({ action: 500 }) })(page)('https://example.com', {
+    timeout: 500
+  })
+
+  t.true(order.includes('scroll'))
+  t.is(order.at(-1), 'pdf')
+})
+
+test('retries pdf generation when navigation destroys the execution context', async t => {
+  let pdfCalls = 0
+  const page = createPage({
+    pdf: async () => {
+      if (pdfCalls++ === 0) throw new Error(CONTEXT_DESTROYED)
+      return Buffer.from('pdf-ok')
+    }
+  })
+  const goto = createGoto({ action: 500 })
+
+  const buffer = await createPdf({ goto })(page)('https://example.com', { timeout: 500 })
+
+  t.deepEqual(buffer, Buffer.from('pdf-ok'))
+  t.is(pdfCalls, 2)
+  t.is(goto.waits.length, 1)
+})
+
+test('a navigation retry expands the overflow of the document it prints', async t => {
+  const order = []
+  let pdfCalls = 0
+  const page = createPage({
+    pageFunctions: { expandTallestScroller: () => order.push('expand') },
+    pdf: async () => {
+      order.push('pdf')
+      if (pdfCalls++ === 0) throw new Error(CONTEXT_DESTROYED)
+      return Buffer.from('pdf-ok')
+    }
+  })
+
+  await createPdf({ goto: createGoto({ action: 500 }) })(page)('https://example.com', {
+    timeout: 500
+  })
+
+  const printing = order.slice(order.indexOf('pdf') - 1)
+  t.deepEqual(printing, ['expand', 'pdf', 'expand', 'pdf'])
+})
+
+test('a probe that keeps racing a navigation gives up within the action budget', async t => {
+  const page = createPage({ screenshot: probeSequence([new Error(CONTEXT_DESTROYED)]) })
+  const goto = createGoto({ action: 1000, loadTimeout: 20000 })
+
+  const start = Date.now()
+  await t.throwsAsync(createPdf({ goto })(page)('https://example.com', { timeout: 1000 }), {
+    message: /Execution context was destroyed/
+  })
+  t.true(Date.now() - start < 1600)
+})
+
+test('dialogs are dismissed while preparing and printing, then released', async t => {
+  const { red } = await images()
+  let dismissed = 0
+  const dialog = { dismiss: async () => dismissed++ }
+  const page = createPage({
+    screenshot: async () => {
+      page.listeners.get('dialog')(dialog)
+      return red
+    },
+    pdf: async () => {
+      page.listeners.get('dialog')(dialog)
+      return Buffer.from('pdf')
+    }
+  })
+
+  await createPdf({ goto: createGoto({ action: 500 }) })(page)('https://example.com', {
+    timeout: 500
+  })
+
+  t.is(dismissed, 2)
+  t.false(page.listeners.has('dialog'))
+})
+
+test('pdf readiness is budgeted by the load timeout goto hands to waitUntilAuto', async t => {
+  const { white, red } = await images()
+  const screenshot = probeSequence([white, white, white, white, white, red])
+  const page = createPage({ screenshot })
+  const goto = createGoto({ action: 100, loadTimeout: 5000, waitUntilAutoDelay: 100 })
+
+  await createPdf({ goto })(page)('https://example.com', { timeout: 100 })
+
+  t.is(screenshot.calls(), 6)
+})
+
+test('an on-screen image that never decodes holds a pdf for the step budget, not the load budget', async t => {
+  const page = createPage({
+    pageFunctions: {
+      scanViewportImages: shouldDecode => (shouldDecode ? new Promise(() => {}) : false)
+    }
+  })
+  const goto = createGoto({ action: 300, loadTimeout: 20000 })
+
+  const start = Date.now()
+  await createPdf({ goto })(page)('https://example.com', { timeout: 300 })
+
+  t.true(Date.now() - start < 2000)
+})
+
+test('a navigation on the probe after a full idle wait still prints the pdf', async t => {
+  const { white, red } = await images()
+  const screenshot = probeSequence([white, new Error(CONTEXT_DESTROYED), red])
+  const goto = createGoto({ action: 1500 })
+  let idleWaits = 0
+  goto.waitUntilAuto = async (page, { timeout }) => {
+    if (idleWaits++ === 0) await new Promise(resolve => setTimeout(resolve, timeout))
+  }
+
+  const buffer = await createPdf({ goto })(createPage({ screenshot }))('https://example.com', {
+    timeout: 1500
+  })
+
+  t.deepEqual(buffer, Buffer.from('pdf'))
+  t.is(screenshot.calls(), 3)
+})
+
+test('the full document is scrolled after goto returns, where the shadow DOM is flattened', async t => {
+  const order = []
+  const page = createPage({ pageFunctions: scrollRecorder(order) })
+  const goto = withNavigation(createGoto({ action: 500 }), () => order.push('flatten'))
+
+  await createPdf({ goto })(page)('https://example.com', { timeout: 500 })
+
+  t.is(order[0], 'flatten')
+  t.true(order.includes('scroll'))
+})
+
+test('a completed hydrate scroll is not repeated once the document is already loaded', async t => {
+  const { white, red } = await images()
+  const order = []
+  const page = createPage({
+    screenshot: probeSequence([white, red]),
+    pageFunctions: scrollRecorder(order, COMPLETE_SCROLL)
+  })
+  const goto = withNavigation(createGoto({ action: 500, loadTimeout: 5000 }), () =>
+    order.push('goto')
+  )
+
+  await createPdf({ goto })(page)('https://example.com', { timeout: 5000 })
+
+  const gotoAt = order.indexOf('goto')
+  t.is(order.slice(0, gotoAt).filter(event => event === 'scroll').length, 2)
+  t.false(order.slice(gotoAt + 1).includes('scroll'))
+})
+
+test('flattening after a completed hydrate scroll still scrolls the flattened document', async t => {
+  const { white, red } = await images()
+  const order = []
+  const page = createPage({
+    screenshot: probeSequence([white, red]),
+    pageFunctions: scrollRecorder(order, COMPLETE_SCROLL)
+  })
+  const goto = withNavigation(createGoto({ action: 500, loadTimeout: 5000 }), () =>
+    order.push('flatten')
+  )
+
+  await createPdf({ goto })(page)('https://example.com', {
+    timeout: 5000,
+    flattenShadowDOM: true
+  })
+
+  const flattenAt = order.indexOf('flatten')
+  t.true(flattenAt > 0)
+  t.true(order.slice(flattenAt + 1).includes('scroll'))
+})
+
+test('waitUntil load scrolls the full document before printing', async t => {
+  const order = []
+  const screenshot = probeSequence([])
+  const page = createPage({
+    screenshot,
+    pageFunctions: scrollRecorder(order),
+    pdf: async () => {
+      order.push('pdf')
+      return Buffer.from('pdf')
+    }
+  })
+
+  await createPdf({ goto: createGoto({ action: 500 }) })(page)('https://example.com', {
+    timeout: 500,
+    waitUntil: 'load'
+  })
+
+  t.is(screenshot.calls(), 0)
+  t.true(order.includes('scroll'))
+  t.is(order.at(-1), 'pdf')
+})
+
+test('a pending on-screen image keeps the pdf probe from counting as ready', async t => {
+  let imageReads = 0
+  const screenshot = probeSequence([(await images()).red])
+  const page = createPage({
+    screenshot,
+    pageFunctions: { scanViewportImages: () => ++imageReads === 2 }
+  })
+
+  await createPdf({ goto: createGoto({ action: 500 }) })(page)('https://example.com', {
+    timeout: 500
+  })
+
+  t.is(screenshot.calls(), 2)
+})
+
+test('element and codeScheme are not part of preparing a pdf', async t => {
+  let textReads = 0
+  const seen = []
+  const response = {
+    headers: () => ({ 'content-type': 'application/json' }),
+    text: async () => {
+      textReads += 1
+      return '{"hello":"world"}'
+    }
+  }
+  const goto = withNavigation(createGoto({ action: 500, response }), opts => seen.push(opts))
+
+  const buffer = await createPdf({ goto })(createPage())('https://example.com', {
+    timeout: 500,
+    element: '#main',
+    codeScheme: 'atom-dark'
+  })
+
+  t.deepEqual(buffer, Buffer.from('pdf'))
+  t.is(textReads, 0)
+  t.false(seen.some(opts => Object.hasOwn(opts, 'element')))
+})
+
+test('pdf.prepare and pdf.render still print in two steps', async t => {
+  const page = createPage()
+  const pdf = createPdf({ goto: createGoto({ action: 500 }) })
+
+  const prepared = await pdf.prepare(page, 'https://example.com', { timeout: 500 })
+  const buffer = await pdf.render(page, { timeout: 500 })
+
+  t.true(prepared.isReady)
+  t.deepEqual(buffer, Buffer.from('pdf'))
+  t.false(page.listeners.has('dialog'))
+})
+
+test('a page that finishes rendering after load is printed finished', async t => {
+  const url = await runServer(t, ({ res }) => {
+    res.setHeader('content-type', 'text/html')
+    res.end(`<!DOCTYPE html>
+<html>
+<body style="margin:0;font:16px sans-serif">
+  <main id="main" aria-busy="true">
+    <div class="skeleton" style="height:400px;margin:24px;background:#e5e5e5;border-radius:8px"></div>
+  </main>
+  <div style="height:2000px"></div>
+  <script>
+    window.addEventListener('load', () => setTimeout(() => {
+      const main = document.getElementById('main')
+      main.removeAttribute('aria-busy')
+      main.innerHTML = '<article><h1>Finished article</h1><p>The content the reader came for.</p></article>'
+    }, 800))
+  </script>
+</body>
+</html>`)
+  })
+
+  const browserless = await getBrowserContext(t)
+  const page = await browserless.page()
+  t.teardown(() => page.close())
+
+  let printedText
+  const pdf = page.pdf.bind(page)
+  page.pdf = async opts => {
+    printedText = await page.evaluate(() => document.body.innerText)
+    return pdf(opts)
+  }
+
+  const buffer = await createPdf({ goto: browserless.goto })(page)(url, { timeout: 15000 })
+
+  t.true(buffer.length > 0)
+  t.true(printedText.includes('Finished article'))
+})
+
+test('a pdf retried after a navigation prints the expanded document', async t => {
+  const url = await runServer(t, ({ res }) => {
+    res.setHeader('content-type', 'text/html')
+    res.end(`<!DOCTYPE html>
+<html>
+<body style="margin:0">
+  <div id="scroller" style="height:400px;overflow-y:auto">
+    <div style="height:3000px;background:linear-gradient(#c00,#00c)">tall content</div>
+  </div>
+</body>
+</html>`)
+  })
+
+  const browserless = await getBrowserContext(t)
+  const page = await browserless.page()
+  t.teardown(() => page.close())
+
+  let attempts = 0
+  let printedOverflow
+  const pdf = page.pdf.bind(page)
+  page.pdf = async opts => {
+    if (attempts++ === 0) {
+      await page.reload()
+      throw new Error(CONTEXT_DESTROYED)
+    }
+    printedOverflow = await page.evaluate(
+      () => window.getComputedStyle(document.getElementById('scroller')).overflowY
+    )
+    return pdf(opts)
+  }
+
+  const buffer = await createPdf({ goto: browserless.goto })(page)(url, { timeout: 15000 })
+
+  t.true(buffer.length > 0)
+  t.is(attempts, 2)
+  t.is(printedOverflow, 'visible')
+})
