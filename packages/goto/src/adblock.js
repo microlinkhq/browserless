@@ -27,6 +27,8 @@ const withIsolatedEvaluate = frame =>
     }
   })
 
+let loadedEngine
+
 const getEngine = lazy(() =>
   fs.readFile(path.resolve(__dirname, './engine.bin')).then(buffer => {
     const engine = PuppeteerBlocker.deserialize(new Uint8Array(buffer))
@@ -34,6 +36,7 @@ const getEngine = lazy(() =>
     engine.onFrameNavigated = frame => onFrameNavigated(withIsolatedEvaluate(frame))
     engine.on('request-blocked', ({ url }) => debug('block', url))
     engine.on('request-redirected', ({ url }) => debug('redirect', url))
+    loadedEngine = engine
     return engine
   })
 )
@@ -556,6 +559,8 @@ const runAutoConsent = async page => {
   )
 }
 
+const isBlockingInPage = page => loadedEngine?.isBlockingEnabled(page) === true
+
 const enableBlockingInPage = (page, timeout) => {
   getAutoconsentRules().catch(() => {})
 
@@ -567,12 +572,18 @@ const enableBlockingInPage = (page, timeout) => {
 
   return {
     autoconsent: setupAutoConsent(page, timeout),
-    engine: getEngine().then(engine => engine.enableBlockingInPage(page))
+    engine: getEngine().then(engine =>
+      engine.enableBlockingInPage(page).catch(async error => {
+        await engine.disableBlockingInPage(page, { keepRequestInterception: true }).catch(() => {})
+        throw error
+      })
+    )
   }
 }
 
 module.exports = {
   enableBlockingInPage,
+  isBlockingInPage,
   runAutoConsent,
   waitForConsent,
   waitForPopupHidden,

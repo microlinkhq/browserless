@@ -458,6 +458,373 @@ test('stubStylesheets never overrides a request `onPageRequest` aborts', async t
   t.deepEqual(requests, [])
 })
 
+const htmlServer = t =>
+  runServer(t, ({ res }) => {
+    res.setHeader('content-type', 'text/html')
+    res.end('<html><body><h1>ok</h1></body></html>')
+  })
+
+const recordDocumentsInto = urls => req => {
+  if (req.resourceType() === 'document') urls.push(req.url())
+  return req.continue(req.continueRequestOverrides(), 0)
+}
+
+const plainGotoStatus = (goto, page, url) =>
+  goto(page, { url, adblock: false, timeout: 5000 }).then(({ response }) => response?.status())
+
+const failInterceptionSetup = page => {
+  page.setRequestInterception = () => Promise.reject(new Error('interception setup failed'))
+  return () => delete page.setRequestInterception
+}
+
+test('`onPageRequest` runs once per request when a page navigates again', async t => {
+  const browserless = await getBrowserContext(t)
+  const url = await htmlServer(t)
+
+  const documentUrls = []
+  const onPageRequest = recordDocumentsInto(documentUrls)
+
+  const navigateTwice = browserless.withPage((page, goto) => async () => {
+    const first = new URL('/first', url).href
+    const second = new URL('/second', url).href
+    await goto(page, { url: first, adblock: false, onPageRequest })
+    await goto(page, { url: second, adblock: false, onPageRequest })
+    return { first, second }
+  })
+
+  const { first, second } = await navigateTwice()
+
+  t.deepEqual(documentUrls, [first, second])
+})
+
+test('a later `onPageRequest` replaces the earlier one on the same page', async t => {
+  const browserless = await getBrowserContext(t)
+  const url = await htmlServer(t)
+
+  const urlsSeenBy = { earlier: [], later: [] }
+  const navigate = browserless.withPage((page, goto) => async () => {
+    const first = new URL('/first', url).href
+    const second = new URL('/second', url).href
+    const third = new URL('/third', url).href
+    await goto(page, {
+      url: first,
+      adblock: false,
+      onPageRequest: recordDocumentsInto(urlsSeenBy.earlier)
+    })
+    await goto(page, {
+      url: second,
+      adblock: false,
+      onPageRequest: recordDocumentsInto(urlsSeenBy.later)
+    })
+    const { response } = await goto(page, { url: third, adblock: false })
+    return { first, second, third, status: response.status() }
+  })
+
+  const { first, second, third, status } = await navigate()
+
+  t.deepEqual(urlsSeenBy.earlier, [first])
+  t.deepEqual(urlsSeenBy.later, [second, third])
+  t.is(status, 200)
+})
+
+test('`onPageRequest` keeps its place before request listeners added after the first goto', async t => {
+  const browserless = await getBrowserContext(t)
+  const url = await htmlServer(t)
+
+  const listenerOrder = []
+  const onPageRequest = req => {
+    if (req.resourceType() === 'document') listenerOrder.push('onPageRequest')
+    return req.continue(req.continueRequestOverrides(), 0)
+  }
+
+  const navigate = browserless.withPage((page, goto) => async () => {
+    await goto(page, { url: new URL('/first', url).href, adblock: false, onPageRequest })
+    page.on('request', req => {
+      if (req.resourceType() === 'document') listenerOrder.push('later listener')
+    })
+    listenerOrder.length = 0
+    await goto(page, { url: new URL('/second', url).href, adblock: false, onPageRequest })
+  })
+
+  await navigate()
+
+  t.deepEqual(listenerOrder, ['onPageRequest', 'later listener'])
+})
+
+test('a later goto whose interception setup fails keeps routing requests to `onPageRequest`', async t => {
+  const browserless = await getBrowserContext(t)
+  const url = await htmlServer(t)
+  const documentUrls = []
+  const onPageRequest = recordDocumentsInto(documentUrls)
+
+  const navigate = browserless.withPage((page, goto) => async () => {
+    const first = new URL('/first', url).href
+    const second = new URL('/second', url).href
+    await goto(page, { url: first, adblock: false, onPageRequest })
+    const restoreInterceptionSetup = failInterceptionSetup(page)
+    const { response } = await goto(page, {
+      url: second,
+      adblock: false,
+      onPageRequest,
+      timeout: 5000
+    })
+    restoreInterceptionSetup()
+    return { first, second, status: response?.status() }
+  })
+
+  const { first, second, status } = await navigate()
+
+  t.deepEqual(documentUrls, [first, second])
+  t.is(status, 200)
+})
+
+test('a goto after a failed interception setup routes requests to `onPageRequest` again', async t => {
+  const browserless = await getBrowserContext(t)
+  const url = await htmlServer(t)
+  const documentUrls = []
+  const onPageRequest = recordDocumentsInto(documentUrls)
+
+  const navigate = browserless.withPage((page, goto) => async () => {
+    const first = new URL('/first', url).href
+    const second = new URL('/second', url).href
+    const restoreInterceptionSetup = failInterceptionSetup(page)
+    await goto(page, { url: first, adblock: false, onPageRequest })
+    restoreInterceptionSetup()
+    const { response } = await goto(page, {
+      url: second,
+      adblock: false,
+      onPageRequest,
+      timeout: 5000
+    })
+    return { second, status: response?.status() }
+  })
+
+  const { second, status } = await navigate()
+
+  t.deepEqual(documentUrls, [second])
+  t.is(status, 200)
+})
+
+const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
+
+const overlappingGotoKeepsLaterRoute = test.macro(
+  async (t, { failEarlierAfter, enableLaterAfter }) => {
+    const browserless = await getBrowserContext(t)
+    const url = await htmlServer(t)
+    const urlsSeenBy = { earlier: [], later: [] }
+
+    const navigate = browserless.withPage((page, goto) => async () => {
+      const setRequestInterception = page.setRequestInterception.bind(page)
+      let setups = 0
+      page.setRequestInterception = async enabled => {
+        if (++setups === 1) {
+          await delay(failEarlierAfter)
+          throw new Error('Fetch.enable failed')
+        }
+        await delay(enableLaterAfter)
+        return setRequestInterception(enabled)
+      }
+
+      await Promise.allSettled([
+        goto(page, {
+          url: new URL('/first', url).href,
+          adblock: false,
+          onPageRequest: recordDocumentsInto(urlsSeenBy.earlier)
+        }),
+        goto(page, {
+          url: new URL('/second', url).href,
+          adblock: false,
+          onPageRequest: recordDocumentsInto(urlsSeenBy.later)
+        })
+      ])
+      delete page.setRequestInterception
+
+      const third = new URL('/third', url).href
+      return { third, status: await plainGotoStatus(goto, page, third) }
+    })
+
+    const { third, status } = await navigate()
+
+    t.is(urlsSeenBy.later.at(-1), third)
+    t.is(status, 200)
+  }
+)
+
+test(
+  'a failed setup of an overlapping goto keeps the route a later goto already set up',
+  overlappingGotoKeepsLaterRoute,
+  { failEarlierAfter: 300, enableLaterAfter: 0 }
+)
+
+test(
+  'a failed setup of an overlapping goto keeps the route a later goto is still setting up',
+  overlappingGotoKeepsLaterRoute,
+  { failEarlierAfter: 0, enableLaterAfter: 300 }
+)
+
+test('an abortTypes goto keeps interception on for an `onPageRequest` set by an earlier goto', async t => {
+  const browserless = await getBrowserContext(t)
+  const url = await htmlServer(t)
+  const documentUrls = []
+  const onPageRequest = recordDocumentsInto(documentUrls)
+
+  const navigate = browserless.withPage((page, goto) => async () => {
+    const first = new URL('/first', url).href
+    const third = new URL('/third', url).href
+    await goto(page, { url: first, adblock: false, onPageRequest })
+    await goto(page, { url: new URL('/second', url).href, adblock: false, abortTypes: ['image'] })
+    const { response } = await goto(page, { url: third, adblock: false, timeout: 5000 })
+    return { first, third, status: response?.status() }
+  })
+
+  const { first, third, status } = await navigate()
+
+  t.is(documentUrls[0], first)
+  t.is(documentUrls.at(-1), third)
+  t.is(status, 200)
+})
+
+test('an abortTypes goto still aborts while a route from a failed earlier goto continues requests', async t => {
+  const browserless = await getBrowserContext(t)
+  let imageRequests = 0
+  const url = await runServer(t, ({ req, res }) => {
+    if (req.url === '/asset.png') {
+      imageRequests += 1
+      res.setHeader('content-type', 'image/png')
+      return res.end(Buffer.alloc(0))
+    }
+    res.setHeader('content-type', 'text/html')
+    res.end('<html><body><img src="/asset.png"/><h1>ok</h1></body></html>')
+  })
+  const documentUrls = []
+
+  const navigate = browserless.withPage((page, goto) => async () => {
+    const restoreInterceptionSetup = failInterceptionSetup(page)
+    await goto(page, {
+      url: new URL('/first', url).href,
+      adblock: false,
+      onPageRequest: recordDocumentsInto(documentUrls)
+    })
+    restoreInterceptionSetup()
+    const imageRequestsBefore = imageRequests
+    await goto(page, {
+      url: new URL('/second', url).href,
+      adblock: false,
+      abortTypes: ['image'],
+      waitUntil: 'load'
+    })
+    const imagesDuringAbortTypes = imageRequests - imageRequestsBefore
+    const third = new URL('/third', url).href
+    return { imagesDuringAbortTypes, third, status: await plainGotoStatus(goto, page, third) }
+  })
+
+  const { imagesDuringAbortTypes, third, status } = await navigate()
+
+  t.is(imagesDuringAbortTypes, 0)
+  t.is(documentUrls.at(-1), third)
+  t.is(status, 200)
+})
+
+test('an abortTypes goto keeps interception on for adblock enabled by an earlier goto', async t => {
+  const browserless = await getBrowserContext(t)
+  const url = await htmlServer(t)
+
+  const navigate = browserless.withPage((page, goto) => async () => {
+    await goto(page, { url: new URL('/first', url).href })
+    await goto(page, { url: new URL('/second', url).href, adblock: false, abortTypes: ['image'] })
+    return plainGotoStatus(goto, page, new URL('/third', url).href)
+  })
+
+  t.is(await navigate(), 200)
+})
+
+test('an abortTypes goto turns interception off once adblock is disabled', async t => {
+  const browserless = await getBrowserContext(t)
+  const url = await htmlServer(t)
+
+  const navigate = browserless.withPage((page, goto) => async () => {
+    await goto(page, { url: new URL('/first', url).href })
+    await page.disableAdblock()
+    await goto(page, { url: new URL('/second', url).href, adblock: false, abortTypes: ['image'] })
+    return plainGotoStatus(goto, page, new URL('/third', url).href)
+  })
+
+  t.is(await navigate(), 200)
+})
+
+test('an abortTypes goto turns interception off when adblock is disabled during that goto', async t => {
+  const browserless = await getBrowserContext(t)
+  const url = await htmlServer(t)
+
+  const navigate = browserless.withPage((page, goto) => async () => {
+    await goto(page, { url: new URL('/first', url).href })
+    await goto(page, {
+      url: new URL('/second', url).href,
+      adblock: false,
+      abortTypes: ['image'],
+      waitUntilAuto: () => page.disableAdblock()
+    })
+    return plainGotoStatus(goto, page, new URL('/third', url).href)
+  })
+
+  t.is(await navigate(), 200)
+})
+
+test('an abortTypes goto turns interception off when adblock failed to start on the page', async t => {
+  const browserless = await getBrowserContext(t)
+  const url = await htmlServer(t)
+
+  const navigate = browserless.withPage((page, goto) => async () => {
+    const restoreInterceptionSetup = failInterceptionSetup(page)
+    await goto(page, { url: new URL('/first', url).href })
+    restoreInterceptionSetup()
+    await goto(page, { url: new URL('/second', url).href, adblock: false, abortTypes: ['image'] })
+    return plainGotoStatus(goto, page, new URL('/third', url).href)
+  })
+
+  t.is(await navigate(), 200)
+})
+
+test('a goto without abortTypes leaves interception the caller enabled on', async t => {
+  const browserless = await getBrowserContext(t)
+  const url = await htmlServer(t)
+  const documentUrls = []
+
+  const navigate = browserless.withPage((page, goto) => async () => {
+    await page.setRequestInterception(true)
+    page.on('request', recordDocumentsInto(documentUrls))
+    await goto(page, { url: new URL('/first', url).href, adblock: false })
+    return plainGotoStatus(goto, page, new URL('/second', url).href)
+  })
+
+  t.is(await navigate(), 200)
+  t.is(documentUrls.length, 2)
+})
+
+test('a failed interception setup detaches the abortTypes listener before navigating', async t => {
+  const browserless = await getBrowserContext(t)
+  const url = await htmlServer(t)
+
+  const navigate = browserless.withPage((page, goto) => async () => {
+    await goto(page, { url, adblock: false })
+    const listenerCountsDuringNavigation = []
+    const countListeners = () => listenerCountsDuringNavigation.push(page.listenerCount('request'))
+    page.on('request', countListeners)
+    const listenersBefore = page.listenerCount('request')
+    const restoreInterceptionSetup = failInterceptionSetup(page)
+    const { response } = await goto(page, { url, adblock: false, abortTypes: ['image'] })
+    restoreInterceptionSetup()
+    page.off('request', countListeners)
+    return { listenersBefore, listenerCountsDuringNavigation, status: response?.status() }
+  })
+
+  const { listenersBefore, listenerCountsDuringNavigation, status } = await navigate()
+
+  t.true(listenerCountsDuringNavigation.length > 0)
+  t.true(listenerCountsDuringNavigation.every(count => count === listenersBefore))
+  t.is(status, 200)
+})
+
 test('waits interception setup before starting navigation', async t => {
   const browserless = await getBrowserContext(t)
   const imageData =
