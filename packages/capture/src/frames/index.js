@@ -7,6 +7,7 @@ const debug = require('debug-logfmt')('browserless:capture')
 const createCapture = require('../create-capture')
 const { even, openEncoder } = require('../recorder')
 const { DEFAULT, DEFAULT_QUALITY, NOOP } = require('../constants')
+const captureScreenshot = require('../capture-screenshot')
 const frameIsGone = require('../frame-is-gone')
 const { TIMEWEB } = require('./timeweb')
 
@@ -177,15 +178,6 @@ const withFrameTimeout = (work, { frame, frameTimeout, interrupted }) => {
     )
   })
   return Promise.race([work, expired, ...interrupted]).finally(() => clearTimeout(timer))
-}
-
-const captureScreenshot = async (client, quality) => {
-  const { data } = await client.send('Page.captureScreenshot', {
-    format: 'jpeg',
-    quality,
-    optimizeForSpeed: true
-  })
-  return Buffer.from(data, 'base64')
 }
 
 const renderFrame = async ({ page, client, quality, timing, busyFrames, mark }, ms) => {
