@@ -101,6 +101,10 @@ await goto(page, { url: 'https://example.com', waitUntil: 'networkidle0' })
 await goto(page, { url: 'https://example.com', waitUntil: ['load', 'domcontentloaded'] })
 ```
 
+Auto mode waits for `load`, then for the network to settle the way Puppeteer's `networkidle2` does: at most 2 requests in flight for 500 ms. The part of that window the page was already quiet for before the wait started is credited, so a page that settled early does not pay the full window.
+
+Pass `waitUntilAuto` to replace that last step. `goto` calls it as `waitUntilAuto(page, { response, timeout })`, where `response` is the navigation response and `timeout` the time left for the wait. It returns a promise settled with `p-reflect`'s shape, `{ isFulfilled, isRejected, ... }`, as the default does. The default, exposed as `goto.waitUntilAuto`, also takes `credit: false` to ask for the full window with no credit.
+
 ### Built-in Ad Blocker
 
 The package builds a [Ghostery ad-blocker](https://github.com/ghostery/adblocker) engine at install time that blocks ads and trackers automatically. It combines Ghostery's full filter set (EasyList, EasyPrivacy, uBlock Origin filters, privacy and annoyance lists) with [HaGeZi Multi PRO](https://github.com/hagezi/dns-blocklists). HaGeZi rules apply to third-party requests only, so a listed company's own site keeps loading its resources:
@@ -188,6 +192,8 @@ await goto(page, {
   }
 })
 ```
+
+Device names are matched loosely, so `'macbook pro 13'` finds `'Macbook Pro 13'`; the same lookup serves `device` and the `defaultDevice` factory option. The user agent of a device without a `headers['user-agent']` of your own advertises the Chrome version of the running browser. The `headers` object you pass is never modified.
 
 ### Return value
 

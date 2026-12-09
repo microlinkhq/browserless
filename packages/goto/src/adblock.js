@@ -118,11 +118,7 @@ const DELIVER_INIT_RESP = `function (initResp) {
    back/forward cache restore, which must not replace the wrapper.
    The injection runs after the document exists, so `window.<id>` can already
    resolve to a page element: an own `autoconsentReceiveMessage` property keeps
-   autoconsent's startup guard from reading `<div id="autoconsentReceiveMessage">`.
-   The first run in a world marks `initResp` as pending; it arrives in the
-   `Runtime.callFunctionOn` queued right behind this evaluation, so prehide does
-   not wait for an init round trip and the rules are not part of the script.
-   Its `init` is marked `preinitialized` for Node to skip the reply. */
+   autoconsent's startup guard from reading `<div id="autoconsentReceiveMessage">`. */
 const toContentScript = autoconsentScript => `{
   if (!Object.prototype.hasOwnProperty.call(window, 'autoconsentReceiveMessage')) {
     Object.defineProperty(window, 'autoconsentReceiveMessage', { value: undefined, writable: true, configurable: true });

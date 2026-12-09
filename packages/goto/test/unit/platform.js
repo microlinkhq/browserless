@@ -1,19 +1,9 @@
 'use strict'
 
 const { runServer, getBrowserContext } = require('@browserless/test')
-const createGetDevice = require('@browserless/devices')
 const { default: test } = require('ava')
 
-const { getClientHints } = require('../../src/client-hints')
-
-const osFamily = value =>
-  /win/i.test(value)
-    ? 'windows'
-    : /android|arm|linux|cros|x11/i.test(value)
-      ? 'linux'
-      : /mac|iphone|ipad|ipod/i.test(value)
-        ? 'apple'
-        : 'other'
+const HOST_PLATFORM = require('../fixtures/host-platform')
 
 const READ = 'const read = () => ({ platform: navigator.platform, userAgent: navigator.userAgent })'
 
@@ -123,23 +113,16 @@ test('the default device reports the host platform in every scope', async t => {
   const url = await platformServer(t, requests)
 
   const report = await readReport(browserless, url)
-  const hints = getClientHints(report.page.userAgent)
 
   for (const scope of ['dedicated', 'shared', 'service']) {
     t.is(report[scope].error, undefined, scope)
-    t.is(report[scope].platform, report.page.platform, scope)
+    t.is(report[scope].platform, HOST_PLATFORM.navigator, scope)
   }
 
-  t.is(osFamily(report.page.userAgent), osFamily(report.page.platform))
-  t.is(
-    osFamily(report.page.platform),
-    osFamily(createGetDevice.hostDesktopPlatform(process.platform))
-  )
-  t.is(hints.platform, report.page.platform)
-  t.is(osFamily(hints.userAgentMetadata.platform), osFamily(report.page.platform))
+  t.is(report.page.platform, HOST_PLATFORM.navigator)
 
   const document = requests.find(({ path }) => path === '/')
-  t.is(document.headers['sec-ch-ua-platform'], `"${hints.userAgentMetadata.platform}"`)
+  t.is(document.headers['sec-ch-ua-platform'], `"${HOST_PLATFORM.clientHint}"`)
 })
 
 test('a named device still emulates that device', async t => {

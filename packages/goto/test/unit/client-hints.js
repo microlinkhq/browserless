@@ -246,3 +246,23 @@ test('non Chrome user agents get no client hints', t => {
 
   for (const userAgent of userAgents) t.deepEqual(getClientHints(userAgent), {}, userAgent)
 })
+
+test('the headers the caller passes are left untouched', async t => {
+  const userAgentOverrides = []
+  const browser = { version: () => Promise.resolve('Chrome/152.0.7977.83') }
+  const page = createMockPage({ browser, userAgentOverrides })
+  const headers = Object.freeze({ 'x-foo': 'bar' })
+
+  await goto(page, { url: 'about:blank', headers, waitUntil: 'load', adblock: false })
+
+  t.deepEqual(headers, { 'x-foo': 'bar' })
+  t.true(userAgentOverrides[0].userAgent.includes('Chrome/152.0.7977.83'))
+})
+
+test('a fuzzy default device resolves the same viewport as its exact name', t => {
+  const exact = createGoto({ timeout: 10000, defaultDevice: 'Macbook Pro 13' })
+  const fuzzy = createGoto({ timeout: 10000, defaultDevice: 'macbook pro 13' })
+
+  t.truthy(exact.defaultViewport)
+  t.deepEqual(fuzzy.defaultViewport, exact.defaultViewport)
+})

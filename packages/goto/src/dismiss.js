@@ -3,30 +3,9 @@
 const debug = require('debug-logfmt')('browserless:goto:dismiss')
 
 /**
- * Dismiss generic announcement/interstitial dialogs that cookie-consent
- * tooling (autoconsent) does not cover: modals with no consent language and
- * a single acknowledge-style button (e.g. "I understand", "Got it", "OK").
- *
- * Scope is deliberately narrow to avoid false positives:
- *  - only ARIA dialogs (`role="dialog"`, `role="alertdialog"`, `aria-modal`,
- *    `<dialog open>`), never arbitrary fixed-position elements.
- *  - dialogs whose copy mentions cookies/consent/privacy are left untouched
- *    so autoconsent owns the opt-out decision (never clicked as "accept").
- *  - dialogs exposing a reject-style button ("Reject all", "Decline",
- *    "Ablehnen", "Tout refuser", "Rechazar"...) are left untouched even
- *    without consent copy, so a CMP is never acknowledged as "accept"
- *    before autoconsent opts out; the reject vocabulary is multilingual.
- *  - dialogs containing form fields are skipped, except for an explicit
- *    close button (`aria-label="close"`) outside a form.
- *  - only buttons, never anchors, so a click cannot navigate.
- *
  * Runs inside the `WORLD_NAME` isolated world: it shares the DOM with the page
  * but none of its JavaScript globals, so the page cannot observe its state or
  * its DOM queries.
- *
- * Re-invoking is idempotent (guarded by `window.__browserlessDismiss` inside
- * that world) and triggers a fresh scan, so the post-navigation `run` fallback
- * catches dialogs mounted after a slow `goto`, even once the observer has stopped.
  */
 const dismissOverlays = () => {
   if (Object.prototype.hasOwnProperty.call(window, '__browserlessDismiss')) {
@@ -66,7 +45,6 @@ const dismissOverlays = () => {
      lets autoconsent make it. Enumerated (not stemmed) to stay precise; a
      false positive only makes dismiss a no-op, never a wrong click. */
   const REJECT_WORDS = [
-    /* English */
     'reject( all)?( cookies)?',
     'decline( all)?( cookies)?',
     'deny( all)?( cookies)?',
@@ -77,33 +55,25 @@ const dismissOverlays = () => {
     'only necessary( cookies)?',
     'essential only',
     'only essential( cookies)?',
-    /* German */
     '(alle |auswahl )?ablehnen',
     'nur (notwendige|erforderliche|essenzielle)( cookies)?',
-    /* French */
     'refuser( tout)?',
     'tout refuser',
     'continuer sans accepter',
-    /* Spanish */
     'rechazar( todo| todas)?',
     's[oó]lo( las)? necesarias',
-    /* Italian */
     'rifiuta( tutto| tutti)?',
     'continua senza accettare',
     'solo( i)? necessari',
-    /* Portuguese */
     'rejeitar( tudo)?',
     'recusar( tudo)?',
     'apenas( os)? (essenciais|necess[aá]rios)',
-    /* Dutch */
     '(alles )?weigeren',
     'alleen (noodzakelijke|essenti[eë]le)( cookies)?',
-    /* Polish */
     'odrzu[cć]( wszystko| wszystkie)?',
     'tylko niezb[eę]dne'
   ]
   const REJECT_TEXT = new RegExp(`^(${REJECT_WORDS.join('|')})$`)
-  /* consent copy: leave these dialogs to autoconsent's opt-out flow */
   const CONSENT_TEXT =
     /\b(cookies?|consent|gdpr|ccpa|privacy|data protection|personali[sz]ed? ads|tracking technolog)/i
   /* notification/push opt-in prompts render as bare overlays with no dialog
@@ -112,7 +82,6 @@ const dismissOverlays = () => {
   const NOTIFICATION_TEXT =
     /(notification|notificaci|notificaç|benachrichtigung|notifich|meldingen|powiadomie|push[- ]?(nachricht|mitteilung|meldung))/i
   const NOTIFICATION_DISMISS_WORDS = [
-    /* English */
     'no',
     'no,? thanks',
     'no,? thank you',
@@ -124,14 +93,12 @@ const dismissOverlays = () => {
     'block',
     'deny',
     'never',
-    /* Spanish */
     'no permitir',
     'ahora no',
     'm[aá]s tarde',
     'quiz[aá]s m[aá]s tarde',
     'no,? gracias',
     'bloquear',
-    /* German */
     'nein,? danke',
     'nicht jetzt',
     'nicht zulassen',
@@ -139,28 +106,23 @@ const dismissOverlays = () => {
     'vielleicht sp[aä]ter',
     'blockieren',
     'ablehnen',
-    /* French */
     'non,? merci',
     'pas maintenant',
     'plus tard',
     'peut-[eê]tre plus tard',
     'bloquer',
     'refuser',
-    /* Italian */
     'no,? grazie',
     'non ora',
     'pi[uù] tardi',
     'forse pi[uù] tardi',
     'blocca',
-    /* Portuguese */
     'n[aã]o,? obrigad[oa]',
     'agora n[aã]o',
     'mais tarde',
-    /* Dutch */
     'nee,? bedankt',
     'niet nu',
     'blokkeren',
-    /* Polish */
     'nie,? dzi[eę]kuj[eę]',
     'nie teraz',
     'p[oó][zź]niej',
@@ -184,7 +146,6 @@ const dismissOverlays = () => {
      overlay is something else that happens to mention notifications, such as a
      notifications menu or a news card */
   const NOTIFICATION_ALLOW_WORDS = [
-    /* English */
     'allow',
     'allow notifications',
     'yes',
@@ -192,31 +153,24 @@ const dismissOverlays = () => {
     'enable',
     'turn on',
     'subscribe',
-    /* Spanish */
     'permitir',
     'activar',
     'suscr[ií]b(ete|irme)',
     's[ií]',
-    /* German */
     'erlauben',
     'zulassen',
     'aktivieren',
     'ja',
-    /* French */
     'autoriser',
     'activer',
     'oui',
-    /* Italian */
     'consenti(re)?',
     'attiva',
     's[ìi]',
-    /* Portuguese */
     'ativar',
     'sim',
-    /* Dutch */
     'toestaan',
     'inschakelen',
-    /* Polish */
     'zezw[oó]l',
     'w[lł][aą]cz',
     'tak'
@@ -250,9 +204,6 @@ const dismissOverlays = () => {
     const hasFields = !!querySelector.call(dialog, 'input, select, textarea')
     const buttons = querySelectorAll.call(dialog, 'button, [role="button"], input[type="button"]')
 
-    /* Single pass: defer the click so a reject button anywhere in the dialog
-       still aborts it (leaving the opt-out to autoconsent), while
-       acknowledge/close buttons are collected in order to click afterwards. */
     const candidates = []
     for (const button of buttons) {
       if (!isVisible(button) || button.disabled) continue
@@ -335,9 +286,6 @@ const dismissOverlays = () => {
     return hasAllowControl(container)
   }
 
-  /* the prompt's own copy holds words from the dismiss vocabulary ("no",
-     "later"), so a match is only a control when it is one: a real control
-     element, or something the page paints as clickable */
   const CONTROL_SELECTOR = 'button, [role="button"], input[type="button"]'
 
   const isControl = element =>
@@ -381,7 +329,6 @@ const dismissOverlays = () => {
     }
     const walker = createTreeWalker.call(document, document.body, window.NodeFilter.SHOW_TEXT)
     for (let node = nextNode.call(walker); node; node = nextNode.call(walker)) {
-      /* one hostile node must not abort the scan or every later rescan */
       try {
         const data = nodeData.call(node)
         if (!data || data.length > PROMPT_LABEL_MAX) continue
@@ -410,7 +357,6 @@ const dismissOverlays = () => {
       'dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"]'
     )
     for (const dialog of dialogs) {
-      /* one hostile dialog must not abort the scan or every later rescan */
       try {
         if (seen.has(dialog) || !isVisible(dialog)) continue
         dismiss(dialog)
