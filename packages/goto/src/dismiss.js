@@ -514,4 +514,4 @@ const setup = async page => {
   )
 }
 
-module.exports = { setup, run, WORLD_NAME }
+module.exports = { setup, run, dismissOverlays, WORLD_NAME }

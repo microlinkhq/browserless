@@ -3,7 +3,6 @@
 const { shallowEqualObjects } = require('shallow-equal')
 const { setTimeout } = require('node:timers/promises')
 const createDevices = require('@browserless/devices')
-const { syncChromeVersion } = createDevices
 const toughCookie = require('tough-cookie')
 const pReflect = require('p-reflect')
 const pTimeout = require('p-timeout')
@@ -12,6 +11,8 @@ const isUrl = require('is-url-http')
 const { DEFAULT_INTERCEPT_RESOLUTION_PRIORITY, CDPSessionEvent } = require('puppeteer')
 
 const { getClientHints } = require('./client-hints')
+const inPageFlattenShadowDOM = require('./flatten-shadow-dom')
+const { splitHeaders, hasExtraHeaders } = require('./headers')
 const networkIdle = require('./network-idle')
 const adblock = require('./adblock')
 const dismiss = require('./dismiss')
@@ -37,31 +38,28 @@ const emptyStylesheet = req => ({
 
 const truncate = (str, n = 80) => (str.length > n ? str.substr(0, n - 1) + '…' : str)
 
-const isEmpty = val => val == null || !(Object.keys(val) || val).length
+const isEmpty = val => val == null || Object.keys(val).length === 0
 
-const chromeVersionCache = new WeakMap()
+const browserVersions = new WeakMap()
 
-const chromeVersionFromBrowser = async (page, timeout) => {
-  try {
-    const browser = page.browser()
-    if (chromeVersionCache.has(browser)) return chromeVersionCache.get(browser)
-    const lookup = browser.version().catch(() => {})
-    const raw = await (timeout ? pTimeout(lookup, timeout).catch(() => {}) : lookup)
-    const version = raw?.match(/^(?:Headless)?Chrome\/([\d.]+)/)?.[1]
-    if (version || timeout) chromeVersionCache.set(browser, version)
-    return version
-  } catch {
-    return undefined
+const readBrowserVersion = async (browser, timeout) => {
+  const lookup = browser.version()
+  const raw = await (timeout ? pTimeout(lookup, timeout) : lookup).catch(() => {})
+  return raw?.match(/^(?:Headless)?Chrome\/([\d.]+)/)?.[1]
+}
+
+const browserVersion = async (page, timeout) => {
+  const browser = page.browser()
+  if (!browserVersions.has(browser)) {
+    browserVersions.set(browser, readBrowserVersion(browser, timeout))
   }
+  return browserVersions.get(browser)
 }
 
 const PORTRAIT = { angle: 0, type: 'portraitPrimary' }
 const LANDSCAPE = { angle: 90, type: 'landscapePrimary' }
 
 const METRICS_OVERRIDE = 'Emulation.setDeviceMetricsOverride'
-
-const NETWORK_IDLE_TIME = 500
-const NETWORK_IDLE_CONCURRENCY = 2
 
 const screensByConnection = new WeakMap()
 
@@ -82,29 +80,26 @@ const screenScope = (connection, screens, sessionId) => {
 }
 
 const patchRawSend = connection => {
-  const rawSend = connection._rawSend
-  if (typeof rawSend !== 'function') return undefined
-  const screens = new Map()
-  const send = (callbacks, method, params, sessionId, options) => {
-    const scopeId =
-      method === METRICS_OVERRIDE && sessionId
-        ? screenScope(connection, screens, sessionId)
-        : undefined
-    return rawSend.call(
-      connection,
-      callbacks,
-      method,
-      scopeId === undefined ? params : withScreen(screens, scopeId, params),
-      sessionId,
-      options
-    )
-  }
   try {
-    connection._rawSend = send
-  } catch {
-    return undefined
+    const rawSend = connection._rawSend.bind(connection)
+    const screens = new Map()
+    connection._rawSend = (callbacks, method, params, sessionId, options) => {
+      const scopeId =
+        method === METRICS_OVERRIDE && sessionId
+          ? screenScope(connection, screens, sessionId)
+          : undefined
+      return rawSend(
+        callbacks,
+        method,
+        scopeId === undefined ? params : withScreen(screens, scopeId, params),
+        sessionId,
+        options
+      )
+    }
+    return screens
+  } catch (error) {
+    debug('screen:patch:error', { message: error.message })
   }
-  return screens
 }
 
 const interceptMetricsOverrides = connection => {
@@ -116,9 +111,7 @@ const interceptMetricsOverrides = connection => {
 
 const trackScreen = page => {
   const client = page._client()
-  const connection = typeof client.connection === 'function' ? client.connection() : undefined
-  if (!connection) return undefined
-  const screens = interceptMetricsOverrides(connection)
+  const screens = interceptMetricsOverrides(client.connection())
   if (!screens) return undefined
   const tab = client.parentSession() ?? client
   const isFirstNavigation = !screens.has(tab.id())
@@ -175,15 +168,19 @@ const run = async ({ fn, timeout, debug: props }) => {
   return result
 }
 
+const waitUntilNetworkIdle = (page, { timeout, credit }) =>
+  run({
+    fn: networkIdle.waitForIdle(page, { credit }),
+    debug: { fn: 'waitUntilAuto:networkIdle' },
+    timeout
+  })
+
 const stopLoadingOnTimeout = (page, timeout) => {
   let timeoutId
 
   return {
     promise: new Promise(resolve => {
       timeoutId = globalThis.setTimeout(() => {
-        // resolve with `undefined` (no navigation response): `pReflect` would
-        // otherwise leak its `{ isFulfilled, value, ... }` settlement object as
-        // the race winner, which downstream treats as an HTTPResponse.
         pReflect(page._client().send('Page.stopLoading')).then(() => resolve())
       }, timeout)
 
@@ -263,16 +260,16 @@ const injectStyle = (page, style) =>
     [getInjectKey('css', style)]: style
   })
 
-const isolatedRealm = page =>
-  typeof page.mainFrame === 'function' ? page.mainFrame().isolatedRealm() : page
-
 const insertInlineStyle = (page, css) =>
-  isolatedRealm(page).evaluate(content => {
-    const parent = document.head || document.documentElement
-    const style = document.createElementNS('http://www.w3.org/1999/xhtml', 'style')
-    style.textContent = content
-    parent.appendChild(style)
-  }, css)
+  page
+    .mainFrame()
+    .isolatedRealm()
+    .evaluate(content => {
+      const parent = document.head || document.documentElement
+      const style = document.createElementNS('http://www.w3.org/1999/xhtml', 'style')
+      style.textContent = content
+      parent.appendChild(style)
+    }, css)
 
 const getInjectKey = (ext, value) =>
   isUrl(value) ? 'url' : value.endsWith(`.${ext}`) ? 'path' : 'content'
@@ -349,7 +346,7 @@ const inject = async (page, { timeout, mediaType, animations, modules, scripts, 
 
 module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ...deviceOpts }) => {
   const getDevice = createDevices(deviceOpts)
-  const { viewport: defaultViewport } = getDevice.findDevice(defaultDevice)
+  const { viewport: defaultViewport } = getDevice({ device: defaultDevice })
 
   const needsViewport = (current, viewport) =>
     !shallowEqualObjects(current, viewport) &&
@@ -371,32 +368,6 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
     base: (milliseconds = globalTimeout) => Math.round(milliseconds * (2 / 3)),
     action: (milliseconds = globalTimeout) => Math.round(milliseconds * (1 / 11)),
     goto: (milliseconds = globalTimeout) => Math.round(milliseconds * (7 / 8))
-  }
-
-  // related https://github.com/puppeteer/puppeteer/issues/1353
-  const _waitUntilAuto = (page, { timeout, credit = true }) => {
-    const served = credit ? networkIdle.quietFor(page) : 0
-    const remaining = Math.max(0, NETWORK_IDLE_TIME - served)
-
-    return run({
-      fn: (async () => {
-        // Puppeteer restarts its timer with the same idleTime after inflight
-        // exceeds concurrency. If the tracker reset while that call was
-        // pending, the leftover remainder is not a full window — ask again.
-        let left = remaining
-        while (true) {
-          const since = page[networkIdle.STATE]?.quietSince
-          await page.waitForNetworkIdle({
-            idleTime: left,
-            concurrency: NETWORK_IDLE_CONCURRENCY
-          })
-          if (page[networkIdle.STATE]?.quietSince === since) return
-          left = Math.max(0, NETWORK_IDLE_TIME - networkIdle.quietFor(page))
-        }
-      })(),
-      debug: { fn: 'waitUntilAuto:networkIdle', served, remaining },
-      timeout
-    })
   }
 
   const goto = async (
@@ -426,7 +397,7 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
       waitForSelector,
       waitForTimeout,
       waitUntil = 'auto',
-      waitUntilAuto = _waitUntilAuto,
+      waitUntilAuto = waitUntilNetworkIdle,
       onPageRequest,
       ...args
     }
@@ -438,10 +409,7 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
     const isWaitUntilAuto = waitUntil === 'auto'
     if (isWaitUntilAuto) waitUntil = 'load'
 
-    // Attached before navigation so the idle window is measured from when the
-    // page actually went quiet, rather than from whenever `waitUntilAuto` is
-    // reached. Idempotent, so a reused page keeps one tracker and its history.
-    if (isWaitUntilAuto) networkIdle.track(page, { concurrency: NETWORK_IDLE_CONCURRENCY })
+    if (isWaitUntilAuto) networkIdle.track(page)
 
     const prePromises = []
 
@@ -506,7 +474,6 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
           fn: page.setRequestInterception(true),
           debug: 'enableInterception'
         }).then(result => {
-          // If interception setup fails, remove handlers to avoid keeping dead listeners.
           if (result.isRejected) {
             requestHandlers.forEach(handler => page.off('request', handler))
           } else if (abortTypesHandler && !withAdblock && !onPageRequest) {
@@ -546,18 +513,12 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
       })
     )
 
-    const device = getDevice({
-      headers: rawHeaders,
-      device: args.device ?? defaultDevice,
-      viewport: args.viewport
-    })
+    const chromeVersion = await browserVersion(page, Math.round(actionTimeout / 2))
 
-    if (device.userAgent && !rawHeaders['user-agent']) {
-      device.userAgent = rawHeaders['user-agent'] = syncChromeVersion(
-        device.userAgent,
-        (await chromeVersionFromBrowser(page)) || getDevice.chromeVersion
-      )
-    }
+    const device = getDevice(
+      { headers: rawHeaders, device: args.device ?? defaultDevice, viewport: args.viewport },
+      { chromeVersion }
+    )
 
     if (!isEmpty(device.viewport)) {
       prePromises.push(
@@ -569,73 +530,40 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
       )
     }
 
-    // sec-fetch-* headers are per-request metadata the browser computes
-    // automatically (same-origin vs cross-site, navigation vs subresource, etc.).
-    // setExtraHTTPHeaders would stamp a single static value on every request,
-    // overriding Chrome's correct per-request values for cross-origin sub-resources.
-    const headers = {}
-    for (const key of Object.keys(rawHeaders)) {
-      if (!key.startsWith('sec-fetch-')) headers[key] = rawHeaders[key]
+    const headers = splitHeaders(rawHeaders, device.userAgent)
+
+    if (headers.cookie) {
+      const cookies = parseCookies(url, headers.cookie)
+      prePromises.push(
+        run({
+          fn: page.setCookie(...cookies),
+          timeout: actionTimeout,
+          debug: ['cookies', ...cookies.map(({ name }) => name)]
+        })
+      )
     }
 
-    const headersKeys = Object.keys(headers)
+    if (headers.userAgent) {
+      prePromises.push(
+        run({
+          fn: page.setUserAgent({
+            userAgent: headers.userAgent,
+            ...getClientHints(headers.userAgent, chromeVersion)
+          }),
+          timeout: actionTimeout,
+          debug: { 'user-agent': headers.userAgent }
+        })
+      )
+    }
 
-    if (headersKeys.length > 0) {
-      const cookie = headers.cookie
-      const userAgent = headers['user-agent']
-
-      if (cookie) {
-        const cookies = parseCookies(url, cookie)
-        prePromises.push(
-          run({
-            fn: page.setCookie(...cookies),
-            timeout: actionTimeout,
-            debug: ['cookies', ...cookies.map(({ name }) => name)]
-          })
-        )
-      }
-
-      if (userAgent) {
-        const versionTimeout = Math.round(actionTimeout / 2)
-        prePromises.push(
-          run({
-            fn: chromeVersionFromBrowser(page, versionTimeout).then(browserVersion =>
-              page.setUserAgent({ userAgent, ...getClientHints(userAgent, browserVersion) })
-            ),
-            timeout: actionTimeout,
-            debug: { 'user-agent': userAgent }
-          })
-        )
-      }
-
-      if (cookie) {
-        const httpHeaders = {}
-        const httpHeadersKeys = []
-
-        for (const key of headersKeys) {
-          if (key === 'cookie') continue
-          httpHeaders[key] = headers[key]
-          httpHeadersKeys.push(key)
-        }
-
-        if (httpHeadersKeys.length > 0) {
-          prePromises.push(
-            run({
-              fn: page.setExtraHTTPHeaders(httpHeaders),
-              timeout: actionTimeout,
-              debug: { headers: httpHeadersKeys }
-            })
-          )
-        }
-      } else if (!(userAgent && headersKeys.length === 1)) {
-        prePromises.push(
-          run({
-            fn: page.setExtraHTTPHeaders(headers),
-            timeout: actionTimeout,
-            debug: { headers: headersKeys }
-          })
-        )
-      }
+    if (hasExtraHeaders(headers)) {
+      prePromises.push(
+        run({
+          fn: page.setExtraHTTPHeaders(headers.extra),
+          timeout: actionTimeout,
+          debug: { headers: Object.keys(headers.extra) }
+        })
+      )
     }
 
     if (timezone) {
@@ -751,63 +679,13 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
       }
 
       if (flattenShadowDOM) {
-        const isolatedRealm = page.mainFrame().isolatedRealm()
         const { isRejected, reason: flattenError } = await run({
-          fn: isolatedRealm.evaluate(() => {
-            ;(function flatten (root) {
-              const replaceSlot = (slot, nodes) => {
-                const parent = slot.parentNode
-                if (!parent) return
-                for (const node of nodes) parent.insertBefore(node, slot)
-                slot.remove()
-              }
-
-              const flattenNode = node => {
-                if (node.nodeType !== window.Node.ELEMENT_NODE) return
-                if (node.shadowRoot) flattenElement(node)
-                flattenChildren(node)
-              }
-
-              const flattenChildren = root => {
-                for (const el of root.querySelectorAll('*')) {
-                  if (el.shadowRoot) flattenElement(el)
-                  if (el.localName !== 'slot') continue
-
-                  const slot = el
-                  const nodes = slot.assignedNodes({ flatten: true })
-                  if (nodes.length > 0) {
-                    const clones = nodes.map(node => {
-                      flattenNode(node)
-                      return node.cloneNode(true)
-                    })
-
-                    replaceSlot(slot, clones)
-                  } else {
-                    const fallback = [...slot.childNodes]
-                    fallback.forEach(flattenNode)
-                    if (fallback.length > 0) {
-                      replaceSlot(
-                        slot,
-                        fallback.map(n => n.cloneNode(true))
-                      )
-                    } else slot.remove()
-                  }
-                }
-              }
-
-              const flattenElement = el => {
-                flattenChildren(el.shadowRoot)
-                el.innerHTML = el.shadowRoot.innerHTML
-              }
-
-              flattenChildren(root)
-            })(document.body)
-          }),
+          fn: page.mainFrame().isolatedRealm().evaluate(inPageFlattenShadowDOM),
           timeout: actionTimeout,
           debug: 'flattenShadowDOM'
         })
 
-        if (isRejected) error = error || flattenError || new Error('flattenShadowDOM failed')
+        if (isRejected) error = error || flattenError
       }
 
       return { response, device, error }
@@ -825,7 +703,7 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
   goto.findDevice = getDevice.findDevice
   goto.deviceDescriptors = getDevice.deviceDescriptors
   goto.defaultViewport = defaultViewport
-  goto.waitUntilAuto = _waitUntilAuto
+  goto.waitUntilAuto = waitUntilNetworkIdle
   goto.waitForConsent = (page, { timeout, detectFor } = {}) =>
     run({ fn: adblock.waitForConsent(page, { detectFor }), timeout, debug: 'autoconsent:close' })
   goto.timeouts = timeouts

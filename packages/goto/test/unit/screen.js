@@ -17,22 +17,11 @@ const DEFAULT_VIEWPORT = {
 const createConnection = () => {
   const sent = []
   const sessions = new Map()
-  let installs = 0
-  let rawSend = (callbacks, method, params, sessionId) => {
-    sent.push({ method, params, sessionId })
-    return Promise.resolve()
-  }
   const connection = {
     sent,
-    get installs () {
-      return installs
-    },
-    get _rawSend () {
-      return rawSend
-    },
-    set _rawSend (fn) {
-      installs += 1
-      rawSend = fn
+    _rawSend: (callbacks, method, params, sessionId) => {
+      sent.push({ method, params, sessionId })
+      return Promise.resolve()
     },
     session: id => sessions.get(id),
     createSession: (id, parentId) => {
@@ -91,19 +80,6 @@ const overrides = (connection, sessionId) =>
 
 const navigate = (goto, page, opts) =>
   goto(page, { url: 'about:blank', waitUntil: 'load', adblock: false, ...opts })
-
-test('the metrics interceptor is installed once per connection', async t => {
-  const goto = createGoto({ timeout: 10000 })
-  const connection = createConnection()
-  const pages = [createPage(connection, 'a'), createPage(connection, 'b')]
-
-  for (const page of pages) {
-    await navigate(goto, page)
-    await navigate(goto, page)
-  }
-
-  t.is(connection.installs, 1)
-})
 
 test('a desktop page gets its screen once, not on every navigation', async t => {
   const goto = createGoto({ timeout: 10000 })
@@ -268,65 +244,6 @@ test('a disconnected tab stops getting the screen', async t => {
     '1280x800 screen 1440x900',
     '1280x800 screen undefinedxundefined'
   ])
-})
-
-test('a detached session without a connection still applies the viewport', async t => {
-  const goto = createGoto({ timeout: 10000 })
-  const connection = createConnection()
-  const page = createPage(connection, 'a', { width: 800, height: 600 })
-  page.session.connection = () => undefined
-
-  const { error } = await navigate(goto, page, { viewport: { width: 1920, height: 1080 } })
-
-  t.falsy(error)
-  t.like(page.viewport(), { width: 1920, height: 1080 })
-  t.is(connection.installs, 0)
-})
-
-test('a connection that cannot be intercepted still applies the viewport', async t => {
-  const goto = createGoto({ timeout: 10000 })
-  const unpatchable = {
-    missing: connection => {
-      delete connection._rawSend
-      connection._rawSend = undefined
-    },
-    readonly: connection => {
-      const rawSend = connection._rawSend
-      Object.defineProperty(connection, '_rawSend', { value: rawSend, writable: false })
-    }
-  }
-
-  for (const [name, makeUnpatchable] of Object.entries(unpatchable)) {
-    const connection = createConnection()
-    const page = createPage(connection, 'a', { width: 800, height: 600 })
-    const send = page.session.send
-    const sent = []
-    page.session.send = (method, params) => {
-      sent.push(params)
-      return name === 'missing' ? Promise.resolve() : send(method, params)
-    }
-    makeUnpatchable(connection)
-    const rawSend = connection._rawSend
-
-    const { error } = await navigate(goto, page, { viewport: { width: 1920, height: 1080 } })
-
-    t.is(connection._rawSend, rawSend, name)
-
-    t.falsy(error, name)
-    t.like(page.viewport(), { width: 1920, height: 1080 }, name)
-    t.is(sent.filter(params => params.screenWidth).length, 0, name)
-  }
-})
-
-test('a default navigation keeps a desktop viewport the page already has', async t => {
-  const goto = createGoto({ timeout: 10000 })
-  const connection = createConnection()
-  const page = createPage(connection, 'a', { width: 1024, height: 700 })
-
-  await navigate(goto, page)
-
-  t.deepEqual(page.viewport(), { width: 1024, height: 700 })
-  t.deepEqual(overrides(connection, 'a'), ['1024x700 screen 1366x768'])
 })
 
 test('desktop screen is the smallest common resolution that fits the viewport', t => {

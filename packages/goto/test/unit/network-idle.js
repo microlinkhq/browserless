@@ -4,9 +4,17 @@ const { default: test } = require('ava')
 
 const networkIdle = require('../../src/network-idle')
 
-const createPage = () => {
+const IDLE_WINDOW_MS = 500
+
+const createPage = ({ onWaitForNetworkIdle = () => Promise.resolve() } = {}) => {
   const listeners = new Map()
+  const waits = []
   return {
+    waits,
+    waitForNetworkIdle: options => {
+      waits.push(options)
+      return onWaitForNetworkIdle(options, waits.length)
+    },
     on (event, handler) {
       if (!listeners.has(event)) listeners.set(event, new Set())
       listeners.get(event).add(handler)
@@ -27,99 +35,143 @@ const createPage = () => {
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 
-test('an untracked page is credited nothing, so the full window is waited', t => {
-  t.is(networkIdle.quietFor({}), 0)
-  t.is(networkIdle.quietFor(undefined), 0)
-})
-
-test('a page with no puppeteer event emitter is not tracked', t => {
-  t.is(networkIdle.track({}, { concurrency: 2 }), undefined)
-})
-
-test('a quiet page accrues credit from the moment it is tracked', async t => {
+test('an untracked page waits the full idle window with puppeteer concurrency 2', async t => {
   const page = createPage()
-  networkIdle.track(page, { concurrency: 2 })
 
-  await wait(60)
+  await networkIdle.waitForIdle(page)
 
-  t.true(networkIdle.quietFor(page) >= 50)
+  t.deepEqual(page.waits, [{ idleTime: IDLE_WINDOW_MS, concurrency: 2 }])
 })
 
-test('traffic within the concurrency allowance does not reset the credit', async t => {
+test('a quiet page is credited the window it already served', async t => {
   const page = createPage()
-  networkIdle.track(page, { concurrency: 2 })
+  networkIdle.track(page)
+  await wait(120)
 
-  await wait(60)
-  page.emit('request')
-  page.emit('request')
+  await networkIdle.waitForIdle(page)
 
-  t.true(networkIdle.quietFor(page) >= 50)
+  t.is(page.waits.length, 1)
+  t.true(page.waits[0].idleTime <= IDLE_WINDOW_MS - 100)
 })
 
-test('exceeding the concurrency allowance resets the credit to zero', async t => {
+test('traffic within the concurrency allowance keeps the credit', async t => {
   const page = createPage()
-  networkIdle.track(page, { concurrency: 2 })
-
-  await wait(60)
-  page.emit('request')
+  networkIdle.track(page)
+  await wait(120)
   page.emit('request')
   page.emit('request')
 
-  t.is(networkIdle.quietFor(page), 0)
+  await networkIdle.waitForIdle(page)
+
+  t.true(page.waits[0].idleTime <= IDLE_WINDOW_MS - 100)
+})
+
+test('exceeding the concurrency allowance restores the full window', async t => {
+  const page = createPage()
+  networkIdle.track(page)
+  await wait(120)
+  for (let i = 0; i < 3; i++) page.emit('request')
+
+  await networkIdle.waitForIdle(page)
+
+  t.is(page.waits[0].idleTime, IDLE_WINDOW_MS)
 })
 
 test('credit restarts once the page drops back to the allowance', async t => {
   const page = createPage()
-  networkIdle.track(page, { concurrency: 2 })
-
+  networkIdle.track(page)
   for (let i = 0; i < 4; i++) page.emit('request')
-  t.is(networkIdle.quietFor(page), 0)
-
   page.emit('requestfinished')
   page.emit('requestfailed')
-  await wait(40)
+  await wait(120)
 
-  t.true(networkIdle.quietFor(page) >= 30)
-  t.is(networkIdle.inflight(page), 2)
+  await networkIdle.waitForIdle(page)
+
+  t.true(page.waits[0].idleTime <= IDLE_WINDOW_MS - 100)
 })
 
-test('a failed request settles the same as a finished one', t => {
+test('a failed request settles the same as a finished one', async t => {
   const page = createPage()
-  networkIdle.track(page, { concurrency: 0 })
-
-  page.emit('request')
-  t.is(networkIdle.inflight(page), 1)
+  networkIdle.track(page)
+  for (let i = 0; i < 3; i++) page.emit('request')
   page.emit('requestfailed')
-  t.is(networkIdle.inflight(page), 0)
+  await wait(120)
+
+  await networkIdle.waitForIdle(page)
+
+  t.true(page.waits[0].idleTime <= IDLE_WINDOW_MS - 100)
 })
 
-test('settling more requests than were started cannot drive inflight negative', t => {
+test('settling more requests than were started does not hide later traffic', async t => {
   const page = createPage()
-  networkIdle.track(page, { concurrency: 0 })
-
+  networkIdle.track(page)
   page.emit('requestfinished')
   page.emit('requestfinished')
+  await wait(120)
+  for (let i = 0; i < 3; i++) page.emit('request')
 
-  t.is(networkIdle.inflight(page), 0)
+  await networkIdle.waitForIdle(page)
+
+  t.is(page.waits[0].idleTime, IDLE_WINDOW_MS)
 })
 
 test('tracking twice reuses the first tracker rather than double counting', t => {
   const page = createPage()
-  const first = networkIdle.track(page, { concurrency: 2 })
-  const second = networkIdle.track(page, { concurrency: 2 })
+  networkIdle.track(page)
+  networkIdle.track(page)
 
-  t.is(first, second)
   t.is(page.listenerCount('request'), 1)
+  t.is(page.listenerCount('requestfinished'), 1)
+  t.is(page.listenerCount('requestfailed'), 1)
 })
 
-test('detach removes every listener and the credit with it', t => {
+test('crediting can be turned off', async t => {
   const page = createPage()
-  const state = networkIdle.track(page, { concurrency: 2 })
+  networkIdle.track(page)
+  await wait(120)
 
-  state.detach()
+  await networkIdle.waitForIdle(page, { credit: false })
 
-  t.is(page.listenerCount('request'), 0)
-  t.is(page.listenerCount('requestfinished'), 0)
-  t.is(page.listenerCount('requestfailed'), 0)
-  t.is(networkIdle.quietFor(page), 0)
+  t.is(page.waits[0].idleTime, IDLE_WINDOW_MS)
+})
+
+test('the window asked for is never negative', async t => {
+  const page = createPage()
+  networkIdle.track(page)
+  await wait(IDLE_WINDOW_MS + 100)
+
+  await networkIdle.waitForIdle(page)
+
+  t.is(page.waits[0].idleTime, 0)
+})
+
+test('activity during a credited wait asks for a fresh window', async t => {
+  let release
+  const page = createPage({
+    onWaitForNetworkIdle: (_options, call) =>
+      call === 1 ? new Promise(resolve => (release = resolve)) : Promise.resolve()
+  })
+  networkIdle.track(page)
+  await wait(120)
+
+  const pending = networkIdle.waitForIdle(page)
+  while (page.waits.length === 0) await wait(5)
+
+  for (let i = 0; i < 3; i++) page.emit('request')
+  page.emit('requestfinished')
+  release()
+  await pending
+
+  t.is(page.waits.length, 2)
+  t.true(page.waits[0].idleTime < IDLE_WINDOW_MS)
+  t.true(page.waits[1].idleTime >= IDLE_WINDOW_MS - 50)
+})
+
+test('a wait that stays quiet is asked for once', async t => {
+  const page = createPage()
+  networkIdle.track(page)
+
+  await networkIdle.waitForIdle(page)
+
+  t.is(page.waits.length, 1)
 })

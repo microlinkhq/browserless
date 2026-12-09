@@ -1,6 +1,11 @@
 'use strict'
 
+const debug = require('debug-logfmt')('browserless:goto:network-idle')
+
 const STATE = Symbol.for('browserless.networkIdle')
+
+const IDLE_TIME = 500
+const CONCURRENCY = 2
 
 /**
  * Puppeteer's `waitForNetworkIdle` starts measuring its idle window when it is
@@ -8,23 +13,22 @@ const STATE = Symbol.for('browserless.networkIdle')
  * full window. This tracks when the page actually became quiet, from as early
  * as possible, so the window already served can be credited against it.
  *
- * "Quiet" matches Puppeteer's own definition: no more than `concurrency`
+ * "Quiet" matches Puppeteer's own definition: no more than `CONCURRENCY`
  * requests in flight.
  */
-const track = (page, { concurrency }) => {
-  if (typeof page?.on !== 'function' || typeof page.off !== 'function') return undefined
-  if (page[STATE]) return page[STATE]
+const track = page => {
+  if (page[STATE]) return
 
-  const state = { inflight: 0, quietSince: Date.now(), concurrency }
+  const state = { inflight: 0, quietSince: Date.now() }
 
   const onRequest = () => {
     state.inflight++
-    if (state.inflight > concurrency) state.quietSince = undefined
+    if (state.inflight > CONCURRENCY) state.quietSince = undefined
   }
 
   const onSettled = () => {
     if (state.inflight > 0) state.inflight--
-    if (state.inflight <= concurrency && state.quietSince === undefined) {
+    if (state.inflight <= CONCURRENCY && state.quietSince === undefined) {
       state.quietSince = Date.now()
     }
   }
@@ -33,30 +37,30 @@ const track = (page, { concurrency }) => {
   page.on('requestfinished', onSettled)
   page.on('requestfailed', onSettled)
 
-  // Intentionally unused in production: a reused page keeps one tracker
-  // and its quiet history across gotos.
-  state.detach = () => {
-    page.off('request', onRequest)
-    page.off('requestfinished', onSettled)
-    page.off('requestfailed', onSettled)
-    delete page[STATE]
-  }
-
   page[STATE] = state
-  return state
 }
 
-/**
- * How long the page has already been quiet, in milliseconds. Zero when the
- * page is busy or when no tracker was attached, which makes every caller fall
- * back to waiting the full window.
- */
 const quietFor = page => {
-  const state = page?.[STATE]
-  if (!state || state.quietSince === undefined) return 0
-  return Date.now() - state.quietSince
+  const { quietSince } = page[STATE] ?? {}
+  return quietSince === undefined ? 0 : Date.now() - quietSince
 }
 
-const inflight = page => page?.[STATE]?.inflight
+const remainingWindow = page => Math.max(0, IDLE_TIME - quietFor(page))
 
-module.exports = { track, quietFor, inflight, STATE }
+// related https://github.com/puppeteer/puppeteer/issues/1353
+const waitForIdle = async (page, { credit = true } = {}) => {
+  let idleTime = credit ? remainingWindow(page) : IDLE_TIME
+  debug({ idleTime })
+
+  // Puppeteer restarts its timer with the same idleTime after inflight
+  // exceeds concurrency. If the tracker reset while that call was
+  // pending, the leftover remainder is not a full window — ask again.
+  while (true) {
+    const since = page[STATE]?.quietSince
+    await page.waitForNetworkIdle({ idleTime, concurrency: CONCURRENCY })
+    if (page[STATE]?.quietSince === since) return
+    idleTime = remainingWindow(page)
+  }
+}
+
+module.exports = { track, waitForIdle }
