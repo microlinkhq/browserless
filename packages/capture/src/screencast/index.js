@@ -15,7 +15,7 @@ const getViewportSize = viewport => ({
 
 const startSource = async ({ page, muxer, width, height, quality }) => {
   const screencast = createScreencast(page, {
-    quality,
+    quality: Math.round(quality),
     maxWidth: width,
     maxHeight: height
   })

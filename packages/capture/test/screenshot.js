@@ -1,0 +1,121 @@
+'use strict'
+
+const fs = require('fs/promises')
+const os = require('os')
+const path = require('path')
+const { default: test } = require('ava')
+
+const createScreenshotCapture = require('../src/screenshot')
+const { createGoto, createPage } = require('./helpers/capture')
+
+const URL = 'https://example.com'
+const FRAME = Buffer.from('jpeg')
+const SLOW_FRAME = Buffer.from('slow-frame')
+
+const FRAME_GONE_MESSAGES = [
+  'Execution context was destroyed, most likely because of a navigation.',
+  'Execution context is not available in detached frame or worker "https://example.com"',
+  'Frame was detached',
+  "Attempted to use detached Frame 'abc'",
+  'Protocol error (Page.captureScreenshot): Not attached to an active page'
+]
+
+test.before(async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'capture-screenshot-'))
+  test.ffmpegPath = path.join(dir, 'ffmpeg')
+  await fs.writeFile(test.ffmpegPath, '#!/bin/sh\nexec cat\n', { mode: 0o755 })
+})
+
+const createShootingPage = shoot => {
+  const page = createPage()
+  let calls = 0
+  page._client = () => ({
+    send: async (method, params) => {
+      if (method !== 'Page.captureScreenshot') throw new Error(`Unexpected ${method}`)
+      const frame = await shoot(calls++, params)
+      return { data: frame.toString('base64') }
+    }
+  })
+  return page
+}
+
+const delayed = (ms, value) => new Promise(resolve => setTimeout(resolve, ms, value))
+
+const capture = (page, opts) =>
+  createScreenshotCapture({ goto: createGoto() })(page)(URL, {
+    duration: 300,
+    fps: 20,
+    ffmpegPath: test.ffmpegPath,
+    ...opts
+  })
+
+test('frames are jpeg screenshots taken for speed at the requested quality', async t => {
+  const requests = []
+  const page = createShootingPage((call, params) => {
+    requests.push(params)
+    return FRAME
+  })
+  await capture(page, { quality: 42 })
+  t.deepEqual(requests[0], { format: 'jpeg', quality: 42, optimizeForSpeed: true })
+})
+
+test('a fractional quality is rounded, as chrome only takes an integer', async t => {
+  const requests = []
+  const page = createShootingPage((call, params) => {
+    requests.push(params)
+    return FRAME
+  })
+  await capture(page, { quality: 42.5 })
+  t.is(requests[0].quality, 43)
+})
+
+test('a frame error that is not a navigation fails the capture once it stops', async t => {
+  const unhandled = []
+  const onUnhandledRejection = error => unhandled.push(error)
+  process.on('unhandledRejection', onUnhandledRejection)
+  t.teardown(() => process.off('unhandledRejection', onUnhandledRejection))
+  const targetClosed = new Error('Protocol error (Page.captureScreenshot): Target closed')
+  const page = createShootingPage(call => (call < 2 ? FRAME : Promise.reject(targetClosed)))
+  const error = await t.throwsAsync(capture(page))
+  t.is(error, targetClosed)
+  t.deepEqual(unhandled, [])
+})
+
+for (const message of FRAME_GONE_MESSAGES) {
+  test(`a frame lost to a navigation is skipped: ${message}`, async t => {
+    const gone = new Error(message)
+    const page = createShootingPage(call => (call === 1 ? Promise.reject(gone) : FRAME))
+    const video = await capture(page)
+    t.true(video.length > 0)
+  })
+}
+
+test('a stalled frame is skipped and later frames still arrive', async t => {
+  let framesAfterStall = 0
+  const page = createShootingPage(call => {
+    if (call === 1) return new Promise(() => {})
+    if (call > 1) framesAfterStall++
+    return FRAME
+  })
+  const startedAt = Date.now()
+  const video = await capture(page, { duration: 1500 })
+  t.true(video.length > 0)
+  t.true(framesAfterStall > 0)
+  t.true(Date.now() - startedAt < 5000)
+})
+
+test('a frame slower than four intervals but within a second is kept', async t => {
+  const page = createShootingPage(call =>
+    delayed(call === 0 ? 300 : 60, call === 0 ? SLOW_FRAME : FRAME)
+  )
+  const video = await capture(page, { duration: 600 })
+  t.true(video.includes(SLOW_FRAME))
+})
+
+test('at a low fps a frame within four intervals is kept', async t => {
+  const page = createShootingPage(call =>
+    delayed(call === 0 ? 1500 : 1000, call === 0 ? SLOW_FRAME : FRAME)
+  )
+  const video = await capture(page, { duration: 3000, fps: 1 })
+  t.true(video.includes(SLOW_FRAME))
+})

@@ -1036,6 +1036,30 @@ test('a screenshot that chrome drops when the page navigates is taken again', as
   t.deepEqual(page.virtualTimes.map(Math.round), [0, 33, 0, 33])
 })
 
+test('a screenshot chrome rejects while the page swaps documents is taken again', async t => {
+  let rejected = false
+  const page = createPage({
+    renders: screenshot => {
+      if (screenshot !== 1 || rejected) return true
+      rejected = true
+      page.dropDocument()
+      return Promise.reject(
+        new Error('Protocol error (Page.captureScreenshot): Not attached to an active page')
+      )
+    }
+  })
+  const capture = createFramesCapture({ goto: createGoto() })
+  const stream = await capture(page)('https://example.com', {
+    duration: 100,
+    fps: 30,
+    frameTimeout: 1000,
+    ffmpegPath: test.ffmpegPath
+  })
+  t.true(rejected)
+  t.deepEqual(stream, expectedStream({ frames: 3, fps: 30 }))
+  t.deepEqual(page.virtualTimes.map(Math.round), [0, 33, 0, 33])
+})
+
 test('a capture stops listening for navigations once it ends', async t => {
   const page = createPage()
   const listeners = new Set()

@@ -1,42 +1,63 @@
 'use strict'
 
-// Animated capture via polled `Page.captureScreenshot` (through puppeteer's
-// `page.screenshot`). Unlike the screencast/extension modes — which capture
-// live compositor frames and render accelerated layers (WebGL/canvas/video)
-// black in headless — `captureScreenshot` forces a full composite, so WebGL
-// content is in the frame. The frames mode uses the same CDP command. Cost: a
-// per-frame round-trip, so the effective frame rate is bounded by screenshot
-// latency (frames are mapped onto the constant-fps grid by their real capture
-// time; missed slots hold the last frame). Also captures at device pixels
-// (retina), not the screencast's CSS-px.
+// Animated capture via polled `Page.captureScreenshot`, sent on the page's CDP
+// session rather than through `page.screenshot`, whose browser-wide lock a
+// stalled frame would hold for every later one. Unlike the screencast/extension
+// modes — which capture live compositor frames and render accelerated layers
+// (WebGL/canvas/video) black in headless — `captureScreenshot` forces a full
+// composite, so WebGL content is in the frame. The frames mode uses the same
+// CDP command. Cost: a per-frame round-trip, so the effective frame rate is
+// bounded by screenshot latency (frames are mapped onto the constant-fps grid
+// by their real capture time; missed slots hold the last frame). Also captures
+// at device pixels (retina), not the screencast's CSS-px.
 
 const { setTimeout: delay } = require('timers/promises')
 const { getDeviceSize, record } = require('../recorder')
 const createCapture = require('../create-capture')
 const { EMPTY_VIDEO_MESSAGE, NOOP } = require('../constants')
+const captureScreenshot = require('../capture-screenshot')
+const frameIsGone = require('../frame-is-gone')
+
+const MIN_FRAME_STALL_MS = 1000
+const FRAME_STALL_INTERVALS = 4
+
+class FrameStalledError extends Error {}
+
+const shootWithin = (page, quality, ms) => {
+  let timer
+  const stalled = new Promise((_resolve, reject) => {
+    timer = setTimeout(() => reject(new FrameStalledError()), ms)
+  })
+  return Promise.race([captureScreenshot(page._client(), quality), stalled]).finally(() =>
+    clearTimeout(timer)
+  )
+}
+
+const isSkippableFrameError = error => error instanceof FrameStalledError || frameIsGone(error)
 
 const startSource = ({ page, muxer, fps, quality }) => {
   const capture = new AbortController()
-  const frameOptions = { type: 'jpeg', quality, optimizeForSpeed: true }
   const intervalMs = Math.max(1, Math.round(1000 / fps))
+  const stallMs = Math.max(MIN_FRAME_STALL_MS, intervalMs * FRAME_STALL_INTERVALS)
 
   const polling = (async () => {
     while (!capture.signal.aborted) {
       const startedAt = Date.now()
       try {
-        const frame = await page.screenshot(frameOptions)
+        const frame = await shootWithin(page, quality, stallMs)
         muxer.write(frame, Date.now() / 1000)
       } catch (error) {
-        // Navigations transiently destroy the execution context; skip that frame.
+        if (!isSkippableFrameError(error)) throw error
       }
       const remaining = intervalMs - (Date.now() - startedAt)
       if (remaining > 0) await delay(remaining, undefined, { signal: capture.signal }).catch(NOOP)
     }
   })()
+  polling.catch(NOOP)
 
   return async () => {
     capture.abort()
-    await polling.catch(NOOP)
+    await polling
   }
 }
 

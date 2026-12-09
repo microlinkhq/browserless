@@ -23,7 +23,7 @@ const SCREENSHOT = Buffer.from('jpeg')
 
 const createScreenshotPage = () => {
   const page = createPage()
-  page.screenshot = async () => SCREENSHOT
+  page._client = () => ({ send: async () => ({ data: SCREENSHOT.toString('base64') }) })
   return page
 }
 
