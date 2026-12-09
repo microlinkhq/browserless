@@ -605,44 +605,62 @@ test('a goto after a failed interception setup routes requests to `onPageRequest
   t.is(status, 200)
 })
 
-test('a failed setup of an overlapping goto keeps the route a later goto set up', async t => {
-  const browserless = await getBrowserContext(t)
-  const url = await htmlServer(t)
-  const urlsSeenBy = { earlier: [], later: [] }
+const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
 
-  const navigate = browserless.withPage((page, goto) => async () => {
-    const setRequestInterception = page.setRequestInterception.bind(page)
-    let setups = 0
-    page.setRequestInterception = enabled =>
-      ++setups === 1
-        ? new Promise((resolve, reject) =>
-          setTimeout(() => reject(new Error('Fetch.enable failed')), 300)
-        )
-        : setRequestInterception(enabled)
+const overlappingGotoKeepsLaterRoute = test.macro(
+  async (t, { failEarlierAfter, enableLaterAfter }) => {
+    const browserless = await getBrowserContext(t)
+    const url = await htmlServer(t)
+    const urlsSeenBy = { earlier: [], later: [] }
 
-    await Promise.allSettled([
-      goto(page, {
-        url: new URL('/first', url).href,
-        adblock: false,
-        onPageRequest: recordDocumentsInto(urlsSeenBy.earlier)
-      }),
-      goto(page, {
-        url: new URL('/second', url).href,
-        adblock: false,
-        onPageRequest: recordDocumentsInto(urlsSeenBy.later)
-      })
-    ])
-    delete page.setRequestInterception
+    const navigate = browserless.withPage((page, goto) => async () => {
+      const setRequestInterception = page.setRequestInterception.bind(page)
+      let setups = 0
+      page.setRequestInterception = async enabled => {
+        if (++setups === 1) {
+          await delay(failEarlierAfter)
+          throw new Error('Fetch.enable failed')
+        }
+        await delay(enableLaterAfter)
+        return setRequestInterception(enabled)
+      }
 
-    const third = new URL('/third', url).href
-    return { third, status: await plainGotoStatus(goto, page, third) }
-  })
+      await Promise.allSettled([
+        goto(page, {
+          url: new URL('/first', url).href,
+          adblock: false,
+          onPageRequest: recordDocumentsInto(urlsSeenBy.earlier)
+        }),
+        goto(page, {
+          url: new URL('/second', url).href,
+          adblock: false,
+          onPageRequest: recordDocumentsInto(urlsSeenBy.later)
+        })
+      ])
+      delete page.setRequestInterception
 
-  const { third, status } = await navigate()
+      const third = new URL('/third', url).href
+      return { third, status: await plainGotoStatus(goto, page, third) }
+    })
 
-  t.is(urlsSeenBy.later.at(-1), third)
-  t.is(status, 200)
-})
+    const { third, status } = await navigate()
+
+    t.is(urlsSeenBy.later.at(-1), third)
+    t.is(status, 200)
+  }
+)
+
+test(
+  'a failed setup of an overlapping goto keeps the route a later goto already set up',
+  overlappingGotoKeepsLaterRoute,
+  { failEarlierAfter: 300, enableLaterAfter: 0 }
+)
+
+test(
+  'a failed setup of an overlapping goto keeps the route a later goto is still setting up',
+  overlappingGotoKeepsLaterRoute,
+  { failEarlierAfter: 0, enableLaterAfter: 300 }
+)
 
 test('an abortTypes goto keeps interception on for an `onPageRequest` set by an earlier goto', async t => {
   const browserless = await getBrowserContext(t)
