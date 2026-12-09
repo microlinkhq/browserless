@@ -1,4 +1,13 @@
-import type { Browser, BrowserContext, HTTPResponse, Page, PDFOptions, Viewport } from 'puppeteer'
+import type {
+  Browser,
+  BrowserContext,
+  BrowserContextOptions as PuppeteerBrowserContextOptions,
+  HTTPResponse,
+  Page,
+  PDFMargin,
+  PDFOptions,
+  Viewport
+} from 'puppeteer'
 
 declare function browserless (options?: browserless.BrowserlessOptions): browserless.Browserless
 
@@ -17,11 +26,7 @@ declare namespace browserless {
     timeout?: number
   }
 
-  interface BrowserContextOptions {
-    proxyServer?: string
-    proxyBypassList?: string[]
-    viewport?: Viewport
-  }
+  type BrowserContextOptions = PuppeteerBrowserContextOptions
 
   interface ContextOptions extends BrowserContextOptions {
     retry?: number
@@ -40,7 +45,7 @@ declare namespace browserless {
 
   interface Device {
     userAgent: string | undefined
-    viewport: Viewport | undefined
+    viewport: Partial<Viewport> | undefined
   }
 
   interface GotoResult {
@@ -68,7 +73,7 @@ declare namespace browserless {
     overlay?: Record<string, unknown>
   }
 
-  type PdfOptions = PDFOptions & GotoOptions
+  type PdfOptions = Omit<PDFOptions, 'margin'> & GotoOptions & { margin?: PDFMargin | string }
 
   interface WithPageOptions {
     timeout?: number
@@ -76,7 +81,7 @@ declare namespace browserless {
   }
 
   interface Context {
-    respawn: () => false | Promise<unknown>
+    respawn: (opts?: { force?: boolean }) => false | Promise<unknown>
     context: () => Promise<BrowserContext>
     browser: () => Promise<Browser>
     evaluate: <T>(
@@ -89,7 +94,8 @@ declare namespace browserless {
     pdf: (url: string, opts?: PdfOptions) => Promise<Uint8Array>
     screenshot: {
       (url: string, opts: ScreenshotOptions & { encoding: 'base64' }): Promise<string>
-      (url: string, opts?: ScreenshotOptions): Promise<Buffer>
+      (url: string, opts?: ScreenshotOptions & { encoding?: 'binary' }): Promise<Buffer>
+      (url: string, opts?: ScreenshotOptions): Promise<Buffer | string>
     }
     text: (url: string, opts?: GotoOptions) => Promise<string>
     getDevice: (opts?: { device?: string, headers?: Record<string, string>, viewport?: Partial<Viewport> }) => Device
@@ -203,7 +209,7 @@ declare namespace browserless {
 
   interface Browserless {
     createContext: (opts?: ContextOptions) => Promise<Context>
-    respawn: () => false | Promise<unknown>
+    respawn: (opts?: { force?: boolean }) => false | Promise<unknown>
     browser: () => Promise<Browser>
     close: (opts?: { force?: boolean, signal?: NodeJS.Signals }) => Promise<void>
     isClosed: () => boolean

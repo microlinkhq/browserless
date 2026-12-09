@@ -72,7 +72,9 @@ const run = async () => {
     launchOpts.timeout = Number(parsedOpts.timeout)
   }
   const browser = createBrowser(launchOpts)
-  onExit(browser.close)
+  onExit(() => {
+    browser.close()
+  })
   const browserless = await browser.createContext(
     launchOpts.timeout != null ? { timeout: launchOpts.timeout } : undefined
   )
