@@ -328,7 +328,7 @@ const buffer = await browserless.screenshot('https://example.com', {
 │       ├── prism.js        → Prism.js syntax highlighter
 │       └── theme.js        → Prism theme loader
 └── test/
-    ├── helpers/fake.js     → Fake page and goto shared by the unit tests
+    ├── fixtures/           → Images shared by the tests
     └── *.js                → Tests
 ```
 
