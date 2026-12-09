@@ -1,16 +1,13 @@
 'use strict'
 
 const agent = require('..')
-const debug = require('debug-logfmt')('browserless:agent')
-const { flat, succeeded } = require('./util')
+const { reach, succeeded } = require('./util')
 
 module.exports = async ({ page, browserless }) => {
   agent(page)
 
   await browserless.goto(page, { url: 'https://news.ycombinator.com' })
-  const opened = await page.goal('Open the comments page of the first story on the front page.')
-  debug('open comments', { status: opened.status, ...flat(await opened.profiling()) })
-  succeeded(opened)
+  await reach(page, 'open comments', 'Open the comments page of the first story on the front page.')
 
   const { data } = succeeded(
     await page.extract('get the story title, its points and the comments', {

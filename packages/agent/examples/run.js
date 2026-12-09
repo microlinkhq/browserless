@@ -1,8 +1,7 @@
 'use strict'
 
 const agent = require('..')
-const debug = require('debug-logfmt')('browserless:agent')
-const { flat, succeeded } = require('./util')
+const { reach, succeeded } = require('./util')
 
 module.exports = async ({ page, browserless, opts }) => {
   const { url, goal, extract } = opts
@@ -14,9 +13,7 @@ module.exports = async ({ page, browserless, opts }) => {
   agent(page)
 
   await browserless.goto(page, { url })
-  const reached = await page.goal(goal)
-  debug('goal', { status: reached.status, ...flat(await reached.profiling()) })
-  succeeded(reached)
+  await reach(page, 'goal', goal)
 
   const { data } = succeeded(await page.extract(extract))
   return data
