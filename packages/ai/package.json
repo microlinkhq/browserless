@@ -60,7 +60,7 @@
     "workerThreads": false
   },
   "peerDependencies": {
-    "browserless": ">=14"
+    "browserless": ">=13"
   },
   "publishConfig": {
     "access": "public"
