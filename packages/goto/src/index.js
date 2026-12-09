@@ -67,11 +67,17 @@ const METRICS_OVERRIDE = 'Emulation.setDeviceMetricsOverride'
 
 const screensByConnection = new WeakMap()
 
+const INTERCEPTION_DISABLED = 'disabled'
+
 const pageRequestRoutes = new WeakMap()
+
+const isInterceptable = req => req.interceptResolutionState().action !== INTERCEPTION_DISABLED
 
 const createPageRequestRoute = page => {
   const route = { intercepting: false }
-  route.listener = req => route.onPageRequest(req, page)
+  route.listener = req => {
+    if (isInterceptable(req)) return route.onPageRequest(req, page)
+  }
   pageRequestRoutes.set(page, route)
   page.on('request', route.listener)
   return route
