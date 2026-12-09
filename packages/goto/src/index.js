@@ -527,13 +527,14 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
       viewport: args.viewport
     }
 
+    const unsyncedDevice = getDevice(deviceArgs)
     const chromeVersion = await chromeVersionFor(page, {
-      deviceUserAgent: getDevice(deviceArgs).userAgent,
+      deviceUserAgent: unsyncedDevice.userAgent,
       ownUserAgent: rawHeaders['user-agent'],
       actionTimeout
     })
 
-    const device = getDevice(deviceArgs, { chromeVersion })
+    const device = chromeVersion ? getDevice(deviceArgs, { chromeVersion }) : unsyncedDevice
 
     if (!isEmpty(device.viewport)) {
       prePromises.push(
