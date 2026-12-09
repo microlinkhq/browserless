@@ -13,10 +13,8 @@
 const { setTimeout: delay } = require('timers/promises')
 const { getDeviceSize, record } = require('../recorder')
 const createCapture = require('../create-capture')
-const { NOOP } = require('../constants')
+const { EMPTY_VIDEO_MESSAGE, NOOP } = require('../constants')
 
-// Pull source: poll screenshots for the recording window. Each frame is
-// timestamped with its real capture time; the muxer maps it onto the fps grid.
 const startSource = ({ page, muxer, fps, quality }) => {
   const capture = new AbortController()
   const frameOptions = { type: 'jpeg', quality, optimizeForSpeed: true }
@@ -42,12 +40,12 @@ const startSource = ({ page, muxer, fps, quality }) => {
   }
 }
 
-const runScreenshot = (page, opts, viewport, hooks = {}) =>
-  record(page, opts, viewport, {
-    ...hooks,
-    getSize: getDeviceSize,
-    startSource,
-    label: 'screenshot'
-  })
+const runScreenshot = (page, opts, viewport, hooks) =>
+  record(page, opts, viewport, { ...hooks, getSize: getDeviceSize, startSource })
 
-module.exports = createCapture(runScreenshot, 'screenshot')
+module.exports = createCapture({
+  mode: 'screenshot',
+  run: runScreenshot,
+  videoOnly: true,
+  emptyBufferMessage: EMPTY_VIDEO_MESSAGE
+})

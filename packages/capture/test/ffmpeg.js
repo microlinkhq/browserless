@@ -3,7 +3,8 @@
 const { execFileSync, spawnSync } = require('child_process')
 const { default: test } = require('ava')
 
-const { getOutputArgs, spawnFfmpeg, ENCODERS } = require('../src/recorder/ffmpeg')
+const { getOutputArgs, spawnFfmpeg } = require('../src/recorder/ffmpeg')
+const { ENCODERS } = require('../src/recorder/encoders')
 const { createFrameMuxer, getDeviceSize } = require('../src/recorder')
 const { writeHeader } = require('../src/recorder/ebml')
 

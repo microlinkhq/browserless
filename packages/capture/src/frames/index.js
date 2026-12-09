@@ -1,15 +1,12 @@
 'use strict'
 
-const fs = require('fs/promises')
 const { performance } = require('perf_hooks')
 const { setTimeout: delay } = require('timers/promises')
 const debug = require('debug-logfmt')('browserless:capture')
 
 const createCapture = require('../create-capture')
-const { even, createFrameMuxer } = require('../recorder')
-const { writeHeader } = require('../recorder/ebml')
-const { getOutputArgs, spawnFfmpeg } = require('../recorder/ffmpeg')
-const { DEFAULT, NOOP } = require('../constants')
+const { even, openEncoder } = require('../recorder')
+const { DEFAULT, DEFAULT_QUALITY, NOOP } = require('../constants')
 const { TIMEWEB } = require('./timeweb')
 
 const FRAME_TIMEOUT = 5000
@@ -22,6 +19,8 @@ const MAX_CLOCK_STEP = 1000 / 30
 const DOCUMENT_MARK = 'browserless-frames'
 
 class StuckPageError extends Error {}
+
+class ClockNotReadyError extends Error {}
 
 const frameCount = ({ duration, fps }) => Math.max(1, Math.round((duration * fps) / 1000))
 
@@ -70,14 +69,15 @@ const advanceTime = async (page, ms, { busyFrames, mark }) => {
   const advanced = await goToVirtualTime(mainFrame, ms, mark)
   if (advanced === 'navigated') return false
   if (!advanced) {
-    throw new Error('The frames mode needs the page loaded by `goto`, so timeweb runs first.')
+    throw new ClockNotReadyError(
+      'The frames mode needs the page loaded by `goto`, so timeweb runs first.'
+    )
   }
   await Promise.all(childFrames.map(frame => advanceChildFrame(frame, ms, busyFrames)))
   return true
 }
 
-const clockNotReady = error =>
-  frameIsGone(error) || String(error && error.message).includes('timeweb runs first')
+const clockNotReady = error => frameIsGone(error) || error instanceof ClockNotReadyError
 
 const watchAbort = signal => {
   let onAbort
@@ -308,18 +308,13 @@ const createDialogDismisser = page => dialog => {
   if (page.listenerCount('dialog') === 1) dialog.dismiss().catch(NOOP)
 }
 
-const runFrames = async (page, opts, viewport, { onStarted } = {}) => {
-  if (opts.video === false) {
-    throw new TypeError('The frames mode captures video; `video` cannot be disabled.')
-  }
-
+const runFrames = async (page, opts, viewport, { onStarted }) => {
   const {
-    path: outputPath,
     duration = DEFAULT.duration,
     fps = DEFAULT.fps,
     type = DEFAULT.type,
     encoder,
-    quality = 90,
+    quality = DEFAULT_QUALITY,
     ffmpegPath,
     timeout,
     frameTimeout = FRAME_TIMEOUT,
@@ -346,17 +341,21 @@ const runFrames = async (page, opts, viewport, { onStarted } = {}) => {
     })
 
     const { width, height } = getScreenshotSize(viewport)
-    const { stdin, output } = spawnFfmpeg({
+    const { muxer, output, end } = openEncoder({
+      type,
+      width,
+      height,
+      fps,
+      duration,
+      encoder,
       ffmpegPath,
-      args: getOutputArgs({ type, width, height, fps, encoder, pageColors: true }),
-      timeout
+      timeout,
+      pageColors: true
     })
     const encoderFailed = new Promise((_resolve, reject) => {
       output.catch(reject)
     })
     encoderFailed.catch(NOOP)
-    const muxer = createFrameMuxer({ stdin, fps, durationMs: duration })
-    stdin.write(writeHeader(width, height))
 
     const frames = frameCount({ duration, fps })
     const startedAt = Date.now()
@@ -375,22 +374,17 @@ const runFrames = async (page, opts, viewport, { onStarted } = {}) => {
     try {
       await stepFrames({ takeFrame, muxer, frames, signal })
     } catch (error) {
-      stdin.end()
+      end()
       await output.catch(NOOP)
       throw error
     }
-    stdin.end()
+    end()
     const buffer = await output
     debug('frames', {
       frames,
       frameMs: Math.round((Date.now() - startedAt) / frames),
       ...averagePerFrame(timing, frames)
     })
-
-    if (outputPath) {
-      await fs.writeFile(outputPath, buffer)
-      debug('frames.writeFile', { outputPath, bytes: buffer.length })
-    }
 
     return buffer
   } finally {
@@ -401,5 +395,5 @@ const runFrames = async (page, opts, viewport, { onStarted } = {}) => {
   }
 }
 
-module.exports = createCapture(runFrames, 'frames')
+module.exports = createCapture({ mode: 'frames', run: runFrames, videoOnly: true })
 module.exports.frameCount = frameCount
