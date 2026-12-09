@@ -70,6 +70,21 @@ test('waitUntil auto waits for an in-viewport lazy image', async t => {
   t.true(Date.now() - started < 20000, 'the wait stayed inside the action budget')
 })
 
+test('waitUntil auto waits for an on-screen lazy image that a script fills in late', async t => {
+  const browserless = await getBrowserContext(t)
+  const url = await serve(
+    t,
+    page({ arm: "window.addEventListener('load', () => setTimeout(start, 2000))" })
+  )
+
+  const png = await browserless.withPage(
+    (browserPage, goto) => async () =>
+      createScreenshot({ goto })(browserPage)(url, { adblock: false, timeout: 33000 })
+  )()
+
+  t.true(isGreen(await heroPixel(png)), 'the capture waited until the lazy src was filled in')
+})
+
 test('waitUntil auto still captures when a lazy image never arrives', async t => {
   const browserless = await getBrowserContext(t)
   const url = await serve(t, page({ arm: '' }))
