@@ -36,6 +36,7 @@
     "lighthouse": "~13.7.0"
   },
   "devDependencies": {
+    "@browserless/test": "workspace:*",
     "ava": "8"
   },
   "engines": {

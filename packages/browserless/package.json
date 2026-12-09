@@ -49,6 +49,8 @@
     "superlock": "~1.4.2"
   },
   "devDependencies": {
+    "@browserless/test": "workspace:*",
+    "async-listen": "latest",
     "ava": "8",
     "ps-list": "7",
     "puppeteer": "26",

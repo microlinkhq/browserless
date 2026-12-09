@@ -33,8 +33,9 @@
     "debug-logfmt": "~1.4.15"
   },
   "devDependencies": {
+    "@browserless/test": "workspace:*",
     "ava": "8",
-    "browserless": "^14.9.1",
+    "browserless": "workspace:*",
     "puppeteer": "26"
   },
   "engines": {
