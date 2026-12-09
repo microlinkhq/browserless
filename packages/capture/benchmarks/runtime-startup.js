@@ -1,8 +1,9 @@
 'use strict'
 
 const { performance } = require('perf_hooks')
-const createBrowser = require('../../browserless/src')
+const createBrowser = require('browserless')
 const createCapture = require('..')
+const getLaunchOptions = require('../src/launch-options')
 const { defaultArgs } = createBrowser.driver
 
 const ITERATIONS = Number(process.env.ITERATIONS || 12)
@@ -128,13 +129,7 @@ const main = async () => {
   const browser = createBrowser({
     headless: 'new',
     timeout: CAPTURE_TIMEOUT,
-    ignoreDefaultArgs: ['--disable-extensions'],
-    args: [
-      ...defaultArgs,
-      `--allowlisted-extension-id=${createCapture.extensionId}`,
-      `--disable-extensions-except=${createCapture.extensionPath}`,
-      `--load-extension=${createCapture.extensionPath}`
-    ]
+    ...getLaunchOptions(defaultArgs)
   })
   const browserless = await browser.createContext()
 

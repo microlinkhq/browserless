@@ -47,7 +47,8 @@
     "ws": "~8.23.0"
   },
   "devDependencies": {
-    "ava": "8"
+    "ava": "8",
+    "browserless": "workspace:*"
   },
   "engines": {
     "node": ">= 24"
@@ -57,7 +58,6 @@
     "src"
   ],
   "scripts": {
-    "coverage": "exit 0",
     "test": "ava"
   },
   "license": "MIT",

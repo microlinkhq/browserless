@@ -3,7 +3,7 @@
 const fs = require('node:fs/promises')
 const path = require('node:path')
 
-const createBrowser = require('../../browserless/src')
+const createBrowser = require('browserless')
 
 const { defaultArgs } = createBrowser.driver
 
