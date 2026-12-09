@@ -118,7 +118,10 @@ const DELIVER_INIT_RESP = `function (initResp) {
    back/forward cache restore, which must not replace the wrapper.
    The injection runs after the document exists, so `window.<id>` can already
    resolve to a page element: an own `autoconsentReceiveMessage` property keeps
-   autoconsent's startup guard from reading `<div id="autoconsentReceiveMessage">`. */
+   autoconsent's startup guard from reading `<div id="autoconsentReceiveMessage">`.
+   CDP runs the `Runtime.callFunctionOn` that carries `initResp` right behind
+   this evaluation, so a first run marks the reply pending and its `init` goes
+   out `preinitialized` for Node to skip a second reply. */
 const toContentScript = autoconsentScript => `{
   if (!Object.prototype.hasOwnProperty.call(window, 'autoconsentReceiveMessage')) {
     Object.defineProperty(window, 'autoconsentReceiveMessage', { value: undefined, writable: true, configurable: true });
