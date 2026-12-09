@@ -1,11 +1,13 @@
 /* eslint-disable no-template-curly-in-string */
+import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { checkPackage } from './check-deps.mjs'
+import { checkPackage, listPackageDirectories } from './check-deps.mjs'
 
 const fixtures = mkdtempSync(join(tmpdir(), 'check-deps-'))
 after(() => rmSync(fixtures, { recursive: true, force: true }))
@@ -94,7 +96,12 @@ test('an allowed package is not reported', () => {
 
 test('a relative require may not leave the package', () => {
   const directory = createPackage({
-    'src/index.js': "require('./inside')\nrequire('../package.json')\nrequire('../../outside')",
+    'src/index.js': [
+      "require('./inside')",
+      "require('..')",
+      "require('../package.json')",
+      "require('../../outside')"
+    ].join('\n'),
     'src/dynamic.js': 'require(`./commands/${name}`)\nrequire(`../../${name}`)'
   })
   assert.deepEqual(undeclared(directory).sort(), ['../../', '../../outside'])
@@ -131,7 +138,8 @@ test('every scanned directory is read, and nothing else', () => {
     'src/dist/a.js': "require('from-dist')",
     'src/build/a.js': "require('from-build')",
     'src/vendor/a.js': "require('from-vendor')",
-    'src/notes.md': "require('from-markdown')"
+    'src/notes.md': "require('from-markdown')",
+    'folder.js/a.txt': ''
   })
   assert.deepEqual(undeclared(directory).sort(), [
     'from-benchmarks',
@@ -141,4 +149,20 @@ test('every scanned directory is read, and nothing else', () => {
     'from-src',
     'from-test'
   ])
+})
+
+test('a package is a directory holding a package.json', () => {
+  const packagesDirectory = join(fixtures, 'packages')
+  mkdirSync(join(packagesDirectory, 'with-manifest'), { recursive: true })
+  mkdirSync(join(packagesDirectory, 'without-manifest'))
+  writeFileSync(join(packagesDirectory, 'with-manifest', 'package.json'), '{}')
+  writeFileSync(join(packagesDirectory, '.DS_Store'), '')
+  assert.deepEqual(listPackageDirectories(packagesDirectory), [
+    join(packagesDirectory, 'with-manifest')
+  ])
+})
+
+test('running the script checks the repository', () => {
+  const script = fileURLToPath(new URL('./check-deps.mjs', import.meta.url))
+  assert.match(execFileSync(process.execPath, [script], { encoding: 'utf8' }), /^dependency declarations ok \(\d+ packages\)/)
 })

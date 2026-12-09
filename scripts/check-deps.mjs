@@ -114,9 +114,9 @@ export const checkPackage = (directory, allowed = ALLOWED_UNDECLARED[basename(di
   return violations
 }
 
-const listPackageDirectories = () =>
-  readdirSync(PACKAGES_DIR)
-    .map(name => join(PACKAGES_DIR, name))
+export const listPackageDirectories = (packagesDirectory = PACKAGES_DIR) =>
+  readdirSync(packagesDirectory)
+    .map(name => join(packagesDirectory, name))
     .filter(
       directory => statSync(directory).isDirectory() && existsSync(join(directory, 'package.json'))
     )
