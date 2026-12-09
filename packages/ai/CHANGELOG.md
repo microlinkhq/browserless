@@ -3,6 +3,16 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [15.0.0](https://github.com/microlinkhq/browserless/compare/v14.9.1...v15.0.0) (2026-12-09)
+
+### ⚠ BREAKING CHANGES
+
+* untangle the monorepo so a change lands in one package (#1096)
+
+### Features
+
+* untangle the monorepo so a change lands in one package ([#1096](https://github.com/microlinkhq/browserless/issues/1096)) ([f6f8911](https://github.com/microlinkhq/browserless/commit/f6f891196d8f1f1d619c99945b3fe7fe80df4f76))
+
 ## [14.9.1](https://github.com/microlinkhq/browserless/compare/v14.9.0...v14.9.1) (2026-12-07)
 
 **Note:** Version bump only for package @browserless/ai
