@@ -46,8 +46,6 @@ const kUnknownSize = Buffer.from([0x01, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff
 // Cluster): vint(1) track number, int16 relative timecode (always 0 within its Cluster), keyframe flag.
 const kSimpleBlockTrailer = Buffer.from([0x81, 0x00, 0x00, 0x80])
 
-// Encodes a value as an EBML variable-length size integer (vint): the leading bits select
-// the byte length and are followed by the big-endian value.
 const vintLength = value => {
   let length = 1
   while (value >= 2 ** (7 * length) - 1) ++length
@@ -70,7 +68,6 @@ const vint = value => {
   return buffer
 }
 
-// Encodes a non-negative integer as a minimal big-endian byte sequence.
 const uintLength = value => {
   let length = 1
   let v = value
@@ -96,11 +93,8 @@ const uint = value => {
   return buffer
 }
 
-// A complete EBML element: id + size-as-vint + payload.
 const element = (id, payload) => Buffer.concat([id, vint(payload.length), payload])
 
-// Emits the Matroska header: EBML head, an unknown-size (streaming) Segment, stream Info with a
-// 1ms timestamp scale, and a single MJPEG video track. Frames follow as Clusters.
 const writeHeader = (width, height) => {
   const ebml = element(
     kEBML,
