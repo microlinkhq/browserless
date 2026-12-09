@@ -307,7 +307,7 @@ const readBrowser = async page => {
     // detect headless from the launch command line, falling back to the string.
     const argv = await readCommandLine(browser)
     const headless = argv ? argv.some(arg => /^--headless/.test(arg)) : /headless/i.test(product)
-    const execPath = (typeof browser.process === 'function' && browser.process()?.spawnfile) || ''
+    const execPath = browser.process()?.spawnfile || ''
     const channel = matchOr(/\b(stable|beta|dev|canary|unstable)\b/i, execPath)
     const build = detectBuild(execPath)
     const args = argv ? sanitizeArgs(argv) : null

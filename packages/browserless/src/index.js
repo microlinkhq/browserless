@@ -181,7 +181,7 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
                 debug('closePage:timeout:error', { message, code, name })
               })
             }, timeout)
-            if (typeof timer.unref === 'function') timer.unref()
+            timer.unref()
             return timer
           }
 
