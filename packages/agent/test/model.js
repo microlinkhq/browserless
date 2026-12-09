@@ -121,7 +121,7 @@ test('select options of one control are one element with an offered target each'
 })
 
 test('a literal arrow in a control label is kept', async t => {
-  const { request } = await offeredTo({
+  const { request, questions } = await offeredTo({
     ...state(),
     actions: [
       { id: 'e1', node: 1, kind: 'click', role: 'button', label: 'Move → Inbox', value: '' },
@@ -131,6 +131,10 @@ test('a literal arrow in a control label is kept', async t => {
   t.deepEqual(
     request.elements.map(element => element.label),
     ['Move → Inbox', 'Move → Archive']
+  )
+  t.deepEqual(
+    Object.values(questions.click_target.criteria).map(criteria => criteria.element),
+    ['[1] Move → Inbox', '[2] Move → Archive']
   )
 })
 
