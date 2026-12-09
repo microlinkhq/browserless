@@ -36,18 +36,23 @@ const withChromeVersion = (source, chromeVersion) => {
   return devices
 }
 
+const resolveUserAgent = (device, ownUserAgent, browserChromeVersion) => {
+  if (!device?.userAgent) return ownUserAgent
+  return ownUserAgent ? device.userAgent : syncChromeVersion(device.userAgent, browserChromeVersion)
+}
+
 const createGetDevice = ({
-  puppeteer = requireOneOf(['puppeteer', 'puppeteer-core', 'puppeteer-firefox']),
+  puppeteer = requireOneOf(['puppeteer', 'puppeteer-core']),
   lossyDeviceName = true
 } = {}) => {
   const { KnownDevices: puppeteerDevices } = puppeteer
-  const chromeVersion = puppeteer.PUPPETEER_REVISIONS?.chrome
+  const chromeVersion = puppeteer.PUPPETEER_REVISIONS.chrome
   const devices = withChromeVersion({ ...puppeteerDevices, ...customDevices }, chromeVersion)
   const deviceDescriptors = Object.keys(devices)
 
-  const findDevice = memoizeOne((deviceDescriptor, lossyEnabled) => {
+  const findDevice = memoizeOne(deviceDescriptor => {
     if (!deviceDescriptor) return undefined
-    if (!lossyEnabled) return devices[deviceDescriptor]
+    if (!lossyDeviceName) return devices[deviceDescriptor]
 
     const result = didyoumean(deviceDescriptor, deviceDescriptors)
     if (!result) return undefined
@@ -55,18 +60,13 @@ const createGetDevice = ({
     return devices[result.winner]
   })
 
-  const getDevices = ({ device: deviceDescriptor, headers = {}, viewport } = {}) => {
-    const device = findDevice(deviceDescriptor, lossyDeviceName)
+  const getDevices = ({ device: deviceDescriptor, headers = {}, viewport } = {}, options) => {
+    const device = findDevice(deviceDescriptor)
+    const userAgent = resolveUserAgent(device, headers['user-agent'], options?.chromeVersion)
 
     return device
-      ? {
-          userAgent: device.userAgent || headers['user-agent'],
-          viewport: { ...device.viewport, ...viewport }
-        }
-      : {
-          userAgent: headers['user-agent'],
-          viewport
-        }
+      ? { userAgent, viewport: { ...device.viewport, ...viewport } }
+      : { userAgent, viewport }
   }
 
   getDevices.devices = devices

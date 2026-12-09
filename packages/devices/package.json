@@ -35,8 +35,10 @@
     "require-one-of": "~1.0.25"
   },
   "devDependencies": {
-    "ava": "8",
-    "lodash": "latest"
+    "ava": "8"
+  },
+  "peerDependencies": {
+    "puppeteer": "26"
   },
   "engines": {
     "node": ">= 24"
