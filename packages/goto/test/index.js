@@ -684,6 +684,47 @@ test('an abortTypes goto keeps interception on for an `onPageRequest` set by an 
   t.is(status, 200)
 })
 
+test('an abortTypes goto still aborts while a route from a failed earlier goto continues requests', async t => {
+  const browserless = await getBrowserContext(t)
+  let imageRequests = 0
+  const url = await runServer(t, ({ req, res }) => {
+    if (req.url === '/asset.png') {
+      imageRequests += 1
+      res.setHeader('content-type', 'image/png')
+      return res.end(Buffer.alloc(0))
+    }
+    res.setHeader('content-type', 'text/html')
+    res.end('<html><body><img src="/asset.png"/><h1>ok</h1></body></html>')
+  })
+  const documentUrls = []
+
+  const navigate = browserless.withPage((page, goto) => async () => {
+    const restoreInterceptionSetup = failInterceptionSetup(page)
+    await goto(page, {
+      url: new URL('/first', url).href,
+      adblock: false,
+      onPageRequest: recordDocumentsInto(documentUrls)
+    })
+    restoreInterceptionSetup()
+    const imageRequestsBefore = imageRequests
+    await goto(page, {
+      url: new URL('/second', url).href,
+      adblock: false,
+      abortTypes: ['image'],
+      waitUntil: 'load'
+    })
+    const imagesDuringAbortTypes = imageRequests - imageRequestsBefore
+    const third = new URL('/third', url).href
+    return { imagesDuringAbortTypes, third, status: await plainGotoStatus(goto, page, third) }
+  })
+
+  const { imagesDuringAbortTypes, third, status } = await navigate()
+
+  t.is(imagesDuringAbortTypes, 0)
+  t.is(documentUrls.at(-1), third)
+  t.is(status, 200)
+})
+
 test('an abortTypes goto keeps interception on for adblock enabled by an earlier goto', async t => {
   const browserless = await getBrowserContext(t)
   const url = await htmlServer(t)
