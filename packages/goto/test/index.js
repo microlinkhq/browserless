@@ -6,13 +6,28 @@ const { default: test } = require('ava')
 
 const HOST_PLATFORM = require('./fixtures/host-platform')
 
+const assetsServer = t =>
+  runServer(t, ({ req, res }) => {
+    if (req.url === '/jquery.js') {
+      res.setHeader('content-type', 'application/javascript')
+      return res.end("window.jQuery = { fn: { jquery: '3.5.0' } }")
+    }
+    if (req.url === '/style.css') {
+      res.setHeader('content-type', 'text/css')
+      return res.end('body { font-family: "Helvetica Neue", Helvetica, Arial, sans-serif }')
+    }
+    res.setHeader('content-type', 'text/html')
+    res.end('<html><body><h1>assets</h1></body></html>')
+  })
+
 test('setup `scripts`', async t => {
   const browserless = await getBrowserContext(t)
+  const url = await assetsServer(t)
 
   const getVersion = browserless.evaluate(async page => page.evaluate('jQuery.fn.jquery'))
 
-  const version = await getVersion('https://github.com', {
-    scripts: ['https://code.jquery.com/jquery-3.5.0.min.js']
+  const version = await getVersion(url, {
+    scripts: [new URL('/jquery.js', url).href]
   })
 
   t.is(version, '3.5.0')
@@ -20,11 +35,12 @@ test('setup `scripts`', async t => {
 
 test('setup `modules`', async t => {
   const browserless = await getBrowserContext(t)
+  const url = await assetsServer(t)
 
   const getVersion = browserless.evaluate(async page => page.evaluate('jQuery.fn.jquery'))
 
-  const version = await getVersion('https://github.com', {
-    modules: ['https://code.jquery.com/jquery-3.5.0.min.js']
+  const version = await getVersion(url, {
+    modules: [new URL('/jquery.js', url).href]
   })
 
   t.is(version, '3.5.0')
@@ -32,13 +48,14 @@ test('setup `modules`', async t => {
 
 test('setup `styles`', async t => {
   const browserless = await getBrowserContext(t)
+  const url = await assetsServer(t)
 
   const getStyle = browserless.evaluate(async page =>
     page.evaluate('window.getComputedStyle(document.body).fontFamily')
   )
 
-  const style = await getStyle('https://github.com', {
-    styles: ['https://cdn.jsdelivr.net/npm/bootstrap@3.4.1/dist/css/bootstrap.min.css']
+  const style = await getStyle(url, {
+    styles: [new URL('/style.css', url).href]
   })
 
   t.is(style, '"Helvetica Neue", Helvetica, Arial, sans-serif')
@@ -228,7 +245,8 @@ test('waitUntil auto does not pollute browser history', async t => {
 test('handle page.goto hanging', async t => {
   const browserless = await getBrowserContext(t)
 
-  const html = await browserless.html('https://test-timeout.vercel.app/', {
+  const url = await runServer(t, () => new Promise(() => {}))
+  const html = await browserless.html(url, {
     timeout: 5000,
     animations: true
   })
