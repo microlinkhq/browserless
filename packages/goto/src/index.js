@@ -74,31 +74,17 @@ const pageRequestRoutes = new WeakMap()
 const isInterceptable = req => req.interceptResolutionState().action !== INTERCEPTION_DISABLED
 
 const createPageRequestRoute = page => {
-  const route = { intercepting: false }
-  route.listener = req => {
-    if (isInterceptable(req)) return route.onPageRequest(req, page)
-  }
+  const route = {}
   pageRequestRoutes.set(page, route)
-  page.on('request', route.listener)
+  page.on('request', req => {
+    if (isInterceptable(req)) return route.onPageRequest(req, page)
+  })
   return route
 }
 
-const claimPageRequestRoute = (page, onPageRequest) => {
+const routePageRequests = (page, onPageRequest) => {
   const route = pageRequestRoutes.get(page) || createPageRequestRoute(page)
-  const claim = Symbol('goto')
   route.onPageRequest = onPageRequest
-  route.claim = claim
-
-  return {
-    confirm: () => {
-      route.intercepting = true
-    },
-    release: () => {
-      if (route.claim !== claim || route.intercepting) return
-      pageRequestRoutes.delete(page)
-      page.off('request', route.listener)
-    }
-  }
 }
 
 const keepsRequestInterception = page =>
@@ -476,9 +462,10 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
 
     const abortTypesSet = abortTypes.length > 0 ? new Set(abortTypes) : null
 
-    const pageRequestClaim = onPageRequest && claimPageRequestRoute(page, onPageRequest)
     let abortTypesHandler
     let interceptionEnabledForAbortTypes = false
+
+    if (onPageRequest) routePageRequests(page, onPageRequest)
 
     if (abortTypes.length > 0) {
       abortTypesHandler = req => {
@@ -509,11 +496,9 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
           debug: 'enableInterception'
         }).then(result => {
           if (result.isRejected) {
-            pageRequestClaim?.release()
             if (abortTypesHandler) page.off('request', abortTypesHandler)
-          } else {
-            pageRequestClaim?.confirm()
-            if (abortTypesHandler) interceptionEnabledForAbortTypes = true
+          } else if (abortTypesHandler) {
+            interceptionEnabledForAbortTypes = true
           }
           return result
         })
