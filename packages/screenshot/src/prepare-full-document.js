@@ -3,7 +3,7 @@
 const debug = require('debug-logfmt')('browserless:prepare')
 const pReflect = require('p-reflect')
 
-const { evaluateIsolated } = require('./evaluate-isolated')
+const { evaluateIsolated, withPageHelpers } = require('./evaluate-isolated')
 const timeSpan = require('./time-span')
 
 const SCROLL_STEP_MS = 50
@@ -27,15 +27,8 @@ function findTallestOverflowScroller (minPx) {
   return best
 }
 
-// An evaluate only serializes the function it is given, so an in-page helper
-// can't be shared across evaluates by reference. Compose the scanner source in
-// front of `fn` on the Node side (no in-page eval, so page CSP is untouched) to
-// give every caller the same scanner.
-const evaluateInPage = (page, fn, ...args) => {
-  const source = `${findTallestOverflowScroller}\nreturn (${fn}).apply(null, arguments)`
-  // eslint-disable-next-line no-new-func
-  return evaluateIsolated(page, new Function(source), ...args)
-}
+const evaluateInPage = (page, fn, ...args) =>
+  evaluateIsolated(page, withPageHelpers([findTallestOverflowScroller], fn), ...args)
 
 const waitForOverflowHeight = (page, timeout = OVERFLOW_WAIT_MS) =>
   evaluateInPage(

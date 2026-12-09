@@ -9,6 +9,7 @@ const pReflect = require('p-reflect')
 const isTransientContextLoss = require('./is-transient-context-loss')
 const isWhiteScreenshot = require('./is-white-screenshot')
 const createSettle = require('./settle')
+const { waitForViewportImages } = require('./viewport-images')
 const { evaluateIsolated } = require('./evaluate-isolated')
 const waitForPrism = require('./pretty')
 const timeSpan = require('./time-span')
@@ -64,66 +65,6 @@ const checkPageReady = async (page, { isPageReady, response, screenshot, isWhite
   )
   return !pageReadyResult.isRejected && !!pageReadyResult.value
 }
-
-// One pass over on-screen images. A rendered bitmap fully inside the viewport
-// is decoded so the shot does not land mid-decode. Chrome never settles that
-// decode while the load is unfinished, so an image that draws nothing is left
-// alone: an empty box, a `visibility: hidden` slide (including one hidden by an
-// ancestor), or `content-visibility: hidden` on the image or an ancestor. A
-// visible image that intersects the viewport and has not loaded is pending:
-// the auto retry treats that as not ready. A finished broken image is not
-// pending — waiting will not load it. Opacity is ignored so a fade-in hero
-// still counts. Callers that only need the decode ignore the flag.
-const waitForViewportImages = (page, { decode = true } = {}) =>
-  evaluateIsolated(
-    page,
-    async shouldDecode => {
-      const viewH = window.innerHeight || document.documentElement.clientHeight
-      const viewW = window.innerWidth || document.documentElement.clientWidth
-      const decodes = []
-      let pending = false
-      const rendered = el =>
-        (typeof el.checkVisibility !== 'function' ||
-          el.checkVisibility({ visibilityProperty: true })) &&
-        window.getComputedStyle(el).contentVisibility !== 'hidden'
-
-      for (const el of document.querySelectorAll('img:not([aria-hidden="true"])')) {
-        const { top, left, bottom, right, width, height } = el.getBoundingClientRect()
-        const hasPixels = el.naturalWidth > 0 && el.naturalHeight > 0
-
-        if (
-          shouldDecode &&
-          hasPixels &&
-          width > 0 &&
-          height > 0 &&
-          top >= 0 &&
-          left >= 0 &&
-          bottom <= viewH &&
-          right <= viewW &&
-          rendered(el)
-        ) {
-          decodes.push(el.decode())
-        }
-
-        if (pending || width < 32 || height < 32) continue
-        if (bottom <= 0 || right <= 0 || top >= viewH || left >= viewW) continue
-        if (!rendered(el)) continue
-
-        const src = el.currentSrc || el.getAttribute('src') || ''
-        const lazy =
-          el.getAttribute('data-src') ||
-          el.getAttribute('data-srcset') ||
-          el.getAttribute('data-lazy-src')
-        if ((src === '' || src.startsWith('data:')) && lazy) pending = true
-        else if (!hasPixels && !el.complete) pending = true
-      }
-
-      // A rejected decode must not hide a sibling that is still pending.
-      if (shouldDecode) await Promise.all(decodes).catch(() => {})
-      return pending
-    },
-    decode
-  )
 
 // A timed-out decode rejects the whole call. Re-read the flag without waiting,
 // so a skeleton is still not ready.

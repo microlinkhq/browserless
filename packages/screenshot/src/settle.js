@@ -5,6 +5,7 @@ const { setTimeout: delay } = require('node:timers/promises')
 const sharp = require('sharp')
 
 const { evaluateIsolated } = require('./evaluate-isolated')
+const { withImageRules, isPendingSettleImage } = require('./viewport-images')
 const timeSpan = require('./time-span')
 
 const SETTLE_CAP_MS = 3000
@@ -49,7 +50,7 @@ const isSameSite = (a, b) => {
   }
 }
 
-const readViewport = async (navigatingUrls = [], finishedUrls = []) => {
+async function readViewport (navigatingUrls = [], finishedUrls = []) {
   const navigating = new Set(navigatingUrls)
   const finished = new Set(finishedUrls)
   const FRAME_START_GRACE_MS = 1000
@@ -182,14 +183,10 @@ const readViewport = async (navigatingUrls = [], finishedUrls = []) => {
     }
   }
 
-  const rendered = el =>
-    (typeof el.checkVisibility !== 'function' ||
-      el.checkVisibility({ visibilityProperty: true })) &&
-    window.getComputedStyle(el).contentVisibility !== 'hidden'
   let pendingImages = 0
   for (const img of document.images) {
     if (img.naturalWidth > 0 && img.complete && isVisible(img)) cover(img.getBoundingClientRect())
-    else if (!img.complete && isMediaInViewport(img) && rendered(img)) pendingImages++
+    else if (isPendingSettleImage(img, vw, vh, MIN_MEDIA_SIDE)) pendingImages++
   }
 
   let loadingVideos = 0
@@ -418,6 +415,8 @@ const readViewport = async (navigatingUrls = [], finishedUrls = []) => {
   }
 }
 
+const readViewportWithRules = withImageRules(readViewport)
+
 const SYMPTOMS = [
   ['sparse', state => state.coverage < LOW_COVERAGE],
   ['images', state => state.pendingImages > 0],
@@ -548,7 +547,7 @@ const createSettle = page => {
   const inspect = async () => {
     const state = await evaluateIsolated(
       page,
-      readViewport,
+      readViewportWithRules,
       requests.childDocuments(),
       requests.finishedDocuments()
     )
