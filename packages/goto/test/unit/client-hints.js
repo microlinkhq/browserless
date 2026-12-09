@@ -270,23 +270,21 @@ test('a failed browser version lookup does not stop a default device navigation'
 test('a navigation without a device or a viewport leaves the viewport alone', async t => {
   const browser = { version: () => Promise.resolve('Chrome/152.0.7977.83') }
   const page = createMockPage({ browser, userAgentOverrides: [] })
+  const connection = {}
+  page._client = () => ({ send: () => Promise.resolve(), connection: () => connection })
   const viewports = []
   page.setViewport = viewport => {
     viewports.push(viewport)
     return Promise.resolve()
   }
+  const navigate = viewport =>
+    goto(page, { url: 'about:blank', device: '', viewport, waitUntil: 'load', adblock: false })
 
-  for (const viewport of [undefined, {}]) {
-    await goto(page, {
-      url: 'about:blank',
-      device: '',
-      viewport,
-      waitUntil: 'load',
-      adblock: false
-    })
-  }
+  await navigate(undefined)
+  await navigate({})
+  await navigate({ width: 800, height: 600 })
 
-  t.deepEqual(viewports, [])
+  t.deepEqual(viewports, [{ width: 800, height: 600 }])
 })
 
 test('a flattenShadowDOM failure is returned as the navigation error', async t => {
