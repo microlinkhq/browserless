@@ -29,6 +29,21 @@ test('parse cookies from string with `;` delimiter', t => {
   t.true(cookies.every(cookie => !!cookie.name))
 })
 
+test('ignores empty segments, as after a trailing `;`', t => {
+  for (const cookiesStr of ['foo=bar;', 'foo=bar; ', ';foo=bar;;hello=world;']) {
+    const cookies = parseCookies('https://example.com', cookiesStr)
+    t.deepEqual(
+      cookies.map(({ name, value }) => [name, value]),
+      cookiesStr.includes('hello')
+        ? [
+            ['foo', 'bar'],
+            ['hello', 'world']
+          ]
+        : [['foo', 'bar']]
+    )
+  }
+})
+
 test('works fine with subdomains', t => {
   const url = 'https://this.is.an.example.com'
   const cookiesStr = 'foo=bar;hello=world'
@@ -96,7 +111,7 @@ test('falls back to tough-cookie for invalid tokens', t => {
     const { parseCookies } = require(${JSON.stringify(parseCookiesPath)})
 
     try {
-      parseCookies('https://example.com', 'foo=bar;')
+      parseCookies('https://example.com', 'foo=bar;baz')
     } catch {}
 
     process.stdout.write(String(cookieJarCount))

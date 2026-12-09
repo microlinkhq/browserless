@@ -151,6 +151,8 @@ const parseCookiesWithJar = (url, str) => {
   const jar = new toughCookie.CookieJar(undefined, { rejectPublicSuffixes: false })
 
   return str.split(';').reduce((acc, cookieStr) => {
+    // an empty segment, as after a trailing `;`, is no cookie
+    if (cookieStr.trim().length === 0) return acc
     const cookie = jar.setCookieSync(cookieStr.trim(), url)
     if (!cookie) return acc
     const parsedCookie = cookie.toJSON()
@@ -212,15 +214,13 @@ const parseCookies = (url, str) => {
 
   const path = getDefaultPath(parsedURL.pathname)
   const chunks = str.split(';')
-  const cookies = new Array(chunks.length)
-  let index = 0
+  const cookies = []
 
   for (const chunk of chunks) {
     const cookieStr = chunk.trim()
 
-    if (cookieStr.length === 0) {
-      return parseCookiesWithJar(url, str)
-    }
+    // an empty segment, as after a trailing `;`, is no cookie
+    if (cookieStr.length === 0) continue
 
     const separatorIndex = cookieStr.indexOf('=')
 
@@ -234,12 +234,12 @@ const parseCookies = (url, str) => {
       return parseCookiesWithJar(url, str)
     }
 
-    cookies[index++] = {
+    cookies.push({
       name,
       value: cookieStr.slice(separatorIndex + 1).trim(),
       domain,
       path
-    }
+    })
   }
 
   return cookies
