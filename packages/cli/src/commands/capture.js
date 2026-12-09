@@ -6,16 +6,17 @@ const prettyBytes = require('pretty-bytes')
 
 const DEFAULT_MODE = 'extension'
 
-const assertMode = mode => {
+const resolveMode = (mode = DEFAULT_MODE) => {
   if (!capture.MODES.includes(mode)) {
     throw new TypeError(
       `Unknown capture mode "${mode}". Expected one of: ${capture.MODES.join(', ')}.`
     )
   }
+  return mode
 }
 
-const launchOptions = ({ headless, mode = DEFAULT_MODE }) => {
-  assertMode(mode)
+const launchOptions = ({ headless, mode: requestedMode }) => {
+  const mode = resolveMode(requestedMode)
   if (mode !== 'extension') return {}
   return {
     headless: headless === false ? false : 'new',
@@ -30,8 +31,8 @@ const launchOptions = ({ headless, mode = DEFAULT_MODE }) => {
 }
 
 module.exports = async ({ url, browserless, opts }) => {
-  const { path: outputPath, mode = DEFAULT_MODE, ...captureOpts } = opts
-  assertMode(mode)
+  const { path: outputPath, mode: requestedMode, ...captureOpts } = opts
+  const mode = resolveMode(requestedMode)
 
   const type = captureOpts.type && String(captureOpts.type).toLowerCase()
   const suggestedType = capture.TYPES.includes(type) ? type : capture.DEFAULT.type
