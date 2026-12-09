@@ -25,11 +25,6 @@ const {
 
 const ELEMENT_CLIP_ATTEMPTS = 2
 
-// No pacing here on purpose: `waitUntilAuto` is a network-idle wait, which on a
-// live page costs at least its idle window (~500ms) and at most what is left of
-// the budget. The runaway case was never a fast loop — it was retrying a page
-// that was gone, where the wait returns instantly. Classify that and the loop
-// paces itself on real work.
 const captureWithNavigationRetry = async (capture, { page, goto, timeout }) => {
   const elapsed = timeSpan()
   const remaining = () => timeout - elapsed()
@@ -66,8 +61,6 @@ const checkPageReady = async (page, { isPageReady, response, screenshot, isWhite
   return !pageReadyResult.isRejected && !!pageReadyResult.value
 }
 
-// A timed-out decode rejects the whole call. Re-read the flag without waiting,
-// so a skeleton is still not ready.
 const pendingViewportImages = async (page, goto, timeout) => {
   if (timeout <= 0) return false
   const settled = await goto.run({
@@ -85,15 +78,7 @@ const pendingViewportImages = async (page, goto, timeout) => {
 // delivering frames entirely, so the gesture must still restore and resolve.
 const NUDGE_FRAME_MS = 100
 
-/**
- * One viewport of scroll and back, so an intersection observer on a hero
- * requests its asset before the readiness check. The document is stretched
- * for the gesture when the page itself does not overflow. The scroll is
- * instant: `scroll-behavior: smooth` must not leave the shot mid-animation.
- *
- * @param {import('puppeteer').Page} page
- * @returns {Promise<void>}
- */
+// The scroll is instant: `scroll-behavior: smooth` would leave the shot mid-animation.
 const nudgeViewport = page =>
   evaluateIsolated(
     page,

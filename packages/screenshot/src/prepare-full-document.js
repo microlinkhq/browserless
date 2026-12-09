@@ -14,8 +14,6 @@ const POST_QUIET_MS = 200
 const SETTLE_MS = 400
 const LOCKED_CONSENT_DETECTION_MS = 750
 
-// The single overflow scanner: the tallest whole-document element that scrolls
-// its own overflow past minPx. Runs in the page.
 function findTallestOverflowScroller (minPx) {
   let best = null
   for (const el of document.querySelectorAll('*')) {
@@ -51,7 +49,6 @@ const waitForOverflowHeight = (page, timeout = OVERFLOW_WAIT_MS) =>
             last = height
           }
           if (Date.now() - started >= timeout) return resolve(height)
-          // Shell pages grow late — poll a bit slower until content appears.
           setTimeout(tick, tall ? 100 : 150)
         }
         tick()
@@ -197,8 +194,6 @@ const scrollFullPageToLoadContent = async (page, timeout) => {
         }
 
         measure()
-        // Viewport-sized shell with no overflow yet: brief wait for the SPA
-        // scroller before falling through to window scroll / budget exit.
         if (pageHeight <= viewport + 1 && !root) {
           const waitUntil = scrollStarted + Math.min(1000, Math.floor(scrollBudget / 4))
           const waitForRoot = () => {
@@ -233,9 +228,6 @@ const resolveScrollTimeout = (goto, timeout) =>
     ? goto.timeouts.goto(timeout)
     : goto.timeouts.action(timeout)
 
-// A hydrate scroll spends up to half the remaining budget (capped) scrolling,
-// and the capture that follows still needs time. Below HYDRATE_MIN_BUDGET_MS
-// there isn't enough left for both, so skip it.
 const HYDRATE_MIN_BUDGET_MS = 1000
 const HYDRATE_MAX_SCROLL_MS = 5000
 

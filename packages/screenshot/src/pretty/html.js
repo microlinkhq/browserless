@@ -44,24 +44,22 @@ const truncate = (input, maxLength) => {
   return text
 }
 
+const JSON_INDENT = 4
+const INDENTATION = ' '.repeat(JSON_INDENT)
+const ADJACENT_OBJECTS = new RegExp(`},\\n${INDENTATION}{`, 'g')
+const ARRAY_OPENING_OBJECT = new RegExp(`\\[\\n${INDENTATION}{`, 'g')
+const ARRAY_CLOSING_OBJECT = / {2}\}\n]/g
+
 const compactJSON = payload => {
   const sanetized = mapValuesDeep(payload, value => {
     if (typeof value !== 'string') return value
     return truncate(value, JSON_MAX_LENGTH)
   })
 
-  const SPACE = 4
-  const SPACE_IDENTATION = ' '.repeat(SPACE)
-
-  return (
-    JSON.stringify(sanetized, null, SPACE)
-      // compact objects '},\n  {' → '}, {'
-      .replace(new RegExp(`},\\n${SPACE_IDENTATION}{`, 'g'), '}, {')
-      // compact array object start '[,\n  {' → '[{'
-      .replace(new RegExp(`\\[\\n${SPACE_IDENTATION}{`, 'g'), '[{')
-      // compact array object end '},\n  ]' → '}]'
-      .replace(new RegExp(' {2}\\}\\n]', 'g'), '}]')
-  )
+  return JSON.stringify(sanetized, null, JSON_INDENT)
+    .replace(ADJACENT_OBJECTS, '}, {')
+    .replace(ARRAY_OPENING_OBJECT, '[{')
+    .replace(ARRAY_CLOSING_OBJECT, '}]')
 }
 
 const compactText = payload => {
