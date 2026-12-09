@@ -1,15 +1,8 @@
 'use strict'
 
 const createGoto = require('@browserless/goto')
-const pReflect = require('p-reflect')
 
-const {
-  captureWithNavigationRetry,
-  createPrepare,
-  dismissDialogs,
-  expandOverflow,
-  SCREENSHOT_DEFAULT_OPTS
-} = require('@browserless/screenshot')
+const { createCapture, SCREENSHOT_DEFAULT_OPTS } = require('@browserless/screenshot')
 
 const PDF_DEFAULT_OPTS = {
   margin: '0.35cm',
@@ -18,8 +11,6 @@ const PDF_DEFAULT_OPTS = {
   waitUntil: 'auto',
   isPageReady: SCREENSHOT_DEFAULT_OPTS.isPageReady
 }
-
-const loadTimeout = ({ timeout, stepTimeout }) => timeout ?? stepTimeout
 
 const getMargin = unit => {
   if (!unit) return unit
@@ -32,63 +23,28 @@ const getMargin = unit => {
   }
 }
 
+const printOpts = ({
+  margin = PDF_DEFAULT_OPTS.margin,
+  scale = PDF_DEFAULT_OPTS.scale,
+  printBackground = PDF_DEFAULT_OPTS.printBackground,
+  ...opts
+}) => ({ ...opts, margin: getMargin(margin), printBackground, scale })
+
+const printStep = (page, opts) => ({ expand: true, take: () => page.pdf(printOpts(opts)) })
+
+const PREPARE_OPTS = { document: true, readyBudget: 'load' }
+
 module.exports = ({ goto, ...gotoOpts } = {}) => {
   goto = goto || createGoto(gotoOpts)
-  const prepareDocument = createPrepare(goto)
-
-  const render = (page, opts = {}) => {
-    const {
-      margin = PDF_DEFAULT_OPTS.margin,
-      scale = PDF_DEFAULT_OPTS.scale,
-      printBackground = PDF_DEFAULT_OPTS.printBackground,
-      ...rest
-    } = opts
-
-    return dismissDialogs(page, async () => {
-      await pReflect(expandOverflow(page))
-      return captureWithNavigationRetry(
-        () =>
-          page.pdf({
-            ...rest,
-            margin: getMargin(margin),
-            printBackground,
-            scale
-          }),
-        { page, goto, timeout: goto.timeouts.action(rest.timeout) }
-      )
-    })
-  }
-
-  const prepare = (page, url, opts = {}) => {
-    const {
-      waitUntil = PDF_DEFAULT_OPTS.waitUntil,
-      isPageReady = PDF_DEFAULT_OPTS.isPageReady,
-      element,
-      codeScheme,
-      omitBackground,
-      ...rest
-    } = opts
-
-    return dismissDialogs(page, () =>
-      prepareDocument(page, url, {
-        ...rest,
-        waitUntil,
-        isPageReady,
-        fullPage: true,
-        readyTimeout: loadTimeout
-      })
-    )
-  }
+  const capture = createCapture(goto)
 
   const pdf =
     page =>
-      async (url, opts = {}) => {
-        await prepare(page, url, opts)
-        return render(page, opts)
-      }
+      (url, opts = {}) =>
+        capture(page, url, { ...opts, ...PREPARE_OPTS, render: () => printStep(page, opts) })
 
-  pdf.prepare = prepare
-  pdf.render = render
+  pdf.prepare = (page, url, opts = {}) => capture.prepare(page, url, { ...opts, ...PREPARE_OPTS })
+  pdf.render = (page, opts = {}) => capture.output(page, printStep(page, opts), opts)
   return pdf
 }
 

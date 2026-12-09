@@ -51,6 +51,7 @@
     "svg-gradient": "~1.0.5"
   },
   "devDependencies": {
+    "@browserless/test": "workspace:*",
     "ava": "8"
   },
   "engines": {

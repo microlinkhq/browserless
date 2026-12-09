@@ -308,7 +308,10 @@ const viewportProbe = opts => {
   return opts.omitBackground ? viewportCapture(opts) : PROBE_OPTS
 }
 
-const actionTimeout = ({ stepTimeout }) => stepTimeout
+const READY_BUDGETS = {
+  step: ({ stepTimeout }) => stepTimeout,
+  load: ({ timeout, stepTimeout }) => timeout ?? stepTimeout
+}
 
 const createPrepare = goto => {
   const beforeCapture = async (page, response, opts, timeout) => {
@@ -413,7 +416,7 @@ const createPrepare = goto => {
       waitUntil,
       isPageReady = defaultIsPageReady,
       probe = viewportProbe,
-      readyTimeout = actionTimeout,
+      readyTimeout = READY_BUDGETS.step,
       codeScheme,
       ...opts
     }
@@ -483,9 +486,54 @@ const dismissDialogs = async (page, fn) => {
   }
 }
 
+const forDocument = ({ element, codeScheme, omitBackground, ...opts }) => ({
+  ...opts,
+  fullPage: true
+})
+
+const createCapture = goto => {
+  const prepareCapture = createPrepare(goto)
+
+  const OUTPUT_BUDGETS = {
+    action: timeout => goto.timeouts.action(timeout),
+    scroll: timeout => resolveScrollTimeout(goto, timeout)
+  }
+
+  const prepare = (
+    page,
+    url,
+    { readyBudget = 'step', document = false, waitUntil = 'auto', ...opts } = {}
+  ) =>
+    prepareCapture(page, url, {
+      ...(document ? forDocument(opts) : opts),
+      waitUntil,
+      readyTimeout: READY_BUDGETS[readyBudget]
+    })
+
+  const output = (page, { expand = false, take, budget = 'action' }, { timeout } = {}) =>
+    captureWithNavigationRetry(
+      async () => {
+        if (expand) await pReflect(expandOverflow(page))
+        return take()
+      },
+      { page, goto, timeout: OUTPUT_BUDGETS[budget](timeout) }
+    )
+
+  const capture = (page, url, { render, ...opts }) =>
+    dismissDialogs(page, async () => {
+      const prepared = await prepare(page, url, opts)
+      const step = render(prepared)
+      return step === undefined ? prepared.screenshot : output(page, step, opts)
+    })
+
+  capture.prepare = (page, url, opts) => dismissDialogs(page, () => prepare(page, url, opts))
+  capture.output = (page, step, opts) => dismissDialogs(page, () => output(page, step, opts))
+  return capture
+}
+
 module.exports = ({ goto, ...gotoOpts }) => {
   goto = goto || createGoto(gotoOpts)
-  const prepare = createPrepare(goto)
+  const capture = createCapture(goto)
 
   return function screenshot (page) {
     return async (
@@ -501,52 +549,40 @@ module.exports = ({ goto, ...gotoOpts }) => {
     ) => {
       if (opts.quality !== undefined && !isLossy(opts)) opts.quality = undefined
 
-      const captureExpanded = (expand, screenshotOpts, timeout) =>
-        captureWithNavigationRetry(
-          async () => {
-            if (expand) await pReflect(expandOverflow(page))
-            return page.screenshot(await fullPageScreenshotOpts(page, screenshotOpts))
-          },
-          { page, goto, timeout }
-        )
+      const shoot = screenshotOpts => async () =>
+        page.screenshot(await fullPageScreenshotOpts(page, screenshotOpts))
 
-      return dismissDialogs(page, async () => {
-        const {
-          captureOpts,
-          isReady,
-          screenshot: probe
-        } = await prepare(page, url, {
-          ...opts,
-          codeScheme,
-          waitUntil,
-          isPageReady
-        })
-
-        let screenshot = probe
+      const render = ({ captureOpts, isReady }) => {
         if (waitUntil !== 'auto') {
-          screenshot = await captureExpanded(
-            opts.fullPage,
-            { ...opts, ...captureOpts },
-            goto.timeouts.action(opts.timeout)
-          )
-        } else if (opts.fullPage) {
-          screenshot = await captureExpanded(
-            isReady,
-            { ...opts, fullPage: true },
-            resolveScrollTimeout(goto, opts.timeout)
-          )
+          return { expand: opts.fullPage, take: shoot({ ...opts, ...captureOpts }) }
         }
+        if (opts.fullPage) {
+          return {
+            expand: isReady,
+            take: shoot({ ...opts, fullPage: true }),
+            budget: 'scroll'
+          }
+        }
+      }
 
-        const image =
-          Object.keys(overlayOpts).length === 0
-            ? screenshot
-            : await overlay(screenshot, { ...opts, ...overlayOpts, viewport: page.viewport() })
-        return encodeScreenshot(image, encoding)
+      const screenshot = await capture(page, url, {
+        ...opts,
+        codeScheme,
+        waitUntil,
+        isPageReady,
+        render
       })
+
+      const image =
+        Object.keys(overlayOpts).length === 0
+          ? screenshot
+          : await overlay(screenshot, { ...opts, ...overlayOpts, viewport: page.viewport() })
+      return encodeScreenshot(image, encoding)
     }
   }
 }
 
+module.exports.createCapture = createCapture
 module.exports.createPrepare = createPrepare
 module.exports.dismissDialogs = dismissDialogs
 module.exports.captureWithNavigationRetry = captureWithNavigationRetry

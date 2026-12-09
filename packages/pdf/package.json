@@ -31,11 +31,11 @@
   ],
   "dependencies": {
     "@browserless/goto": "workspace:*",
-    "@browserless/screenshot": "workspace:*",
-    "@kikobeats/time-span": "~1.0.13",
-    "debug-logfmt": "~1.4.15",
-    "p-reflect": "~2.1.0",
-    "pretty-ms": "~7.0.1"
+    "@browserless/screenshot": "workspace:*"
+  },
+  "devDependencies": {
+    "@browserless/test": "workspace:*",
+    "ava": "8"
   },
   "engines": {
     "node": ">= 24"
@@ -44,7 +44,12 @@
     "src"
   ],
   "scripts": {
-    "test": "exit 0"
+    "test": "ava"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "ava": {
+    "serial": true,
+    "timeout": "2m",
+    "workerThreads": false
+  }
 }
