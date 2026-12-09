@@ -1,6 +1,11 @@
 'use strict'
 
-const { isBrowserlessError, ensureError, browserTimeout } = require('@browserless/errors')
+const {
+  isBrowserlessError,
+  ensureError,
+  browserTimeout,
+  isRetryable
+} = require('@browserless/errors')
 const createIsolatedFunction = require('isolated-function')
 const requireOneOf = require('require-one-of')
 const pTimeout = require('p-timeout')
@@ -251,11 +256,7 @@ module.exports = ({ tmpdir } = {}) => {
             if (error.name === 'AbortError') throw error
             abortIfTimedOut()
             if (onAttemptFailed) await onAttemptFailed(error)
-            const isRetryable =
-              error.code === 'EBRWSRCONTEXTCONNRESET' ||
-              error.code === 'EPROTOCOL' ||
-              isPageNotFound(error)
-            if (!isRetryable) throw error
+            if (!isRetryable(error) && !isPageNotFound(error)) throw error
           }
         })
 

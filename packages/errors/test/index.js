@@ -264,7 +264,6 @@ test('isPageRangeOvershoot', t => {
   t.false(errors.isPageRangeOvershoot({}))
 })
 
-// The core retries `EBRWSRCONTEXTCONNRESET` and `EPROTOCOL` and nothing else.
 test('an overshoot is not classified as a retryable protocol error', t => {
   const overshoot = errors.ensureError({
     message: 'Protocol error (Page.printToPDF): Page range exceeds page count'
@@ -273,8 +272,23 @@ test('an overshoot is not classified as a retryable protocol error', t => {
     message: 'Protocol error (Page.printToPDF): Printing failed'
   })
 
-  t.is(overshoot.code, 'EPAGERANGE')
-  t.is(printing.code, 'EPROTOCOL')
+  t.false(errors.isRetryable(overshoot))
+  t.true(errors.isRetryable(printing))
+})
+
+test('isRetryable accepts a dropped context and a protocol error, and nothing else', t => {
+  t.true(errors.isRetryable(errors.contextDisconnected()))
+  t.true(errors.isRetryable(errors.protocolError({ message: 'boom' })))
+  t.false(errors.isRetryable(errors.browserTimeout({ timeout: 1 })))
+  t.false(errors.isRetryable(errors.evaluationFailed()))
+  t.false(errors.isRetryable(new Error('boom')))
+  t.false(errors.isRetryable(undefined))
+})
+
+test('isRetryable follows the classification of raw errors', t => {
+  t.true(errors.isRetryable(errors.ensureError({ message: 'Connection closed.' })))
+  t.true(errors.isRetryable(errors.ensureError({ message: 'Protocol error (X.y): boom' })))
+  t.false(errors.isRetryable(errors.ensureError({ message: 'Evaluation failed: nope' })))
 })
 
 test('ensureError handles non-object input', t => {

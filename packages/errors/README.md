@@ -79,11 +79,12 @@ if (errors.isBrowserlessError(normalizedError)) {
 }
 ```
 
-Two predicates are exported for classifying a raw error before it is normalized:
+Predicates classify an error before or after it is normalized:
 
 ```js
 errors.isContextDestroyed(rawError)    // frame torn down mid-flight — transient
 errors.isPageRangeOvershoot(rawError)  // range starts past the last page — deterministic
+errors.isRetryable(error)              // normalized error that `withPage` retries on a fresh context
 ```
 
 ### Error properties

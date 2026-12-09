@@ -1,6 +1,11 @@
 'use strict'
 
-const { ensureError, browserTimeout, contextDisconnected } = require('@browserless/errors')
+const {
+  ensureError,
+  browserTimeout,
+  contextDisconnected,
+  isRetryable
+} = require('@browserless/errors')
 const createScreenshot = require('@browserless/screenshot')
 const debug = require('debug-logfmt')('browserless')
 const createGoto = require('@browserless/goto')
@@ -213,9 +218,7 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
               debug('onFailedAttempt', { name: error.name, code: error.code, isRejected })
               if (error.name === 'AbortError') throw error
               if (isRejected) throw new AbortError()
-              const isRetryable =
-                error.code === 'EBRWSRCONTEXTCONNRESET' || error.code === 'EPROTOCOL'
-              if (!isRetryable) throw error
+              if (!isRetryable(error)) throw error
               if (isAbandoned()) throw new AbortError()
               const { message, attemptNumber, retriesLeft } = error
               // Every attempt builds its own page, so both codes are retryable
