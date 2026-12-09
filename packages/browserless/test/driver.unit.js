@@ -15,6 +15,30 @@ const createFakePuppeteer = onLaunch => ({
   }
 })
 
+const loadDriverOn = platform => {
+  const driverPath = require.resolve('../src/driver')
+  const descriptor = Object.getOwnPropertyDescriptor(process, 'platform')
+  delete require.cache[driverPath]
+  Object.defineProperty(process, 'platform', { ...descriptor, value: platform })
+  try {
+    return require(driverPath)
+  } finally {
+    Object.defineProperty(process, 'platform', descriptor)
+    delete require.cache[driverPath]
+  }
+}
+
+for (const [platform, routesWebGLThroughGL] of [
+  ['linux', true],
+  ['darwin', false],
+  ['win32', false]
+]) {
+  test(`default args include --use-angle=gl only on Linux (${platform})`, t => {
+    const { defaultArgs } = loadDriverOn(platform)
+    t.is(defaultArgs.includes('--use-angle=gl'), routesWebGLThroughGL)
+  })
+}
+
 test('spawn does not add capture extension launch args by default', async t => {
   let launchOptions
   const puppeteer = createFakePuppeteer(options => {

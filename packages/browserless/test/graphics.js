@@ -33,8 +33,8 @@ test('graphics features', async t => {
   // fallback. The message surfaces the real renderer if the backend changes.
   t.true(webgl.renderer.startsWith('ANGLE ('), webgl.renderer)
   t.false(webgl.renderer.includes('SwiftShader'), webgl.renderer)
-  // --use-angle=gl resolves to Mesa llvmpipe only on the GPU-less Linux target
-  // (CI under Xvfb); on macOS/Windows/hardware GL the backend differs but is
-  // still valid, so pin llvmpipe only on CI.
+  // --use-angle=gl (Linux only) resolves to Mesa llvmpipe on the GPU-less
+  // Linux target (CI under Xvfb); macOS/Windows keep Chrome's default ANGLE
+  // backend (Metal/D3D11), so pin llvmpipe only on CI.
   if (isCI) t.true(webgl.renderer.includes('llvmpipe'), webgl.renderer)
 })
