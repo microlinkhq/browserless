@@ -59,6 +59,16 @@ test('frames are jpeg screenshots taken for speed at the requested quality', asy
   t.deepEqual(requests[0], { format: 'jpeg', quality: 42, optimizeForSpeed: true })
 })
 
+test('a fractional quality is rounded, as chrome only takes an integer', async t => {
+  const requests = []
+  const page = createShootingPage((call, params) => {
+    requests.push(params)
+    return FRAME
+  })
+  await capture(page, { quality: 42.5 })
+  t.is(requests[0].quality, 43)
+})
+
 test('a frame error that is not a navigation fails the capture once it stops', async t => {
   const unhandled = []
   const onUnhandledRejection = error => unhandled.push(error)
