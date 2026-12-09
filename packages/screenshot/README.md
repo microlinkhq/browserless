@@ -264,10 +264,11 @@ Available combo themes:
 When `waitUntil: 'auto'` (the default), the package:
 
 1. Navigates to the page
-2. Waits for fonts to load
-3. Waits for rendered images in the viewport to decode
+2. Waits for the viewport to settle (loaders, skeletons, fading text, pending images)
+3. Waits for fonts to load and for rendered images in the viewport to decode
 4. Takes a screenshot
 5. If the screenshot is blank/white, retries with additional waiting
+6. For `fullPage`, scrolls the whole document so lazy content below the fold loads, then captures it
 
 This ensures JavaScript-rendered content is fully loaded.
 
@@ -309,9 +310,14 @@ const buffer = await browserless.screenshot('https://example.com', {
 ```
 @browserless/screenshot
 ├── src/
-│   ├── index.js            → Main screenshot logic with smart waiting
-│   ├── is-white-screenshot.js → Blank screenshot detection using Jimp
-│   ├── time-span.js        → Timing utility
+│   ├── index.js            → createCapture pipeline and the screenshot entry point
+│   ├── settle.js           → Waits for the viewport to stop changing
+│   ├── viewport-images.js  → In-page rules for on-screen images that are still loading
+│   ├── prepare-full-document.js → Full-page scroll, overflow expansion and consent wait
+│   ├── is-transient-context-loss.js → Tells a navigation apart from a closed page
+│   ├── evaluate-isolated.js → Runs page functions in the isolated world
+│   ├── is-white-screenshot.js → Blank screenshot detection using sharp
+│   ├── time-span.js        → Elapsed-time timer
 │   ├── overlay/
 │   │   ├── index.js        → Browser frame and background composition
 │   │   ├── dark.png        → Dark browser frame
@@ -322,7 +328,8 @@ const buffer = await browserless.screenshot('https://example.com', {
 │       ├── prism.js        → Prism.js syntax highlighter
 │       └── theme.js        → Prism theme loader
 └── test/
-    └── index.js            → Tests
+    ├── helpers/fake.js     → Fake page and goto shared by the unit tests
+    └── *.js                → Tests
 ```
 
 ### How it fits in the monorepo
@@ -333,7 +340,7 @@ This is a **core functionality package** for screenshot capture:
 | -------------------- | ---------------------------------------------- |
 | `browserless` (core) | Provides the `.screenshot()` method            |
 | `@browserless/cli`   | Powers the `browserless screenshot` command    |
-| `@browserless/pdf`   | Prepares the page with `createPrepare`, then prints it |
+| `@browserless/pdf`   | Prints through `createCapture`, the same pipeline a screenshot runs |
 
 ### Dependencies
 
