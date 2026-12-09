@@ -136,7 +136,7 @@ test('waits for verification interstitial to resolve before screenshot', async t
   t.true(goto.waits.every(opts => opts.credit === false))
 })
 
-test('a fullPage readiness probe is a viewport capture that writes no file, the output keeps its options', async t => {
+test('a fullPage readiness probe is a cheap viewport jpeg that writes no file, the output keeps its options', async t => {
   const { red } = await images()
   const screenshot = recordOptions(red)
   const page = createPage({ screenshot })
@@ -150,8 +150,7 @@ test('a fullPage readiness probe is a viewport capture that writes no file, the 
 
   const [probe, output] = screenshot.seen
   t.is(screenshot.seen.length, 2)
-  t.falsy(probe.fullPage)
-  t.is(probe.path, undefined)
+  t.deepEqual(probe, { optimizeForSpeed: true, type: 'jpeg', quality: 30 })
   t.is(output.fullPage, true)
   t.is(output.path, '/tmp/out.jpg')
   t.is(output.quality, 80)

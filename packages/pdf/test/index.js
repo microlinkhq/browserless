@@ -49,7 +49,7 @@ test('waitUntil auto re-waits a white page and prints the final pdf once', async
   t.true(goto.waits.every(opts => opts.credit === false))
 })
 
-test('the readiness probe is a viewport capture that writes no file, even for a transparent pdf', async t => {
+test('the readiness probe is a cheap viewport jpeg that writes no file, even for a transparent pdf', async t => {
   const { red } = await images()
   const probes = []
   const printed = []
@@ -70,10 +70,7 @@ test('the readiness probe is a viewport capture that writes no file, even for a 
     path: '/tmp/out.pdf'
   })
 
-  t.is(probes.length, 1)
-  t.falsy(probes[0].fullPage)
-  t.falsy(probes[0].omitBackground)
-  t.is(probes[0].path, undefined)
+  t.deepEqual(probes, [{ optimizeForSpeed: true, type: 'jpeg', quality: 30 }])
   t.is(printed[0].omitBackground, true)
   t.is(printed[0].path, '/tmp/out.pdf')
 })
