@@ -328,21 +328,27 @@ const createPrepare = goto => {
       })
     }
 
-    if (element && !fullPage) {
-      tasks.push({
-        fn: () => waitForElement(page, element, captureOpts),
-        debug: 'beforeScreenshot:waitForElement'
-      })
+    const run = ({ fn, ...task }) => goto.run({ fn: fn(), ...task, timeout })
+
+    const elementTask = {
+      fn: () => waitForElement(page, element, captureOpts),
+      debug: 'beforeScreenshot:waitForElement'
     }
 
-    await Promise.all(tasks.map(({ fn, ...task }) => goto.run({ fn: fn(), ...task, timeout })))
+    const [elementWait] = await Promise.all([
+      element && !fullPage ? run(elementTask) : undefined,
+      ...tasks.map(run)
+    ])
 
     if (captureOpts.clip === null) {
       throw new Error(`Element \`${element}\` detached before its clip could be read`)
     }
 
-    if (element && !fullPage && captureOpts.clip === undefined) {
-      throw new Error(`Element \`${element}\` was not visible before the timeout`)
+    if (elementWait?.isRejected) {
+      const { reason } = elementWait
+      throw new Error(`Element \`${element}\` was not visible: ${reason.message}`, {
+        cause: reason
+      })
     }
 
     return captureOpts
