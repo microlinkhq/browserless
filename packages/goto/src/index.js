@@ -87,6 +87,9 @@ const routePageRequests = (page, onPageRequest) => {
   }
 }
 
+const keepsRequestInterception = page =>
+  adblock.isBlockingInPage(page) || pageRequestRoutes.has(page)
+
 const screenFor = (screen, params) =>
   screen && screen.width >= params.width ? screen : getScreen(params)
 
@@ -499,7 +502,7 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
         }).then(result => {
           if (result.isRejected) {
             undoOnInterceptionFailure.forEach(undo => undo())
-          } else if (abortTypesHandler && !withAdblock && !pageRequestRoutes.has(page)) {
+          } else if (abortTypesHandler && !keepsRequestInterception(page)) {
             disableInterceptionForAbortTypes = true
           }
           return result

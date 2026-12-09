@@ -556,14 +556,21 @@ const runAutoConsent = async page => {
   )
 }
 
+const pagesWithBlocking = new WeakSet()
+
+const isBlockingInPage = page => pagesWithBlocking.has(page)
+
 const enableBlockingInPage = (page, timeout) => {
   getAutoconsentRules().catch(() => {})
+  pagesWithBlocking.add(page)
 
-  page.disableAdblock = () =>
-    getEngine()
+  page.disableAdblock = () => {
+    pagesWithBlocking.delete(page)
+    return getEngine()
       .then(engine => engine.disableBlockingInPage(page, { keepRequestInterception: true }))
       .then(() => debug('disabled'))
       .catch(() => {})
+  }
 
   return {
     autoconsent: setupAutoConsent(page, timeout),
@@ -573,6 +580,7 @@ const enableBlockingInPage = (page, timeout) => {
 
 module.exports = {
   enableBlockingInPage,
+  isBlockingInPage,
   runAutoConsent,
   waitForConsent,
   waitForPopupHidden,
