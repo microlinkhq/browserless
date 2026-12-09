@@ -16,6 +16,7 @@ const portOf = (endpoint, url) => {
   const colon = authority.lastIndexOf(':')
   if (colon === -1) return ''
   const port = authority.slice(colon + 1)
+  // `080` is port 80. The dial uses the number, so the grant has to as well.
   return /^\d+$/.test(port) ? String(Number(port)) : ''
 }
 

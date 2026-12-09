@@ -9,7 +9,7 @@ const { default: test } = require('ava')
 
 const { runServer, createBrowser, getBrowserContext, getBrowser } = require('@browserless/test')
 const { contextDisconnected, protocolError } = require('@browserless/errors')
-const { detectBuild, parseGalliumVersion } = require('../src/report')
+const { detectBuild, parseGalliumVersion, readFlags, readCoreCount } = require('../src/report')
 const { createFakeBrowser, installFakeDriver, fakePage } = require('./helpers/fake-browser')
 
 const BACKOFF_GAP_MS = 200
@@ -38,6 +38,14 @@ test('detectBuild distinguishes testing builds from branded Chrome', t => {
   t.is(detectBuild('C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'), null)
   t.is(detectBuild('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'), null)
   t.is(detectBuild('/usr/bin/google-chrome-stable'), null)
+})
+
+test('cpuinfo parsing ignores malformed lines instead of throwing', t => {
+  const malformed = ['flags', 'physical id', 'core id']
+  t.is(readFlags(malformed), undefined)
+  t.is(readCoreCount(malformed), undefined)
+  t.is(readFlags(['flags\t: fpu sse2']).join(), 'fpu,sse2')
+  t.is(readCoreCount(['physical id\t: 0', 'core id\t: 0', 'physical id\t: 0', 'core id\t: 1']), 2)
 })
 
 test('parseGalliumVersion reads the loaded Mesa version from the .so filename', t => {
@@ -108,7 +116,7 @@ test('report() returns browser, GPU backend and host CPU', async t => {
 
   t.true(gpu.webgl.v1.supported)
   t.true(gpu.webgl.v2.supported)
-  t.is(typeof gpu.graphics.name, 'string') // OpenGL / Vulkan / Metal / Direct3D11
+  t.is(typeof gpu.graphics.name, 'string')
   t.true(['hardware', 'software'].includes(gpu.type))
   t.is(typeof gpu.webgpu.supported, 'boolean')
   // never a silent SwiftShader / 2D fallback (~4x slower on the GPU-less fleet).

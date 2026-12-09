@@ -31,9 +31,11 @@ test('invalid preset with settings', async t => {
   t.snapshot(config)
 })
 
-for (const preset of configs.filter(name => name !== 'default')) {
-  test(`preset \`${preset}\` changes the default configuration`, async t => {
-    t.notDeepEqual(await getConfig({ preset }), await getConfig())
+for (const preset of configs) {
+  test(`preset \`${preset}\``, async t => {
+    const configPath = path.resolve(configDir, `${preset}-config.js`)
+    const config = await import(configPath).then(mod => mod.default)
+    t.deepEqual(await getConfig({ preset }), config)
   })
 }
 

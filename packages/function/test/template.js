@@ -470,6 +470,10 @@ test('parse errors do not reuse a previous AST', t => {
   t.throws(() => template.isUsingPage('not valid !!!'), { instanceOf: SyntaxError })
 })
 
+test('inspect is exported from the package', t => {
+  t.is(require('..').inspect, template.inspect)
+})
+
 test('inspect collects page.extract methods and nested keys', t => {
   const { methods, calls } = template.inspect(
     "({ page }) => page.extract({ version: { evaluate: 'window.next.version' } })"

@@ -201,6 +201,9 @@ module.exports = ({ tmpdir } = {}) => {
     const runWithGivenPage = async (url, call) => {
       let isRejected = false
 
+      // `timeout` is not forwarded to `runFunction`, so it is applied here.
+      // p-retry waits its backoff before calling `run` again and the timeout
+      // can land inside that gap, so `run` checks the flag.
       const abortIfTimedOut = () => {
         if (isRejected) throw new AbortError()
       }
@@ -217,6 +220,7 @@ module.exports = ({ tmpdir } = {}) => {
         return settle(result)
       }
 
+      // The CDP attach and websocket connect are what fail transiently
       const task = () =>
         pRetry(run, {
           retries: retry,

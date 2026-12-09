@@ -137,6 +137,8 @@ browserlessError.ensureError = rawError => {
 
 const isBrowserlessError = error => error.name === ERROR_NAME
 
+// EBRWSRCONTEXTCONNRESET covers a closed page, a detached frame and a destroyed
+// execution context, which a fresh page recovers from.
 const RETRYABLE_CODES = new Set(['EBRWSRCONTEXTCONNRESET', 'EPROTOCOL'])
 
 const isRetryable = error => RETRYABLE_CODES.has(error?.code)

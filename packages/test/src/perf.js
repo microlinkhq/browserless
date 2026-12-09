@@ -5,6 +5,7 @@ const { readFileSync } = require('node:fs')
 const path = require('node:path')
 const vm = require('node:vm')
 
+// The 10% band is timer noise, matching the agent snapshot gate.
 const slowerThanBase = (head, base) => head > base * 1.1 && head > base + 1
 
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8' })

@@ -207,6 +207,7 @@ const GALLIUM_LIB_DIRS = [
   '/usr/local/lib'
 ]
 
+// Modern Mesa ships the version in the shared-object filename (libgallium-26.1.3.so)
 const parseGalliumVersion = filenames => {
   for (const name of filenames) {
     const m = /^libgallium-(\d+\.\d+(?:\.\d+)?)\.so$/.exec(name)
@@ -228,6 +229,7 @@ const readMesaVersion = async () => {
     } catch {}
   }
   try {
+    // dpkg-query prints `<name>\t<version>`
     const { stdout } = await execFileAsync('dpkg-query', ['-W', 'libgl1-mesa-dri'], {
       timeout: 1000
     })
@@ -239,15 +241,18 @@ const readMesaVersion = async () => {
 }
 
 const readGpu = async page => {
-  const contexts = await page.evaluate(readBackend, CAPABILITY_ENUMS) // { v1, v2 }
+  const contexts = await page.evaluate(readBackend, CAPABILITY_ENUMS)
   const webgpu = await page.evaluate(readWebGPU)
   const parsed = parseRenderer(contexts.v1.unmaskedRenderer || contexts.v2.unmaskedRenderer || null)
+  // ANGLE drops mesa from the renderer string, so it is read from the host
   const mesa = parsed.vendor === 'Mesa' ? await readMesaVersion() : null
   return {
     vendor: parsed.vendor ?? null,
     device: parsed.renderer ?? null,
+    // a swiftshader device is the ~4x slower software fallback
     type: parsed.renderer ? (parsed.software ? 'software' : 'hardware') : null,
     graphics: {
+      // ANGLE is a translation layer, not a graphics driver
       translationLayer: parsed.translationLayer ?? null,
       name: parsed.api ?? null,
       version: parsed.apiVersion ?? null
@@ -367,10 +372,13 @@ const readCpuInfo = () => {
   }
 }
 
+const readCpuInfoValue = line => line.split(':')[1]?.trim()
+
 const readFlags = cpuInfo => {
   const line = cpuInfo.find(l => /^(flags|Features)\b/.test(l))
-  if (!line) return undefined
-  const flags = line.split(':')[1].trim().split(/\s+/)
+  const value = line && readCpuInfoValue(line)
+  if (value === undefined) return undefined
+  const flags = value.split(/\s+/)
   return flags.length ? flags : undefined
 }
 
@@ -378,12 +386,16 @@ const readCoreCount = cpuInfo => {
   const ids = new Set()
   let phys = '0'
   for (const line of cpuInfo) {
-    if (line.startsWith('physical id')) phys = line.split(':')[1].trim()
-    else if (line.startsWith('core id')) ids.add(`${phys}:${line.split(':')[1].trim()}`)
+    if (!line.startsWith('physical id') && !line.startsWith('core id')) continue
+    const value = readCpuInfoValue(line)
+    if (value === undefined) return undefined
+    if (line.startsWith('physical id')) phys = value
+    else ids.add(`${phys}:${value}`)
   }
   return ids.size || undefined
 }
 
+// os.cpus() reports speed 0 in many containers/VMs
 const readMhz = cpuInfo => {
   const line = cpuInfo.find(l => l.startsWith('cpu MHz'))
   const mhz = line ? Math.round(parseFloat(line.split(':')[1])) : NaN
@@ -429,3 +441,5 @@ module.exports = report
 module.exports.parseRenderer = parseRenderer
 module.exports.parseGalliumVersion = parseGalliumVersion
 module.exports.detectBuild = detectBuild
+module.exports.readFlags = readFlags
+module.exports.readCoreCount = readCoreCount
