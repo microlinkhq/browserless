@@ -56,7 +56,6 @@ const getMediaStreamId = tabId =>
   })
 
 const getOffscreenContexts = async offscreenUrl => {
-  if (typeof chrome.runtime.getContexts !== 'function') return []
   return chrome.runtime
     .getContexts({
       contextTypes: ['OFFSCREEN_DOCUMENT'],
@@ -66,7 +65,6 @@ const getOffscreenContexts = async offscreenUrl => {
 }
 
 const ensureOffscreenDocument = async () => {
-  if (!chrome.offscreen || typeof chrome.offscreen.createDocument !== 'function') return
   if (offscreenDocumentPromise) return offscreenDocumentPromise
 
   offscreenDocumentPromise = (async () => {
@@ -109,7 +107,5 @@ globalThis.START_RECORDING = async settings => {
 }
 
 globalThis.STOP_RECORDING = async index => {
-  try {
-    await sendToOffscreen({ action: 'STOP_RECORDING', index })
-  } catch (error) {}
+  await sendToOffscreen({ action: 'STOP_RECORDING', index })
 }

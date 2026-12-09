@@ -64,7 +64,6 @@ const buildTrackConstraints = ({ streamId, constraints }) => {
 
 const assertMimeTypeSupported = mimeType => {
   if (!mimeType) return
-  if (typeof MediaRecorder.isTypeSupported !== 'function') return
   if (MediaRecorder.isTypeSupported(mimeType)) return
 
   throw new Error(`Unsupported MediaRecorder mimeType "${mimeType}" in this Chromium build.`)
