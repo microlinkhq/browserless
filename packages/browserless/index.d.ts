@@ -6,6 +6,7 @@ import type {
   Page,
   PDFMargin,
   PDFOptions,
+  ScreenshotOptions as PuppeteerScreenshotOptions,
   Viewport
 } from 'puppeteer'
 
@@ -56,19 +57,8 @@ declare namespace browserless {
 
   type Goto = (page: Page, opts: GotoOptions & { url?: string }) => Promise<GotoResult>
 
-  interface ScreenshotOptions extends GotoOptions {
-    type?: 'png' | 'jpeg' | 'webp'
-    quality?: number
-    fullPage?: boolean
+  interface ScreenshotOptions extends GotoOptions, PuppeteerScreenshotOptions {
     element?: string
-    clip?: {
-      x: number
-      y: number
-      width: number
-      height: number
-    }
-    omitBackground?: boolean
-    encoding?: 'binary' | 'base64'
     codeScheme?: string | false
     overlay?: Record<string, unknown>
   }

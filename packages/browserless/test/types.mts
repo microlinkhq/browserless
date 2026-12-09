@@ -34,6 +34,7 @@ export type AcceptedValues = [
   Assert<Equal<createBrowser.LaunchOptions['mode'], 'launch' | 'connect' | undefined>>,
   Assert<Equal<createBrowser.GotoOptions['waitUntil'], 'auto' | 'load' | 'domcontentloaded' | 'networkidle0' | 'networkidle2' | undefined>>,
   Assert<Equal<createBrowser.ScreenshotOptions['type'], 'png' | 'jpeg' | 'webp' | undefined>>,
+  Assert<DeclaresAll<createBrowser.ScreenshotOptions, 'captureBeyondViewport' | 'fromSurface' | 'optimizeForSpeed' | 'path'>>,
   Assert<Equal<createBrowser.ScreenshotOptions['encoding'], 'binary' | 'base64' | undefined>>,
   Assert<Equal<createBrowser.ScreenshotOptions['codeScheme'], string | false | undefined>>,
   Assert<Equal<createBrowser.PdfOptions['margin'], PDFMargin | string | undefined>>,
