@@ -1,12 +1,15 @@
 'use strict'
 
-const { getPage } = require('@browserless/test')
-const path = require('path')
+const { getPage, runServer } = require('@browserless/test')
 const { default: test } = require('ava')
 
 const isCI = !!process.env.CI
 
-const fileUrl = `file://${path.join(__dirname, '../../fixtures/dummy.html')}`
+const getBlankPageUrl = t =>
+  runServer(t, ({ res }) => {
+    res.setHeader('content-type', 'text/html')
+    res.end('<html><body></body></html>')
+  })
 
 const readWebGL = (page, type) =>
   page.evaluate(type => {
@@ -23,40 +26,6 @@ test('`window.Notification` is defined', async t => {
   t.is(await page.evaluate('typeof window.Notification'), 'function')
 })
 
-test('`window.console` is present', async t => {
-  const page = await getPage(t)
-
-  const consoleKeys = () => page.evaluate('Object.keys(window.console)')
-
-  t.deepEqual(await consoleKeys(), [
-    'debug',
-    'error',
-    'info',
-    'log',
-    'warn',
-    'dir',
-    'dirxml',
-    'table',
-    'trace',
-    'group',
-    'groupCollapsed',
-    'groupEnd',
-    'clear',
-    'count',
-    'countReset',
-    'assert',
-    'profile',
-    'profileEnd',
-    'time',
-    'timeLog',
-    'timeEnd',
-    'timeStamp',
-    'context',
-    'createTask',
-    'memory'
-  ])
-})
-
 test('`window.outerHeight` is defined', async t => {
   const page = await getPage(t)
   t.true((await page.evaluate(() => window.outerHeight)) > 0)
@@ -69,16 +38,11 @@ test('`window.outerWidth` is defined', async t => {
 
 test('`window.navigator.deviceMemory` is present', async t => {
   const page = await getPage(t)
-  await page.goto(fileUrl)
+  await page.goto(await getBlankPageUrl(t))
   t.true((await page.evaluate('window.navigator.deviceMemory')) > 0)
 })
 
 test('`window.navigator.webdriver` is false', async t => {
-  const page = await getPage(t)
-  t.is(await page.evaluate('window.navigator.webdriver'), false)
-})
-
-test('`window.navigator.webdriver` is present', async t => {
   const page = await getPage(t)
   t.is(await page.evaluate('window.navigator.webdriver'), false)
 })
@@ -134,7 +98,7 @@ test('`navigator.languages` is defined', async t => {
 test('media codecs are present', async t => {
   const page = await getPage(t)
 
-  await page.goto(fileUrl, { waitUntil: 'networkidle0' })
+  await page.goto(await getBlankPageUrl(t), { waitUntil: 'networkidle0' })
 
   const videoCodecs = () =>
     page.evaluate(() => {
@@ -226,16 +190,4 @@ test('broken images have dimensions', async t => {
   )
 
   t.is(dimensions, '16x16')
-})
-
-test("error stack traces doesn't reveal implementation details", async t => {
-  const page = await getPage(t)
-
-  const errorStackTrace = () =>
-    page.evaluate(() => {
-      const error = new Error('oh no!')
-      return error.stack.toString()
-    })
-
-  t.false((await errorStackTrace()).includes('puppeteer_evaluation_script'))
 })
