@@ -6,6 +6,7 @@ declare function onExit (handler: (code: number | null | undefined, signal: Node
 type Declared<T, K extends string> = K extends keyof T ? (unknown extends T[K] ? false : true) : false
 type DeclaresAll<T, K extends string> = false extends (K extends string ? Declared<T, K> : never) ? false : true
 type Assert<T extends true> = T
+type FirstArg<F extends (...args: any[]) => unknown> = NonNullable<Parameters<F>[0]>
 
 export type DeclaredKeys = [
   Assert<DeclaresAll<createBrowser.BrowserlessOptions, 'timeout' | 'headless' | 'args' | 'executablePath' | 'mode' | 'proxyServer' | 'proxyBypassList'>>,
@@ -16,7 +17,14 @@ export type DeclaredKeys = [
   Assert<DeclaresAll<createBrowser.GotoResult, 'response' | 'device' | 'error'>>,
   Assert<DeclaresAll<createBrowser.Context, 'respawn' | 'context' | 'browser' | 'evaluate' | 'goto' | 'html' | 'page' | 'pdf' | 'screenshot' | 'text' | 'getDevice' | 'report' | 'destroyContext' | 'withPage'>>,
   Assert<DeclaresAll<createBrowser.Browserless, 'createContext' | 'respawn' | 'browser' | 'close' | 'isClosed'>>,
-  Assert<DeclaresAll<createBrowser.HardwareInfo, 'browser' | 'environment' | 'os' | 'cpu' | 'memory' | 'gpu' | 'performance'>>
+  Assert<DeclaresAll<createBrowser.HardwareInfo, 'browser' | 'environment' | 'os' | 'cpu' | 'memory' | 'gpu' | 'performance'>>,
+  Assert<DeclaresAll<createBrowser.WithPageOptions, 'timeout' | 'keepPage'>>,
+  Assert<DeclaresAll<FirstArg<createBrowser.Context['getDevice']>, 'device' | 'headers' | 'viewport'>>,
+  Assert<DeclaresAll<FirstArg<createBrowser.Context['report']>, 'benchmark'>>,
+  Assert<DeclaresAll<FirstArg<createBrowser.Context['destroyContext']>, 'force'>>,
+  Assert<DeclaresAll<FirstArg<createBrowser.Browserless['respawn']>, 'force'>>,
+  Assert<DeclaresAll<FirstArg<createBrowser.Browserless['close']>, 'force' | 'signal'>>,
+  Assert<DeclaresAll<NonNullable<Parameters<createBrowser.Context['evaluate']>[1]>, 'keepPage'>>
 ]
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false
