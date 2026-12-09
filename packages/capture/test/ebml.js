@@ -14,19 +14,6 @@ test('writeHeader starts with the EBML magic and declares matroska/MJPEG', t => 
   t.true(header.includes(Buffer.from('V_MJPEG')))
 })
 
-test('writeClusterHeader encodes the cluster timestamp', t => {
-  const frameLength = 1234
-  const cluster = writeClusterHeader(500, frameLength)
-  t.true(Buffer.isBuffer(cluster))
-  // Cluster element id.
-  t.is(cluster.subarray(0, 4).toString('hex'), '1f43b675')
-  // The cluster carries a Timestamp element (E7) holding 500 (0x01F4).
-  const ts = Buffer.from([0xe7, 0x82, 0x01, 0xf4])
-  t.true(cluster.includes(ts))
-  // SimpleBlock (A3) declares its size as 4 (block header) + frameLength.
-  t.true(cluster.includes(Buffer.from([0xa3])))
-})
-
 test('writeClusterHeader keeps a stable byte layout', t => {
   t.deepEqual(writeClusterHeader(0, 10), Buffer.from('1f43b67593e78100a38e81000080', 'hex'))
   t.deepEqual(

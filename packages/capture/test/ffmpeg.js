@@ -1,59 +1,22 @@
 'use strict'
 
-const { execFileSync, spawnSync } = require('child_process')
+'use strict'
+
+const { execFileSync } = require('child_process')
 const { default: test } = require('ava')
 
-const { getOutputArgs, spawnFfmpeg } = require('../src/recorder/ffmpeg')
+const { spawnFfmpeg } = require('../src/recorder/ffmpeg')
 const { ENCODERS } = require('../src/recorder/encoders')
-const { createFrameMuxer, getDeviceSize } = require('../src/recorder')
-const { writeHeader } = require('../src/recorder/ebml')
+const { getDeviceSize, openEncoder } = require('../src/recorder')
+const { hasEncoder, isFfmpegAvailable } = require('./helpers/ffmpeg')
 
-const argsFor = opts => getOutputArgs({ width: 1280, height: 800, fps: 60, ...opts })
+if (!isFfmpegAvailable && process.env.CI) {
+  test('ffmpeg and ffprobe are installed', t => {
+    t.fail('The ffmpeg tests need `ffmpeg` and `ffprobe` on the PATH when CI is set.')
+  })
+}
 
-test('defaults to libx264 for mp4 and libvpx (vp8) for webm', t => {
-  t.true(argsFor({ type: 'mp4' }).includes('libx264'))
-  t.true(argsFor({ type: 'webm' }).includes('libvpx'))
-})
-
-test('mp4 default preset is veryfast (not the bloated ultrafast)', t => {
-  t.true(argsFor({ type: 'mp4' }).join(' ').includes('-preset veryfast'))
-})
-
-test('normalizes `type` (case / leading dot) when picking the container', t => {
-  for (const type of ['webm', 'WEBM', '.webm', ' webm ']) {
-    t.true(argsFor({ type }).includes('libvpx'), `expected webm for ${JSON.stringify(type)}`)
-  }
-  t.true(argsFor({ type: '.mp4' }).includes('libx264'))
-})
-
-test('encoder opt selects the requested codec', t => {
-  t.true(argsFor({ type: 'mp4', encoder: 'av1' }).includes('libsvtav1'))
-  t.true(argsFor({ type: 'mp4', encoder: 'h264-medium' }).join(' ').includes('-preset medium'))
-  t.true(argsFor({ type: 'webm', encoder: 'vp9' }).includes('libvpx-vp9'))
-})
-
-test('an encoder incompatible with the container falls back to the container default', t => {
-  // vp9 only muxes into webm; requesting it for mp4 must not produce a webm codec.
-  t.true(argsFor({ type: 'mp4', encoder: 'vp9' }).includes('libx264'))
-  // h264 for webm falls back to vp8.
-  t.true(argsFor({ type: 'webm', encoder: 'h264-medium' }).includes('libvpx'))
-})
-
-test('an unknown encoder falls back to the container default', t => {
-  t.true(argsFor({ type: 'mp4', encoder: 'nope' }).includes('libx264'))
-})
-
-test('mp4 output is fragmented so it can stream to stdout', t => {
-  const args = argsFor({ type: 'mp4' }).join(' ')
-  t.true(args.includes('+frag_keyframe+empty_moov'))
-  t.true(args.endsWith('pipe:1'))
-})
-
-test('exports the encoder profile names', t => {
-  t.true(ENCODERS.includes('h264-ultrafast'))
-  t.true(ENCODERS.includes('vp8'))
-  t.true(ENCODERS.includes('av1'))
-})
+const testWithFfmpeg = isFfmpegAvailable ? test : test.skip
 
 const FRAMES = 30
 
@@ -99,14 +62,17 @@ const averageColor = (video, crop) =>
 
 const encodeFrames = async ({ frame, width, height, ...opts }) => {
   const fps = 30
-  const { stdin, output } = spawnFfmpeg({
-    args: getOutputArgs({ type: 'mp4', width, height, fps, ...opts }),
-    timeout: 20000
+  const { muxer, output, end } = openEncoder({
+    type: 'mp4',
+    width,
+    height,
+    fps,
+    duration: (FRAMES * 1000) / fps,
+    timeout: 20000,
+    ...opts
   })
-  const muxer = createFrameMuxer({ stdin, fps, durationMs: (FRAMES * 1000) / fps })
-  stdin.write(writeHeader(width, height))
   for (let index = 0; index < FRAMES; index++) await muxer.writeFrame(frame, index)
-  stdin.end()
+  end()
   return output
 }
 
@@ -129,7 +95,70 @@ const describe = video =>
     .split(',')
     .map(Number)
 
-const testWithFfmpeg = spawnSync('ffprobe', ['-version']).error ? test.skip : test
+const probeFormat = video => {
+  const { streams, format } = JSON.parse(
+    execFileSync(
+      'ffprobe',
+      ['-v', 'error', '-show_entries', 'stream=codec_name:format=format_name', '-of', 'json', '-'],
+      { input: video, encoding: 'utf8' }
+    )
+  )
+  return { codec: streams[0].codec_name, containers: format.format_name.split(',') }
+}
+
+const SMALL = { width: 160, height: 120 }
+
+const encodeSmall = opts =>
+  encodeFrames({ frame: jpegFrame(SMALL.width, SMALL.height), ...SMALL, ...opts })
+
+const ENCODED_AS = {
+  'h264-ultrafast': { type: 'mp4', codec: 'h264', library: 'libx264' },
+  'h264-veryfast': { type: 'mp4', codec: 'h264', library: 'libx264' },
+  'h264-medium': { type: 'mp4', codec: 'h264', library: 'libx264' },
+  h265: { type: 'mp4', codec: 'hevc', library: 'libx265' },
+  av1: { type: 'mp4', codec: 'av1', library: 'libsvtav1' },
+  vp8: { type: 'webm', codec: 'vp8', library: 'libvpx' },
+  vp9: { type: 'webm', codec: 'vp9', library: 'libvpx-vp9' }
+}
+
+test('every published encoder has an expected output', t => {
+  t.deepEqual(Object.keys(ENCODED_AS).sort(), [...ENCODERS].sort())
+})
+
+for (const [encoder, { type, codec, library }] of Object.entries(ENCODED_AS)) {
+  const run = isFfmpegAvailable && hasEncoder(library) ? test : test.skip
+  run(`the \`${encoder}\` encoder writes ${codec} into ${type}`, async t => {
+    const video = await encodeSmall({ type, encoder })
+    const format = probeFormat(video)
+    t.is(format.codec, codec)
+    t.true(format.containers.includes(type))
+  })
+}
+
+for (const [name, opts, expected] of [
+  ['mp4 by default', {}, { codec: 'h264', container: 'mp4' }],
+  ['webm without an encoder', { type: 'webm' }, { codec: 'vp8', container: 'webm' }],
+  ['an uppercase type', { type: 'WEBM' }, { codec: 'vp8', container: 'webm' }],
+  ['a type with a leading dot', { type: '.webm' }, { codec: 'vp8', container: 'webm' }],
+  ['a type with spaces', { type: ' webm ' }, { codec: 'vp8', container: 'webm' }],
+  [
+    'an encoder that cannot mux into the type',
+    { type: 'mp4', encoder: 'vp9' },
+    { codec: 'h264', container: 'mp4' }
+  ],
+  [
+    'the other way around',
+    { type: 'webm', encoder: 'h264-medium' },
+    { codec: 'vp8', container: 'webm' }
+  ],
+  ['an unknown encoder', { type: 'mp4', encoder: 'nope' }, { codec: 'h264', container: 'mp4' }]
+]) {
+  testWithFfmpeg(`the container default applies for ${name}`, async t => {
+    const { codec, containers } = probeFormat(await encodeSmall(opts))
+    t.is(codec, expected.codec)
+    t.true(containers.includes(expected.container))
+  })
+}
 
 for (const [name, viewport] of [
   ['an odd width', { width: 375, height: 240 }],
@@ -211,24 +240,26 @@ const colorFrame = () =>
   ])
 
 const colorTags = video =>
-  execFileSync(
-    'ffprobe',
-    [
-      '-v',
-      'error',
-      '-show_entries',
-      'stream=color_range,color_space,color_transfer,color_primaries',
-      '-of',
-      'json',
-      '-'
-    ],
-    { input: video, encoding: 'utf8' }
-  )
+  JSON.parse(
+    execFileSync(
+      'ffprobe',
+      [
+        '-v',
+        'error',
+        '-show_entries',
+        'stream=color_range,color_space,color_transfer,color_primaries',
+        '-of',
+        'json',
+        '-'
+      ],
+      { input: video, encoding: 'utf8' }
+    )
+  ).streams[0]
 
 testWithFfmpeg("`pageColors` writes the page's colors as full-range bt709", async t => {
   const width = 64 * PAGE_COLORS.length
   const video = await encodeFrames({ frame: colorFrame(), width, height: 64, pageColors: true })
-  t.deepEqual(JSON.parse(colorTags(video)).streams[0], {
+  t.deepEqual(colorTags(video), {
     color_range: 'pc',
     color_space: 'bt709',
     color_transfer: 'iec61966-2-1',
@@ -242,33 +273,13 @@ testWithFfmpeg("`pageColors` writes the page's colors as full-range bt709", asyn
   })
 })
 
-const PAGE_COLOR_ARGS = [
-  'format=rgb24',
-  'scale=out_color_matrix=bt709:out_range=pc',
-  'format=yuvj420p',
-  'setparams=colorspace=bt709:color_primaries=bt709:color_trc=iec61966-2-1',
-  '-pix_fmt yuvj420p',
-  '-color_range pc',
-  '-colorspace bt709',
-  '-color_primaries bt709',
-  '-color_trc iec61966-2-1'
-]
+testWithFfmpeg('`pageColors` leaves the colors of the video alone unless it is H.264', async t => {
+  const untouched = colorTags(await encodeSmall({ type: 'webm' }))
+  t.deepEqual(colorTags(await encodeSmall({ type: 'webm', pageColors: true })), untouched)
+})
 
-test('only H.264 takes `pageColors`, and no mode gets it by default', t => {
-  const plain = argsFor({ type: 'mp4' }).join(' ')
-  t.true(plain.includes('-pix_fmt yuv420p'))
-  t.false(plain.includes('bt709'))
-  t.deepEqual(argsFor({ type: 'mp4', pageColors: false }), argsFor({ type: 'mp4' }))
-  const colored = argsFor({ type: 'mp4', pageColors: true }).join(' ')
-  for (const piece of PAGE_COLOR_ARGS) t.true(colored.includes(piece), piece)
-  for (const opts of [
-    { type: 'webm' },
-    { type: 'webm', encoder: 'vp9' },
-    { type: 'mp4', encoder: 'h265' },
-    { type: 'mp4', encoder: 'av1' }
-  ]) {
-    t.deepEqual(argsFor({ ...opts, pageColors: true }), argsFor(opts))
-  }
+testWithFfmpeg('no `pageColors` means the colors of the video are not relabeled', async t => {
+  t.not(colorTags(await encodeSmall({})).color_transfer, 'iec61966-2-1')
 })
 
 test('spawnFfmpeg kills the process and rejects when it exceeds the timeout', async t => {

@@ -47,6 +47,7 @@
     "ws": "~8.23.0"
   },
   "devDependencies": {
+    "@browserless/test": "workspace:*",
     "ava": "8",
     "browserless": "workspace:*"
   },
