@@ -7,5 +7,8 @@
     "target": "es2022",
     "skipLibCheck": true
   },
-  "files": ["types.mts"]
+  "files": [
+    "types.mts",
+    "types-cjs.cts"
+  ]
 }
