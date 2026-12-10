@@ -78,6 +78,8 @@ const BROWSERLESS_MAIN = fs.realpathSync(require.resolve('browserless'))
 const LAUNCH_METHODS = ['puppeteer.launch', 'driver.spawn']
 const REQUIRE_CALL = /\brequire\('([^']+)'\)/g
 const ALIAS = /\bconst (\w+) = require\('([^']+)'\)/g
+const STUB_PUPPETEER = /\bconst puppeteer = createFake\w*\(/
+const REAL_PUPPETEER = /\brequire\('puppeteer(-core)?'\)/
 
 const listTestFiles = dir =>
   fs.readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
@@ -116,17 +118,19 @@ const launchCallsOf = (file, source) => {
     .map(([call]) => `${escapeRegExp(call)}\\(`)
   const methods = LAUNCH_METHODS.map(method => `\\b${escapeRegExp(method)}\\(`)
   const launcher = new RegExp([...methods, ...aliases, ...requires].join('|'), 'g')
+  const stubsPuppeteer = STUB_PUPPETEER.test(source) && !REAL_PUPPETEER.test(source)
   return [...source.matchAll(launcher)].map(match => {
     const openIndex = match.index + match[0].length - 1
     return {
       at: `${path.relative(REPO_ROOT, file)}:${source.slice(0, match.index).split('\n').length}`,
-      args: argumentsOf(source, openIndex).trim()
+      args: argumentsOf(source, openIndex).trim(),
+      stubsPuppeteer
     }
   })
 }
 
-const launchesItsOwnBrowser = ({ args }) =>
-  !/mode: 'connect'/.test(args) && !/^\{ puppeteer\b/.test(args)
+const launchesItsOwnBrowser = ({ args, stubsPuppeteer }) =>
+  !/mode: 'connect'/.test(args) && !(stubsPuppeteer && /^\{ puppeteer\b/.test(args))
 
 test('the launch scan finds each way a test starts a browser', t => {
   const file = path.join(REPO_ROOT, 'packages/browserless/test/scan-fixture.js')
@@ -148,9 +152,19 @@ test('the launch scan finds each way a test starts a browser', t => {
   )
   const notLaunching = [
     "require('browserless')({ browserWSEndpoint: endpoint(), mode: 'connect' })",
+    'const puppeteer = createFakePuppeteer(() => {})',
     'driver.spawn({ puppeteer, ignoreDefaultArgs: true })'
   ].join('\n')
   t.deepEqual(launchCallsOf(file, notLaunching).filter(launchesItsOwnBrowser), [])
+  const realPuppeteer = [
+    "const puppeteer = require('puppeteer')",
+    "driver.spawn({ puppeteer, args: ['--no-sandbox'] })"
+  ].join('\n')
+  t.is(launchCallsOf(file, realPuppeteer).filter(launchesItsOwnBrowser).length, 1)
+  const realBesideStub = [realPuppeteer, 'const puppeteer = createFakePuppeteer(() => {})'].join(
+    '\n'
+  )
+  t.is(launchCallsOf(file, realBesideStub).filter(launchesItsOwnBrowser).length, 1)
   const helper = path.join(REPO_ROOT, 'packages/browserless/test/helpers/scan-fixture.js')
   const packageRootLaunch = ['require(', "'../..'", ')({})'].join('')
   t.is(launchCallsOf(helper, packageRootLaunch).length, 1)
