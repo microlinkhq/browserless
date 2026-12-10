@@ -2,6 +2,7 @@
 
 const { default: test } = require('ava')
 const fs = require('fs')
+const os = require('os')
 const path = require('path')
 const { driver } = require('browserless')
 
@@ -88,6 +89,13 @@ const listTestFiles = dir =>
     return /\.[cm]?js$/.test(entry.name) ? [file] : []
   })
 
+const listPackageTestFiles = packagesDir =>
+  fs
+    .readdirSync(packagesDir)
+    .map(name => path.join(packagesDir, name, 'test'))
+    .filter(dir => fs.existsSync(dir))
+    .flatMap(listTestFiles)
+
 const resolveFrom = (file, specifier) => {
   try {
     return fs.realpathSync(require.resolve(specifier, { paths: [path.dirname(file)] }))
@@ -132,6 +140,25 @@ const launchCallsOf = (file, source) => {
 const launchesItsOwnBrowser = ({ args, stubsPuppeteer }) =>
   !/mode: 'connect'/.test(args) && !(stubsPuppeteer && /^\{ puppeteer\b/.test(args))
 
+const skipsOfflineArgs = ({ args }) => !args.startsWith('withOfflineArgs(')
+
+test('the launch scan reads the js, mjs and cjs files of every package test directory', t => {
+  const packagesDir = fs.mkdtempSync(path.join(os.tmpdir(), 'browserless-scan-'))
+  t.teardown(() => fs.rmSync(packagesDir, { recursive: true, force: true }))
+  const testFiles = ['a.js', 'b.mjs', 'c.cjs', 'd.ts', 'e.mts', 'helpers/f.js']
+  for (const file of testFiles.map(name => path.join(packagesDir, 'with-tests/test', name))) {
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, '')
+  }
+  fs.mkdirSync(path.join(packagesDir, 'without-tests/src'), { recursive: true })
+  t.deepEqual(
+    listPackageTestFiles(packagesDir)
+      .map(file => path.relative(path.join(packagesDir, 'with-tests/test'), file))
+      .sort(),
+    ['a.js', 'b.mjs', 'c.cjs', path.join('helpers', 'f.js')]
+  )
+})
+
 test('the launch scan finds each way a test starts a browser', t => {
   const file = path.join(REPO_ROOT, 'packages/browserless/test/scan-fixture.js')
   const source = [
@@ -168,21 +195,21 @@ test('the launch scan finds each way a test starts a browser', t => {
   const helper = path.join(REPO_ROOT, 'packages/browserless/test/helpers/scan-fixture.js')
   const packageRootLaunch = ['require(', "'../..'", ')({})'].join('')
   t.is(launchCallsOf(helper, packageRootLaunch).length, 1)
+  t.deepEqual(
+    launchCallsOf(file, 'driver.spawn()\ndriver.spawn(withOfflineArgs())').map(skipsOfflineArgs),
+    [true, false]
+  )
 })
 
 test('every browser a test launches goes through withOfflineArgs', t => {
-  const launches = fs
-    .readdirSync(path.join(REPO_ROOT, 'packages'))
-    .map(name => path.join(REPO_ROOT, 'packages', name, 'test'))
-    .filter(dir => fs.existsSync(dir))
-    .flatMap(listTestFiles)
+  const launches = listPackageTestFiles(path.join(REPO_ROOT, 'packages'))
     .filter(file => file !== __filename)
     .flatMap(file => launchCallsOf(file, fs.readFileSync(file, 'utf8')))
     .filter(launchesItsOwnBrowser)
 
   t.true(launches.some(({ at }) => at.startsWith('packages/agent/test/chrome.js:')))
   t.deepEqual(
-    launches.filter(({ args }) => !args.startsWith('withOfflineArgs(')).map(({ at }) => at),
+    launches.filter(skipsOfflineArgs).map(({ at }) => at),
     []
   )
 })
