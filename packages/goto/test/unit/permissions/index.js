@@ -1,6 +1,7 @@
 'use strict'
 
 const { runServer, getBrowserContext } = require('@browserless/test')
+const { withOfflineArgs } = require('@browserless/test/offline')
 const { driver } = require('browserless')
 const { default: test } = require('ava')
 
@@ -90,10 +91,12 @@ test('a page of the default browser context is denied too', async t => {
   // The shared browser starts with `--no-startup-window`, and a page in that
   // default context does not come up under Xvfb. Callers pass a page from a
   // browser that has a window, which is what this launch is.
-  const browser = await driver.spawn({
-    args: driver.defaultArgs.filter(arg => arg !== '--no-startup-window'),
-    waitForInitialPage: true
-  })
+  const browser = await driver.spawn(
+    withOfflineArgs({
+      args: driver.defaultArgs.filter(arg => arg !== '--no-startup-window'),
+      waitForInitialPage: true
+    })
+  )
   t.teardown(() => driver.close(browser))
   const [existing] = await browser.pages()
   const page = existing || (await browser.newPage())

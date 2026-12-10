@@ -2,6 +2,7 @@
 
 const { default: test } = require('ava')
 const { createGateway } = require('ai')
+const { withOfflineArgs } = require('@browserless/test/offline')
 const puppeteer = require('puppeteer')
 
 const agent = require('..')
@@ -82,7 +83,7 @@ const live = process.env.AI_GATEWAY_API_KEY ? test.serial : test.skip
 
 live('a real goal takes real steps against the real gateway', async t => {
   t.timeout(LIVE_TIMEOUT_MS)
-  const browser = await puppeteer.launch({ args: ['--no-sandbox'] })
+  const browser = await puppeteer.launch(withOfflineArgs({ args: ['--no-sandbox'] }))
   t.teardown(() => browser.close())
   const page = await browser.newPage()
   await page.setContent(`<h1 id="title">Start</h1>

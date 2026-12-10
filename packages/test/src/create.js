@@ -5,6 +5,8 @@ const { default: listen } = require('async-listen')
 const { onExit } = require('signal-exit')
 const { createServer } = require('http')
 
+const { withOfflineArgs } = require('./offline')
+
 const closeServer = server => require('util').promisify(server.close.bind(server))()
 
 const runServer = async (t, handler) => {
@@ -30,7 +32,7 @@ module.exports = opts => {
   let exitRegistered = false
 
   const createBrowser = () => {
-    const browser = require('browserless')(opts)
+    const browser = require('browserless')(withOfflineArgs(opts))
     onExit(() => {
       browser.close()
     })

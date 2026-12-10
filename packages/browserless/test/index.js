@@ -8,6 +8,7 @@ const path = require('path')
 const { default: test } = require('ava')
 
 const { runServer, createBrowser, getBrowserContext, getBrowser } = require('@browserless/test')
+const { withOfflineArgs } = require('@browserless/test/offline')
 const { contextDisconnected, protocolError } = require('@browserless/errors')
 const { detectBuild, parseGalliumVersion, readFlags, readCoreCount } = require('../src/report')
 const { createFakeBrowser, installFakeDriver, fakePage } = require('./helpers/fake-browser')
@@ -172,7 +173,7 @@ test('ensure to destroy browser contexts', async t => {
 })
 
 const abandonMidCall = async (t, abandon, { contextOpts, code = 'EPROTOCOL' } = {}) => {
-  const browserlessFactory = require('..')({ timeout: 30000 })
+  const browserlessFactory = require('..')(withOfflineArgs({ timeout: 30000 }))
   t.teardown(() => browserlessFactory.close())
   const browserless = await browserlessFactory.createContext(contextOpts)
   await browserless.context()
@@ -309,7 +310,7 @@ test('a call retrying while the browser closes does not retry', async t => {
 })
 
 const abandonBetweenAttempts = async (t, abandon) => {
-  const browserlessFactory = require('..')({ timeout: 30000 })
+  const browserlessFactory = require('..')(withOfflineArgs({ timeout: 30000 }))
   t.teardown(() => browserlessFactory.close())
   const browserless = await browserlessFactory.createContext()
   const browser = await browserless.browser()
@@ -393,7 +394,7 @@ test('a call retrying while the browser closes keeps a non-retryable error', asy
 })
 
 test('ensure to close browser', async t => {
-  const browser = require('..')()
+  const browser = require('..')(withOfflineArgs())
   await browser.close()
   t.true(browser.isClosed())
 })

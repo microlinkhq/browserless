@@ -1,6 +1,7 @@
 'use strict'
 
 const createHelpers = require('@browserless/test/create')
+const { withOfflineArgs } = require('@browserless/test/offline')
 const { default: test } = require('ava')
 
 const { cacheRoot, hasFile } = require('../src/find-dir')
@@ -22,14 +23,21 @@ const launch = opts => ({
   ...(process.env.CI && { headless: false })
 })
 
-const { getBrowserContext } = createHelpers({
+const { getBrowserContext, runServer } = createHelpers({
   timeout: 300000,
   ...launch({ timeout: 300000 })
 })
 
 const ai = t => createAi(() => getBrowserContext(t))
 
-const url = 'https://example.com'
+const PAGE =
+  '<!doctype html><html lang="en"><head><title>ai fixture</title></head><body></body></html>'
+
+const servePage = t =>
+  runServer(t, ({ res }) => {
+    res.setHeader('content-type', 'text/html')
+    res.end(PAGE)
+  })
 
 test('factory methods', t => {
   const methods = createAi(() => {})
@@ -49,7 +57,7 @@ test('createAi() owns the browser', async t => {
 })
 
 test('createAi() uses Chrome for Testing', async t => {
-  const browser = require('browserless')(launch())
+  const browser = require('browserless')(withOfflineArgs(launch()))
   t.teardown(() => browser.close())
   const context = await browser.createContext()
   t.teardown(() => context.destroyContext())
@@ -102,7 +110,7 @@ test('launch accepts a single adaptation file', t => {
   t.true(args.some(arg => arg.includes(`OPTIMIZATION_TARGET_LANGUAGE_DETECTION:${file}`)))
 })
 ;(isGitHub ? test.skip : test)('capabilities reports each API', async t => {
-  const available = await ai(t).capabilities()
+  const available = await ai(t).capabilities({ url: await servePage(t) })
   t.deepEqual(Object.keys(available).sort(), [
     'languageDetector',
     'languageModel',
@@ -118,17 +126,18 @@ test('launch accepts a single adaptation file', t => {
 })
 
 test('extract requires schema', async t => {
-  const error = await t.throwsAsync(createAi(() => {}).extract(url, { text: 'Hello' }))
+  const error = await t.throwsAsync(createAi(() => {}).extract('about:blank', { text: 'Hello' }))
   t.true(error.message.includes('schema'))
 })
 
 test('translate requires sourceLanguage and targetLanguage', async t => {
-  const error = await t.throwsAsync(ai(t).translate(url, { text: 'Hello' }))
+  const error = await t.throwsAsync(ai(t).translate(await servePage(t), { text: 'Hello' }))
   t.true(error.message.includes('Translator'))
 })
 ;(isGitHub ? test.skip : test)('detectLanguage', async t => {
+  const url = await servePage(t)
   const methods = ai(t)
-  const available = await methods.capabilities()
+  const available = await methods.capabilities({ url })
   if (!requireApi(t, available, 'languageDetector')) return
   const result = await methods.detectLanguage(url, { text: 'Hello, how are you today?' })
   t.true(Array.isArray(result))
@@ -136,8 +145,9 @@ test('translate requires sourceLanguage and targetLanguage', async t => {
   t.is(typeof result[0].detectedLanguage, 'string')
 })
 ;(isGitHub ? test.skip : test)('summarize', async t => {
+  const url = await servePage(t)
   const methods = ai(t)
-  const available = await methods.capabilities()
+  const available = await methods.capabilities({ url })
   if (!requireApi(t, available, 'summarizer')) return
   try {
     const result = await methods.summarize(url, {
@@ -158,16 +168,18 @@ test('translate requires sourceLanguage and targetLanguage', async t => {
   }
 })
 ;(isGitHub ? test.skip : test)('prompt', async t => {
+  const url = await servePage(t)
   const methods = ai(t)
-  const available = await methods.capabilities()
+  const available = await methods.capabilities({ url })
   if (!requireApi(t, available, 'languageModel')) return
   const result = await methods.prompt(url, { prompt: 'Reply with the word ok.', text: '' })
   t.is(typeof result, 'string')
   t.true(result.length > 0)
 })
 ;(isGitHub ? test.skip : test)('translate', async t => {
+  const url = await servePage(t)
   const methods = ai(t)
-  const available = await methods.capabilities()
+  const available = await methods.capabilities({ url })
   if (available.translator !== 'available') return t.pass()
   const result = await methods.translate(url, {
     text: 'Hello',

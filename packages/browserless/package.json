@@ -74,7 +74,7 @@
   ],
   "scripts": {
     "test": "tsc -p test && ava",
-    "test:e2e": "EVASIONS_E2E=1 ava test/evasions-e2e.js"
+    "test:e2e": "EVASIONS_E2E=1 BROWSERLESS_TEST_ONLINE=1 ava test/evasions-e2e.js"
   },
   "license": "MIT",
   "ava": {

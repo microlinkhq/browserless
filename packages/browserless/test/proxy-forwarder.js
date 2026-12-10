@@ -6,6 +6,8 @@ const { anonymizeProxy, closeAnonymizedProxy } = require('proxy-chain')
 const http = require('http')
 const net = require('net')
 
+const { withOfflineArgs } = require('@browserless/test/offline')
+
 const forwarder = require('../src/proxy-forwarder')
 
 const { forwardProxy, closeForwarder } = forwarder
@@ -176,7 +178,7 @@ test('a forwarder error does not carry the credentials', async t => {
 test.serial('closing the browser closes the forwarders of contexts never destroyed', async t => {
   const port = await runProxy(t)
   opened.length = 0
-  const browser = require('../src')({ timeout: 30000 })
+  const browser = require('../src')(withOfflineArgs({ timeout: 30000 }))
 
   const contexts = await Promise.all(
     [1, 2].map(() => browser.createContext({ proxyServer: `http://user:secret@127.0.0.1:${port}` }))
@@ -191,7 +193,7 @@ test.serial('closing the browser closes the forwarders of contexts never destroy
 
 test.serial('a context created after the browser closed starts no forwarder', async t => {
   const port = await runProxy(t)
-  const browser = require('../src')({ timeout: 30000 })
+  const browser = require('../src')(withOfflineArgs({ timeout: 30000 }))
   await browser.close()
   opened.length = 0
 
@@ -205,7 +207,7 @@ test.serial('a context created after the browser closed starts no forwarder', as
 
 test.serial('closing the browser does not close a destroyed context again', async t => {
   const port = await runProxy(t)
-  const browser = require('../src')({ timeout: 30000 })
+  const browser = require('../src')(withOfflineArgs({ timeout: 30000 }))
   opened.length = 0
   closed.length = 0
 
@@ -264,7 +266,7 @@ for (const proxyServer of [undefined, 'http://proxy.example:8080']) {
 }
 
 test.serial('a context on a connected browser fails before starting a forwarder', async t => {
-  const launched = require('../src')({ timeout: 30000 })
+  const launched = require('../src')(withOfflineArgs({ timeout: 30000 }))
   t.teardown(() => launched.close())
   const browserWSEndpoint = (await launched.browser()).wsEndpoint()
   const connected = require('../src')({ mode: 'connect', browserWSEndpoint, timeout: 30000 })
@@ -285,7 +287,7 @@ test.serial('an unused context on a connected browser raises no unhandled reject
   process.on('unhandledRejection', onUnhandledRejection)
   t.teardown(() => process.off('unhandledRejection', onUnhandledRejection))
 
-  const launched = require('../src')({ timeout: 30000 })
+  const launched = require('../src')(withOfflineArgs({ timeout: 30000 }))
   t.teardown(() => launched.close())
   const browserWSEndpoint = (await launched.browser()).wsEndpoint()
   const connected = require('../src')({ mode: 'connect', browserWSEndpoint, timeout: 30000 })
@@ -319,7 +321,7 @@ test.serial('a context destroyed twice closes its forwarder once', async t => {
 test.serial('a call after destroyContext starts no forwarder', async t => {
   const port = await runProxy(t)
   opened.length = 0
-  const browser = require('../src')({ timeout: 30000 })
+  const browser = require('../src')(withOfflineArgs({ timeout: 30000 }))
   t.teardown(() => browser.close())
 
   const browserless = await browser.createContext({
@@ -337,7 +339,7 @@ test.serial('a call after destroyContext starts no forwarder', async t => {
 test.serial('a call retried in a new context keeps its forwarder', async t => {
   const port = await runProxy(t)
   opened.length = 0
-  const browser = require('../src')({ timeout: 30000 })
+  const browser = require('../src')(withOfflineArgs({ timeout: 30000 }))
   t.teardown(() => browser.close())
   const browserless = await browser.createContext({
     proxyServer: `http://user:secret@127.0.0.1:${port}`

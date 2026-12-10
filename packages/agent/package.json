@@ -31,6 +31,7 @@
   "devDependencies": {
     "@ai-sdk/typesafe-ai": "~3.0.18",
     "@browserless/cli": "workspace:*",
+    "@browserless/test": "workspace:*",
     "ava": "8",
     "jsdom": "31",
     "puppeteer": "26",

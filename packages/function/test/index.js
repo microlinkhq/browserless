@@ -1,6 +1,7 @@
 'use strict'
 
-const { getBrowser } = require('@browserless/test')
+const { getBrowser, runServer } = require('@browserless/test')
+const fs = require('fs')
 const { spawnSync } = require('child_process')
 const path = require('path')
 const { default: test } = require('ava')
@@ -15,6 +16,23 @@ const opts = {
 }
 
 const fileUrl = `file://${path.join(__dirname, './fixtures/example.html')}`
+
+const EXAMPLE_HTML = fs.readFileSync(path.join(__dirname, './fixtures/example.html'), 'utf8')
+
+const serveExample = t =>
+  runServer(t, ({ req, res }) => {
+    if (req.url === '/jquery.js') {
+      res.setHeader('content-type', 'application/javascript')
+      return res.end("window.jQuery = { fn: { jquery: '3.5.0' } }")
+    }
+    res.setHeader('content-type', 'text/html')
+    if (req.url === '/domains') {
+      return res.end(
+        '<!doctype html><html><head><title>Example Domains</title></head><body></body></html>'
+      )
+    }
+    res.end(EXAMPLE_HTML.replace('https://www.iana.org/domains/example', '/domains'))
+  })
 
 // Fills the slot the way isolated-function does: user code is compiled with
 // `new Function` at global scope, with the CommonJS bindings passed in.
@@ -494,7 +512,7 @@ test('interact with a page', async t => {
   }
 
   const myFn = browserlessFunction(code, opts)
-  const { logging, profiling, ...result } = await myFn(fileUrl)
+  const { logging, profiling, ...result } = await myFn(await serveExample(t))
 
   t.deepEqual(result, {
     isFulfilled: true,
@@ -506,16 +524,17 @@ test('interact with a page', async t => {
 })
 
 test('pass goto options', async t => {
+  const url = await serveExample(t)
   const code = ({ page }) => page.evaluate('jQuery.fn.jquery')
 
   const fn = browserlessFunction(code, {
     ...opts,
     gotoOpts: {
-      scripts: ['https://code.jquery.com/jquery-3.5.0.min.js']
+      scripts: [new URL('/jquery.js', url).href]
     }
   })
 
-  const { logging, profiling, ...result } = await fn(fileUrl)
+  const { logging, profiling, ...result } = await fn(url)
 
   t.true(result.isFulfilled)
   t.is(result.value, '3.5.0')
@@ -524,17 +543,18 @@ test('pass goto options', async t => {
 })
 
 test('interact with npm modules', async t => {
+  const url = await serveExample(t)
   const code = async ({ page }) =>
     require('lodash').toString(await page.evaluate('jQuery.fn.jquery'))
 
   const fn = browserlessFunction(code, {
     ...opts,
     gotoOpts: {
-      scripts: ['https://code.jquery.com/jquery-3.5.0.min.js']
+      scripts: [new URL('/jquery.js', url).href]
     }
   })
 
-  const { logging, profiling, ...result } = await fn(fileUrl)
+  const { logging, profiling, ...result } = await fn(url)
 
   t.true(result.isFulfilled)
   t.is(result.value, '3.5.0')
@@ -559,7 +579,7 @@ test('access to response (with page)', async t => {
   })
 
   const myFn = browserlessFunction(code, opts)
-  const { profiling, logging, ...result } = await myFn('https://example.com')
+  const { profiling, logging, ...result } = await myFn(await serveExample(t))
 
   t.true(result.isFulfilled)
   t.is(result.value.title, 'Example Domain')
