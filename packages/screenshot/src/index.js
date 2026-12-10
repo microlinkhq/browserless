@@ -4,7 +4,7 @@ const debug = require('debug-logfmt')('browserless:screenshot')
 const createGoto = require('@browserless/goto')
 const { imageSize } = require('@browserless/errors')
 const { extname } = require('node:path')
-const pReflect = require('p-reflect')
+const pReflect = require('p-reflect').default
 
 const isTransientContextLoss = require('./is-transient-context-loss')
 const isWhiteScreenshot = require('./is-white-screenshot')

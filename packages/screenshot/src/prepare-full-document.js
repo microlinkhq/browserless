@@ -1,7 +1,7 @@
 'use strict'
 
 const debug = require('debug-logfmt')('browserless:prepare')
-const pReflect = require('p-reflect')
+const pReflect = require('p-reflect').default
 
 const { evaluateIsolated, withPageHelpers } = require('./evaluate-isolated')
 const timeSpan = require('./time-span')

@@ -11,8 +11,8 @@ const debug = require('debug-logfmt')('browserless')
 const createGoto = require('@browserless/goto')
 const createPdf = require('@browserless/pdf')
 const { withLock } = require('superlock')
-const pReflect = require('p-reflect')
-const pTimeout = require('p-timeout')
+const pReflect = require('p-reflect').default
+const withTimeout = require('./with-timeout')
 const pRetry = require('p-retry')
 
 const { AbortError } = pRetry
@@ -91,7 +91,7 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
       const pending = browser.createBrowserContext(contextOpts)
 
       try {
-        return await pTimeout(pending, Math.min(globalTimeout, CREATE_CONTEXT_TIMEOUT))
+        return await withTimeout(pending, Math.min(globalTimeout, CREATE_CONTEXT_TIMEOUT))
       } catch (error) {
         closeLateContext(pending)
         if (attempt > 0 || !isUnresponsiveBrowser(error)) throw error
@@ -222,7 +222,7 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
 
         const timeout = evaluateTimeout || contextTimeout || globalTimeout
 
-        return pTimeout(task(), timeout, () => {
+        return withTimeout(task(), timeout, () => {
           isRejected = true
           throw browserTimeout({ timeout })
         })
