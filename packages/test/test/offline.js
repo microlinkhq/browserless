@@ -43,10 +43,12 @@ const serve = (t, helpers) =>
   })
 
 test('a public host does not resolve', async t => {
+  withOnlineEnv(t, '0')
   await assertUnresolved(t, launch(t))
 })
 
 test('a public host does not resolve when the helpers get their own args', async t => {
+  withOnlineEnv(t, '0')
   const ownArg = '--browserless-test-own-arg'
   const helpers = launch(t, { args: [...driver.defaultArgs, ownArg] })
   t.true((await spawnArgs(helpers)).includes(ownArg))
