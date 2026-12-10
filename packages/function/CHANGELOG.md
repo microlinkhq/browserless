@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [15.0.12](https://github.com/microlinkhq/browserless/compare/v15.0.11...v15.0.12) (2026-12-10)
+
+### Bug Fixes
+
+* **function:** build every template through buildTemplate again ([#1116](https://github.com/microlinkhq/browserless/issues/1116)) ([392df5d](https://github.com/microlinkhq/browserless/commit/392df5d64f3cb7ae916dd0fb2f94feed0c65f7cd)), references [#1096](https://github.com/microlinkhq/browserless/issues/1096)
+
 ## [15.0.11](https://github.com/microlinkhq/browserless/compare/v15.0.10...v15.0.11) (2026-12-10)
 
 **Note:** Version bump only for package @browserless/function
