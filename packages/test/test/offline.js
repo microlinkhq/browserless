@@ -156,15 +156,15 @@ test('the launch scan finds each way a test starts a browser', t => {
     'driver.spawn({ puppeteer, ignoreDefaultArgs: true })'
   ].join('\n')
   t.deepEqual(launchCallsOf(file, notLaunching).filter(launchesItsOwnBrowser), [])
-  const realPuppeteer = [
-    "const puppeteer = require('puppeteer')",
-    "driver.spawn({ puppeteer, args: ['--no-sandbox'] })"
-  ].join('\n')
-  t.is(launchCallsOf(file, realPuppeteer).filter(launchesItsOwnBrowser).length, 1)
-  const realBesideStub = [realPuppeteer, 'const puppeteer = createFakePuppeteer(() => {})'].join(
-    '\n'
-  )
-  t.is(launchCallsOf(file, realBesideStub).filter(launchesItsOwnBrowser).length, 1)
+  for (const name of ['puppeteer', 'puppeteer-core']) {
+    const realPuppeteer = [
+      `const puppeteer = ${['require', `('${name}')`].join('')}`,
+      "driver.spawn({ puppeteer, args: ['--no-sandbox'] })"
+    ].join('\n')
+    t.is(launchCallsOf(file, realPuppeteer).filter(launchesItsOwnBrowser).length, 1, name)
+    const realBesideStub = `${realPuppeteer}\nconst puppeteer = createFakePuppeteer(() => {})`
+    t.is(launchCallsOf(file, realBesideStub).filter(launchesItsOwnBrowser).length, 1, name)
+  }
   const helper = path.join(REPO_ROOT, 'packages/browserless/test/helpers/scan-fixture.js')
   const packageRootLaunch = ['require(', "'../..'", ')({})'].join('')
   t.is(launchCallsOf(helper, packageRootLaunch).length, 1)
