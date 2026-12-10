@@ -46,7 +46,10 @@ test('a public host does not resolve', async t => {
 })
 
 test('a public host does not resolve when the helpers get their own args', async t => {
-  await assertUnresolved(t, launch(t, { args: driver.defaultArgs }))
+  const ownArg = '--browserless-test-own-arg'
+  const helpers = launch(t, { args: [...driver.defaultArgs, ownArg] })
+  t.true((await spawnArgs(helpers)).includes(ownArg))
+  await assertUnresolved(t, helpers)
 })
 
 for (const hostname of ['127.0.0.1', 'localhost', 'fixture.localhost']) {
