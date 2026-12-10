@@ -126,9 +126,7 @@ test('launch accepts a single adaptation file', t => {
 })
 
 test('extract requires schema', async t => {
-  const error = await t.throwsAsync(
-    createAi(() => {}).extract(await servePage(t), { text: 'Hello' })
-  )
+  const error = await t.throwsAsync(createAi(() => {}).extract('about:blank', { text: 'Hello' }))
   t.true(error.message.includes('schema'))
 })
 
