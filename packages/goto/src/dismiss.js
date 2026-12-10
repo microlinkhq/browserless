@@ -403,7 +403,9 @@ const WORLD_NAME = 'browserless_dismiss'
 
 const source = `(${dismissOverlays})()`
 
-const isStaleContext = error => isFrameGone(error) || error.message.includes('navigated or closed')
+const TARGET_NAVIGATED = /navigated or closed/
+
+const isStaleContext = error => isFrameGone(error) || TARGET_NAVIGATED.test(error.message)
 
 const MAX_ATTEMPTS = 3
 

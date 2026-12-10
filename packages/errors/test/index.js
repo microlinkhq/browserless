@@ -323,10 +323,25 @@ for (const message of FRAME_GONE) {
   })
 }
 
-test('isFrameGone is false for a closed target, so callers can fail on it', t => {
-  t.false(errors.isFrameGone(new Error('Protocol error (Page.captureScreenshot): Target closed')))
-  t.false(errors.isFrameGone(new Error('Session closed. Most likely the page has been closed.')))
-  t.true(errors.isContextDestroyed(new Error('Protocol error (Runtime.evaluate): Target closed')))
+const CONTEXT_DESTROYED_NOT_FRAME_GONE = [
+  'Protocol error (Page.captureScreenshot): Target closed',
+  'Session closed. Most likely the page has been closed.',
+  'Protocol error (Target.createTarget): Failed to find browser context with id 5C0F',
+  'Requesting main frame too early!'
+]
+
+for (const message of CONTEXT_DESTROYED_NOT_FRAME_GONE) {
+  test(`isFrameGone is false for a context that is not a gone frame: ${message}`, t => {
+    t.false(errors.isFrameGone(new Error(message)))
+    t.true(errors.isContextDestroyed(new Error(message)))
+  })
+}
+
+test('isFrameGone is false for a closed connection or a missing message', t => {
+  t.false(errors.isFrameGone(new Error('Connection closed.')))
+  for (const rawError of [undefined, null, {}, { message: 42 }, new Error('')]) {
+    t.false(errors.isFrameGone(rawError))
+  }
 })
 
 test('ensureError classifies a string the same way as an error with that message', t => {
