@@ -56,7 +56,7 @@ const spawn = ({
   headless = true,
   ignoreDefaultArgs,
   mode = 'launch',
-  puppeteer = requireOneOf(['puppeteer', 'puppeteer-core', 'puppeteer-firefox']),
+  puppeteer = requireOneOf(['puppeteer', 'puppeteer-core']),
   waitForInitialPage = false,
   ...launchOpts
 } = {}) =>

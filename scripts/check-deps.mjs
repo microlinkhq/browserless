@@ -15,14 +15,7 @@ const DEPENDENCY_FIELDS = [
 const SOURCE_FILE = /\.[cm]?[jt]s$/
 const IGNORED_DIRECTORIES = new Set(['node_modules', 'dist', 'build', 'snapshots', 'vendor'])
 
-const ALLOWED_UNDECLARED = {
-  benchmark: {
-    'puppeteer-firefox': 'required by src/index.js for the Firefox run; tracked in #1094'
-  },
-  browserless: {
-    'puppeteer-firefox': 'last fallback of the driver requireOneOf; deprecated, see #1094'
-  }
-}
+const ALLOWED_UNDECLARED = {}
 
 const REQUIRE_CALL = /\brequire(?:\.resolve)?\(\s*(['"])(?<specifier>[^'"\n]+)\1\s*\)/g
 const IMPORT_FROM = /^[ \t]*(?:import|export)\b[^'"`;]*?\bfrom\s*(['"])(?<specifier>[^'"\n]+)\1/gm

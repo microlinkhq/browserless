@@ -18,7 +18,6 @@ const cli = meow(
       --method         Choose what method to run (html, text, pdf, screenshot).
       --iterations     Number of iterations.
       --concurrency    Define number of concurrent request.
-      --firefox        Use Firefox browser.
 
     Options
       The rest of parameters provided are passed as options.
@@ -33,10 +32,6 @@ const cli = meow(
         type: 'string',
         default: 'context'
       },
-      pool: {
-        type: 'boolean',
-        default: false
-      },
       concurrency: {
         type: 'number',
         default: 10
@@ -44,10 +39,6 @@ const cli = meow(
       iterations: {
         type: 'number',
         default: 50
-      },
-      firefox: {
-        type: 'boolean',
-        default: false
       }
     }
   }
@@ -120,14 +111,16 @@ const benchmark = async ({
 }
 
 const main = async () => {
+  const { method, concurrency, iterations, ...opts } = cli.flags
+  if ('firefox' in opts) {
+    throw new TypeError('`--firefox` was removed: browserless drives Chrome through CDP-only APIs.')
+  }
+
   const [url] = cli.input
   if (!url) throw new TypeError('Need to provide an URL as target.')
-
-  const { method, concurrency, iterations, firefox, ...opts } = cli.flags
-
   if (!method) throw new TypeError('Need to provide a method to run.')
 
-  const puppeteer = firefox ? require('puppeteer-firefox') : require('puppeteer')
+  const puppeteer = require('puppeteer')
 
   const strategy = getStrategy({ puppeteer, ...opts })[cli.flags.strategy]()
   const getStats = processStats()
