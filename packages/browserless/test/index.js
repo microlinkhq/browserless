@@ -177,9 +177,16 @@ test('force to destroy a browser context', async t => {
 
   const browserless = await browserlessFactory.createContext()
 
-  const promise = browserless.html('https://example.com')
+  let requested
+  const requestArrived = new Promise(resolve => (requested = resolve))
+  const url = await runServer(t, () => {
+    requested()
+    return new Promise(() => {})
+  })
 
-  await setTimeout(500)
+  const promise = browserless.html(url)
+
+  await requestArrived
 
   await browserless.destroyContext({
     force: true
