@@ -35,7 +35,7 @@
     "@cloudflare/puppeteer": "~2.0.0",
     "acorn": "~8.19.0",
     "acorn-walk": "~8.3.5",
-    "isolated-function": "~0.2.21",
+    "isolated-function": "~0.3.0",
     "p-reflect": "~3.1.0",
     "p-retry": "~4.6.2",
     "p-timeout": "~8.1.0",
