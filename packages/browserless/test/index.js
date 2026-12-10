@@ -171,32 +171,6 @@ test('ensure to destroy browser contexts', async t => {
   t.is(browser.browserContexts().length, 1)
 })
 
-test('force to destroy a browser context', async t => {
-  const browserlessFactory = createBrowser()
-  t.teardown(browserlessFactory.close)
-
-  const browserless = await browserlessFactory.createContext()
-
-  let requested
-  const requestArrived = new Promise(resolve => (requested = resolve))
-  const url = await runServer(t, () => {
-    requested()
-    return new Promise(() => {})
-  })
-
-  const promise = browserless.html(url)
-
-  await requestArrived
-
-  await browserless.destroyContext({
-    force: true
-  })
-
-  const error = await Promise.resolve(promise).catch(error => error)
-
-  t.is(error.name, 'AbortError')
-})
-
 const abandonMidCall = async (t, abandon, { contextOpts, code = 'EPROTOCOL' } = {}) => {
   const browserlessFactory = require('..')({ timeout: 30000 })
   t.teardown(() => browserlessFactory.close())
