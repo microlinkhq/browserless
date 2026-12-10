@@ -25,12 +25,23 @@ const runServer = async (t, handler) => {
   return url.toString()
 }
 
+const OFFLINE_HOST_RULES =
+  '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost, EXCLUDE *.localhost'
+
+const isOnline = () => process.env.BROWSERLESS_TEST_ONLINE === '1'
+
+const withOfflineArgs = opts => {
+  if (isOnline() || opts?.args) return opts
+  const { driver } = require('browserless')
+  return { ...opts, args: [...driver.defaultArgs, OFFLINE_HOST_RULES] }
+}
+
 module.exports = opts => {
   let _browser
   let exitRegistered = false
 
   const createBrowser = () => {
-    const browser = require('browserless')(opts)
+    const browser = require('browserless')(withOfflineArgs(opts))
     onExit(() => {
       browser.close()
     })

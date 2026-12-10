@@ -25,6 +25,12 @@ Internal helpers used by the monorepo tests: spin up a browserless instance, ser
 
 This package is not a public product API.
 
+## Offline by default
+
+The browser these helpers launch resolves only `127.0.0.1`, `localhost` and `*.localhost`. Any other host fails with `ERR_NAME_NOT_RESOLVED`, so a test that reaches the public internet fails on every run instead of flaking when a site is slow. Serve fixtures with `runServer`.
+
+A test that really needs the internet runs with `BROWSERLESS_TEST_ONLINE=1`, as `pnpm --filter browserless test:e2e` does. Passing your own `args` to the helpers also turns the rule off.
+
 ## License
 
 **@browserless/test** © [Microlink](https://microlink.io), released under the [MIT](https://github.com/microlinkhq/browserless/blob/master/LICENSE.md) License.<br>
