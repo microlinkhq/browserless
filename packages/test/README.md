@@ -29,7 +29,17 @@ This package is not a public product API.
 
 The browser these helpers launch resolves only `127.0.0.1`, `localhost` and `*.localhost`. Any other host fails with `ERR_NAME_NOT_RESOLVED`, so a test that reaches the public internet fails on every run instead of flaking when a site is slow. Serve fixtures with `runServer`.
 
-A test that really needs the internet runs with `BROWSERLESS_TEST_ONLINE=1`, as `pnpm --filter browserless test:e2e` does. Passing your own `args` to the helpers also turns the rule off.
+A test that launches its own browser passes its launch options through `withOfflineArgs`, which appends the same rule to the `args` it gets, or to the browserless default args when it gets none:
+
+```js
+const { withOfflineArgs } = require('@browserless/test/offline')
+
+const browser = await puppeteer.launch(withOfflineArgs({ args: ['--no-sandbox'] }))
+```
+
+`test/offline.js` scans every package's tests and fails on a launch that skips it.
+
+A test that really needs the internet runs with `BROWSERLESS_TEST_ONLINE=1`, as `pnpm --filter browserless test:e2e` does. Nothing else turns the rule off.
 
 ## License
 

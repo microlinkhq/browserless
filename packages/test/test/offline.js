@@ -71,11 +71,7 @@ test('BROWSERLESS_TEST_ONLINE with another value stays offline', async t => {
 })
 
 const REPO_ROOT = path.resolve(__dirname, '../../..')
-const BROWSERLESS_ENTRIES = new Set(
-  ['packages/browserless', 'packages/browserless/src', 'packages/browserless/src/index.js'].map(
-    entry => path.join(REPO_ROOT, entry)
-  )
-)
+const BROWSERLESS_MAIN = fs.realpathSync(require.resolve('browserless'))
 const LAUNCH_METHODS = ['puppeteer.launch', 'driver.spawn']
 const REQUIRE_CALL = /\brequire\('([^']+)'\)/g
 const ALIAS = /\bconst (\w+) = require\('([^']+)'\)/g
@@ -83,14 +79,19 @@ const ALIAS = /\bconst (\w+) = require\('([^']+)'\)/g
 const listTestFiles = dir =>
   fs.readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
     const file = path.join(dir, entry.name)
-    if (entry.isDirectory()) return entry.name === 'node_modules' ? [] : listTestFiles(file)
+    if (entry.isDirectory()) return listTestFiles(file)
     return /\.[cm]?js$/.test(entry.name) ? [file] : []
   })
 
-const isBrowserlessEntry = (file, specifier) =>
-  specifier === 'browserless' ||
-  (specifier.startsWith('.') &&
-    BROWSERLESS_ENTRIES.has(path.resolve(path.dirname(file), specifier)))
+const resolveFrom = (file, specifier) => {
+  try {
+    return fs.realpathSync(require.resolve(specifier, { paths: [path.dirname(file)] }))
+  } catch {
+    return undefined
+  }
+}
+
+const isBrowserlessEntry = (file, specifier) => resolveFrom(file, specifier) === BROWSERLESS_MAIN
 
 const argumentsOf = (source, openIndex) => {
   let depth = 0
@@ -124,12 +125,35 @@ const launchCallsOf = (file, source) => {
 const launchesItsOwnBrowser = ({ args }) =>
   !/mode: 'connect'/.test(args) && !/^\{ puppeteer\b/.test(args)
 
+test('the launch scan finds each way a test starts a browser', t => {
+  const file = path.join(REPO_ROOT, 'packages/browserless/test/scan-fixture.js')
+  const source = [
+    'puppeteer.launch({ args: [] })',
+    'driver.spawn()',
+    "require('browserless')({})",
+    "require('..')({})",
+    "require('../src')({})",
+    "require('../src/index')({})",
+    "const createBrowser = require('browserless')",
+    'createBrowser({})',
+    'factory.createBrowser()',
+    "require('../src/driver')({})"
+  ].join('\n')
+  t.deepEqual(
+    launchCallsOf(file, source).map(({ at }) => Number(at.split(':').pop())),
+    [1, 2, 3, 4, 5, 6, 8]
+  )
+  const helper = path.join(REPO_ROOT, 'packages/browserless/test/helpers/scan-fixture.js')
+  t.is(launchCallsOf(helper, "require('../..')({})").length, 1)
+})
+
 test('every browser a test launches goes through withOfflineArgs', t => {
   const launches = fs
     .readdirSync(path.join(REPO_ROOT, 'packages'))
     .map(name => path.join(REPO_ROOT, 'packages', name, 'test'))
     .filter(dir => fs.existsSync(dir))
     .flatMap(listTestFiles)
+    .filter(file => file !== __filename)
     .flatMap(file => launchCallsOf(file, fs.readFileSync(file, 'utf8')))
     .filter(launchesItsOwnBrowser)
 
