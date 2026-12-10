@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [15.0.7](https://github.com/microlinkhq/browserless/compare/v15.0.6...v15.0.7) (2026-12-10)
+
+### Bug Fixes
+
+* **benchmark:** drop the --firefox flag and the puppeteer-firefox fallback ([#1110](https://github.com/microlinkhq/browserless/issues/1110)) ([d47c65e](https://github.com/microlinkhq/browserless/commit/d47c65e278e1509818c5b3eb1af2898bcf3d9ea1)), closes [#1094](https://github.com/microlinkhq/browserless/issues/1094)
+
 ## [15.0.6](https://github.com/microlinkhq/browserless/compare/v15.0.5...v15.0.6) (2026-12-09)
 
 ### Bug Fixes
