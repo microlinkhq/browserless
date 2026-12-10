@@ -12,16 +12,6 @@ const TIMEOUT = 30000
 const PUBLIC_URL = 'http://example.com'
 const HOST_RESOLVER_RULES = '--host-resolver-rules='
 
-const launch = (t, opts) => {
-  const helpers = createHelpers({ timeout: TIMEOUT, ...opts })
-  t.teardown(() => helpers.getBrowser().close())
-  return helpers
-}
-
-const spawnArgs = async helpers => (await helpers.getInternalBrowser()).process().spawnargs
-
-const hasResolverRules = args => args.some(arg => arg.startsWith(HOST_RESOLVER_RULES))
-
 const withOnlineEnv = (t, value) => {
   const previous = process.env.BROWSERLESS_TEST_ONLINE
   process.env.BROWSERLESS_TEST_ONLINE = value
@@ -30,6 +20,21 @@ const withOnlineEnv = (t, value) => {
     else process.env.BROWSERLESS_TEST_ONLINE = previous
   })
 }
+
+const launch = (t, opts) => {
+  const helpers = createHelpers({ timeout: TIMEOUT, ...opts })
+  t.teardown(() => helpers.getBrowser().close())
+  return helpers
+}
+
+const launchOffline = (t, opts) => {
+  withOnlineEnv(t, '0')
+  return launch(t, opts)
+}
+
+const spawnArgs = async helpers => (await helpers.getInternalBrowser()).process().spawnargs
+
+const hasResolverRules = args => args.some(arg => arg.startsWith(HOST_RESOLVER_RULES))
 
 const assertUnresolved = async (t, helpers) => {
   const page = await helpers.getPage(t)
@@ -43,21 +48,19 @@ const serve = (t, helpers) =>
   })
 
 test('a public host does not resolve', async t => {
-  withOnlineEnv(t, '0')
-  await assertUnresolved(t, launch(t))
+  await assertUnresolved(t, launchOffline(t))
 })
 
 test('a public host does not resolve when the helpers get their own args', async t => {
-  withOnlineEnv(t, '0')
   const ownArg = '--browserless-test-own-arg'
-  const helpers = launch(t, { args: [...driver.defaultArgs, ownArg] })
+  const helpers = launchOffline(t, { args: [...driver.defaultArgs, ownArg] })
   t.true((await spawnArgs(helpers)).includes(ownArg))
   await assertUnresolved(t, helpers)
 })
 
 for (const hostname of ['127.0.0.1', 'localhost', 'fixture.localhost']) {
   test(`${hostname} resolves`, async t => {
-    const helpers = launch(t)
+    const helpers = launchOffline(t)
     const url = new URL(await serve(t, helpers))
     url.hostname = hostname
     const page = await helpers.getPage(t)
@@ -72,8 +75,7 @@ test('BROWSERLESS_TEST_ONLINE=1 launches without resolver rules', async t => {
 })
 
 test('BROWSERLESS_TEST_ONLINE with another value stays offline', async t => {
-  withOnlineEnv(t, '0')
-  t.true(hasResolverRules(await spawnArgs(launch(t))))
+  t.true(hasResolverRules(await spawnArgs(launchOffline(t))))
 })
 
 const REPO_ROOT = path.resolve(__dirname, '../../..')
