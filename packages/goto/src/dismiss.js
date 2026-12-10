@@ -1,5 +1,6 @@
 'use strict'
 
+const { isFrameGone } = require('@browserless/errors')
 const debug = require('debug-logfmt')('browserless:goto:dismiss')
 
 /**
@@ -402,8 +403,9 @@ const WORLD_NAME = 'browserless_dismiss'
 
 const source = `(${dismissOverlays})()`
 
-const STALE_CONTEXT_ERROR =
-  /Cannot find context|navigated or closed|Execution context was destroyed/
+const TARGET_NAVIGATED = /navigated or closed/
+
+const isStaleContext = error => isFrameGone(error) || TARGET_NAVIGATED.test(error.message)
 
 const MAX_ATTEMPTS = 3
 
@@ -431,7 +433,7 @@ const evaluateWithRetry = async page => {
     try {
       return await evaluateInWorld(page)
     } catch (error) {
-      if (attempt === MAX_ATTEMPTS || !STALE_CONTEXT_ERROR.test(error.message)) throw error
+      if (attempt === MAX_ATTEMPTS || !isStaleContext(error)) throw error
     }
   }
 }

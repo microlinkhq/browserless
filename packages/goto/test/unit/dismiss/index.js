@@ -765,6 +765,16 @@ test('run does not retry protocol errors other than a stale context', async t =>
   t.deepEqual(methods, ['Page.createIsolatedWorld'])
 })
 
+test('run rethrows a rejection that carries no message', async t => {
+  const rejection = { code: -32000 }
+  const { methods, page } = fakePage(() => {
+    throw rejection
+  })
+
+  t.is(await t.throwsAsync(dismiss.run(page), { any: true }), rejection)
+  t.deepEqual(methods, ['Page.createIsolatedWorld'])
+})
+
 /* every message Chromium uses for a context lost to a mid-call navigation */
 const STALE_CONTEXT_MESSAGES = [
   'Protocol error (Runtime.evaluate): Cannot find context with specified id',

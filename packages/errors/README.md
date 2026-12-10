@@ -82,7 +82,8 @@ if (errors.isBrowserlessError(normalizedError)) {
 Predicates classify an error before or after it is normalized:
 
 ```js
-errors.isContextDestroyed(rawError)    // frame torn down mid-flight — transient
+errors.isFrameGone(rawError)           // a navigation or detach replaced the frame — transient
+errors.isContextDestroyed(rawError)    // frame gone, or target or session closed — transient
 errors.isPageRangeOvershoot(rawError)  // range starts past the last page — deterministic
 errors.isRetryable(error)              // normalized error that `withPage` retries on a fresh context
 ```

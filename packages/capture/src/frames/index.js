@@ -8,7 +8,7 @@ const createCapture = require('../create-capture')
 const { even, openEncoder } = require('../recorder')
 const { DEFAULT, DEFAULT_QUALITY, NOOP } = require('../constants')
 const captureScreenshot = require('../capture-screenshot')
-const frameIsGone = require('../frame-is-gone')
+const { isFrameGone } = require('@browserless/errors')
 const { TIMEWEB } = require('./timeweb')
 
 const FRAME_TIMEOUT = 5000
@@ -69,7 +69,7 @@ const advanceTime = async (page, ms, { busyFrames, mark }) => {
   return true
 }
 
-const clockNotReady = error => frameIsGone(error) || error instanceof ClockNotReadyError
+const clockNotReady = error => isFrameGone(error) || error instanceof ClockNotReadyError
 
 const watchAbort = signal => {
   let onAbort
@@ -159,7 +159,7 @@ const markNextDocument = async (page, signal) => {
     try {
       return { mark: await markDocument(page.mainFrame()), hasNavigated }
     } catch (error) {
-      if (!frameIsGone(error)) throw error
+      if (!isFrameGone(error)) throw error
       hasNavigated = true
       await delay(CLOCK_INTERVAL)
     }
@@ -221,7 +221,7 @@ const renderUnlessNavigated = async (context, ms) => {
     return (await sameDocument(page.mainFrame(), mark)) ? screenshot : NAVIGATED
   }
   const rendered = render().catch(error => {
-    if (frameIsGone(error)) return NAVIGATED
+    if (isFrameGone(error)) return NAVIGATED
     throw error
   })
   rendered.catch(NOOP)

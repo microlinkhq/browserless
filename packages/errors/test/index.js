@@ -304,3 +304,52 @@ test('ensureError handles non-object input', t => {
   t.true(errorFromNestedString instanceof Error)
   t.true(errorFromNestedString.message.includes('nested boom'))
 })
+
+const FRAME_GONE = [
+  'Execution context was destroyed, most likely because of a navigation.',
+  'Execution context is not available in detached frame "about:blank"',
+  'Navigating frame was detached',
+  'Attempted to use detached Frame 0F1A2B3C.',
+  'Protocol error (Page.captureScreenshot): Not attached to an active page',
+  'Protocol error (Runtime.callFunctionOn): Cannot find context with specified id'
+]
+
+for (const message of FRAME_GONE) {
+  test(`isFrameGone: ${message}`, t => {
+    t.true(errors.isFrameGone(new Error(message)))
+    t.true(errors.isFrameGone(message))
+    t.true(errors.isContextDestroyed(new Error(message)))
+    t.is(errors.ensureError(new Error(message)).code, 'EBRWSRCONTEXTCONNRESET')
+  })
+}
+
+const CONTEXT_DESTROYED_NOT_FRAME_GONE = [
+  'Protocol error (Page.captureScreenshot): Target closed',
+  'Session closed. Most likely the page has been closed.',
+  'Protocol error (Target.createTarget): Failed to find browser context with id 5C0F',
+  'Requesting main frame too early!'
+]
+
+for (const message of CONTEXT_DESTROYED_NOT_FRAME_GONE) {
+  test(`isFrameGone is false for a context that is not a gone frame: ${message}`, t => {
+    t.false(errors.isFrameGone(new Error(message)))
+    t.true(errors.isContextDestroyed(new Error(message)))
+  })
+}
+
+test('isFrameGone is false for a closed connection or a missing message', t => {
+  t.false(errors.isFrameGone(new Error('Connection closed.')))
+  for (const rawError of [undefined, null, {}, { message: 42 }, new Error('')]) {
+    t.false(errors.isFrameGone(rawError))
+  }
+})
+
+test('ensureError classifies a string the same way as an error with that message', t => {
+  for (const message of [
+    'Protocol error (Page.printToPDF): Printing failed',
+    'Evaluation failed: ReferenceError: foo is not defined',
+    'Execution context was destroyed, most likely because of a navigation.'
+  ]) {
+    t.is(errors.ensureError(message).code, errors.ensureError(new Error(message)).code, message)
+  }
+})

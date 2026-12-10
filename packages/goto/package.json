@@ -31,6 +31,7 @@
   ],
   "dependencies": {
     "@browserless/devices": "workspace:*",
+    "@browserless/errors": "workspace:*",
     "@duckduckgo/autoconsent": "~18.18.0",
     "@ghostery/adblocker-puppeteer": "~2.20.1",
     "@kikobeats/got": "~11.8.9",
