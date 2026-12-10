@@ -612,6 +612,25 @@ test('a page that navigates while the target is looked up gives a stale decision
   t.deepEqual(page.inputs, [{ click: true }])
 })
 
+for (const message of [
+  'Execution context was destroyed, most likely because of a navigation.',
+  'Protocol error (Runtime.callFunctionOn): Cannot find context with specified id',
+  "Attempted to use detached Frame 'F1'."
+]) {
+  test(`a snapshot during a navigation is retried on the new document: ${message}`, async t => {
+    const page = new Page([new Error(message), state()])
+    const result = await run(page, ['DONE'])
+    t.is(result.status, 'success')
+    t.is(page.reads, 2)
+  })
+}
+
+test('a snapshot error that is not a navigation stops the run', async t => {
+  const page = new Page([new Error('Protocol error: session closed')])
+  await t.throwsAsync(run(page, ['DONE']), { message: 'Protocol error: session closed' })
+  t.is(page.reads, 1)
+})
+
 const INSTRUCTION = 'get the title'
 
 const writtenRules = async (page, instruction, rules, options) => {
