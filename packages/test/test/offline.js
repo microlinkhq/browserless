@@ -152,7 +152,8 @@ test('the launch scan finds each way a test starts a browser', t => {
   ].join('\n')
   t.deepEqual(launchCallsOf(file, notLaunching).filter(launchesItsOwnBrowser), [])
   const helper = path.join(REPO_ROOT, 'packages/browserless/test/helpers/scan-fixture.js')
-  t.is(launchCallsOf(helper, "require('../..')({})").length, 1)
+  const packageRootLaunch = ['require(', "'../..'", ')({})'].join('')
+  t.is(launchCallsOf(helper, packageRootLaunch).length, 1)
 })
 
 test('every browser a test launches goes through withOfflineArgs', t => {
