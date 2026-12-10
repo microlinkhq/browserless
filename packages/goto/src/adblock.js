@@ -1,7 +1,7 @@
 'use strict'
 
 const { PuppeteerBlocker } = require('@ghostery/adblocker-puppeteer')
-const pTimeout = require('p-timeout')
+const pTimeout = require('p-timeout').default
 const fs = require('fs/promises')
 const path = require('path')
 
@@ -403,7 +403,7 @@ const onMessage = async ({ page, state, client, executionContextId, message, tim
     case 'eval': {
       let result = false
       try {
-        result = await pTimeout(page.evaluate(message.code), timeout)
+        result = await pTimeout(page.evaluate(message.code), { milliseconds: timeout })
       } catch {}
       return sendMessage(client, executionContextId, { type: 'evalResp', id: message.id, result })
     }

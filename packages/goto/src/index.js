@@ -4,8 +4,8 @@ const { shallowEqualObjects } = require('shallow-equal')
 const { setTimeout } = require('node:timers/promises')
 const createDevices = require('@browserless/devices')
 const toughCookie = require('tough-cookie')
-const pReflect = require('p-reflect')
-const pTimeout = require('p-timeout')
+const pReflect = require('p-reflect').default
+const pTimeout = require('p-timeout').default
 const isUrl = require('is-url-http')
 
 const { DEFAULT_INTERCEPT_RESOLUTION_PRIORITY, CDPSessionEvent } = require('puppeteer')
@@ -51,7 +51,7 @@ const browserVersion = async (page, timeout) => {
     )
   }
   const lookup = browserVersions.get(browser)
-  const raw = await (timeout ? pTimeout(lookup, timeout).catch(() => {}) : lookup)
+  const raw = await (timeout ? pTimeout(lookup, { milliseconds: timeout }).catch(() => {}) : lookup)
   return raw?.match(/^(?:Headless)?Chrome\/([\d.]+)/)?.[1]
 }
 
@@ -189,7 +189,7 @@ const parseCookiesWithJar = (url, str) => {
 
 const run = async ({ fn, timeout, debug: props }) => {
   const duration = debug.duration()
-  const result = await pReflect(timeout ? pTimeout(fn, timeout) : fn)
+  const result = await pReflect(timeout ? pTimeout(fn, { milliseconds: timeout }) : fn)
   const errorProps = result.isRejected ? { error: result.reason.message || result.reason } : {}
   duration(props, errorProps)
   return result

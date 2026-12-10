@@ -497,6 +497,27 @@ test('respawn when createBrowserContext does not answer', async t => {
   t.true(state.closeCalls.some(opts => opts && opts.force === true))
 })
 
+test('a zero `timeout` still times out an unanswered createBrowserContext', async t => {
+  const { browser, state } = createFakeBrowser(t, {
+    timeout: 0,
+    createBrowserContext: () => new Promise(() => {})
+  })
+  const error = await evaluateOk(browser).catch(err => err)
+
+  t.is(error.name, 'TimeoutError')
+  t.is(error.message, 'Promise timed out after 0 milliseconds')
+  t.is(state.spawned, 2)
+})
+
+test('a zero `timeout` still rejects a stuck evaluation with EBRWSRTIMEOUT', async t => {
+  const { browser } = createFakeBrowser(t, { timeout: 0 })
+  const browserless = await browser.createContext({ retry: 0 })
+  const evaluate = browserless.withPage(() => () => new Promise(() => {}))
+  const error = await evaluate().catch(err => err)
+
+  t.is(error.code, 'EBRWSRTIMEOUT')
+})
+
 test('respawn when createBrowserContext hits the protocol timeout', async t => {
   const protocolTimeout = new Error(
     "Protocol error (Target.createBrowserContext): Target.createBrowserContext timed out. Increase the 'protocolTimeout' setting in launch/connect calls for a higher timeout if needed."

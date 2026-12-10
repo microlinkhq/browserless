@@ -8,8 +8,8 @@ const {
 } = require('@browserless/errors')
 const createIsolatedFunction = require('isolated-function')
 const requireOneOf = require('require-one-of')
-const pTimeout = require('p-timeout')
-const pReflect = require('p-reflect')
+const withTimeout = require('./with-timeout')
+const pReflect = require('p-reflect').default
 const pRetry = require('p-retry')
 
 const { AbortError } = pRetry
@@ -232,7 +232,7 @@ module.exports = ({ tmpdir } = {}) => {
           }
         })
 
-      return pTimeout(task(), timeout, () => {
+      return withTimeout(task(), timeout, () => {
         isRejected = true
         throw browserTimeout({ timeout })
       })

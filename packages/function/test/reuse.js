@@ -176,6 +176,17 @@ test('getPage rejects on timeout and leaves the page open', async t => {
   t.false(page.isClosed())
 })
 
+test('getPage rejects with EBRWSRTIMEOUT under a zero timeout', async t => {
+  const error = await t.throwsAsync(
+    browserlessFunction(TITLE_FN, {
+      getPage: () => new Promise(() => {}),
+      timeout: 0
+    })(fileUrl)
+  )
+
+  t.is(error.code, 'EBRWSRTIMEOUT')
+})
+
 test('a supplied page that has gone is asked for again, and the retry succeeds', async t => {
   const context = await browserless.createContext()
   t.teardown(() => context.destroyContext())

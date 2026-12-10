@@ -3,7 +3,7 @@
 const killProcessGroup = require('kill-process-group')
 const debug = require('debug-logfmt')('browserless')
 const requireOneOf = require('require-one-of')
-const pReflect = require('p-reflect')
+const pReflect = require('p-reflect').default
 
 // Route WebGL through ANGLE -> system OpenGL, which resolves to Mesa llvmpipe
 // (software). On a GPU-less host this renders WebGL ~4x faster than the

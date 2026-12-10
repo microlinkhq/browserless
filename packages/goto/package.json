@@ -37,8 +37,8 @@
     "@kikobeats/got": "~11.8.9",
     "debug-logfmt": "~1.4.15",
     "is-url-http": "~2.3.13",
-    "p-reflect": "~2.1.0",
-    "p-timeout": "~4.1.0",
+    "p-reflect": "~3.1.0",
+    "p-timeout": "~8.1.0",
     "shallow-equal": "~3.1.0",
     "tough-cookie": "~6.1.0"
   },
