@@ -2,7 +2,7 @@
   "name": "@browserless/pdf",
   "description": "Convert websites to high-quality PDFs with customizable margins, background printing, and optimized scaling.",
   "homepage": "https://browserless.js.org/#/?id=pdfurl-options",
-  "version": "15.0.11",
+  "version": "15.0.13",
   "main": "src",
   "author": {
     "email": "hello@microlink.io",
