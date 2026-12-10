@@ -31,9 +31,9 @@ const OFFLINE_HOST_RULES =
 const isOnline = () => process.env.BROWSERLESS_TEST_ONLINE === '1'
 
 const withOfflineArgs = opts => {
-  if (isOnline() || opts?.args) return opts
-  const { driver } = require('browserless')
-  return { ...opts, args: [...driver.defaultArgs, OFFLINE_HOST_RULES] }
+  if (isOnline()) return opts
+  const args = opts?.args ?? require('browserless').driver.defaultArgs
+  return { ...opts, args: [...args, OFFLINE_HOST_RULES] }
 }
 
 module.exports = opts => {
