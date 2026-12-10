@@ -3,6 +3,10 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [15.0.9](https://github.com/microlinkhq/browserless/compare/v15.0.8...v15.0.9) (2026-12-10)
+
+**Note:** Version bump only for package @browserless/benchmark
+
 ## [15.0.8](https://github.com/microlinkhq/browserless/compare/v15.0.7...v15.0.8) (2026-12-10)
 
 **Note:** Version bump only for package @browserless/benchmark
