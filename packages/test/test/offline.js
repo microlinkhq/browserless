@@ -78,7 +78,7 @@ const BROWSERLESS_ENTRIES = new Set(
 )
 const LAUNCH_METHODS = ['puppeteer.launch', 'driver.spawn']
 const REQUIRE_CALL = /\brequire\('([^']+)'\)/g
-const ALIAS = /\bconst (\w+) = require\('([^']+)'\)(?!\()/g
+const ALIAS = /\bconst (\w+) = require\('([^']+)'\)/g
 
 const listTestFiles = dir =>
   fs.readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
