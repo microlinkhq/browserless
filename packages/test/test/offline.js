@@ -143,6 +143,11 @@ test('the launch scan finds each way a test starts a browser', t => {
     launchCallsOf(file, source).map(({ at }) => Number(at.split(':').pop())),
     [1, 2, 3, 4, 5, 6, 8]
   )
+  const notLaunching = [
+    "require('browserless')({ browserWSEndpoint: endpoint(), mode: 'connect' })",
+    'driver.spawn({ puppeteer, ignoreDefaultArgs: true })'
+  ].join('\n')
+  t.deepEqual(launchCallsOf(file, notLaunching).filter(launchesItsOwnBrowser), [])
   const helper = path.join(REPO_ROOT, 'packages/browserless/test/helpers/scan-fixture.js')
   t.is(launchCallsOf(helper, "require('../..')({})").length, 1)
 })
