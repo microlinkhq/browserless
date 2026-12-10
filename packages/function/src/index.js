@@ -129,7 +129,7 @@ module.exports = ({ tmpdir } = {}) => {
       (pageAccess
         ? template.needsBrowserFor({ ...pageAccess, usesPage }, stubs)
         : template.needsBrowser(code, stubs, usesPage))
-    const source = template(SLOT, {
+    const source = createRunFunction.buildTemplate(SLOT, {
       usesPage,
       needsBrowser: needsNetwork,
       extendPage,

@@ -45,6 +45,8 @@ const egressOf = endpoint => {
 
 const [nodeMajor] = process.version.slice(1).split('.').map(Number)
 
+const buildTemplate = (...args) => module.exports.buildTemplate(...args)
+
 module.exports =
   isolatedFunction =>
     async ({
@@ -56,7 +58,7 @@ module.exports =
       hostPage,
       usesPage,
       needsNetwork = template.needsBrowser(code, { ...extendPage, ...hostPage }, usesPage),
-      source = template(SLOT, {
+      source = buildTemplate(SLOT, {
         usesPage: usesPage ?? template.isUsingPage(code),
         needsBrowser: needsNetwork,
         extendPage,
@@ -78,7 +80,7 @@ module.exports =
       const copies = source.split(SLOT).length - 1
       const program =
       copies > 1
-        ? template(code, {
+        ? buildTemplate(code, {
           usesPage: usesPage ?? template.isUsingPage(code),
           needsBrowser: needsNetwork,
           extendPage,
@@ -102,3 +104,5 @@ module.exports =
       })
       return fn(url, browserWSEndpoint, opts)
     }
+
+module.exports.buildTemplate = template
