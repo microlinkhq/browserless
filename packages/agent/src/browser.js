@@ -2,6 +2,7 @@
 
 const agentRuntime = require('./runtime')
 const pageOutline = require('./outline')
+const { isFrameGone } = require('@browserless/errors')
 const { BlockedError, StaleDecisionError } = require('./errors')
 const { setTimeout: sleep } = require('node:timers/promises')
 
@@ -20,10 +21,9 @@ const OUTLINE_STABLE_LIMIT_MS = 3000
 const pageChanged = (before, after) =>
   JSON.stringify(before.marker) !== JSON.stringify(after.marker)
 
-const NAVIGATING = /Execution context was destroyed|Cannot find context with specified id/
-const TARGET_GONE = new RegExp(
-  `${NAVIGATING.source}|Node is detached from document|not clickable or not an Element`
-)
+const ELEMENT_GONE = /Node is detached from document|not clickable or not an Element/
+
+const isTargetGone = error => isFrameGone(error) || ELEMENT_GONE.test(error.message)
 
 // Puppeteer's isolated world shares the DOM and hides its window from page scripts.
 const agentWorld = page => page.mainFrame?.().isolatedRealm?.() ?? page
@@ -32,7 +32,7 @@ const inPage = (page, method, ...args) => agentWorld(page).evaluate(agentRuntime
 
 const snapshotUnlessNavigating = page =>
   inPage(page, 'snapshot').catch(error => {
-    if (NAVIGATING.test(error.message)) return null
+    if (isFrameGone(error)) return null
     throw error
   })
 
@@ -110,7 +110,7 @@ const input = async (page, state, action, text) => {
       else await element.click()
     } else throw new TypeError('Unknown observed action.')
   } catch (error) {
-    if (TARGET_GONE.test(error.message)) throw new StaleDecisionError()
+    if (isTargetGone(error)) throw new StaleDecisionError()
     throw error
   } finally {
     await handle?.dispose().catch(() => {})

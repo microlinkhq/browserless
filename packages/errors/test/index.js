@@ -304,3 +304,37 @@ test('ensureError handles non-object input', t => {
   t.true(errorFromNestedString instanceof Error)
   t.true(errorFromNestedString.message.includes('nested boom'))
 })
+
+const FRAME_GONE = [
+  'Execution context was destroyed, most likely because of a navigation.',
+  'Execution context is not available in detached frame "about:blank"',
+  'Navigating frame was detached',
+  'Attempted to use detached Frame 0F1A2B3C.',
+  'Protocol error (Page.captureScreenshot): Not attached to an active page',
+  'Protocol error (Runtime.callFunctionOn): Cannot find context with specified id'
+]
+
+for (const message of FRAME_GONE) {
+  test(`isFrameGone: ${message}`, t => {
+    t.true(errors.isFrameGone(new Error(message)))
+    t.true(errors.isFrameGone(message))
+    t.true(errors.isContextDestroyed(new Error(message)))
+    t.is(errors.ensureError(new Error(message)).code, 'EBRWSRCONTEXTCONNRESET')
+  })
+}
+
+test('isFrameGone is false for a closed target, so callers can fail on it', t => {
+  t.false(errors.isFrameGone(new Error('Protocol error (Page.captureScreenshot): Target closed')))
+  t.false(errors.isFrameGone(new Error('Session closed. Most likely the page has been closed.')))
+  t.true(errors.isContextDestroyed(new Error('Protocol error (Runtime.evaluate): Target closed')))
+})
+
+test('ensureError classifies a string the same way as an error with that message', t => {
+  for (const message of [
+    'Protocol error (Page.printToPDF): Printing failed',
+    'Evaluation failed: ReferenceError: foo is not defined',
+    'Execution context was destroyed, most likely because of a navigation.'
+  ]) {
+    t.is(errors.ensureError(message).code, errors.ensureError(new Error(message)).code, message)
+  }
+})

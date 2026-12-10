@@ -40,6 +40,7 @@
     "webm"
   ],
   "dependencies": {
+    "@browserless/errors": "workspace:*",
     "@browserless/goto": "workspace:*",
     "@browserless/screencast": "workspace:*",
     "debug-logfmt": "~1.4.15",

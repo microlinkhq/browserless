@@ -16,7 +16,7 @@ const { getDeviceSize, record } = require('../recorder')
 const createCapture = require('../create-capture')
 const { EMPTY_VIDEO_MESSAGE, NOOP } = require('../constants')
 const captureScreenshot = require('../capture-screenshot')
-const frameIsGone = require('../frame-is-gone')
+const { isFrameGone: frameIsGone } = require('@browserless/errors')
 
 const MIN_FRAME_STALL_MS = 1000
 const FRAME_STALL_INTERVALS = 4

@@ -62,13 +62,28 @@ const getErrorMessage = rawError => {
   return isObject(error) && typeof error.message === 'string' ? error.message : ''
 }
 
-// Whether the error means the page's frame was not in a usable state for the
-// operation — torn down mid-flight (a client-side navigation), or not yet
-// attached. Both are transient on SPAs that navigate after load: waiting for
-// navigation to settle and retrying the operation in-place typically succeeds.
+// A navigation or detach replaced the frame an operation was running in. Waiting
+// for the navigation to settle and retrying in place typically succeeds.
+const FRAME_GONE_MESSAGES = [
+  'execution context was destroyed',
+  'execution context is not available in detached frame',
+  'frame was detached',
+  'attempted to use detached frame',
+  'not attached to an active page',
+  'cannot find context with specified id'
+]
+
+const isFrameGone = rawError => {
+  const errorMessage = getErrorMessage(rawError).toLowerCase()
+  return FRAME_GONE_MESSAGES.some(message => errorMessage.includes(message))
+}
+
+// Whether the page was not in a usable state for the operation: its frame is
+// gone, its target or session closed, or its main frame is not attached yet.
 const isContextDestroyed = rawError => {
   const errorMessage = getErrorMessage(rawError)
   return (
+    isFrameGone(errorMessage) ||
     errorMessage.startsWith(
       'Protocol error (Target.createTarget): Failed to find browser context with id'
     ) ||
@@ -78,11 +93,6 @@ const isContextDestroyed = rawError => {
     // still maps to EINVALEVAL.
     (errorMessage.includes('Protocol error') && errorMessage.includes('Target closed')) ||
     errorMessage.includes('Session closed') ||
-    errorMessage.includes('Attempted to use detached Frame') ||
-    // Chrome's other phrasing of a frame detaching mid-operation (a navigation
-    // committed while an evaluate/print targeting the old frame was in flight).
-    errorMessage.includes('Execution context is not available in detached frame') ||
-    errorMessage.includes('Execution context was destroyed') ||
     // The inverse race: an operation ran before the page's main frame attached.
     // The frame arrives once navigation commits, so a settle-and-retry resolves
     // it; a page that never navigates falls through when the retry budget ends.
@@ -107,7 +117,7 @@ browserlessError.ensureError = rawError => {
 
   const error = isObject(rawError) && 'error' in rawError ? rawError.error : rawError
 
-  const errorMessage = isObject(error) && typeof error.message === 'string' ? error.message : ''
+  const errorMessage = getErrorMessage(error)
 
   if (isConnectionClosed(error) || isContextDestroyed(error)) {
     return browserlessError.contextDisconnected()
@@ -147,4 +157,5 @@ module.exports = browserlessError
 module.exports.isBrowserlessError = isBrowserlessError
 module.exports.isRetryable = isRetryable
 module.exports.isContextDestroyed = isContextDestroyed
+module.exports.isFrameGone = isFrameGone
 module.exports.isPageRangeOvershoot = isPageRangeOvershoot

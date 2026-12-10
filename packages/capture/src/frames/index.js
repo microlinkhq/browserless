@@ -8,7 +8,7 @@ const createCapture = require('../create-capture')
 const { even, openEncoder } = require('../recorder')
 const { DEFAULT, DEFAULT_QUALITY, NOOP } = require('../constants')
 const captureScreenshot = require('../capture-screenshot')
-const frameIsGone = require('../frame-is-gone')
+const { isFrameGone: frameIsGone } = require('@browserless/errors')
 const { TIMEWEB } = require('./timeweb')
 
 const FRAME_TIMEOUT = 5000
