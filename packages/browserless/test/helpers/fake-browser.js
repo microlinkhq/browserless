@@ -2,6 +2,8 @@
 
 const { setTimeout } = require('timers/promises')
 
+const { withOfflineArgs } = require('@browserless/test/offline')
+
 const browserless = require('../..')
 
 const { driver } = browserless
@@ -76,7 +78,7 @@ const installFakeDriver = (t, { createBrowserContext, newPage, spawnDelay = () =
   })
 
   const launch = opts => {
-    const factory = browserless(opts)
+    const factory = browserless(withOfflineArgs(opts))
     factories.push(factory)
     return factory
   }

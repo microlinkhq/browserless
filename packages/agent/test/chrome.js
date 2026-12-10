@@ -3,6 +3,7 @@
 const { execFileSync } = require('node:child_process')
 const { createServer } = require('node:http')
 const { default: test } = require('ava')
+const { withOfflineArgs } = require('@browserless/test/offline')
 const puppeteer = require('puppeteer')
 const { observe, execute, settle, SETTLE_LIMITS, OUTLINE_LIMITS } = require('../src/browser')
 const agentRuntime = require('../src/runtime')
@@ -16,7 +17,7 @@ const GENERATED_TEXT = 'bmw x3'
 
 let browser
 test.before(async () => {
-  browser = await puppeteer.launch({ args: ['--no-sandbox'] })
+  browser = await puppeteer.launch(withOfflineArgs({ args: ['--no-sandbox'] }))
 })
 test.after.always(() => browser?.close())
 

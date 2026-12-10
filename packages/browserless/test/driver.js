@@ -1,6 +1,7 @@
 'use strict'
 
 const { createBrowser, getBrowserContext, runServer } = require('@browserless/test')
+const { withOfflineArgs } = require('@browserless/test/offline')
 const psList = require('ps-list')
 const { default: test } = require('ava')
 const browserless = require('..')
@@ -83,7 +84,7 @@ test('default args keep standard Web APIs exposed', async t => {
 })
 
 test('.close() disconnect in connect mode', async t => {
-  const remoteBrowser = await browserless.driver.spawn()
+  const remoteBrowser = await browserless.driver.spawn(withOfflineArgs())
   t.teardown(() => browserless.driver.close(remoteBrowser))
 
   const browserlessFactory = browserless({

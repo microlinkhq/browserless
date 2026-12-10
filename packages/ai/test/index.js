@@ -1,6 +1,7 @@
 'use strict'
 
 const createHelpers = require('@browserless/test/create')
+const { withOfflineArgs } = require('@browserless/test/offline')
 const { default: test } = require('ava')
 
 const { cacheRoot, hasFile } = require('../src/find-dir')
@@ -56,7 +57,7 @@ test('createAi() owns the browser', async t => {
 })
 
 test('createAi() uses Chrome for Testing', async t => {
-  const browser = require('browserless')(launch())
+  const browser = require('browserless')(withOfflineArgs(launch()))
   t.teardown(() => browser.close())
   const context = await browser.createContext()
   t.teardown(() => context.destroyContext())

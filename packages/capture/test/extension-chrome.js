@@ -2,6 +2,7 @@
 
 const createBrowser = require('browserless')
 const { runServer } = require('@browserless/test')
+const { withOfflineArgs } = require('@browserless/test/offline')
 const { default: test } = require('ava')
 
 const createCapture = require('..')
@@ -14,10 +15,12 @@ test('records a real page through the bundled extension, twice in the same brows
     res.setHeader('content-type', 'text/html')
     res.end('<!doctype html><body style="background:#14a05a"><h1>capture</h1></body>')
   })
-  const browser = createBrowser({
-    headless: 'new',
-    ...getLaunchOptions(createBrowser.driver.defaultArgs)
-  })
+  const browser = createBrowser(
+    withOfflineArgs({
+      headless: 'new',
+      ...getLaunchOptions(createBrowser.driver.defaultArgs)
+    })
+  )
   const browserless = await browser.createContext()
 
   try {

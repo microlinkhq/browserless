@@ -8,7 +8,8 @@
     "./create": "./src/create.js",
     "./suite": "./src/suite.js",
     "./perf": "./src/perf.js",
-    "./fake": "./src/fake.js"
+    "./fake": "./src/fake.js",
+    "./offline": "./src/offline.js"
   },
   "author": {
     "email": "hello@microlink.io",

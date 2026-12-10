@@ -1,6 +1,8 @@
 'use strict'
 
 const { default: test } = require('ava')
+const fs = require('fs')
+const path = require('path')
 const { driver } = require('browserless')
 
 const createHelpers = require('../src/create')
@@ -66,4 +68,74 @@ test('BROWSERLESS_TEST_ONLINE=1 launches without resolver rules', async t => {
 test('BROWSERLESS_TEST_ONLINE with another value stays offline', async t => {
   withOnlineEnv(t, '0')
   t.true(hasResolverRules(await spawnArgs(launch(t))))
+})
+
+const REPO_ROOT = path.resolve(__dirname, '../../..')
+const BROWSERLESS_ENTRIES = new Set(
+  ['packages/browserless', 'packages/browserless/src', 'packages/browserless/src/index.js'].map(
+    entry => path.join(REPO_ROOT, entry)
+  )
+)
+const LAUNCH_METHODS = ['puppeteer.launch', 'driver.spawn']
+const REQUIRE_CALL = /\brequire\('([^']+)'\)/g
+const ALIAS = /\bconst (\w+) = require\('([^']+)'\)(?!\()/g
+
+const listTestFiles = dir =>
+  fs.readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
+    const file = path.join(dir, entry.name)
+    if (entry.isDirectory()) return entry.name === 'node_modules' ? [] : listTestFiles(file)
+    return /\.[cm]?js$/.test(entry.name) ? [file] : []
+  })
+
+const isBrowserlessEntry = (file, specifier) =>
+  specifier === 'browserless' ||
+  (specifier.startsWith('.') &&
+    BROWSERLESS_ENTRIES.has(path.resolve(path.dirname(file), specifier)))
+
+const argumentsOf = (source, openIndex) => {
+  let depth = 0
+  for (let index = openIndex; index < source.length; index++) {
+    if (source[index] === '(') depth++
+    if (source[index] === ')' && --depth === 0) return source.slice(openIndex + 1, index)
+  }
+  return source.slice(openIndex + 1)
+}
+
+const escapeRegExp = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+const launchCallsOf = (file, source) => {
+  const aliases = [...source.matchAll(ALIAS)]
+    .filter(([, , specifier]) => isBrowserlessEntry(file, specifier))
+    .map(([, name]) => `(?<![.\\w])${name}\\(`)
+  const requires = [...source.matchAll(REQUIRE_CALL)]
+    .filter(([, specifier]) => isBrowserlessEntry(file, specifier))
+    .map(([call]) => `${escapeRegExp(call)}\\(`)
+  const methods = LAUNCH_METHODS.map(method => `\\b${escapeRegExp(method)}\\(`)
+  const launcher = new RegExp([...methods, ...aliases, ...requires].join('|'), 'g')
+  return [...source.matchAll(launcher)].map(match => {
+    const openIndex = match.index + match[0].length - 1
+    return {
+      at: `${path.relative(REPO_ROOT, file)}:${source.slice(0, match.index).split('\n').length}`,
+      args: argumentsOf(source, openIndex).trim()
+    }
+  })
+}
+
+const launchesItsOwnBrowser = ({ args }) =>
+  !/mode: 'connect'/.test(args) && !/^\{ puppeteer\b/.test(args)
+
+test('every browser a test launches goes through withOfflineArgs', t => {
+  const launches = fs
+    .readdirSync(path.join(REPO_ROOT, 'packages'))
+    .map(name => path.join(REPO_ROOT, 'packages', name, 'test'))
+    .filter(dir => fs.existsSync(dir))
+    .flatMap(listTestFiles)
+    .flatMap(file => launchCallsOf(file, fs.readFileSync(file, 'utf8')))
+    .filter(launchesItsOwnBrowser)
+
+  t.true(launches.some(({ at }) => at.startsWith('packages/agent/test/chrome.js:')))
+  t.deepEqual(
+    launches.filter(({ args }) => !args.startsWith('withOfflineArgs(')).map(({ at }) => at),
+    []
+  )
 })
