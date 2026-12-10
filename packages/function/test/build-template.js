@@ -44,6 +44,26 @@ test.serial('the program a function runs is built through buildTemplate', async 
   t.deepEqual(builds, [SLOT])
 })
 
+test.serial('a direct run with no prebuilt source builds through buildTemplate', async t => {
+  const builds = overrideBuildTemplate(t, "page.ping = async () => 'overridden'")
+  const isolatedFunction =
+    (program, { slot }) =>
+      async () => ({
+        isFulfilled: true,
+        value: program.replace(SLOT, slot)
+      })
+  const code = '({ page }) => page.ping()'
+
+  const { value } = await runFunction(isolatedFunction)({
+    url: 'https://example.com',
+    code,
+    extendPage: { ping: 'pong' }
+  })
+
+  t.true(value.includes("page.ping = async () => 'overridden'"))
+  t.deepEqual(builds, [SLOT])
+})
+
 test.serial(
   'the full build for an extendPage that mentions the slot goes through buildTemplate',
   async t => {
