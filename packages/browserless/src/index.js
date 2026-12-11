@@ -64,21 +64,25 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
       ...launchOpts
     })
 
-    promise.then(async browser => {
-      if (launchOpts.mode !== 'connect') {
-        browser.once('disconnected', () =>
-          getBrowser().catch(error => {
-            const { message } = ensureError(error)
-            debug('respawn:error', { message })
-          })
-        )
-      }
-      debug('spawn', {
-        respawn: isRespawn,
-        pid: driver.pid(browser) || launchOpts.mode,
-        version: await browser.version().catch(() => {})
-      })
-    })
+    // A launch failure reaches callers through browserProcessPromise.
+    promise.then(
+      async browser => {
+        if (launchOpts.mode !== 'connect') {
+          browser.once('disconnected', () =>
+            getBrowser().catch(error => {
+              const { message } = ensureError(error)
+              debug('respawn:error', { message })
+            })
+          )
+        }
+        debug('spawn', {
+          respawn: isRespawn,
+          pid: driver.pid(browser) || launchOpts.mode,
+          version: await browser.version().catch(() => {})
+        })
+      },
+      () => {}
+    )
 
     return promise
   }
