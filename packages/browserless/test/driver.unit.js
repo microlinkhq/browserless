@@ -145,3 +145,76 @@ test('a failed launch does not leave an unhandled rejection', async t => {
 
   t.deepEqual(unhandled, [])
 })
+
+const createFlakyPuppeteer = ({ failures }) => {
+  const state = { launches: 0 }
+  const puppeteer = {
+    launch: async () => {
+      state.launches += 1
+      if (state.launches <= failures) throw new Error(`launch ${state.launches} failed`)
+      return {
+        connected: true,
+        once: () => {},
+        version: async () => 'fake',
+        close: async () => {},
+        process: () => ({ pid: state.launches })
+      }
+    }
+  }
+  return { state, puppeteer }
+}
+
+test('browser() relaunches after a failed launch', async t => {
+  const { state, puppeteer } = createFlakyPuppeteer({ failures: 1 })
+  const browserless = require('../src')({ puppeteer, timeout: 1000 })
+  t.teardown(() => browserless.close().catch(() => {}))
+
+  const browser = await browserless.browser()
+
+  t.is(state.launches, 2)
+  t.is(driver.pid(browser), 2)
+  t.is(await browserless.browser(), browser)
+  t.is(state.launches, 2)
+})
+
+test('browser() makes one launch attempt per call while launching keeps failing', async t => {
+  const { state, puppeteer } = createFlakyPuppeteer({ failures: Infinity })
+  const browserless = require('../src')({ puppeteer, timeout: 1000 })
+  t.teardown(() => browserless.close().catch(() => {}))
+
+  await t.throwsAsync(browserless.browser(), { message: 'launch 2 failed' })
+  await t.throwsAsync(browserless.browser(), { message: 'launch 3 failed' })
+  t.is(state.launches, 3)
+})
+
+test('respawn() resolves when it replaces a failed launch', async t => {
+  const { state, puppeteer } = createFlakyPuppeteer({ failures: 1 })
+  const browserless = require('../src')({ puppeteer, timeout: 1000 })
+  t.teardown(() => browserless.close().catch(() => {}))
+
+  await t.notThrowsAsync(browserless.respawn())
+  t.is(state.launches, 2)
+  t.is(driver.pid(await browserless.browser()), 2)
+})
+
+test('close() resolves when the browser never launched', async t => {
+  const { puppeteer } = createFlakyPuppeteer({ failures: Infinity })
+  const browserless = require('../src')({ puppeteer, timeout: 1000 })
+
+  await t.notThrowsAsync(browserless.close())
+  t.true(browserless.isClosed())
+})
+
+test('concurrent browser() calls share one launch attempt while launching keeps failing', async t => {
+  const { state, puppeteer } = createFlakyPuppeteer({ failures: Infinity })
+  const browserless = require('../src')({ puppeteer, timeout: 1000 })
+  t.teardown(() => browserless.close().catch(() => {}))
+
+  const results = await Promise.allSettled(Array.from({ length: 5 }, () => browserless.browser()))
+
+  t.deepEqual(
+    results.map(({ reason }) => reason.message),
+    Array(5).fill('launch 2 failed')
+  )
+  t.is(state.launches, 2)
+})
