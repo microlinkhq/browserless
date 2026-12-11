@@ -88,7 +88,7 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
         })
       },
       error => {
-        failedLaunch = promise
+        failedLaunches.add(promise)
         debug('spawn:error', { respawn: isRespawn, message: ensureError(error).message })
       }
     )
@@ -96,7 +96,7 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
     return promise
   }
 
-  let failedLaunch
+  const failedLaunches = new WeakSet()
   let browserProcessPromise = spawn()
 
   const createBrowserContext = async contextOpts => {
@@ -120,7 +120,9 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
 
   const getBrowser = async () => {
     if (isClosed) return browserProcessPromise
-    const retryableLaunch = failedLaunch === browserProcessPromise ? failedLaunch : undefined
+    const retryableLaunch = failedLaunches.has(browserProcessPromise)
+      ? browserProcessPromise
+      : undefined
     const browserProcess = await lock(async () => {
       const browserProcess = await browserProcessPromise.catch(() => {})
       if (browserProcess?.connected) return browserProcess

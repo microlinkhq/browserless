@@ -259,3 +259,23 @@ test('a browser() call that arrives while a relaunch is pending shares its failu
   launches[2].resolve(fakeBrowser(3))
   t.is(driver.pid(await afterRelaunchSettled), 3)
 })
+
+test('a superseded launch that fails late does not stop browser() from relaunching', async t => {
+  t.timeout(5000)
+  const { launches, puppeteer, untilLaunches } = createControlledPuppeteer()
+  const browserless = require('../src')({ puppeteer, timeout: 1000 })
+  t.teardown(() => browserless.close().catch(() => {}))
+
+  await untilLaunches(1)
+  const respawning = browserless.respawn()
+  await untilLaunches(2)
+  launches[1].reject(new Error('launch 2 failed'))
+  await t.throwsAsync(respawning, { message: 'launch 2 failed' })
+  launches[0].reject(new Error('launch 1 failed'))
+  await setTimeout(10)
+
+  const relaunching = browserless.browser()
+  await untilLaunches(3)
+  launches[2].resolve(fakeBrowser(3))
+  t.is(driver.pid(await relaunching), 3)
+})
