@@ -87,12 +87,16 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
           version: await browser.version().catch(() => {})
         })
       },
-      error => debug('spawn:error', { respawn: isRespawn, message: ensureError(error).message })
+      error => {
+        failedLaunch = promise
+        debug('spawn:error', { respawn: isRespawn, message: ensureError(error).message })
+      }
     )
 
     return promise
   }
 
+  let failedLaunch
   let browserProcessPromise = spawn()
 
   const createBrowserContext = async contextOpts => {
@@ -116,13 +120,12 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
 
   const getBrowser = async () => {
     if (isClosed) return browserProcessPromise
-    const observedBrowserProcessPromise = browserProcessPromise
+    const retryableLaunch = failedLaunch === browserProcessPromise ? failedLaunch : undefined
     const browserProcess = await lock(async () => {
       const browserProcess = await browserProcessPromise.catch(() => {})
       if (browserProcess?.connected) return browserProcess
-      const isFailedLaunchSinceObserved =
-        !browserProcess && browserProcessPromise !== observedBrowserProcessPromise
-      if (isFailedLaunchSinceObserved) return browserProcessPromise
+      const isLaunchFailureToShare = !browserProcess && browserProcessPromise !== retryableLaunch
+      if (isLaunchFailureToShare) return browserProcessPromise
       await respawn()
     })
 
