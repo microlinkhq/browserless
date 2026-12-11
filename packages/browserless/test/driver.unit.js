@@ -137,7 +137,7 @@ test('a failed launch does not leave an unhandled rejection', async t => {
       throw new Error('launch failed')
     }
   }
-  const browserless = require('../src')({ timeout: 1000, puppeteer })
+  const browserless = require('../src')({ puppeteer, timeout: 1000 })
 
   await t.throwsAsync(browserless.browser(), { message: 'launch failed' })
   await setTimeout(50)
