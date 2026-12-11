@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [15.0.16](https://github.com/microlinkhq/browserless/compare/v15.0.15...v15.0.16) (2026-12-11)
+
+### Bug Fixes
+
+* **browserless:** relaunch after a failed launch instead of caching the error ([#1120](https://github.com/microlinkhq/browserless/issues/1120)) ([1c5787e](https://github.com/microlinkhq/browserless/commit/1c5787ee4532e4458c1d1dc8eaec80ca879bc854))
+
 ## [15.0.15](https://github.com/microlinkhq/browserless/compare/v15.0.14...v15.0.15) (2026-12-11)
 
 ### Bug Fixes
