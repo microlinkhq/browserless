@@ -145,3 +145,137 @@ test('a failed launch does not leave an unhandled rejection', async t => {
 
   t.deepEqual(unhandled, [])
 })
+
+const fakeBrowser = pid => ({
+  connected: true,
+  once: () => {},
+  version: async () => 'fake',
+  close: async () => {},
+  process: () => ({ pid })
+})
+
+const createFlakyPuppeteer = ({ failures }) => {
+  const state = { launches: 0 }
+  const puppeteer = {
+    launch: async () => {
+      state.launches += 1
+      if (state.launches <= failures) throw new Error(`launch ${state.launches} failed`)
+      return fakeBrowser(state.launches)
+    }
+  }
+  return { state, puppeteer }
+}
+
+const createControlledPuppeteer = () => {
+  const launches = []
+  const puppeteer = {
+    launch: () => new Promise((resolve, reject) => launches.push({ resolve, reject }))
+  }
+  const untilLaunches = async count => {
+    while (launches.length < count) await setTimeout(1)
+  }
+  return { launches, puppeteer, untilLaunches }
+}
+
+test('the first browser() call shares the pending launch failure, the next one relaunches', async t => {
+  const { state, puppeteer } = createFlakyPuppeteer({ failures: 1 })
+  const browserless = require('../src')({ puppeteer, timeout: 1000 })
+  t.teardown(() => browserless.close().catch(() => {}))
+
+  await t.throwsAsync(browserless.browser(), { message: 'launch 1 failed' })
+  const browser = await browserless.browser()
+
+  t.is(state.launches, 2)
+  t.is(driver.pid(browser), 2)
+  t.is(await browserless.browser(), browser)
+  t.is(state.launches, 2)
+})
+
+test('browser() makes one launch attempt per call while launching keeps failing', async t => {
+  const { state, puppeteer } = createFlakyPuppeteer({ failures: Infinity })
+  const browserless = require('../src')({ puppeteer, timeout: 1000 })
+  t.teardown(() => browserless.close().catch(() => {}))
+
+  await t.throwsAsync(browserless.browser(), { message: 'launch 1 failed' })
+  await t.throwsAsync(browserless.browser(), { message: 'launch 2 failed' })
+  await t.throwsAsync(browserless.browser(), { message: 'launch 3 failed' })
+  t.is(state.launches, 3)
+})
+
+test('respawn() resolves when it replaces a failed launch', async t => {
+  const { state, puppeteer } = createFlakyPuppeteer({ failures: 1 })
+  const browserless = require('../src')({ puppeteer, timeout: 1000 })
+  t.teardown(() => browserless.close().catch(() => {}))
+
+  await t.notThrowsAsync(browserless.respawn())
+  t.is(state.launches, 2)
+  t.is(driver.pid(await browserless.browser()), 2)
+})
+
+test('close() resolves when the browser never launched', async t => {
+  const { puppeteer } = createFlakyPuppeteer({ failures: Infinity })
+  const browserless = require('../src')({ puppeteer, timeout: 1000 })
+
+  await t.notThrowsAsync(browserless.close())
+  t.true(browserless.isClosed())
+})
+
+test('concurrent browser() calls share one launch attempt while launching keeps failing', async t => {
+  const { state, puppeteer } = createFlakyPuppeteer({ failures: Infinity })
+  const browserless = require('../src')({ puppeteer, timeout: 1000 })
+  t.teardown(() => browserless.close().catch(() => {}))
+
+  await t.throwsAsync(browserless.browser(), { message: 'launch 1 failed' })
+  const results = await Promise.allSettled(Array.from({ length: 5 }, () => browserless.browser()))
+
+  t.deepEqual(
+    results.map(({ reason }) => reason.message),
+    Array(5).fill('launch 2 failed')
+  )
+  t.is(state.launches, 2)
+})
+
+test('a browser() call that arrives while a relaunch is pending shares its failure', async t => {
+  t.timeout(5000)
+  const { launches, puppeteer, untilLaunches } = createControlledPuppeteer()
+  const browserless = require('../src')({ puppeteer, timeout: 1000 })
+  t.teardown(() => browserless.close().catch(() => {}))
+
+  await untilLaunches(1)
+  launches[0].reject(new Error('launch 1 failed'))
+  await t.throwsAsync(browserless.browser(), { message: 'launch 1 failed' })
+
+  const relaunching = browserless.browser()
+  await untilLaunches(2)
+  const arrivingDuringRelaunch = browserless.browser()
+  launches[1].reject(new Error('launch 2 failed'))
+
+  await t.throwsAsync(relaunching, { message: 'launch 2 failed' })
+  await t.throwsAsync(arrivingDuringRelaunch, { message: 'launch 2 failed' })
+  t.is(launches.length, 2)
+
+  const afterRelaunchSettled = browserless.browser()
+  await untilLaunches(3)
+  launches[2].resolve(fakeBrowser(3))
+  t.is(driver.pid(await afterRelaunchSettled), 3)
+})
+
+test('a superseded launch that fails late does not stop browser() from relaunching', async t => {
+  t.timeout(5000)
+  const { launches, puppeteer, untilLaunches } = createControlledPuppeteer()
+  const browserless = require('../src')({ puppeteer, timeout: 1000 })
+  t.teardown(() => browserless.close().catch(() => {}))
+
+  await untilLaunches(1)
+  const respawning = browserless.respawn()
+  await untilLaunches(2)
+  launches[1].reject(new Error('launch 2 failed'))
+  await t.throwsAsync(respawning, { message: 'launch 2 failed' })
+  launches[0].reject(new Error('launch 1 failed'))
+  await setTimeout(10)
+
+  const relaunching = browserless.browser()
+  await untilLaunches(3)
+  launches[2].resolve(fakeBrowser(3))
+  t.is(driver.pid(await relaunching), 3)
+})

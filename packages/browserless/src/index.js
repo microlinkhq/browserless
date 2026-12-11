@@ -44,13 +44,19 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
   const close = async opts => {
     isClosed = true
     await Promise.all([...forwarders].map(closeForwarder))
-    return browserProcessPromise.then(browserProcess => driver.close(browserProcess, opts))
+    return browserProcessPromise.then(
+      browserProcess => driver.close(browserProcess, opts),
+      () => {}
+    )
   }
 
   const respawn = ({ force = false } = {}) =>
     !isClosed &&
     Promise.all([
-      browserProcessPromise.then(browser => driver.close(browser, { force })),
+      browserProcessPromise.then(
+        browser => driver.close(browser, { force }),
+        () => {}
+      ),
       (browserProcessPromise = spawn({ respawn: true }))
     ])
 
@@ -81,12 +87,16 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
           version: await browser.version().catch(() => {})
         })
       },
-      () => {}
+      error => {
+        failedLaunches.add(promise)
+        debug('spawn:error', { respawn: isRespawn, message: ensureError(error).message })
+      }
     )
 
     return promise
   }
 
+  const failedLaunches = new WeakSet()
   let browserProcessPromise = spawn()
 
   const createBrowserContext = async contextOpts => {
@@ -110,9 +120,14 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
 
   const getBrowser = async () => {
     if (isClosed) return browserProcessPromise
+    const retryableLaunch = failedLaunches.has(browserProcessPromise)
+      ? browserProcessPromise
+      : undefined
     const browserProcess = await lock(async () => {
-      const browserProcess = await browserProcessPromise
-      if (browserProcess.connected) return browserProcess
+      const browserProcess = await browserProcessPromise.catch(() => {})
+      if (browserProcess?.connected) return browserProcess
+      const isLaunchFailureToShare = !browserProcess && browserProcessPromise !== retryableLaunch
+      if (isLaunchFailureToShare) return browserProcessPromise
       await respawn()
     })
 
