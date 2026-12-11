@@ -1,5 +1,6 @@
 'use strict'
 
+const { setTimeout } = require('timers/promises')
 const { default: test } = require('ava')
 
 const driver = require('../src/driver')
@@ -123,4 +124,24 @@ test('spawn resolves puppeteer, then puppeteer-core, when none is given', async 
     delete require.cache[driverPath]
   }
   t.deepEqual(candidates, ['puppeteer', 'puppeteer-core'])
+})
+
+test('a failed launch does not leave an unhandled rejection', async t => {
+  const unhandled = []
+  const onUnhandledRejection = reason => unhandled.push(reason)
+  process.on('unhandledRejection', onUnhandledRejection)
+  t.teardown(() => process.off('unhandledRejection', onUnhandledRejection))
+
+  const puppeteer = {
+    launch: async () => {
+      throw new Error('launch failed')
+    }
+  }
+  const browserless = require('../src')({ timeout: 1000, puppeteer })
+
+  await t.throwsAsync(browserless.browser(), { message: 'launch failed' })
+  await setTimeout(50)
+  await browserless.close().catch(() => {})
+
+  t.deepEqual(unhandled, [])
 })
