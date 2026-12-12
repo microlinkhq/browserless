@@ -617,6 +617,30 @@ test('shadow trees nested thousands deep are searched for color animations witho
   t.is(read, '#0000FF')
 })
 
+test('slotted text takes its color from the slot it renders in', async t => {
+  const { run } = await openDocument(
+    t,
+    '<span id="own" style="color:#111111">Click me</span><a id="nested" style="color:#111111"><span id="label">Read more</span></a>'
+  )
+  const read = await run((_, { createPaint }) => {
+    const wrap = '<b style="color:#533AFD"><slot></slot></b>'
+    document.getElementById('own').attachShadow({ mode: 'open' }).innerHTML = wrap
+    document.getElementById('label').attachShadow({ mode: 'open' }).innerHTML = wrap
+    const { labelColor, textPaint, textStyleOf } = createPaint()
+    const of = id => {
+      const element = document.getElementById(id)
+      return labelColor(element, window.getComputedStyle(element))
+    }
+    const own = document.getElementById('own')
+    return {
+      own: of('own'),
+      nested: of('nested'),
+      textStyle: textPaint(textStyleOf(own, window.getComputedStyle(own)))
+    }
+  })
+  t.deepEqual(read, { own: '#533AFD', nested: '#533AFD', textStyle: '#533AFD' })
+})
+
 test('a color animation that already finished is read without being replayed', async t => {
   const { page, run } = await openDocument(
     t,

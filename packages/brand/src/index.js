@@ -344,8 +344,8 @@ const run = async (
     return readStates(session, {
       backendNodeIds,
       readCandidates: () => readDocument(readCandidateStates),
-      recordTransitions: () => evaluate(recordRunningTransitions),
-      finishTransitions: () => evaluate(finishForcedTransitions),
+      recordTransitions: () => evaluateMarked(recordRunningTransitions),
+      finishTransitions: () => evaluateMarked(finishForcedTransitions),
       onSettled: async state => {
         fills[state] = await readShownFills(windows)
       },

@@ -67,6 +67,7 @@ module.exports = (
     labelColor,
     settledStyle,
     textPaint,
+    textStyleOf,
     isClippedAway: isPaintClippedAway,
     paintedOpacity,
     opacityChain,
@@ -559,14 +560,15 @@ module.exports = (
     if (isMedia(element)) addLayer(rect, null, element)
     const clippedOut = isClippedOut(element, style, rect)
 
-    const glyphs = textPaint(style)
+    const textual = textStyleOf(element, style)
+    const glyphs = textPaint(textual)
     const characters = readable && glyphs ? paintedTextLength(element) : 0
     if (characters > 0) {
       const heading = /^H[1-6]$/.test(tag)
       add(element.closest('a') ? linkTexts : texts, glyphs, characters * (heading ? 4 : 1))
-      add(families, capFamily(style.fontFamily), characters)
+      add(families, capFamily(textual.fontFamily), characters)
       if (!heading && !element.closest(CODE_SELECTOR)) {
-        add(textStyles, JSON.stringify(textStyle(element, style)), characters)
+        add(textStyles, JSON.stringify(textStyle(element, textual)), characters)
       }
       if (tag === 'A') add(links, glyphs)
     }
@@ -579,17 +581,17 @@ module.exports = (
       element.textContent.trim() &&
       hasPaintedText(element)
     ) {
-      headings[tag] = textStyle(element, style)
+      headings[tag] = textStyle(element, textual)
     }
     if (
       readable &&
       !code &&
       CODE_TAGS.test(tag) &&
-      MONOSPACE.test(style.fontFamily) &&
+      MONOSPACE.test(textual.fontFamily) &&
       element.textContent.trim() &&
       hasPaintedText(element)
     ) {
-      code = textStyle(element, style)
+      code = textStyle(element, textual)
     }
     if (clippedOut) continue
 

@@ -343,12 +343,17 @@ module.exports = function createPaint () {
 
   const textPaint = style => toHex(style.webkitTextFillColor)
 
+  const textStyleOf = (element, style) => {
+    const slot = ownTextNodes(element)[0]?.assignedSlot
+    return slot ? settledStyle(slot) : style
+  }
+
   const labelColor = (element, style) => {
-    if (ownTextLength(element) > 0) return textPaint(style)
+    if (ownTextLength(element) > 0) return textPaint(textStyleOf(element, style))
     const walker = document.createTreeWalker(element, window.NodeFilter.SHOW_TEXT)
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       if (node.textContent.trim() && node.parentElement.checkVisibility()) {
-        return textPaint(settledStyle(node.parentElement))
+        return textPaint(settledStyle(node.assignedSlot ?? node.parentElement))
       }
     }
     return textPaint(style)
@@ -431,26 +436,33 @@ module.exports = function createPaint () {
     }
   }
 
-  const openShadowRoots = () => {
+  const openShadowRoots = (root = document) => {
     const roots = []
-    const scopes = [document]
+    const scopes = [root]
+    const enter = element => {
+      if (!element.shadowRoot) return
+      roots.push(element.shadowRoot)
+      scopes.push(element.shadowRoot)
+    }
+    enter(root)
     while (scopes.length) {
-      for (const element of scopes.pop().querySelectorAll('*')) {
-        if (element.shadowRoot) {
-          roots.push(element.shadowRoot)
-          scopes.push(element.shadowRoot)
-        }
-      }
+      for (const element of scopes.pop().querySelectorAll('*')) enter(element)
     }
     return roots
   }
 
+  const pageAnimations = () =>
+    [document, ...openShadowRoots()].flatMap(scope => scope.getAnimations())
+
+  const animationsUnder = element => [
+    ...element.getAnimations({ subtree: true }),
+    ...openShadowRoots(element).flatMap(root => root.getAnimations())
+  ]
+
   const animatesColor = animation =>
     animation.effect?.getKeyframes().some(keyframe => 'color' in keyframe)
 
-  const pageColorAnimations = forThisTask(() =>
-    [document, ...openShadowRoots()].flatMap(scope => scope.getAnimations()).filter(animatesColor)
-  )
+  const pageColorAnimations = forThisTask(() => pageAnimations().filter(animatesColor))
 
   const flatChildrenOf = element => {
     if (element.shadowRoot) return [...element.shadowRoot.children]
@@ -586,7 +598,10 @@ module.exports = function createPaint () {
     lengthIn,
     lengthTokens,
     parentOf,
+    pageAnimations,
+    animationsUnder,
     textPaint,
+    textStyleOf,
     isClippedAway,
     paintedOpacity,
     opacityChain,

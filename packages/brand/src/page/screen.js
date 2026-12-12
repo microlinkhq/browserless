@@ -14,7 +14,8 @@ const settleScroll = async top => {
 }
 
 const measureScreen = async ({ candidatesKey, top, track = [] }, { createPaint, settleScroll }) => {
-  const { toHex, filterOpacity, opacityChain, shownOpacity, isClippedAway } = createPaint()
+  const { toHex, filterOpacity, opacityChain, shownOpacity, isClippedAway, pageAnimations } =
+    createPaint()
   const layers = globalThis[`${candidatesKey}:layers`] ?? []
   const trackedOpacity = opacityChain()
   const tracked = track.flatMap(index => {
@@ -31,8 +32,7 @@ const measureScreen = async ({ candidatesKey, top, track = [] }, { createPaint, 
   const width = window.innerWidth
   const height = window.innerHeight
   const animatedTargets = new Set(
-    document
-      .getAnimations()
+    pageAnimations()
       .filter(animation => animation.playState === 'running')
       .map(animation => animation.effect?.target)
       .filter(Boolean)
@@ -85,7 +85,8 @@ const candidateBoxes = ({ candidatesKey }) =>
     return { top: rect.top + window.scrollY, bottom: rect.bottom + window.scrollY }
   })
 
-const probeCandidates = async ({ candidatesKey, top }, { settleScroll }) => {
+const probeCandidates = async ({ candidatesKey, top }, { createPaint, settleScroll }) => {
+  const { parentOf, animationsUnder } = createPaint()
   const MIN_INSET = 4
   const AROUND_OFFSET = 3
   const MAX_TEXT_NODES = 20
@@ -124,12 +125,8 @@ const probeCandidates = async ({ candidatesKey, top }, { settleScroll }) => {
   const isAnimating = animation => animation.playState === 'running'
 
   const isUnsettled = element => {
-    if (element.getAnimations({ subtree: true }).some(isAnimating)) return true
-    for (
-      let node = element.parentElement ?? element.getRootNode().host;
-      node;
-      node = node.parentElement ?? node.getRootNode().host
-    ) {
+    if (animationsUnder(element).some(isAnimating)) return true
+    for (let node = parentOf(element); node; node = parentOf(node)) {
       if (node.getAnimations().some(isAnimating)) return true
     }
     return false

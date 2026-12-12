@@ -3375,6 +3375,24 @@ test('only faded floating boxes laid side by side are tiles, not stacked menu pa
   t.deepEqual(await tiledFlags(box(0) + box(320, 'position:relative')), [false])
 })
 
+test('slotted text is counted in the color and font of the slot it renders in', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      html(`<p id="host" style="color:#222222;font-family:serif">${LOREM}</p>
+      <script>document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML = '<span style="color:#533AFD;font-family:monospace"><slot></slot></span>'</script>`)
+    )
+  )
+  const raw = await collectRaw(page)
+  const texts = raw.texts.map(([hex]) => hex)
+  const families = raw.families.map(([family]) => family)
+  t.true(texts.includes('#533AFD'), JSON.stringify(raw.texts))
+  t.false(texts.includes('#222222'))
+  t.true(families.includes('monospace'), JSON.stringify(raw.families))
+  t.false(families.includes('serif'))
+})
+
 test('faded floating boxes laid side by side at the top of a shadow tree are tiles', async t => {
   const box = left =>
     `<div style="position:absolute;top:1200px;left:${left}px;width:300px;height:300px;background:#2ECC71;opacity:0"></div>`

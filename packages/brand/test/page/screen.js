@@ -89,3 +89,49 @@ test('a control is probed on both sides of its label, and beside it on the side 
   t.is(flush, null)
   t.deepEqual(emptyGraphic?.inside, expected[4].inside)
 })
+
+const SHADOW_SPIN =
+  '<style>@keyframes spin { to { transform: rotate(1turn) } }</style><div style="animation:spin 10s linear infinite"><slot></slot></div>'
+
+test('a control is left unprobed while its shadow wrapper or its own shadow tree animates', async t => {
+  const { run } = await openDocument(
+    t,
+    `<div id="wrapping"><a class="c" style="${CONTROL};left:100px;padding:10px 30px">Go</a></div>
+    <brand-button id="owning" class="c" style="${CONTROL};left:300px;padding:10px 30px">Go</brand-button>
+    <a class="c" style="${CONTROL};left:500px;padding:10px 30px">Go</a>`
+  )
+  await run(spin => {
+    document.getElementById('wrapping').attachShadow({ mode: 'open' }).innerHTML = spin
+    document.getElementById('owning').attachShadow({ mode: 'open' }).innerHTML = spin
+  }, SHADOW_SPIN)
+  await track(run, '.c')
+  const { points } = await run(probeCandidates, { candidatesKey: KEY, top: 0 })
+  t.deepEqual(
+    points.map(point => point !== null),
+    [false, false, true]
+  )
+})
+
+test('a layer animating inside a shadow tree is unsettled on its screen', async t => {
+  const { run } = await openDocument(
+    t,
+    '<div id="host"></div><div class="layer" style="position:absolute;top:200px;width:100px;height:40px;background:#E11D48"></div>'
+  )
+  await run(() => {
+    document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML =
+      '<style>@keyframes spin { to { transform: rotate(1turn) } }</style><div class="inner" style="width:100px;height:40px;background:#533AFD;animation:spin 10s linear infinite"></div>'
+  })
+  await run(
+    ({ key }) => {
+      const elements = [
+        document.getElementById('host').shadowRoot.querySelector('.inner'),
+        document.querySelector('.layer')
+      ]
+      globalThis[key] = elements
+      globalThis[`${key}:layers`] = elements
+    },
+    { key: KEY }
+  )
+  const { unsettled } = await run(measureScreen, { candidatesKey: KEY, top: 0 })
+  t.deepEqual(unsettled, [0])
+})
