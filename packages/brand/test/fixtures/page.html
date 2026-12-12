@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>brand fixture</title>
+<link rel="stylesheet" href="{{CROSS_ORIGIN}}/style.css">
+<style>
+  :root { --border: #E5EDF5; --tw-ring-color: #3B82F6; --page-max-width: 1080px; --brand-font: Georgia, serif; }
+  * { box-sizing: border-box; margin: 0; }
+  body { font-family: Helvetica, Arial, sans-serif; background: #FFFFFF; }
+  header { position: sticky; top: 0; height: 64px; padding: 16px 24px; background: #FFFFFF; display: flex; gap: 24px; }
+  main { color: #061B31; max-width: 1080px; margin: 0 auto; padding: 32px 24px; }
+  h1 { font-size: 48px; font-weight: 300; line-height: 1.15; letter-spacing: -0.96px; margin-bottom: 24px; }
+  h2 { font-size: 32px; font-weight: 300; line-height: 1.1; margin-bottom: 16px; }
+  .lead { font-size: 22px; font-weight: 300; line-height: 1.1; margin-bottom: 32px; }
+  p { font-size: 16px; font-weight: 300; line-height: 1.4; margin-bottom: 16px; }
+  .muted { color: #50617A; }
+  p a { color: #533AFD; text-decoration: none; }
+  .surface { background: #F8FAFD; color: #061B31; padding: 48px 24px; }
+  .band { background: #0D1738; color: #FFFFFF; padding: 64px 24px; }
+  .card { border: 1px solid #E5EDF5; border-radius: 6px; padding: 24px; width: 320px; box-shadow: 0 0 #0000, 0 16px 32px 0 rgba(50, 50, 93, 0.12); }
+  .cards { display: flex; gap: 32px; }
+  .cta { display: inline-block; background: #533AFD; color: #FFFFFF; border-radius: 4px; padding: 15.5px 24px 16.5px; font-size: 16px; text-decoration: none; transition: background-color 150ms ease; }
+  .secondary { display: inline-block; background: #FFFFFF; color: #533AFD; border: 1px solid #B9B9F9; border-radius: 4px; padding: 14.5px 24px 15.5px; text-decoration: none; }
+  .pill { background: #0D1738; color: #FFFFFF; border: 0; border-radius: 9999px; padding: 8px 16px; }
+  .reveal { opacity: 0; }
+  input { border: 1px solid #E5EDF5; border-radius: 8px; padding: 8px 16px; font-size: 16px; }
+  input:focus { border-color: #533AFD; outline: none; }
+  code { font-family: Menlo, monospace; font-size: 14px; }
+  .backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.5); }
+</style>
+</head>
+<body>
+  <header><a href="/">Home</a><a href="/pricing">Pricing</a><a class="cta" href="/signup">Start now</a></header>
+  <main>
+    <h1>Financial infrastructure</h1>
+    <p class="lead">{{LEAD}}</p>
+    <a class="cta" href="/signup">Start now</a>
+    <a class="secondary" href="/sales">Contact sales</a>
+    <button class="pill">Menu</button>
+    <div class="reveal aos-init"><a class="cta" href="/signup">Start now</a></div>
+    <h2>Modular solutions</h2>
+    {{BODY}}
+    <p class="muted">{{MUTED}}</p>
+    <p>Install with <code>npm install brand</code>.</p>
+    <input type="email" placeholder="Email">
+  </main>
+  <section class="surface"><div class="cards"><div class="card"><p>{{CARD}}</p></div><div class="card"><p>{{CARD}}</p></div></div></section>
+  <section class="band"><p>{{CARD}}</p></section>
+  <div class="backdrop"></div>
+</body>
+</html>

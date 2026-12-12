@@ -1,0 +1,422 @@
+'use strict'
+
+const { default: test } = require('ava')
+
+const deriveTypography = require('../../src/derive/typography')
+const { raw, style } = require('./_fixture')
+
+test('font family names drop builder hashes, aliases and quotes', t => {
+  t.is(deriveTypography.cleanFamily('__Inter_a1b2c3'), 'Inter')
+  t.is(deriveTypography.cleanFamily('"wfont_1a2b3c_Brand"'), 'Brand')
+  t.deepEqual(deriveTypography.splitStack('__Inter_a1b2c3, __Inter_Fallback_a1b2c3, sans-serif'), [
+    'Inter',
+    'sans-serif'
+  ])
+})
+
+test('a system stack reports system-ui', t => {
+  const { scale } = deriveTypography(
+    raw({
+      textStyles: [[style({ family: '-apple-system, "Segoe UI", Roboto, sans-serif' }), 900]]
+    })
+  )
+  t.is(scale.body.font, 'system-ui')
+})
+
+test('body is the style covering the most characters, not the first paragraph', t => {
+  const lead = style({ size: 32, lineHeight: 36 })
+  const body = style({ size: 16 })
+  const { scale } = deriveTypography(
+    raw({
+      textStyles: [
+        [body, 4000],
+        [lead, 600]
+      ],
+      headings: { H1: style({ size: 48 }) }
+    })
+  )
+  t.is(scale.body.size, 16)
+  t.is(scale.lead.size, 32)
+})
+
+test('lead and small need at least 200 characters', t => {
+  const { scale } = deriveTypography(
+    raw({
+      textStyles: [
+        [style({ size: 16 }), 4000],
+        [style({ size: 20 }), 150],
+        [style({ size: 12 }), 250]
+      ]
+    })
+  )
+  t.is(scale.lead, null)
+  t.is(scale.small.size, 12)
+})
+
+test('display is a style larger than h1', t => {
+  const { scale } = deriveTypography(
+    raw({
+      textStyles: [
+        [style({ size: 16 }), 4000],
+        [style({ size: 96 }), 24]
+      ],
+      headings: { H1: style({ size: 48 }) }
+    })
+  )
+  t.is(scale.display.size, 96)
+})
+
+test('the rendered family is the first loaded one in the stack', t => {
+  const { scale } = deriveTypography(
+    raw({
+      textStyles: [[style({ family: 'Missing, "Brand Sans", sans-serif' }), 900]],
+      fonts: [{ family: 'Brand Sans', weight: '400', style: 'normal', loaded: true }]
+    })
+  )
+  t.is(scale.body.font, 'Brand Sans')
+})
+
+test('a face covering only a few characters is a patch, not the rendered family', t => {
+  const { scale, fonts } = deriveTypography(
+    raw({
+      families: [['"Brand Sans", "Backtick Fix", sans-serif', 900]],
+      textStyles: [[style({ family: '"Brand Sans", "Backtick Fix", sans-serif' }), 900]],
+      fonts: [
+        {
+          family: 'Backtick Fix',
+          weight: '400',
+          style: 'normal',
+          unicodeRange: 'U+60',
+          loaded: true
+        }
+      ]
+    })
+  )
+  t.is(scale.body.font, 'Brand Sans')
+  t.deepEqual(
+    fonts.map(({ family }) => family),
+    ['Brand Sans']
+  )
+})
+
+test('a subset face covering a whole script is not a patch', t => {
+  const { scale } = deriveTypography(
+    raw({
+      textStyles: [[style({ family: '"Brand Sans", sans-serif' }), 900]],
+      fonts: [
+        {
+          family: 'Brand Sans',
+          weight: '400',
+          style: 'normal',
+          unicodeRange: 'U+0000-00FF, U+0131, U+2000-206F',
+          loaded: true
+        }
+      ]
+    })
+  )
+  t.is(scale.body.font, 'Brand Sans')
+})
+
+test('fonts report variable ranges, files, source and role', t => {
+  const { fonts } = deriveTypography(
+    raw({
+      families: [
+        ['"Brand Sans", sans-serif', 900],
+        ['Menlo, monospace', 100]
+      ],
+      textStyles: [[style({ family: '"Brand Sans", sans-serif' }), 900]],
+      code: style({ family: 'Menlo, monospace', size: 14 }),
+      fonts: [{ family: 'Brand Sans', weight: '100 900', style: 'normal', loaded: true }]
+    }),
+    {
+      fontFaces: [
+        {
+          family: 'Brand Sans',
+          url: 'https://fonts.gstatic.com/s/brand.woff2',
+          format: 'woff2',
+          weight: '100 900',
+          style: 'normal'
+        }
+      ]
+    }
+  )
+  t.deepEqual(fonts[0], {
+    family: 'Brand Sans',
+    role: 'sans',
+    fallbacks: ['sans-serif'],
+    variable: true,
+    weights: [100, 900],
+    source: 'google',
+    files: [
+      {
+        url: 'https://fonts.gstatic.com/s/brand.woff2',
+        format: 'woff2',
+        weight: '100 900',
+        style: 'normal'
+      }
+    ]
+  })
+  t.like(fonts[1], { family: 'Menlo', role: 'mono', source: 'system' })
+})
+
+test('a family under 2% of the text is dropped unless it sets h1', t => {
+  const heading = '"Display Face", serif'
+  const { fonts } = deriveTypography(
+    raw({
+      families: [
+        ['Inter, sans-serif', 9900],
+        ['Embed, sans-serif', 50],
+        [heading, 50]
+      ],
+      textStyles: [[style(), 9900]],
+      headings: { H1: style({ family: heading, size: 48 }) }
+    })
+  )
+  t.deepEqual(
+    fonts.map(({ family, role }) => [family, role]),
+    [
+      ['Inter', 'sans'],
+      ['Display Face', 'serif']
+    ]
+  )
+})
+
+test('weight keywords map to numbers', t => {
+  const fonts = family => [
+    { family, weight: 'bold', style: 'normal', loaded: true },
+    { family, weight: 'normal', style: 'normal', loaded: true }
+  ]
+  const {
+    fonts: [font]
+  } = deriveTypography(
+    raw({
+      families: [['F, sans-serif', 1000]],
+      textStyles: [[style({ family: 'F, sans-serif' }), 1000]],
+      fonts: fonts('F')
+    })
+  )
+  t.deepEqual(font.weights, [400, 700])
+})
+
+test('a web font that failed to load is not the rendered family', t => {
+  const { scale } = deriveTypography(
+    raw({
+      textStyles: [[style({ family: 'Broken, Arial, sans-serif' }), 900]],
+      fonts: [{ family: 'Broken', weight: '400', style: 'normal', loaded: false }]
+    })
+  )
+  t.is(scale.body.font, 'Arial')
+})
+
+test('font files keep one latin file per weight and style', t => {
+  const face = (weight, subset, unicodeRange) => ({
+    family: 'Inter',
+    url: `https://fonts.gstatic.com/s/inter-${weight}-${subset}.woff2`,
+    format: 'woff2',
+    weight,
+    style: 'normal',
+    unicodeRange
+  })
+  const fontFaces = ['400', '700'].flatMap(weight => [
+    face(weight, 'cyrillic', 'U+0301, U+0400-045F'),
+    face(weight, 'greek', 'U+0370-03FF'),
+    face(weight, 'latin', 'U+0000-00FF, U+0131')
+  ])
+  const { fonts } = deriveTypography(
+    raw({
+      families: [['Inter, sans-serif', 1000]],
+      textStyles: [[style(), 1000]],
+      fonts: [{ family: 'Inter', weight: '400', style: 'normal', loaded: true }]
+    }),
+    { fontFaces }
+  )
+  t.deepEqual(
+    fonts[0].files.map(({ url }) => url.split('/').pop()),
+    ['inter-400-latin.woff2', 'inter-700-latin.woff2']
+  )
+})
+
+test('display needs at least 20 characters', t => {
+  const { scale } = deriveTypography(
+    raw({
+      textStyles: [
+        [style({ size: 16 }), 4000],
+        [style({ size: 200 }), 3]
+      ],
+      headings: { H1: style({ size: 48 }) }
+    })
+  )
+  t.is(scale.display, null)
+})
+
+test('hashed next/font families match their font files', t => {
+  const { fonts } = deriveTypography(
+    raw({
+      families: [['__Inter_a64ecd, __Inter_Fallback_a64ecd, sans-serif', 1000]],
+      textStyles: [
+        [style({ family: '__Inter_a64ecd, __Inter_Fallback_a64ecd, sans-serif' }), 1000]
+      ],
+      fonts: [{ family: '__Inter_a64ecd', weight: '100 900', style: 'normal', loaded: true }]
+    }),
+    {
+      fontFaces: [
+        {
+          family: '__Inter_a64ecd',
+          url: 'https://example.com/_next/static/media/inter.woff2',
+          format: 'woff2',
+          weight: '100 900',
+          style: 'normal',
+          unicodeRange: null
+        }
+      ]
+    }
+  )
+  t.like(fonts[0], { family: 'Inter', variable: true, source: 'self-hosted' })
+  t.is(fonts[0].files.length, 1)
+})
+
+test('font files are capped at twelve', t => {
+  const fontFaces = Array.from({ length: 20 }, (_, index) => ({
+    family: 'Inter',
+    url: `https://example.com/inter-${index}.woff2`,
+    format: 'woff2',
+    weight: String((index + 1) * 50),
+    style: 'normal',
+    unicodeRange: null
+  }))
+  const { fonts } = deriveTypography(
+    raw({
+      families: [['Inter, sans-serif', 1000]],
+      textStyles: [[style(), 1000]],
+      fonts: [{ family: 'Inter', weight: '400', style: 'normal', loaded: true }]
+    }),
+    { fontFaces }
+  )
+  t.is(fonts[0].files.length, 12)
+})
+
+test('thousands of giant font stacks derive in linear time', t => {
+  const stack = index => `${String(index).padStart(6, '0')}${', X'.repeat(10000)}, sans-serif`
+  const families = Array.from({ length: 2000 }, (_, index) => [stack(index), 10])
+  const textStyles = families.map(([family]) => [style({ family }), 10])
+  const faces = families.map((_, index) => ({
+    family: `${'F'.repeat(20000)}${index}`,
+    weight: '400',
+    style: 'normal',
+    loaded: true
+  }))
+  const started = Date.now()
+  const { fonts } = deriveTypography(raw({ families, textStyles, fonts: faces }))
+  t.true(Date.now() - started < 1000, `took ${Date.now() - started}ms`)
+  t.true(fonts.every(({ fallbacks }) => fallbacks.join(', ').length <= 1000))
+})
+
+test('builder-hash-shaped family names clean in linear time', t => {
+  const family = index => `__${'_'.repeat(490)}${'a'.repeat(490)}!${index}`
+  const fontFaces = Array.from({ length: 1000 }, (_, index) => ({
+    family: family(index),
+    url: `https://example.com/${index}.woff2`,
+    format: 'woff2',
+    weight: '400',
+    style: 'normal',
+    unicodeRange: null
+  }))
+  const fonts = fontFaces
+    .slice(0, 200)
+    .map(({ family }) => ({ family, weight: '400', style: 'normal', loaded: true }))
+  const started = Date.now()
+  deriveTypography(raw({ fonts }), { fontFaces })
+  t.true(Date.now() - started < 150, `took ${Date.now() - started}ms`)
+})
+
+test('thousands of giant stylesheet face families derive in linear time', t => {
+  const fontFaces = Array.from({ length: 1000 }, (_, index) => ({
+    family: `${'F'.repeat(20000)}${index}`,
+    url: `https://example.com/${index}.woff2`,
+    format: 'woff2',
+    weight: '400',
+    style: 'normal',
+    unicodeRange: null
+  }))
+  const started = Date.now()
+  deriveTypography(raw({ families: [['Inter, sans-serif', 100]], textStyles: [[style(), 100]] }), {
+    fontFaces
+  })
+  t.true(Date.now() - started < 150, `took ${Date.now() - started}ms`)
+})
+
+test('the body font keeps its role when an inline code element is set in it', t => {
+  const { fonts } = deriveTypography(
+    raw({
+      families: [['Inter, sans-serif', 900]],
+      textStyles: [[style(), 900]],
+      headings: { H1: style({ size: 48 }) },
+      code: style({ family: 'Inter, sans-serif', size: 14 })
+    })
+  )
+  t.is(fonts.find(font => font.family === 'Inter').role, 'sans')
+})
+
+test('a font stack with thousands of names only splits its first names', t => {
+  const stack = ['Inter', ...Array.from({ length: 20000 }, (_, index) => `f${index}`)].join(',')
+  const { fonts } = deriveTypography(
+    raw({ families: [[stack, 100]], textStyles: [[style({ family: stack }), 100]] })
+  )
+  t.true(fonts[0].fallbacks.length < 16)
+})
+
+test('a builder prefix with a short or non-hex hash is a real family name', t => {
+  t.is(deriveTypography.cleanFamily('__Inter_abc'), '__Inter_abc')
+  t.is(deriveTypography.cleanFamily('__Inter_zzzzzz'), '__Inter_zzzzzz')
+})
+
+test('a loaded web font with no stylesheet file is still self-hosted', t => {
+  const stack = 'Brand Sans, sans-serif'
+  const { fonts } = deriveTypography(
+    raw({
+      families: [[stack, 500]],
+      textStyles: [[style({ family: stack }), 500]],
+      fonts: [{ family: 'Brand Sans', weight: '400', style: 'normal', loaded: true }]
+    })
+  )
+  t.is(fonts[0].source, 'self-hosted')
+})
+
+test('a Latin file is kept over another subset of the same variant', t => {
+  const stack = 'Brand Sans, sans-serif'
+  const face = (url, unicodeRange) => ({
+    family: 'Brand Sans',
+    url,
+    format: 'woff2',
+    weight: '400',
+    style: 'normal',
+    unicodeRange
+  })
+  const { fonts } = deriveTypography(
+    raw({
+      families: [[stack, 500]],
+      textStyles: [[style({ family: stack }), 500]],
+      fonts: [{ family: 'Brand Sans', weight: '400', style: 'normal', loaded: true }]
+    }),
+    {
+      fontFaces: [
+        face('https://example.com/latin.woff2', 'U+0000-00FF'),
+        face('https://example.com/cyrillic.woff2', 'U+0400-045F'),
+        face('https://example.com/latin-again.woff2', 'U+0000-00FF')
+      ]
+    }
+  )
+  t.deepEqual(
+    fonts[0].files.map(({ url }) => url),
+    ['https://example.com/latin.woff2']
+  )
+})
+
+test('a font stack past the length cap is cut at its last whole family', t => {
+  const stack = `${'A'.repeat(10)}, ${'B'.repeat(2000)}`
+  const { fonts } = deriveTypography(
+    raw({ families: [[stack, 500]], textStyles: [[style({ family: stack }), 500]] })
+  )
+  t.is(fonts[0].family, 'A'.repeat(10))
+  t.deepEqual(fonts[0].fallbacks, [])
+})

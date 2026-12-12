@@ -7,6 +7,8 @@ const { createServer } = require('http')
 
 const { withOfflineArgs } = require('./offline')
 
+const LOOPBACK = '127.0.0.1'
+
 const closeServer = server => require('util').promisify(server.close.bind(server))()
 
 const runServer = async (t, handler) => {
@@ -20,8 +22,7 @@ const runServer = async (t, handler) => {
     }
   })
 
-  const url = await listen(server)
-  url.hostname = '127.0.0.1'
+  const url = await listen(server, 0, LOOPBACK)
 
   t.teardown(() => closeServer(server))
   return url.toString()

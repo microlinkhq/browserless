@@ -1,0 +1,57 @@
+{
+  "name": "@browserless/brand",
+  "description": "Extract the design of any website: colors, typography, spacing, radius, shadows, breakpoints and components with hover and focus states.",
+  "homepage": "https://browserless.js.org",
+  "version": "15.0.14",
+  "main": "src",
+  "author": {
+    "email": "hello@microlink.io",
+    "name": "microlink.io",
+    "url": "https://microlink.io"
+  },
+  "repository": {
+    "directory": "packages/brand",
+    "type": "git",
+    "url": "git+https://github.com/microlinkhq/browserless.git#master"
+  },
+  "bugs": {
+    "url": "https://github.com/microlinkhq/browserless/issues"
+  },
+  "keywords": [
+    "brand",
+    "browserless",
+    "chrome",
+    "design",
+    "design-tokens",
+    "headless",
+    "puppeteer",
+    "styleguide"
+  ],
+  "dependencies": {
+    "@browserless/errors": "workspace:*",
+    "@browserless/goto": "workspace:*",
+    "@browserless/screenshot": "workspace:*",
+    "p-timeout": "~8.1.0",
+    "sharp": "~0.35.5",
+    "ws": "~8.23.0"
+  },
+  "devDependencies": {
+    "@browserless/test": "workspace:*",
+    "ava": "8"
+  },
+  "engines": {
+    "node": ">= 24"
+  },
+  "files": [
+    "src"
+  ],
+  "scripts": {
+    "test": "ava && BRAND_TRANSPORT=websocket ava test/index.js"
+  },
+  "license": "MIT",
+  "ava": {
+    "serial": true,
+    "timeout": "2m",
+    "workerThreads": false
+  }
+}

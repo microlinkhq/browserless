@@ -1,0 +1,3702 @@
+'use strict'
+
+const sessionModule = require('../src/session')
+const { MAX_SESSION_BYTES } = require('../src')
+const { MAX_TALLY_ENTRIES, MAX_FAMILY_LENGTH, MAX_FONT_FACES } = require('../src/limits')
+
+const { MAX_MESSAGE_BYTES } = sessionModule
+
+const TRANSPORT = process.env.BRAND_TRANSPORT ?? 'pipe'
+const { withOfflineArgs } = require('@browserless/test/offline')
+const { demuxPipe } = require('../src/session/demux')
+const { getBrowserContext } = require('@browserless/test/create')({
+  timeout: 120000,
+  pipe: TRANSPORT === 'pipe'
+})
+const { default: test } = require('ava')
+
+const createBrand = require('..')
+const { serveFixture, servePage, serveRoutes, LOREM } = require('./_fixture')
+const { findScrollingLayers } = require('../src/page/scrolling-layers')
+
+const openPage = async t => {
+  const browserless = await getBrowserContext(t)
+  const page = await browserless.page()
+  t.teardown(() => page.isClosed() || page.close())
+  return { page, brand: createBrand({ goto: browserless.goto }) }
+}
+
+const extract = async (t, url, opts) => {
+  const { page, brand } = await openPage(t)
+  return brand(page)(url, opts)
+}
+
+const html = body => `<!doctype html><html><head><meta charset="utf-8"><style>
+  body { margin: 0; font-family: Helvetica, sans-serif; color: #111111; }
+  .button { display: inline-block; padding: 12px 24px; color: #FFFFFF; text-decoration: none; }
+</style></head><body><p>${LOREM.repeat(4)}</p>${body}</body></html>`
+
+test('colors: roles from paint, text and controls', async t => {
+  const { colors } = await extract(t, await serveFixture(t))
+  t.like(colors, {
+    primary: '#533AFD',
+    accent: null,
+    background: '#FFFFFF',
+    surface: '#F8FAFD',
+    inverse: '#0D1738',
+    text: '#061B31',
+    textMuted: '#50617A',
+    border: '#E5EDF5'
+  })
+  t.is(colors.palette[0].hex, '#FFFFFF')
+  t.false(colors.palette.some(({ hex }) => hex.startsWith('#000000')))
+  t.deepEqual(colors.variables, {
+    '--border': '#E5EDF5',
+    '--brand-font': 'Georgia, serif',
+    '--page-max-width': '1080px'
+  })
+})
+
+test('typography: scale by characters and fonts by usage', async t => {
+  const { typography } = await extract(t, await serveFixture(t))
+  t.like(typography.scale, {
+    h1: { font: 'Helvetica', size: 48, weight: 300, lineHeight: 55.2, letterSpacing: -0.96 },
+    h2: { size: 32 },
+    lead: { size: 22 },
+    body: { font: 'Helvetica', size: 16, weight: 300, lineHeight: 22.4, letterSpacing: 0 },
+    code: { font: 'Menlo', size: 14 }
+  })
+  t.is(typography.scale.h3, null)
+  t.deepEqual(
+    typography.fonts.map(({ family, role }) => [family, role]),
+    [
+      ['Helvetica', 'sans'],
+      ['Menlo', 'mono']
+    ]
+  )
+})
+
+test('layout: spacing, radius, shadows, width, and breakpoints from a cross-origin sheet', async t => {
+  const { layout } = await extract(t, await serveFixture(t))
+  t.deepEqual(layout, {
+    spacing: { base: 8, scale: [8, 16, 24, 32, 48, 64] },
+    radius: { scale: [4, 6, 8], full: true },
+    shadows: ['0 16px 32px 0 #32325D1F'],
+    maxWidth: 1080,
+    breakpoints: [768, 1024, 1440],
+    motion: { durations: [150], easings: ['ease'] }
+  })
+})
+
+test('components: buttons with forced hover, input with forced focus, card and nav', async t => {
+  const { components } = await extract(t, await serveFixture(t))
+  t.deepEqual(components.button.primary, {
+    background: '#533AFD',
+    color: '#FFFFFF',
+    radius: 4,
+    padding: [15.5, 24, 16.5, 24],
+    size: 16,
+    weight: 400,
+    border: null,
+    hover: { background: '#4434D4' }
+  })
+  t.like(components.button.secondary, {
+    background: '#FFFFFF',
+    color: '#533AFD',
+    border: '1px solid #B9B9F9'
+  })
+  t.deepEqual(components.link, { color: '#533AFD', decoration: 'none' })
+  t.like(components.input, {
+    border: '1px solid #E5EDF5',
+    radius: 8,
+    focus: { borderColor: '#533AFD' }
+  })
+  t.deepEqual(components.card, {
+    background: null,
+    radius: 6,
+    padding: [24, 24, 24, 24],
+    border: '1px solid #E5EDF5',
+    shadow: '0 16px 32px 0 #32325D1F'
+  })
+  t.deepEqual(components.nav, { height: 64, background: '#FFFFFF', sticky: true })
+})
+
+test('hidden controls never count, a control revealed once it is scrolled into view does', async t => {
+  const url = await servePage(
+    t,
+    html(`
+      <nav style="display:none"><a class="button" style="background:#E11D48" href="/a">Hidden</a></nav>
+      <div style="visibility:hidden"><a class="button" style="background:#F59E0B" href="/b">Closed</a></div>
+      <div style="opacity:0"><a class="button" style="background:#22C55E" href="/c">Faded</a></div>
+      <div class="aos-init" style="opacity:0"><a class="button" style="background:#A855F7" href="/e">Never revealed</a></div>
+      <div style="height:2000px"></div>
+      <div class="aos-init" id="reveal" style="opacity:0"><a class="button" style="background:#0EA5E9" href="/d">Reveal</a></div>
+      <script>
+        new IntersectionObserver(entries => entries.forEach(entry => {
+          if (entry.isIntersecting) entry.target.style.opacity = '1'
+        })).observe(document.getElementById('reveal'))
+      </script>
+    `)
+  )
+  const { colors, components } = await extract(t, url)
+  t.is(colors.primary, '#0EA5E9')
+  t.is(components.button.primary.background, '#0EA5E9')
+  t.is(components.button.secondary, null)
+})
+
+test('the browser default link blue is never primary', async t => {
+  const url = await servePage(t, html('<p><a href="/docs">Read the docs</a></p>'))
+  const { colors, components } = await extract(t, url)
+  t.is(colors.primary, null)
+  t.is(components.link.color, '#0000EE')
+})
+
+test('extraction leaves the page as it found it', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      html(`<style>.cta { transition: background 200ms ease } .cta:hover { background: #4434D4 }</style>
+        <a class="button cta" style="background:#533AFD" href="/x">Start now</a>`)
+    )
+  )
+  await createBrand.extract(page)
+  const leftovers = await page.evaluate(() => {
+    const cta = document.querySelector('.cta')
+    return {
+      transition: window.getComputedStyle(cta).transitionDuration,
+      hovered: document.querySelectorAll(':hover:not(html):not(body)').length,
+      focused: document.activeElement === document.body
+    }
+  })
+  t.deepEqual(leftovers, { transition: '0.2s', hovered: 0, focused: true })
+  const candidates = await page
+    .mainFrame()
+    .isolatedRealm()
+    .evaluate(() =>
+      Object.keys(globalThis).some(key => key.startsWith('__browserlessBrandCandidates'))
+    )
+  t.false(candidates)
+})
+
+test('a disabled group is left out of the result', async t => {
+  const brand = await extract(t, await serveFixture(t), {
+    groups: { components: false, layout: false }
+  })
+  t.deepEqual(Object.keys(brand), ['colors', 'typography', 'partial'])
+})
+
+test('extract reads a page that is already prepared', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await serveFixture(t))
+  const { colors, partial } = await createBrand.extract(page)
+  t.is(colors.primary, '#533AFD')
+  t.false(partial)
+})
+
+test('a control mid entrance animation counts on a page whose animations still run', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      html(`<style>@keyframes enter { from { opacity: 0 } to { opacity: 1 } }</style>
+        <div style="opacity:0;animation:enter 1s 60s forwards"><a class="button" style="background:#0EA5E9" href="/d">Enter</a></div>
+        <div style="opacity:0"><a class="button" style="background:#22C55E" href="/c">Faded</a></div>`)
+    )
+  )
+  const { colors } = await createBrand.extract(page)
+  t.is(colors.primary, '#0EA5E9')
+})
+
+const HTML = { 'content-type': 'text/html' }
+const CSS = { 'content-type': 'text/css' }
+
+test('hover is forced on a page whose Content-Security-Policy blocks inline styles', async t => {
+  const url = await serveRoutes(t, {
+    '/': {
+      headers: { ...HTML, 'content-security-policy': "style-src 'self'" },
+      body: '<!doctype html><link rel="stylesheet" href="/site.css"><a class="button" href="/x">Start now</a>'
+    },
+    '/site.css': {
+      headers: CSS,
+      body: '.button { display: inline-block; padding: 12px 24px; background: #E11D48; color: #FFFFFF; transition: background-color 5s; } .button:hover { background: #9F1239; }'
+    }
+  })
+  const { components } = await extract(t, url)
+  t.deepEqual(components.button.primary.hover, { background: '#9F1239' })
+})
+
+test('the page never sees the extraction', async t => {
+  const { page } = await openPage(t)
+  const url = await servePage(
+    t,
+    html(`<a class="button" style="background:#E11D48" href="/x">Start now</a>
+      <script>
+        window.records = []
+        new MutationObserver(records => window.records.push(...records.map(r => r.type + ':' + (r.attributeName || r.target.nodeName))))
+          .observe(document, { subtree: true, childList: true, attributes: true })
+      </script>`)
+  )
+  await page.goto(url)
+  await createBrand.extract(page)
+  t.deepEqual(await page.evaluate(() => window.records), [])
+})
+
+test('an SVG document returns a result instead of throwing', async t => {
+  const url = await serveRoutes(t, {
+    '/logo.svg': {
+      headers: { 'content-type': 'image/svg+xml' },
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="100" height="100" fill="#E11D48"/></svg>'
+    }
+  })
+  const { page } = await openPage(t)
+  await page.goto(url.replace(/\/$/, '') + '/logo.svg')
+  const { colors } = await createBrand.extract(page)
+  t.is(colors.text, null)
+})
+
+test('SVG paths do not use up the element budget', async t => {
+  const paths = '<path d="M0 0h1v1z"/>'.repeat(6000)
+  const url = await servePage(
+    t,
+    html(
+      `<svg width="10" height="10">${paths}</svg><a class="button" style="background:#E11D48" href="/x">Start now</a>`
+    )
+  )
+  const { colors } = await extract(t, url)
+  t.is(colors.primary, '#E11D48')
+})
+
+test('controls inside an open shadow root count', async t => {
+  const url = await servePage(
+    t,
+    html(`<brand-cta></brand-cta><script>
+      customElements.define('brand-cta', class extends HTMLElement {
+        connectedCallback () {
+          this.attachShadow({ mode: 'open' }).innerHTML =
+            '<style>a { display: inline-block; padding: 12px 24px; background: #E11D48; color: #FFFFFF } a:hover { background: #9F1239 }</style><a href="/x">Start now</a>'
+        }
+      })
+    </script>`)
+  )
+  const { colors, components } = await extract(t, url)
+  t.is(colors.primary, '#E11D48')
+  t.deepEqual(components.button.primary.hover, { background: '#9F1239' })
+})
+
+test('a visually hidden heading is not the h1', async t => {
+  const url = await servePage(
+    t,
+    html(`<h1 style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);font-size:32px">Skip</h1>
+      <h1 style="font-size:56px">Real hero</h1>`)
+  )
+  const { typography } = await extract(t, url)
+  t.is(typography.scale.h1.size, 56)
+})
+
+test('a call to action after many navigation pills is still the primary button', async t => {
+  const pills = Array.from(
+    { length: 14 },
+    (_, index) =>
+      `<a class="button" style="background:#202020;padding-left:${
+        10 + index
+      }px" href="/${index}">Item</a>`
+  ).join('')
+  const url = await servePage(
+    t,
+    html(`<nav>${pills}</nav><a class="button" style="background:#E11D48" href="/x">Start now</a>`)
+  )
+  const { components } = await extract(t, url)
+  t.is(components.button.primary.background, '#E11D48')
+})
+
+test('a transparent focus outline is not reported', async t => {
+  const url = await servePage(
+    t,
+    html(`<style>
+      input { border: 1px solid #DDDDDD; padding: 8px 16px }
+      input:focus { outline: 2px solid transparent; border-color: #E11D48 }
+    </style><input type="email">`)
+  )
+  const { components } = await extract(t, url)
+  t.deepEqual(components.input.focus, { borderColor: '#E11D48' })
+})
+
+test('a translucent modern color keeps the channels of its opaque form', async t => {
+  const url = await servePage(
+    t,
+    html(`<div style="height:400px;background:oklch(0.6 0.2 270 / 0.5)"></div>
+      <div style="height:400px;background:oklch(0.6 0.2 270)"></div>`)
+  )
+  const { colors } = await extract(t, url)
+  const hexes = colors.palette.map(({ hex }) => hex)
+  t.true(hexes.includes('#5471F5'))
+  t.true(hexes.includes('#5471F580'))
+})
+
+test('unresolvable variables are dropped, not painted black', async t => {
+  const url = await servePage(
+    t,
+    html('<style>:root { --a: currentColor; --b: CanvasText; --c: #E11D48 }</style>')
+  )
+  const { colors } = await extract(t, url)
+  t.deepEqual(colors.variables, { '--c': '#E11D48' })
+})
+
+test('stylesheets of a child frame are not the page design', async t => {
+  const url = await serveRoutes(t, {
+    '/': { headers: HTML, body: html('<iframe src="/child"></iframe>') },
+    '/child': {
+      headers: HTML,
+      body: '<style>@media (min-width: 777px) { a { color: red } } a { transition: color 9s }</style><a>child</a>'
+    }
+  })
+  const { layout } = await extract(t, url)
+  t.deepEqual(layout.breakpoints, [])
+  t.is(layout.motion, null)
+})
+
+test('line-height normal is measured from the rendered line', async t => {
+  const url = await servePage(t, html(''))
+  const { page, brand } = await openPage(t)
+  const { typography } = await brand(page)(url)
+  const rendered = await page.evaluate(() => {
+    const range = document.createRange()
+    range.selectNodeContents(document.querySelector('p').firstChild)
+    return Math.round(range.getClientRects()[0].height * 100) / 100
+  })
+  t.is(typography.scale.body.lineHeight, rendered)
+})
+
+test('colors convert to uppercase hex, null when unparseable or invisible', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, html('')))
+  const createPaint = require('../src/page/paint')
+  const values = [
+    'not-a-color',
+    'rgb(0 0 0)',
+    'oklch(0.6 0.2 270 / 0.5)',
+    'rgba(255, 0, 0, 0.001)',
+    'rgb(255 0 0 / 0.1%)',
+    'rgba(255, 0, 0, 0.999)'
+  ]
+  const colors = await page.evaluate(`${JSON.stringify(values)}.map((${createPaint})().toHex)`)
+  t.deepEqual(colors, [null, '#000000', '#5471F580', null, null, '#FF0000'])
+})
+
+test('a document without a root element returns an empty result', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, html('<script>document.documentElement.remove()</script>')))
+  const { colors, components } = await createBrand.extract(page)
+  t.is(colors.primary, null)
+  t.is(components.button, null)
+})
+
+test('a page that blocks its main thread times out instead of hanging', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(t, html('<script>setTimeout(() => { while (true) {} }, 50)</script>'))
+  )
+  await new Promise(resolve => setTimeout(resolve, 200))
+  const started = Date.now()
+  await t.throwsAsync(createBrand.extract(page, { timeout: 1000 }), { code: 'EBRWSRTIMEOUT' })
+  t.true(Date.now() - started < 3000)
+})
+
+test('a focus ring drawn with box-shadow is a focus state', async t => {
+  const url = await servePage(
+    t,
+    html(`<style>input { border: 1px solid #CBD5E1; background: #FFFFFF; padding: 8px }
+      input:focus { outline: none; box-shadow: 0 0 0 3px #93C5FD }</style>
+      <input type="text" placeholder="Email">`)
+  )
+  const { components } = await extract(t, url)
+  t.deepEqual(components.input.focus, { shadow: '0 0 0 3px #93C5FD' })
+})
+
+test('hover is read where a transition ends, in shadow roots and against an important transition', async t => {
+  const url = await servePage(
+    t,
+    html(`<style>.b { background-color: #533AFD; transition: background-color 5s !important } .b:hover { background-color: #4434D4 }</style>
+      <a class="button b" href="/x">Start now</a>
+      <div id="host"></div>
+      <script>
+        const root = document.getElementById('host').attachShadow({ mode: 'open' })
+        root.innerHTML = '<style>a { display: inline-block; padding: 12px 24px; color: #FFFFFF; background-color: #E11D48; transition: background-color 5s } a:hover { background-color: #BE123C }</style><a href="/y">Sign up</a><a href="/z">Sign up</a>'
+      </script>`)
+  )
+  const { components } = await extract(t, url)
+  const buttons = [components.button.primary, components.button.secondary]
+  const hovers = Object.fromEntries(
+    buttons.map(button => [button.background, button.hover?.background])
+  )
+  t.deepEqual(hovers, { '#E11D48': '#BE123C', '#533AFD': '#4434D4' })
+})
+
+test('skipping layout and typography still reads colors and components', async t => {
+  const design = await extract(t, await serveFixture(t), {
+    groups: { layout: false, typography: false }
+  })
+  t.deepEqual(Object.keys(design), ['colors', 'components', 'partial'])
+  t.is(design.colors.primary, '#533AFD')
+  t.is(design.components.button.primary.hover.background, '#4434D4')
+})
+
+const HOVER_PAGE = `<style>
+    .cta { background: #533AFD; transition: background 200ms ease }
+    .cta:hover { background: #4434D4 }
+  </style>
+  <a class="button cta" href="/x">Start now</a>`
+
+const sessionHooks = new WeakMap()
+const openSession = sessionModule.openSession
+sessionModule.openSession = async (page, limits) => {
+  const session = await openSession(page, limits)
+  return sessionHooks.get(page)?.(session) ?? session
+}
+
+const recordProtocol = (page, { failing, hanging, slow } = {}) => {
+  const calls = []
+  sessionHooks.set(page, session => {
+    calls.session = session
+    const send = session.send
+    session.send = async (method, params = {}) => {
+      calls.push({ method, params, at: Date.now() })
+      if (method === failing) throw new Error(`Protocol error (${method}): injected`)
+      if (method === hanging) return new Promise(() => {})
+      const response = await send(method, params)
+      if (method === slow?.method) await new Promise(resolve => setTimeout(resolve, slow.ms))
+      return response
+    }
+    const detach = session.detach
+    session.detach = async () => {
+      calls.push({ method: 'detach', params: {}, at: Date.now() })
+      return detach()
+    }
+    return session
+  })
+  return calls
+}
+
+const PAGE_RESTORED = { transition: '0.2s', background: 'rgb(83, 58, 253)', hovered: 0 }
+
+const pageLeftovers = page =>
+  page.evaluate(() => ({
+    transition: window.getComputedStyle(document.querySelector('.cta')).transitionDuration,
+    background: window.getComputedStyle(document.querySelector('.cta')).backgroundColor,
+    hovered: document.querySelectorAll(':hover:not(html):not(body)').length
+  }))
+
+const forcing = calls =>
+  calls.filter(
+    ({ method, params }) => method === 'CSS.forcePseudoState' && params.forcedPseudoClasses.length
+  )
+
+test('skipping every group but colors reads no stylesheet and forces no state', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  const calls = recordProtocol(page)
+  const design = await createBrand.extract(page, {
+    groups: { layout: false, typography: false, components: false }
+  })
+  t.deepEqual(Object.keys(design), ['colors', 'partial'])
+  const methods = new Set(calls.map(({ method }) => method))
+  t.false(methods.has('CSS.getStyleSheetText'))
+  t.false(methods.has('CSS.createStyleSheet'))
+  t.is(forcing(calls).length, 0)
+  await createBrand.extract(page)
+  t.true(forcing(calls).length > 0)
+})
+
+test('a huge box-shadow is dropped without stalling the process', async t => {
+  const layers = Array.from(
+    { length: 20000 },
+    (_, index) => `0 ${index % 9}px 1px rgba(0, 0, 0, 0.1)`
+  ).join(',')
+  const url = await servePage(
+    t,
+    html(`<div style="width:200px;height:200px;box-shadow:${layers}">card</div>`)
+  )
+  const started = Date.now()
+  const { layout } = await extract(t, url)
+  t.true(Date.now() - started < 8000)
+  t.false(layout.shadows.some(shadow => shadow.length > 2000))
+})
+
+test('a deadline that fires mid extraction stops it and still restores the page', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  const calls = recordProtocol(page, { slow: { method: 'DOM.getDocument', ms: 1000 } })
+  await t.throwsAsync(createBrand.extract(page, { timeout: 300 }), { code: 'EBRWSRTIMEOUT' })
+  await new Promise(resolve => setTimeout(resolve, 2000))
+  const after = await page.evaluate(() => ({
+    transition: window.getComputedStyle(document.querySelector('.cta')).transitionDuration
+  }))
+  t.is(forcing(calls).length, 0)
+  t.false(calls.some(({ method }) => method === 'DOM.pushNodesByBackendIdsToFrontend'))
+  const candidates = await page
+    .mainFrame()
+    .isolatedRealm()
+    .evaluate(() =>
+      Object.keys(globalThis).some(key => key.startsWith('__browserlessBrandCandidates'))
+    )
+  t.deepEqual(after, { transition: '0.2s' })
+  t.false(candidates)
+})
+
+test('the extraction is finished, cleanup included, when it resolves', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  const calls = recordProtocol(page)
+  await createBrand.extract(page)
+  t.is(calls.at(-1).method, 'detach')
+  t.true(calls.session.detached)
+  t.deepEqual(await pageLeftovers(page), PAGE_RESTORED)
+})
+
+test('page scripts that replace DOM and CSSOM APIs cannot change the result', async t => {
+  const sabotage = `<script>
+    window.getComputedStyle = () => ({ getPropertyValue: () => '', backgroundColor: 'rgb(255, 0, 0)', color: 'rgb(255, 0, 0)' })
+    Element.prototype.getBoundingClientRect = () => ({ top: 0, left: 0, width: 0, height: 0, right: 0, bottom: 0 })
+    Element.prototype.checkVisibility = () => false
+    document.createTreeWalker = () => { throw new Error('blocked') }
+  </script>`
+  const url = await servePage(
+    t,
+    html(`<a class="button" style="background:#E11D48" href="/x">Start now</a>${sabotage}`)
+  )
+  const { colors, components } = await extract(t, url)
+  t.is(colors.primary, '#E11D48')
+  t.is(components.button.primary.background, '#E11D48')
+})
+
+test('elements past the element budget are not read', async t => {
+  const filler = '<i></i>'.repeat(6000)
+  const url = await servePage(
+    t,
+    html(`<div>${filler}</div><a class="button" style="background:#E11D48" href="/x">Start now</a>`)
+  )
+  const { components } = await extract(t, url)
+  t.is(components.button, null)
+})
+
+test('a color-only hover reports no border color', async t => {
+  const url = await servePage(
+    t,
+    html(`<style>.prose a { color: #2563EB } .prose a:hover { color: #1D4ED8 }
+      .flat { border: 0; color: #FFFFFF } .flat:hover { color: #FDE68A }</style>
+      <p class="prose">${LOREM} <a href="/docs">Read the docs</a></p>
+      <a class="button flat" style="background:#E11D48" href="/x">Start now</a>`)
+  )
+  const { components } = await extract(t, url)
+  t.deepEqual(components.link.hover, { color: '#1D4ED8' })
+  t.deepEqual(components.button.primary.hover, { color: '#FDE68A' })
+})
+
+test('a running CSS animation reads the same colors on every extraction', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      html(`<style>@keyframes pulse { from { background-color: #7C3AED } to { background-color: #C4B5FD } }
+        .pulse { animation: pulse 1s infinite alternate }</style>
+        <a class="button pulse" href="/x">Start now</a>`)
+    )
+  )
+  const backgrounds = []
+  for (let run = 0; run < 3; run++) {
+    backgrounds.push((await createBrand.extract(page)).components.button.primary.background)
+    await new Promise(resolve => setTimeout(resolve, 170))
+  }
+  t.deepEqual(backgrounds, ['#C4B5FD', '#C4B5FD', '#C4B5FD'])
+})
+
+test('a body painted over a different root background counts', async t => {
+  const url = await servePage(
+    t,
+    `<!doctype html><html style="background:#FFFFFF"><body style="margin:0;background:#111111;min-height:100vh;color:#EEEEEE"><p>${LOREM.repeat(
+      4
+    )}</p></body></html>`
+  )
+  const { colors } = await extract(t, url)
+  t.is(colors.background, '#111111')
+})
+
+test('a hidden subtree does not use up the element budget', async t => {
+  const menu = `<nav style="display:none">${'<i></i>'.repeat(6000)}</nav>`
+  const url = await servePage(
+    t,
+    html(`${menu}<a class="button" style="background:#E11D48" href="/x">Start now</a>`)
+  )
+  const { components } = await extract(t, url)
+  t.is(components.button.primary.background, '#E11D48')
+})
+
+test('variable names longer than the cap are dropped', async t => {
+  const longName = `--${'x'.repeat(300)}`
+  const url = await servePage(t, html(`<style>:root { ${longName}: 12px; --short: 8px }</style>`))
+  const { colors } = await extract(t, url)
+  t.false(longName in colors.variables)
+  t.is(colors.variables['--short'], '8px')
+})
+
+const collectRaw = async page => {
+  const collect = require('../src/page/collect')
+  const { pageScript } = require('../src/page/script')
+  const options = {
+    candidatesKey: '__brandTest',
+    maxElements: 5000,
+    maxVariables: 2000,
+    maxVariableLength: 200,
+    maxTallyEntries: MAX_TALLY_ENTRIES,
+    maxFamilyLength: MAX_FAMILY_LENGTH,
+    maxFontFaces: MAX_FONT_FACES
+  }
+  return page.mainFrame().isolatedRealm().evaluate(pageScript(collect, options))
+}
+
+test('font stacks and font faces are capped before they leave the page', async t => {
+  const { page } = await openPage(t)
+  const giant = `"${'F'.repeat(5000)}", sans-serif`
+  await page.goto(await servePage(t, html(`<p style='font-family:${giant}'>${LOREM}</p>`)))
+  await page.evaluate(() => {
+    for (let index = 0; index < 300; index++) {
+      document.fonts.add(new window.FontFace(`Face ${index}`, 'local(nothing)'))
+    }
+  })
+  const raw = await collectRaw(page)
+  t.true(raw.families.every(([family]) => family.length <= 1000))
+  t.true(raw.textStyles.every(([style]) => style.family.length <= 1000))
+  t.true(raw.fonts.length <= 200)
+})
+
+test('an extraction that fails still cleans up before it rejects', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  const calls = recordProtocol(page, { failing: 'DOM.pushNodesByBackendIdsToFrontend' })
+  const realm = page.mainFrame().isolatedRealm()
+  const evaluateInRealm = realm.evaluate.bind(realm)
+  const cleared = []
+  realm.evaluate = async (fn, ...args) => {
+    const value = await evaluateInRealm(fn, ...args)
+    if (['clearCandidates', 'stopRenderingDeferred', 'forgetScrollingLayers'].includes(fn.name)) {
+      cleared.push(fn.name)
+    }
+    return value
+  }
+  t.teardown(() => {
+    realm.evaluate = evaluateInRealm
+  })
+  await t.throwsAsync(createBrand.extract(page))
+  t.deepEqual(cleared.sort(), ['clearCandidates', 'forgetScrollingLayers', 'stopRenderingDeferred'])
+  t.is(calls.at(-1).method, 'detach')
+  t.true(calls.session.detached)
+  t.deepEqual(await pageLeftovers(page), PAGE_RESTORED)
+})
+
+test('hover on a button whose label and fill live in its children', async t => {
+  const url = await servePage(
+    t,
+    html(`<style>
+      .cta { position: relative; display: inline-block; padding: 12px 24px; text-decoration: none }
+      .cta::before { content: ''; position: absolute; inset: 0; background: #E11D48; z-index: -1 }
+      .cta:hover::before { background: #9F1239 }
+      .cta span { color: #FFFFFF }
+      .cta:hover span { color: #FDE68A }
+    </style>
+    <a class="cta" href="/x"><span>Start now</span></a>`)
+  )
+  const { components } = await extract(t, url)
+  t.like(components.button.primary, { background: '#E11D48', color: '#FFFFFF' })
+  t.deepEqual(components.button.primary.hover, { background: '#9F1239', color: '#FDE68A' })
+})
+
+test('a candidate whose ancestors hold a huge DOM is not forced, so Chrome never pushes it to Node', async t => {
+  const { page } = await openPage(t)
+  const siblings = `<i hidden data-x="${'x'.repeat(1000)}"></i>`.repeat(300)
+  await page.goto(await servePage(t, html(`${HOVER_PAGE}${siblings}`)))
+  const calls = recordProtocol(page)
+  const { components } = await createBrand.extract(page)
+  t.is(components.button.primary.background, '#533AFD')
+  const pushes = calls.filter(({ method }) => method === 'DOM.pushNodesByBackendIdsToFrontend')
+  t.true(pushes.every(({ params }) => params.backendNodeIds.length === 0) || pushes.length === 0)
+  t.is(forcing(calls).length, 0)
+})
+
+test('controls inside display: contents wrappers count', async t => {
+  const url = await servePage(
+    t,
+    html(
+      '<div style="display:contents"><a class="button" style="background:#E11D48" href="/x">Start now</a></div>'
+    )
+  )
+  const { components } = await extract(t, url)
+  t.is(components.button.primary.background, '#E11D48')
+})
+
+test('an icon-only call to action with an accessible name or an icon is a control, an empty one is not', async t => {
+  const size = 'width:48px;height:48px;box-sizing:border-box'
+  const url = await servePage(
+    t,
+    html(`<button aria-label="Search" style="padding:0;border:0;background:none;${size}"><div style="background:#DA1249;width:48px;height:48px"></div></button>
+      <a class="button" style="background:#0EA5E9" href="/m"><svg width="16" height="16"><circle cx="8" cy="8" r="6"/></svg></a>
+      <a class="button" style="background:#22C55E;${size}" href="/n"></a>`)
+  )
+  const { components } = await extract(t, url)
+  const backgrounds = [components.button.primary, components.button.secondary]
+    .map(button => button?.background)
+    .sort()
+  t.deepEqual(backgrounds, ['#0EA5E9', '#DA1249'])
+})
+
+test('reading only colors enables no DevTools domain', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await serveFixture(t))
+  const calls = recordProtocol(page)
+  await createBrand.extract(page, {
+    groups: { layout: false, typography: false, components: false }
+  })
+  t.deepEqual(
+    calls.map(({ method }) => method).filter(method => method.endsWith('.enable')),
+    []
+  )
+})
+
+test('a padded label inside an unpadded link is a button', async t => {
+  const label = 'display:inline-block;padding:6px 12px;background:#567B95;color:#fff'
+  const url = await servePage(
+    t,
+    html(`<a href="/s" style="display:inline-block"><span style="${label}">Subscribe</span></a>
+      <a href="/l" style="display:inline-block"><span style="${label}">Log in</span></a>`)
+  )
+  const { colors, components } = await extract(t, url)
+  t.is(colors.primary, '#567B95')
+  t.deepEqual(components.button.primary.padding, [6, 12, 6, 12])
+})
+
+test('a placeholder color hidden by its loaded image is not painted', async t => {
+  const image =
+    'data:image/svg+xml,' +
+    encodeURIComponent(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="#777"/></svg>'
+    )
+  const tile = color =>
+    `<div style="width:300px;height:300px;background:${color}"><img src="${image}" style="width:300px;height:300px;display:block"></div>`
+  const url = await servePage(
+    t,
+    html(`<div style="display:flex">${['#0068C0', '#C01878', '#07866A'].map(tile).join('')}</div>`)
+  )
+  const { colors } = await extract(t, url)
+  t.false(colors.palette.some(({ hex }) => ['#0068C0', '#C01878', '#07866A'].includes(hex)))
+  t.is(colors.primary, null)
+})
+
+test('the code style comes from a monospace element, and text in code never counts as body text', async t => {
+  const url = await servePage(
+    t,
+    html(`<p style="font-family:Georgia, serif">Use <code style="font-family:Georgia, serif">flex</code> in markup. ${LOREM.repeat(
+      8
+    )}</p>
+      <pre style="font-family:Menlo, monospace">${'const x = 1\n'.repeat(2000)}</pre>`)
+  )
+  const { typography } = await extract(t, url)
+  t.is(typography.scale.code.font, 'Menlo')
+  t.is(typography.scale.body.font, 'Georgia')
+})
+
+test('tallies leaving the page are capped, whatever the page holds', async t => {
+  const { page } = await openPage(t)
+  const stacks = Array.from(
+    { length: 1000 },
+    (_, index) => `<div style="font-family:Arial, f${index}">x</div>`
+  ).join('')
+  const cards = Array.from(
+    { length: 300 },
+    (_, index) =>
+      `<div style="padding:16px;width:200px;height:80px;box-shadow:0 ${
+        index + 1
+      }px 2px #000">card</div>`
+  ).join('')
+  await page.goto(await servePage(t, html(stacks + cards)))
+  const raw = await collectRaw(page)
+  t.is(raw.families.length, 200)
+  t.is(raw.cards.length, 200)
+})
+
+test('siblings whose inlined text would flood Node are counted, so the candidate is not forced', async t => {
+  const { page } = await openPage(t)
+  const siblings = `<div hidden>${'漢'.repeat(9999)}</div>`.repeat(40)
+  await page.goto(await servePage(t, html(`${HOVER_PAGE}${siblings}`)))
+  const calls = recordProtocol(page)
+  const { components } = await createBrand.extract(page, { timeout: 20000 })
+  t.is(components.button.primary.background, '#533AFD')
+  t.is(forcing(calls).length, 0)
+})
+
+test('an image hides its own placeholder background, loaded or still lazy', async t => {
+  const image =
+    'data:image/svg+xml,' +
+    encodeURIComponent(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="#777"/></svg>'
+    )
+  const lazy =
+    '<img loading="lazy" src="/never.png" style="display:block;width:600px;height:400px;background:#A68C73">'
+  const url = await servePage(
+    t,
+    html(
+      `<img src="${image}" style="display:block;width:600px;height:400px;background:#F3A673"><div style="height:3000px"></div>${lazy}`
+    )
+  )
+  const { colors } = await extract(t, url)
+  t.false(colors.palette.some(({ hex }) => hex === '#F3A673' || hex === '#A68C73'))
+})
+
+test('hover and focus are forced on a bounded number of controls', async t => {
+  const { page } = await openPage(t)
+  const buttons = Array.from(
+    { length: 40 },
+    (_, index) =>
+      `<a class="button cta" style="background:hsl(${
+        index * 9
+      }, 70%, 40%)" href="/${index}">Go ${index}</a>`
+  ).join('')
+  await page.goto(await servePage(t, html(`${HOVER_PAGE}${buttons}`)))
+  const calls = recordProtocol(page)
+  await createBrand.extract(page)
+  const pushed = calls.filter(({ method }) => method === 'DOM.pushNodesByBackendIdsToFrontend')
+  t.true(pushed.length > 0)
+  t.true(pushed.every(({ params }) => params.backendNodeIds.length <= 14))
+})
+
+test('a bordered box without card padding is not a card', async t => {
+  const url = await servePage(
+    t,
+    html('<div style="border:1px solid #E5EDF5;padding:4px;width:300px;height:200px">tight</div>')
+  )
+  const { components } = await extract(t, url)
+  t.is(components.card, null)
+})
+
+test('the main frame id Puppeteer exposes is the one DevTools reports', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await serveFixture(t))
+  const session = await page.createCDPSession()
+  const { frameTree } = await session.send('Page.getFrameTree')
+  await session.detach()
+  t.is(page.mainFrame()._id, frameTree.frame.id)
+})
+
+test('a control inside a shadow root counts the DOM around its host before it is forced', async t => {
+  const { page } = await openPage(t)
+  const siblings = `<i hidden data-x="${'x'.repeat(1000)}"></i>`.repeat(300)
+  await page.goto(
+    await servePage(
+      t,
+      html(`${siblings}<div id="host"></div><script>
+        document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML =
+          '<style>a { display:inline-block; padding:12px 24px; background:#533AFD; color:#fff } a:hover { background:#4434D4 }</style><a href="/x">Start now</a>'
+      </script>`)
+    )
+  )
+  const calls = recordProtocol(page)
+  const { components } = await createBrand.extract(page)
+  t.is(components.button.primary.background, '#533AFD')
+  t.is(forcing(calls).length, 0)
+})
+
+test('the session detaches once the extraction resolves, leaving no forced state and no transition mid-way', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  const calls = recordProtocol(page)
+  await createBrand.extract(page)
+  t.true(forcing(calls).length > 0)
+  t.false(
+    calls.some(
+      ({ method }) =>
+        method.startsWith('CSS.createStyleSheet') || method === 'CSS.setStyleSheetText'
+    )
+  )
+  t.is(calls.at(-1).method, 'detach')
+  t.deepEqual(await pageLeftovers(page), PAGE_RESTORED)
+})
+
+test('a page flooding DOM mutations after the push is torn down soon after the deadline', async t => {
+  const { page } = await openPage(t)
+  const flood = `<script>
+    const big = 'x'.repeat(2 * 1024 * 1024)
+    setInterval(() => {
+      const node = document.createElement('i')
+      node.setAttribute('data-x', big)
+      document.body.appendChild(node)
+      node.remove()
+    }, 5)
+  </script>`
+  await page.goto(await servePage(t, html(`${HOVER_PAGE}${flood}`)))
+  const calls = recordProtocol(page)
+  const started = Date.now()
+  await createBrand.extract(page, { timeout: 1500 }).catch(() => {})
+  await new Promise(resolve => setTimeout(resolve, 2500))
+  const detached = calls.find(({ method }) => method === 'detach')
+  t.truthy(detached)
+  t.true(detached.at - started < 4500, `detached after ${detached.at - started}ms`)
+})
+
+test('a candidate under too many sibling nodes is not forced, however small they are', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, html(`${HOVER_PAGE}${'<i></i>'.repeat(2500)}`)))
+  const calls = recordProtocol(page)
+  await createBrand.extract(page)
+  t.is(forcing(calls).length, 0)
+})
+
+test('a navigation far down the page is not the nav', async t => {
+  const url = await servePage(
+    t,
+    html('<div style="height:2000px"></div><nav style="height:56px;background:#111111">Links</nav>')
+  )
+  const { components } = await extract(t, url)
+  t.is(components.nav, null)
+})
+
+test('a transparent canvas over the page does not hide its paint', async t => {
+  const url = await servePage(
+    t,
+    `<!doctype html><body style="margin:0;background:#0B1020;color:#E5E7EB;font:16px sans-serif">
+      <canvas width="1280" height="800" style="position:fixed;inset:0;width:100%;height:100%;pointer-events:none"></canvas>
+      <p>${LOREM.repeat(4)}</p></body>`
+  )
+  const { colors } = await extract(t, url)
+  t.is(colors.background, '#0B1020')
+  t.is(colors.text, '#E5E7EB')
+})
+
+test('a collapsed underline or scaled-away sweep pseudo-element is not a control fill', async t => {
+  const url = await servePage(
+    t,
+    html(`<style>
+      .n { position:relative; display:inline-block; padding:6px 10px; color:#201515; text-decoration:none }
+      .n::after { content:''; position:absolute; left:0; bottom:0; height:2px; width:100%; background:#FF4F00; transform:scaleX(0) }
+      .s { position:relative; display:inline-block; padding:6px 10px; color:#201515; text-decoration:none }
+      .s::before { content:''; position:absolute; inset:0; background:#2563EB; transform:scaleX(0); z-index:-1 }
+    </style>
+    ${['Product', 'Pricing', 'Docs', 'Blog']
+      .map(label => `<a class="n" href="/${label}">${label}</a>`)
+      .join('')}
+    ${['Team', 'Jobs'].map(label => `<a class="s" href="/${label}">${label}</a>`).join('')}`)
+  )
+  const { components } = await extract(t, url)
+  t.is(components.button, null)
+})
+
+test('a filled box behind an invisible native button is a control', async t => {
+  const button =
+    label => `<span style="display:inline-block;position:relative;background:#FFD814;border-radius:20px;margin:8px">
+    <span style="display:block;position:relative">
+      <input type="submit" value="${label}" style="position:absolute;inset:0;width:100%;height:100%;opacity:0.01">
+      <span style="display:block;padding:8px 16px;color:#0F1111">${label}</span>
+    </span></span>`
+  const url = await servePage(
+    t,
+    html(['Add to Cart', 'Buy Now', 'Add to Cart'].map(button).join(''))
+  )
+  const { colors, components } = await extract(t, url)
+  t.like(components.button.primary, {
+    background: '#FFD814',
+    color: '#0F1111',
+    padding: [8, 16, 8, 16]
+  })
+  t.is(colors.primary, '#FFD814')
+})
+
+test('a header wrapping the whole page is not the nav', async t => {
+  const url = await servePage(
+    t,
+    `<!doctype html><body style="margin:0"><header style="background:#111111;color:#FFFFFF"><a href="/">Home</a><div style="height:3000px"></div></header>
+    <nav style="height:56px">Links</nav></body>`
+  )
+  const { components } = await extract(t, url)
+  t.is(components.nav, null)
+})
+
+test('a light-dark variable resolves to the scheme the page renders in', async t => {
+  const page = scheme => `<!doctype html><html><head><style>
+    :root { color-scheme: ${scheme}; --color-text-primary: light-dark(#000, #fff) }
+    body { margin:0; background:#18191B; color:var(--color-text-primary); font:16px sans-serif }
+    .k { color:#000 }
+  </style></head><body><p>${LOREM.repeat(4)}</p><span class="k">kbd shortcut</span></body></html>`
+  const dark = await extract(t, await servePage(t, page('dark')))
+  t.is(dark.colors.text, '#FFFFFF')
+  t.is(dark.colors.variables['--color-text-primary'], '#FFFFFF')
+})
+
+test('a protocol call that never answers is cut by the deadline and the session still closes', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  const calls = recordProtocol(page, { hanging: 'CSS.forcePseudoState' })
+  await t.throwsAsync(createBrand.extract(page, { timeout: 1000 }), { code: 'EBRWSRTIMEOUT' })
+  await new Promise(resolve => setTimeout(resolve, 500))
+  t.true(calls.session.detached)
+  t.deepEqual(await pageLeftovers(page), PAGE_RESTORED)
+})
+
+test('faded or static pseudo-elements and a small invisible button are not control fills', async t => {
+  const url = await servePage(
+    t,
+    html(`<style>
+      .f, .s { position:relative; display:inline-block; padding:12px 24px; color:#201515; text-decoration:none }
+      .f::before { content:''; position:absolute; inset:0; background:#2563EB; opacity:0.05; z-index:-1 }
+      .s::before { content:''; background:#16A34A; display:inline-block; width:4px; height:4px }
+    </style>
+    <a class="f" href="/a">Faded</a><a class="s" href="/b">Static</a>
+    <span style="display:inline-block;position:relative;background:#F59E0B;padding:12px 24px">Panel text
+      <input type="submit" value="x" style="position:absolute;left:0;top:0;width:8px;height:8px;opacity:0.01">
+    </span>`)
+  )
+  const { components } = await extract(t, url)
+  t.is(components.button, null)
+})
+
+test('the page keeps its own timer, animation-frame and message loops running after extraction', async t => {
+  const { page } = await openPage(t)
+  const loops = `<script>
+    window.counts = { timer: 0, frame: 0, message: 0 }
+    const tick = () => { counts.timer++; setTimeout(tick, 4) }
+    tick()
+    const frame = () => { counts.frame++; requestAnimationFrame(frame) }
+    requestAnimationFrame(frame)
+    const channel = new MessageChannel()
+    channel.port1.onmessage = () => { counts.message++; setTimeout(() => channel.port2.postMessage(0), 4) }
+    channel.port2.postMessage(0)
+  </script>`
+  await page.goto(await servePage(t, html(`${HOVER_PAGE}${loops}`)))
+  await createBrand.extract(page)
+  const before = await page.evaluate(() => ({ ...window.counts }))
+  await new Promise(resolve => setTimeout(resolve, 300))
+  const after = await page.evaluate(() => ({ ...window.counts }))
+  t.true(after.timer > before.timer)
+  t.true(after.frame > before.frame)
+  t.true(after.message > before.message)
+})
+
+test('a fixed-size button without padding counts when its label sits inset', async t => {
+  const url = await servePage(
+    t,
+    html(
+      '<a href="/login" style="display:inline-flex;align-items:center;justify-content:center;width:120px;height:44px;background:#4E6EF2;color:#FFFFFF;border-radius:10px;text-decoration:none">Log in</a>'
+    )
+  )
+  const { colors, components } = await extract(t, url)
+  t.is(colors.primary, '#4E6EF2')
+  t.is(components.button.primary.background, '#4E6EF2')
+  t.true(components.button.primary.padding[1] >= 8 && components.button.primary.padding[3] >= 8)
+})
+
+test('a small padded badge inside a link does not make the link a padded control', async t => {
+  const url = await servePage(
+    t,
+    html(
+      '<a href="/x" style="display:inline-block;background:#0EA5E9;color:#FFFFFF;text-decoration:none;line-height:40px">New<span style="padding:0 8px;font-size:10px">beta</span></a>'
+    )
+  )
+  const { components } = await extract(t, url)
+  t.is(components.button, null)
+})
+
+test('a sweep pseudo-element translated off the control is not its fill', async t => {
+  const url = await servePage(
+    t,
+    html(`<style>
+      .o { position:relative; overflow:hidden; display:inline-block; padding:12px 24px; border:2px solid #E4002B; color:#E4002B; text-decoration:none }
+      .o::before { content:''; position:absolute; inset:0; background:#E4002B; transform:translateX(-101%); z-index:-1 }
+    </style><a class="o" href="/a">Shop</a>`)
+  )
+  const { components } = await extract(t, url)
+  t.is(components.button, null)
+})
+
+test('a light-dark variable follows the preferred scheme when the page allows both', async t => {
+  const url = await servePage(
+    t,
+    `<!doctype html><html><head><style>:root { color-scheme: light dark; --brand-text: light-dark(#111111, #EEEEEE) }</style></head><body><p>${LOREM}</p></body></html>`
+  )
+  const light = await extract(t, url, { colorScheme: 'light' })
+  t.is(light.colors.variables['--brand-text'], '#111111')
+  const dark = await extract(t, url, { colorScheme: 'dark' })
+  t.is(dark.colors.variables['--brand-text'], '#EEEEEE')
+})
+
+test('a page with a light canvas and a tall dark footer keeps the light background', async t => {
+  const image =
+    'data:image/svg+xml,' +
+    encodeURIComponent(
+      '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="#777"/></svg>'
+    )
+  const url = await servePage(
+    t,
+    `<!doctype html><html><body style="margin:0;background:#FFFEFB;color:#111111;font:16px sans-serif">
+      <p>${LOREM.repeat(2)}</p>
+      ${`<img src="${image}" style="display:block;width:100%;height:600px">`.repeat(6)}
+      <footer style="background:#000000;color:#FFFFFF;height:600px"><p>${LOREM.repeat(
+        3
+      )}</p></footer></body></html>`
+  )
+  const { colors } = await extract(t, url)
+  t.is(colors.background, '#FFFEFB')
+  t.is(colors.text, '#111111')
+})
+
+test('attribute churn next to a pushed control stops reaching Node as soon as it exceeds the budget', async t => {
+  const { page } = await openPage(t)
+  const churn = `<div id="sibling"></div><script>
+    const big = 'y'.repeat(1024 * 1024)
+    let count = 0
+    const sibling = document.getElementById('sibling')
+    setInterval(() => {
+      for (let index = 0; index < 3; index++) sibling.setAttribute('data-x', big + count++)
+      sibling.setAttribute('data-x', '')
+    }, 0)
+  </script>`
+  await page.goto(await servePage(t, html(`${HOVER_PAGE}${churn}`)))
+  const calls = recordProtocol(page, { slow: { method: 'CSS.forcePseudoState', ms: 300 } })
+  const { colors, components } = await createBrand.extract(page)
+  t.is(colors.primary, '#533AFD')
+  t.is(components.button.primary.hover, undefined)
+  assertEventsStopped(t, calls)
+})
+
+const RECEIVED_BYTES_CEILING = MAX_SESSION_BYTES + MAX_MESSAGE_BYTES
+
+const assertEventsStopped = (t, calls) => {
+  t.true(calls.session.detached)
+  t.true(
+    calls.session.receivedBytes < RECEIVED_BYTES_CEILING,
+    `${calls.session.receivedBytes} bytes received`
+  )
+}
+
+test('inserted elements carrying inline text count against the event budget', async t => {
+  const { page } = await openPage(t)
+  const churn = `<script>
+    const text = 'z'.repeat(10000)
+    setInterval(() => {
+      for (let index = 0; index < 50; index++) {
+        const bold = document.createElement('b')
+        bold.textContent = text
+        document.body.appendChild(bold)
+        bold.remove()
+      }
+    }, 0)
+  </script>`
+  await page.goto(await servePage(t, html(`${HOVER_PAGE}${churn}`)))
+  const calls = recordProtocol(page, { slow: { method: 'CSS.forcePseudoState', ms: 300 } })
+  const { colors } = await createBrand.extract(page)
+  t.is(colors.primary, '#533AFD')
+  assertEventsStopped(t, calls)
+})
+
+const stylesheetChurn = ({ megabytes, kept }) => `<script>
+    const comment = '/*# sourceURL=data:' + 'u'.repeat(${megabytes} * 1024 * 1024) + ' */'
+    const added = []
+    setInterval(() => {
+      for (let index = 0; index < 3; index++) {
+        const style = document.createElement('style')
+        style.textContent = '.rule' + added.length + '{}' + comment
+        document.head.appendChild(style)
+        added.push(style)
+        window.getComputedStyle(document.body).color
+        if (added.length > ${kept}) added.shift().remove()
+      }
+    }, 0)
+  </script>`
+
+test('existing stylesheets that flood CSS.enable close the session', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(t, html(`${HOVER_PAGE}${stylesheetChurn({ megabytes: 4, kept: 40 })}`))
+  )
+  const calls = recordProtocol(page)
+  const { colors, partial } = await createBrand.extract(page)
+  t.is(colors.primary, '#533AFD')
+  t.true(partial)
+  assertEventsStopped(t, calls)
+})
+
+test('stylesheets added with large source URLs after CSS is enabled count against the session budget', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(t, html(`${HOVER_PAGE}${stylesheetChurn({ megabytes: 1, kept: 8 })}`))
+  )
+  const calls = recordProtocol(page, { slow: { method: 'CSS.forcePseudoState', ms: 300 } })
+  const { colors } = await createBrand.extract(page)
+  t.is(colors.primary, '#533AFD')
+  t.true(calls.some(({ method }) => method === 'CSS.enable'))
+  assertEventsStopped(t, calls)
+})
+
+test('text inside a visually hidden, clipped subtree is not painted text', async t => {
+  const srOnly =
+    'position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap'
+  const labels = Array.from(
+    { length: 60 },
+    (_, index) => `<span style="color:#0000EE">Skip to section number ${index}</span>`
+  ).join('')
+  const url = await servePage(t, html(`<nav style="${srOnly}">${labels}</nav>`))
+  const { colors } = await extract(t, url)
+  t.is(colors.text, '#111111')
+})
+
+test('a footer full of links does not make the link color the text color', async t => {
+  const links = Array.from(
+    { length: 120 },
+    (_, index) => `<a href="/${index}" style="color:#1A62C9;margin:4px">Footer link ${index}</a>`
+  ).join(' ')
+  const url = await servePage(t, html(`<footer>${links}</footer>`))
+  const { colors } = await extract(t, url)
+  t.is(colors.text, '#111111')
+})
+
+test('bare link tiles and fixed-width nav tabs without padding are not buttons', async t => {
+  const tile = label =>
+    `<a href="/${label}" style="display:inline-flex;align-items:center;justify-content:center;width:200px;height:90px;background:#FFD9C2;color:#111111;text-decoration:none">${label}</a>`
+  const tab = label =>
+    `<a href="/${label}" style="display:inline-flex;justify-content:center;width:120px;height:40px;background:#F3F4F6;color:#111111;text-decoration:none;line-height:40px">${label}</a>`
+  const url = await servePage(
+    t,
+    html(`${['Sofas', 'Beds', 'Tables', 'Chairs'].map(tile).join('')}<nav>${['Home', 'Shop', 'Help']
+      .map(tab)
+      .join('')}</nav>
+      <a class="button" style="background:#2563EB" href="/buy">Buy now</a>`)
+  )
+  const { colors, components } = await extract(t, url)
+  t.is(colors.primary, '#2563EB')
+  t.is(components.button.primary.background, '#2563EB')
+  t.is(components.button.secondary, null)
+})
+
+test('a label hugging the right edge of an unpadded button is not inset', async t => {
+  const url = await servePage(
+    t,
+    html(
+      '<button style="display:inline-flex;justify-content:flex-end;width:160px;height:44px;padding:0;border:0;border-radius:8px;background:#7C3AED;color:#FFFFFF">Continue</button>'
+    )
+  )
+  const { components } = await extract(t, url)
+  t.is(components.button, null)
+})
+
+test('a page that is dark only through color-scheme reports a dark background', async t => {
+  const url = await servePage(
+    t,
+    `<!doctype html><html><head><meta name="color-scheme" content="dark"></head><body><p>${LOREM.repeat(
+      4
+    )}</p></body></html>`
+  )
+  const { colors } = await extract(t, url)
+  t.is(colors.background, '#121212')
+  t.is(colors.text, '#FFFFFF')
+})
+
+const CLIP_HERO = `<h2 style="background:#E4572E;color:#FFFFFF;padding:40px;width:600px">${LOREM}</h2><a class="button" style="background:#E4572E" href="/go">Get started</a>`
+
+const clippedPage = wrapper =>
+  html(
+    `<div style="${wrapper}"><div style="width:600px;color:#0000EE">${LOREM.repeat(6)}</div></div>`
+  )
+
+test('each visually hidden pattern hides its subtree on its own', async t => {
+  const patterns = [
+    'position:absolute;width:1px;height:1px;overflow:hidden',
+    'position:absolute;clip:rect(0,0,0,0)',
+    'clip-path:inset(50%)'
+  ]
+  for (const pattern of patterns) {
+    const { colors } = await extract(t, await servePage(t, clippedPage(pattern)))
+    t.is(colors.text, '#111111', pattern)
+  }
+})
+
+test('content that escapes a tiny clipping box still counts', async t => {
+  const cases = [
+    ['overflow:hidden;height:0', `<div style="position:absolute;top:0;left:0">${CLIP_HERO}</div>`],
+    ['overflow:hidden;height:0', `<div style="position:fixed;top:0;left:0">${CLIP_HERO}</div>`],
+    ['overflow-x:clip;height:0', `<div style="float:left">${CLIP_HERO}</div>`],
+    ['position:relative;overflow-x:clip;height:0', `<div style="float:left">${CLIP_HERO}</div>`],
+    ['position:relative;overflow:visible;height:0', CLIP_HERO],
+    ['clip:rect(0,0,0,0);height:0', CLIP_HERO]
+  ]
+  for (const [wrapper, content] of cases) {
+    const url = await servePage(
+      t,
+      `<!doctype html><html><body style="margin:0;color:#111111"><div style="${wrapper}">${content}</div></body></html>`
+    )
+    const { colors } = await extract(t, url)
+    t.is(colors.primary, '#E4572E', wrapper)
+  }
+})
+
+test('a page whose only text is links reports the link color as text', async t => {
+  const links = Array.from(
+    { length: 40 },
+    (_, index) => `<a href="/${index}" style="color:#1A62C9">Section ${index}</a>`
+  ).join(' ')
+  const url = await servePage(
+    t,
+    `<!doctype html><html><body style="background:#FFFFFF">${links}</body></html>`
+  )
+  const { colors } = await extract(t, url)
+  t.is(colors.text, '#1A62C9')
+})
+
+test('headlines written as neutral links set the text color over lighter summaries', async t => {
+  const story =
+    index => `<article><h3><a href="/${index}" style="color:#121212;text-decoration:none">Headline number ${index} about the day</a></h3>
+    <p style="color:#5A5A5A">Short summary ${index}.</p></article>`
+  const url = await servePage(
+    t,
+    `<!doctype html><html><body style="background:#FFFFFF">${Array.from(
+      { length: 20 },
+      (_, index) => story(index)
+    ).join('')}</body></html>`
+  )
+  const { colors } = await extract(t, url)
+  t.is(colors.text, '#121212')
+})
+
+const headerFlood = ({ megabytes, count }) => `<script>
+    const big = 't'.repeat(${megabytes} * 1024 * 1024)
+    for (let index = 0; index < ${count}; index++) {
+      const style = document.createElement('style')
+      style.title = big
+      document.head.appendChild(style)
+    }
+  </script>`
+
+test('stylesheet headers too large to measure in the page close the session before they are parsed', async t => {
+  for (const [megabytes, count] of [
+    [10, 30],
+    [20, 1]
+  ]) {
+    const { page } = await openPage(t)
+    await page.goto(await servePage(t, html(`${HOVER_PAGE}${headerFlood({ megabytes, count })}`)))
+    const calls = recordProtocol(page)
+    const { colors, partial } = await createBrand.extract(page)
+    t.is(colors.primary, '#533AFD')
+    t.true(partial)
+    assertEventsStopped(t, calls)
+    t.deepEqual(await pageLeftovers(page), PAGE_RESTORED)
+  }
+})
+
+test('a control whose label is transparent does not break the extraction', async t => {
+  const url = await servePage(
+    t,
+    html(`<button style="background:#00ADD8;color:transparent;padding:10px 20px">Search</button>
+      <button style="background:#EEEEEE;color:#222222;padding:10px 20px">Other</button>`)
+  )
+  const { components } = await extract(t, url)
+  t.truthy(components.button.primary)
+})
+
+test('collapsed accordion panels with static overflow clipping do not count', async t => {
+  const item = index => `<details open><summary>Question ${index}</summary>
+    <div style="max-height:0;overflow:hidden"><p style="color:#C2185B">${LOREM}</p>
+    <a class="button" style="background:#E53935" href="/${index}">Buy now</a></div></details>`
+  const url = await servePage(
+    t,
+    html(`${Array.from({ length: 8 }, (_, index) => item(index)).join('')}`)
+  )
+  const { colors, components } = await extract(t, url)
+  t.is(colors.text, '#111111')
+  t.not(colors.primary, '#E53935')
+  t.is(components.button, null)
+})
+
+test('colored text inside a link never counts as body text', async t => {
+  const links = Array.from(
+    { length: 60 },
+    (_, index) =>
+      `<a href="/${index}"><span style="color:#E11D48">Read the story number ${index}</span></a>`
+  ).join(' ')
+  const url = await servePage(t, html(links))
+  const { colors } = await extract(t, url)
+  t.is(colors.text, '#111111')
+})
+
+const clipperPage = (wrapper, content) =>
+  `<!doctype html><html><body style="margin:0;color:#111111"><p>${LOREM}</p><div style="${wrapper}">${content}</div></body></html>`
+
+test('content contained by a clipper stays hidden, and only escapes are walked once', async t => {
+  const contained = [
+    [
+      'position:relative;overflow:hidden;height:0',
+      `<div style="position:absolute;top:0;left:0">${CLIP_HERO}</div>`
+    ],
+    [
+      'overflow:hidden;height:0;transform:translateZ(0)',
+      `<div style="position:fixed;top:0;left:0">${CLIP_HERO}</div>`
+    ],
+    [
+      'overflow:hidden;height:0',
+      `<div style="position:absolute;top:0;left:0;overflow:hidden;height:0">${CLIP_HERO}</div>`
+    ],
+    [
+      'overflow:hidden;height:0',
+      `${'<span></span>'.repeat(600)}<div style="position:absolute;top:0;left:0">${CLIP_HERO}</div>`
+    ]
+  ]
+  for (const [wrapper, content] of contained) {
+    const { colors } = await extract(t, await servePage(t, clipperPage(wrapper, content)))
+    t.not(colors.primary, '#E4572E', wrapper)
+  }
+  const nested =
+    '<div style="position:absolute;top:0;left:0"><a class="button" href="/x" style="position:fixed;top:300px;left:0;padding:12px 24px;background:#000000;color:#FFFFFF">Go</a></div>'
+  const { colors } = await extract(
+    t,
+    await servePage(t, clipperPage('overflow:hidden;height:0', nested))
+  )
+  t.is(colors.primary, null)
+})
+
+test('a session that opens after the deadline closes as soon as it is ready', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  const opened = []
+  sessionHooks.set(page, session => {
+    opened.push(session)
+    return session
+  })
+  const openSlowly = sessionModule.openSession
+  sessionModule.openSession = async (target, limits) => {
+    if (target === page) await new Promise(resolve => setTimeout(resolve, 600))
+    return openSlowly(target, limits)
+  }
+  t.teardown(() => {
+    sessionModule.openSession = openSlowly
+  })
+  await t.throwsAsync(createBrand.extract(page, { timeout: 300 }), { code: 'EBRWSRTIMEOUT' })
+  await new Promise(resolve => setTimeout(resolve, 1000))
+  t.is(opened.length, 1)
+  t.true(opened[0].detached)
+  t.deepEqual(await pageLeftovers(page), PAGE_RESTORED)
+})
+
+test('transitions the page runs on its own keep running through an extraction', async t => {
+  const { page } = await openPage(t)
+  const loop = `<div id="pulse" style="width:40px;height:40px;background:#EEEEEE;transition:background 150ms"></div><script>
+    window.ends = 0
+    const pulse = document.getElementById('pulse')
+    pulse.addEventListener('transitionend', () => {
+      window.ends++
+      pulse.style.background = pulse.style.background === 'rgb(221, 221, 221)' ? '#EEEEEE' : '#DDDDDD'
+    })
+    requestAnimationFrame(() => { pulse.style.background = '#DDDDDD' })
+  </script>`
+  await page.goto(await servePage(t, html(`${HOVER_PAGE}${loop}`)))
+  await createBrand.extract(page)
+  const before = await page.evaluate(() => window.ends)
+  await new Promise(resolve => setTimeout(resolve, 800))
+  t.true((await page.evaluate(() => window.ends)) - before >= 3)
+})
+
+test('a control left after a long forced state shows its own color at once, not a transition back', async t => {
+  const { page } = await openPage(t)
+  const slowHover = `<style>.cta { background: #533AFD; transition: background 2s linear } .cta:hover { background: #000000 }</style>
+    <a class="button cta" href="/x">Start now</a>`
+  await page.goto(await servePage(t, html(slowHover)))
+  sessionHooks.set(page, session => {
+    const send = session.send
+    session.send = async (method, params) => {
+      const response = await send(method, params)
+      if (method === 'CSS.forcePseudoState' && params.forcedPseudoClasses.includes('hover')) {
+        await new Promise(resolve => setTimeout(resolve, 300))
+      }
+      return response
+    }
+    return session
+  })
+  const { components } = await createBrand.extract(page)
+  t.is(components.button.primary.hover.background, '#000000')
+  t.is(
+    await page.evaluate(
+      () => window.getComputedStyle(document.querySelector('.cta')).backgroundColor
+    ),
+    'rgb(83, 58, 253)'
+  )
+})
+
+test(`the extraction runs over the ${TRANSPORT} transport`, async t => {
+  const { page } = await openPage(t)
+  t.is(
+    Boolean(page.browser().process()?.spawnargs.includes('--remote-debugging-pipe')),
+    TRANSPORT === 'pipe'
+  )
+  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  const { components } = await createBrand.extract(page)
+  t.is(components.button.primary.hover.background, '#4434D4')
+})
+
+const protocolListeners = page => [
+  page._client().connection().listenerCount('Target.detachedFromTarget'),
+  page.browser().listenerCount('disconnected'),
+  page.listenerCount('error')
+]
+
+test('extractions leave no protocol listener behind, and one on a closed page rejects without touching the browser', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  const before = protocolListeners(page)
+  for (let run = 0; run < 5; run++) await createBrand.extract(page)
+  t.deepEqual(protocolListeners(page), before)
+  const closed = await page.browserContext().newPage()
+  await closed.close()
+  await t.throwsAsync(createBrand.extract(closed))
+  t.deepEqual(protocolListeners(page), before)
+  t.is(await page.evaluate(() => document.querySelectorAll('a').length), 1)
+})
+
+test('other pages keep talking to the browser while and after a flooding page is extracted', async t => {
+  const { page } = await openPage(t)
+  const bystander = await page.browserContext().newPage()
+  t.teardown(() => bystander.close())
+  await bystander.setContent('<p>bystander</p>')
+  await page.goto(
+    await servePage(t, html(`${HOVER_PAGE}${headerFlood({ megabytes: 20, count: 1 })}`))
+  )
+  const [{ components }, during] = await Promise.all([
+    createBrand.extract(page),
+    bystander.evaluate(() => document.querySelector('p').textContent)
+  ])
+  t.is(components.button.primary.hover, undefined)
+  t.is(during, 'bystander')
+  t.is(await bystander.evaluate(() => document.querySelector('p').textContent), 'bystander')
+  t.truthy(await bystander.screenshot())
+})
+
+const TRANSITION_LOOP = `<style>
+    .cta { background: #533AFD; transition: background 120ms linear }
+    .cta.pulse { background: #4434D4 }
+    .cta:hover { color: #FDE68A }
+  </style>
+  <a class="button cta" href="/x">Start now</a>
+  <script>
+    window.ends = 0
+    const cta = document.querySelector('.cta')
+    cta.addEventListener('transitionend', () => {
+      window.ends++
+      cta.classList.toggle('pulse')
+    })
+    requestAnimationFrame(() => cta.classList.add('pulse'))
+  </script>`
+
+test('a transition loop the page runs on a control that is read keeps running', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, html(TRANSITION_LOOP)))
+  await page.waitForFunction(() => window.ends > 0)
+  await createBrand.extract(page)
+  const before = await page.evaluate(() => window.ends)
+  await new Promise(resolve => setTimeout(resolve, 800))
+  t.true((await page.evaluate(() => window.ends)) - before >= 3)
+})
+
+test('the browser keeps the same pages and targets during and after extractions', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  const browser = page.browser()
+  const events = []
+  const onCreated = target => events.push(['created', target.url()])
+  const onDestroyed = target => events.push(['destroyed', target.url()])
+  browser.on('targetcreated', onCreated)
+  browser.on('targetdestroyed', onDestroyed)
+  t.teardown(() => {
+    browser.off('targetcreated', onCreated)
+    browser.off('targetdestroyed', onDestroyed)
+  })
+  const pagesBefore = (await page.browserContext().pages()).length
+  const [, pagesDuring] = await Promise.all([
+    createBrand.extract(page),
+    page.browserContext().pages()
+  ])
+  await createBrand.extract(page)
+  await new Promise(resolve => setTimeout(resolve, 200))
+  t.deepEqual(events, [])
+  t.is(pagesDuring.length, pagesBefore)
+  t.is((await page.browserContext().pages()).length, pagesBefore)
+  t.true(browser.targets().includes(page.target()))
+})
+
+const MANY_RULES_PAGE = html(`${HOVER_PAGE}<script>
+  const sheet = document.head.appendChild(document.createElement('style')).sheet
+  for (let rule = 0; rule < 20000; rule++) sheet.insertRule(\`.generated-\${rule} { color: #123456 }\`)
+</script>`)
+
+for (const [name, leave] of [
+  ['dies', browser => browser.process().kill('SIGKILL')],
+  ['disconnects', browser => browser.disconnect()]
+]) {
+  test(`a browser that ${name} while a command is in flight fails the extraction at once with EBRWSRCONTEXTCONNRESET`, async t => {
+    const browserless = require('browserless')(
+      withOfflineArgs({ timeout: 30000, pipe: TRANSPORT === 'pipe' })
+    )
+    t.teardown(() => browserless.close())
+    const context = await browserless.createContext()
+    const page = await context.page()
+    await page.goto(await servePage(t, MANY_RULES_PAGE))
+    const browser = await browserless.browser()
+    sessionHooks.set(page, session => {
+      const send = session.send
+      session.send = (method, params) => {
+        if (method !== 'CSS.enable') return send(method, params)
+        setTimeout(() => leave(browser), 5)
+        return send('Runtime.evaluate', { expression: 'new Promise(() => {})', awaitPromise: true })
+      }
+      return session
+    })
+    const started = Date.now()
+    const error = await t.throwsAsync(createBrand.extract(page, { timeout: 10000 }))
+    t.is(error.code, 'EBRWSRCONTEXTCONNRESET')
+    t.true(Date.now() - started < 1500, `settled after ${Date.now() - started}ms`)
+  })
+}
+
+test('closing the page during an extraction settles it at once instead of at the deadline', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  let closing
+  sessionHooks.set(page, session => {
+    const send = session.send
+    session.send = async (method, params) => {
+      if (method === 'DOM.getDocument') closing = page.close()
+      return send(method, params)
+    }
+    return session
+  })
+  const started = Date.now()
+  const outcome = await createBrand.extract(page, { timeout: 10000 }).then(
+    () => 'resolved',
+    error => error.code
+  )
+  await closing
+  const elapsed = Date.now() - started
+  t.is(outcome, 'EBRWSRCONTEXTCONNRESET')
+  t.true(elapsed < 4000, `settled after ${elapsed}ms`)
+})
+
+test('a session that cannot be opened returns what the page shows, marked partial', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  const open = sessionModule.openSession
+  sessionModule.openSession = async (target, limits) => {
+    if (target === page) throw new Error('Protocol error (Target.attachToTarget): Not supported')
+    return open(target, limits)
+  }
+  t.teardown(() => {
+    sessionModule.openSession = open
+  })
+  const { colors, components, partial } = await createBrand.extract(page)
+  t.is(colors.primary, '#533AFD')
+  t.is(components.button.primary.background, '#533AFD')
+  t.is(components.button.primary.hover, undefined)
+  t.true(partial)
+})
+
+test('a page that crashes during an extraction fails it at once instead of at the deadline', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  const started = Date.now()
+  const extraction = createBrand.extract(page, { timeout: 10000 })
+  setTimeout(
+    () =>
+      page
+        ._client()
+        .send('Page.crash')
+        .catch(() => {}),
+    5
+  )
+  const outcome = await extraction.then(
+    () => 'resolved',
+    error => error.code
+  )
+  const elapsed = Date.now() - started
+  t.is(outcome, 'EBRWSRCONTEXTCONNRESET')
+  t.true(elapsed < 4000, `settled after ${elapsed}ms`)
+  t.is(page.listenerCount('error'), 0)
+})
+
+test('a link tile carrying a title and a description is not a button', async t => {
+  const tile =
+    'display:block;width:170px;height:76px;padding:8px 16px;background:#8534F3;color:#000000;font-size:10px'
+  const tiles = Array.from(
+    { length: 8 },
+    (_, index) =>
+      `<a href="/repo/${index}" style="${tile}">owner / project-${index} A short description of what the project does</a>`
+  ).join('')
+  const url = await servePage(
+    t,
+    html(
+      `<a class="button" href="/signup" style="background:#08872B">Sign up for GitHub</a>${tiles}`
+    )
+  )
+  const { colors, components } = await extract(t, url)
+  t.is(components.button.primary.background, '#08872B')
+  t.is(colors.primary, '#08872B')
+})
+
+test('a transition the page starts on a read control while its hover is forced is left to finish', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      html(`<style>
+        .cta { background: #533AFD; transition: transform 300ms linear, background 200ms }
+        .cta.on { transform: translateX(4px) }
+        .cta:hover { background: #111111 }
+      </style>
+      <a class="button cta" href="/x">Buy now</a>
+      <script>
+        window.cancelled = []
+        document.querySelector('.cta').addEventListener('transitioncancel', event => window.cancelled.push(event.propertyName))
+      </script>`)
+    )
+  )
+  sessionHooks.set(page, session => {
+    const send = session.send
+    session.send = async (method, params) => {
+      const response = await send(method, params)
+      if (method === 'CSS.forcePseudoState' && params.forcedPseudoClasses.includes('hover')) {
+        await page.evaluate(() => document.querySelector('.cta').classList.toggle('on'))
+      }
+      return response
+    }
+    return session
+  })
+  const { components } = await createBrand.extract(page)
+  t.is(components.button.primary.hover.background, '#111111')
+  await new Promise(resolve => setTimeout(resolve, 400))
+  t.deepEqual(await page.evaluate(() => window.cancelled), [])
+  t.is(
+    await page.evaluate(() => window.getComputedStyle(document.querySelector('.cta')).transform),
+    'matrix(1, 0, 0, 1, 4, 0)'
+  )
+})
+
+const loopAlive = (page, counter) =>
+  page
+    .evaluate(name => window[name], counter)
+    .then(before =>
+      page
+        .waitForFunction(
+          (name, count) => window[name] > count + 2,
+          { timeout: 2000 },
+          counter,
+          before
+        )
+        .then(
+          () => true,
+          () => false
+        )
+    )
+
+test('a transitionend loop on the very property a read hover changes keeps running', async t => {
+  const { page } = await openPage(t)
+  const url = await servePage(
+    t,
+    html(`<style>
+      .cta { background: #533AFD; transition: background 16ms linear }
+      .cta.on { background: #1F883D }
+      .cta:hover { background: #000000 }
+    </style>
+    <a class="button cta" href="/x">Buy now</a>
+    <script>
+      window.ends = 0
+      const cta = document.querySelector('.cta')
+      cta.addEventListener('transitionend', () => { window.ends++; cta.classList.toggle('on') })
+      requestAnimationFrame(() => cta.classList.add('on'))
+    </script>`)
+  )
+  for (let run = 0; run < 6; run++) {
+    const loopPage = await page.browserContext().newPage()
+    await loopPage.goto(url)
+    await loopPage.waitForFunction(() => window.ends > 2)
+    await createBrand.extract(loopPage)
+    t.true(await loopAlive(loopPage, 'ends'), `run ${run}`)
+    await loopPage.close()
+  }
+})
+
+test('a transition the page was already running inside a read control is left running', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      html(`<style>
+        .cta { background: #533AFD; transition: background 200ms }
+        .cta:hover { background: #000000 }
+        .badge { display: inline-block; background: #FFFFFF; transition: background 10s linear }
+        .badge.on { background: #E11D48 }
+      </style>
+      <a class="button cta" href="/x">Buy <span class="badge">now</span></a>`)
+    )
+  )
+  await page.evaluate(() => document.querySelector('.badge').classList.add('on'))
+  await page.waitForFunction(() => document.querySelector('.badge').getAnimations().length === 1)
+  await createBrand.extract(page)
+  t.deepEqual(
+    await page.evaluate(() =>
+      document
+        .querySelector('.badge')
+        .getAnimations()
+        .map(({ playState }) => playState)
+    ),
+    ['running']
+  )
+})
+
+const ROUTE_RELEASE_MS = 1000
+
+test('every pipe route is released once its extraction ends', async t => {
+  const { page } = await openPage(t)
+  const pipe = page.browser().process()?.stdio[4]
+  if (TRANSPORT !== 'pipe') return t.pass()
+  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  await Promise.all(Array.from({ length: 4 }, () => createBrand.extract(page)))
+  const released = Date.now() + ROUTE_RELEASE_MS
+  while (demuxPipe(pipe).routed() > 0 && Date.now() < released) {
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+  t.is(demuxPipe(pipe).routed(), 0)
+})
+
+const NAVIGATION_DELAYS_MS = 40
+
+test('a page that navigates during an extraction fails it, or is read whole before the navigation', async t => {
+  const { page } = await openPage(t)
+  const other = await servePage(
+    t,
+    html('<a class="button" href="/y" style="background:#E11D48">Other</a>')
+  )
+  const url = await servePage(t, html(HOVER_PAGE))
+  for (let delay = 0; delay <= NAVIGATION_DELAYS_MS; delay += 2) {
+    const navigating = await page.browserContext().newPage()
+    await navigating.goto(url)
+    const extraction = createBrand.extract(navigating)
+    navigating
+      .evaluate(
+        (target, wait) =>
+          setTimeout(() => {
+            window.location.href = target
+          }, wait),
+        other,
+        delay
+      )
+      .catch(() => {})
+    const outcome = await extraction.then(
+      result => ({ primary: result.components.button.primary.background }),
+      error => ({ code: error.code, message: error.message })
+    )
+    t.true(
+      outcome.code === 'EBRWSRCONTEXTCONNRESET' || outcome.primary === '#533AFD',
+      `delay ${delay}: ${JSON.stringify(outcome)}`
+    )
+    await navigating.close()
+  }
+})
+
+test('a page that navigates between two reads of the same extraction fails it with EBRWSRCONTEXTCONNRESET', async t => {
+  const { page } = await openPage(t)
+  const other = await servePage(
+    t,
+    html('<a class="button" href="/y" style="background:#E11D48">Other</a>')
+  )
+  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  sessionHooks.set(page, session => {
+    const send = session.send
+    session.send = async (method, params) => {
+      if (method === 'DOM.pushNodesByBackendIdsToFrontend') {
+        await Promise.all([
+          page.waitForNavigation(),
+          page.evaluate(target => {
+            window.location.href = target
+          }, other)
+        ])
+      }
+      return send(method, params)
+    }
+    return session
+  })
+  const error = await t.throwsAsync(createBrand.extract(page))
+  t.is(error.code, 'EBRWSRCONTEXTCONNRESET')
+})
+
+const hoverOf = async (t, page, body) => {
+  await page.goto(await servePage(t, html(body)))
+  const { components } = await createBrand.extract(page)
+  return components.button.primary
+}
+
+test('a covering label that transitions its fill on hover is read at the value it ends at', async t => {
+  const { page } = await openPage(t)
+  const primary = await hoverOf(
+    t,
+    page,
+    `<style>
+      .cta { display: inline-block; text-decoration: none }
+      .cta span { display: inline-block; padding: 12px 24px; color: #FFFFFF; background: #533AFD; transition: background-color 1s linear }
+      .cta:hover span { background: #000000 }
+    </style>
+    <a class="cta" href="/x"><span>Buy now</span></a>`
+  )
+  t.is(primary.background, '#533AFD')
+  t.is(primary.hover.background, '#000000')
+})
+
+test('a hover sweep that paints an opaque pseudo-element over a filled control is the hover fill', async t => {
+  const { page } = await openPage(t)
+  const primary = await hoverOf(
+    t,
+    page,
+    `<style>
+      .cta { position: relative; z-index: 0; overflow: hidden; display: inline-block; padding: 12px 24px; color: #FFFFFF; background: #533AFD }
+      .cta::before { content: ''; position: absolute; inset: 0; background: #000000; opacity: 0; transition: opacity 1s linear; z-index: -1 }
+      .cta:hover::before { opacity: 1 }
+    </style>
+    <a class="cta" href="/x">Buy now</a>`
+  )
+  t.is(primary.background, '#533AFD')
+  t.is(primary.hover.background, '#000000')
+})
+
+test('a pseudo-element painted under a control that forms no stacking context does not replace its fill', async t => {
+  const { page } = await openPage(t)
+  const primary = await hoverOf(
+    t,
+    page,
+    `<style>
+      .cta { display: inline-block; padding: 12px 24px; color: #FFFFFF; background: #533AFD }
+      .cta::before { content: ''; position: absolute; inset: 0; background: #000000; z-index: -1 }
+    </style>
+    <a class="cta" href="/x">Buy now</a>`
+  )
+  t.is(primary.background, '#533AFD')
+})
+
+test('a page that rewrites itself with document.open between two reads fails the extraction with EBRWSRCONTEXTCONNRESET', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  sessionHooks.set(page, session => {
+    const send = session.send
+    session.send = async (method, params) => {
+      const response = await send(method, params)
+      if (method === 'DOM.pushNodesByBackendIdsToFrontend') {
+        await page.evaluate(() => {
+          document.open()
+          document.write('<a class="button" href="/y" style="background:#E11D48">Other</a>')
+          document.close()
+        })
+      }
+      return response
+    }
+    return session
+  })
+  const error = await t.throwsAsync(createBrand.extract(page))
+  t.is(error.code, 'EBRWSRCONTEXTCONNRESET')
+})
+
+test('an opaque pseudo-element in normal stacking order is the hover fill of a control without a stacking context', async t => {
+  const { page } = await openPage(t)
+  const primary = await hoverOf(
+    t,
+    page,
+    `<style>
+      .cta { position: relative; display: inline-block; padding: 12px 24px; color: #FFFFFF; background: #533AFD }
+      .cta::before { content: ''; position: absolute; inset: 0; background: #000000; opacity: 0 }
+      .cta:hover::before { opacity: 1 }
+    </style>
+    <a class="cta" href="/x">Buy now</a>`
+  )
+  t.is(primary.background, '#533AFD')
+  t.is(primary.hover.background, '#000000')
+})
+
+const SWEEP_BASE = `.cta { position: relative; overflow: hidden; isolation: isolate; display: inline-block; padding: 12px 24px; color: #FFFFFF; background: #533AFD }
+  .cta::before { content: ''; position: absolute; inset: 0; background: #E11D48; z-index: -1; transition: all 400ms }`
+
+const HIDDEN_SWEEPS = {
+  'clip-path inset': [
+    '.cta::before { clip-path: inset(0 100% 0 0) } .cta:hover::before { clip-path: inset(0) }',
+    '#E11D48'
+  ],
+  'clip-path circle': [
+    '.cta::before { clip-path: circle(0%) } .cta:hover::before { clip-path: circle(100%) }',
+    '#E11D48'
+  ],
+  visibility: [
+    '.cta::before { visibility: hidden } .cta:hover::before { visibility: visible }',
+    '#E11D48'
+  ],
+  'left offset': [
+    '.cta::before { inset: 0 auto 0 auto; width: 100%; left: -100% } .cta:hover::before { left: 0 }',
+    '#E11D48'
+  ],
+  'top offset': [
+    '.cta::before { inset: auto 0 auto 0; height: 100%; top: 100% } .cta:hover::before { top: 0 }',
+    '#E11D48'
+  ],
+  'filter opacity': [
+    '.cta::before { filter: opacity(0) } .cta:hover::before { filter: none }',
+    '#E11D48'
+  ]
+}
+
+for (const [name, [css, hover]] of Object.entries(HIDDEN_SWEEPS)) {
+  test(`a hover sweep hidden at rest by ${name} is not the resting fill`, async t => {
+    const { page } = await openPage(t)
+    await page.goto(
+      await servePage(
+        t,
+        html(`<style>${SWEEP_BASE} ${css}</style><a class="cta" href="/x">Start now</a>`)
+      )
+    )
+    const { colors, components } = await createBrand.extract(page)
+    t.is(components.button.primary.background, '#533AFD')
+    t.is(colors.primary, '#533AFD')
+    t.is(components.button.primary.hover?.background, hover)
+  })
+}
+
+test('a translucent sheen covering a control does not replace its fill', async t => {
+  const { page } = await openPage(t)
+  const primary = await hoverOf(
+    t,
+    page,
+    `<style>
+      .cta { position: relative; display: inline-block; padding: 12px 24px; color: #FFFFFF; background: #533AFD }
+      .cta::before { content: ''; position: absolute; inset: 0; background: #FFFFFF33 }
+    </style>
+    <a class="cta" href="/x">Buy now</a>`
+  )
+  t.is(primary.background, '#533AFD')
+})
+
+test('an extraction past its deadline evaluates nothing more in the page', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  const isolated = page.mainFrame().isolatedRealm()
+  const evaluate = isolated.evaluate
+  const evaluations = []
+  isolated.evaluate = async function (...args) {
+    evaluations.push(Date.now())
+    if (evaluations.length === 1) await new Promise(resolve => setTimeout(resolve, 600))
+    return evaluate.apply(this, args)
+  }
+  t.teardown(() => {
+    isolated.evaluate = evaluate
+  })
+  const error = await t.throwsAsync(createBrand.extract(page, { timeout: 300 }))
+  t.is(error.code, 'EBRWSRTIMEOUT')
+  const deadline = Date.now()
+  await new Promise(resolve => setTimeout(resolve, 800))
+  t.is(evaluations.filter(at => at > deadline).length, 0)
+})
+
+test('a page whose stylesheets take longer than the deadline to enable still returns what it shows, marked partial', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  sessionHooks.set(page, session => {
+    const send = session.send
+    session.send = async (method, params) => {
+      if (method !== 'CSS.enable') return send(method, params)
+      return new Promise((resolve, reject) => {
+        const waiting = setInterval(() => {
+          if (!session.detached) return
+          clearInterval(waiting)
+          reject(new Error('Brand session closed'))
+        }, 10)
+      })
+    }
+    return session
+  })
+  const started = Date.now()
+  const { colors, partial } = await createBrand.extract(page, { timeout: 2000 })
+  t.true(partial)
+  t.is(colors.primary, '#533AFD')
+  t.true(Date.now() - started < 2000, `settled after ${Date.now() - started}ms`)
+})
+
+const INVISIBLE = '#E11D48'
+const BLACK_BUTTON =
+  '.cta { display: inline-block; position: relative; padding: 12px 24px; color: #FFFFFF; background: #0A0A0A; text-decoration: none }'
+const OUTLINED_BUTTON =
+  '.cta { display: inline-block; padding: 12px 24px; color: #111111; border: 1px solid #CCCCCC; text-decoration: none }'
+const COVER = `content: ''; position: absolute; inset: 0; background: ${INVISIBLE}`
+
+const INVISIBLE_FILLS = {
+  'a covering label at opacity 0': [
+    OUTLINED_BUTTON,
+    `.cta > span { display: block; padding: 12px; margin: -12px -24px; background: ${INVISIBLE}; opacity: 0 }`,
+    '<span>Get started</span>'
+  ],
+  'a covering label clipped away': [
+    OUTLINED_BUTTON,
+    `.cta > span { display: block; background: ${INVISIBLE}; clip-path: inset(0 100% 0 0) }`,
+    '<span>Get started</span>'
+  ],
+  'a pseudo-element under clip: rect(0, 0, 0, 0)': [
+    BLACK_BUTTON,
+    `.cta::before { ${COVER}; clip: rect(0, 0, 0, 0) }`,
+    'Get started'
+  ],
+  'a pseudo-element under a transparent mask': [
+    BLACK_BUTTON,
+    `.cta::before { ${COVER}; mask-image: linear-gradient(transparent, transparent) }`,
+    'Get started'
+  ],
+  'a gradient parked off the box by background-position': [
+    OUTLINED_BUTTON,
+    `.cta { background: linear-gradient(to right, ${INVISIBLE} 50%, #FFFFFF 50%); background-size: 200% 100%; background-position: right bottom }`,
+    'Get started'
+  ],
+  'a gradient sized to nothing': [
+    OUTLINED_BUTTON,
+    `.cta { background: linear-gradient(${INVISIBLE}, ${INVISIBLE}) no-repeat; background-size: 0% 100% }`,
+    'Get started'
+  ],
+  'a pseudo-element moved out by a margin': [
+    BLACK_BUTTON,
+    `.cta { overflow: hidden } .cta::before { content: ''; position: absolute; left: 0; top: 0; width: 100%; height: 100%; background: ${INVISIBLE}; margin-left: -100% }`,
+    'Get started'
+  ],
+  'a pseudo-element moved out by translate': [
+    BLACK_BUTTON,
+    `.cta { overflow: hidden } .cta::before { ${COVER}; translate: -100% 0 }`,
+    'Get started'
+  ],
+  'a pseudo-element at scale 0': [
+    BLACK_BUTTON,
+    `.cta::before { ${COVER}; scale: 0 }`,
+    'Get started'
+  ]
+}
+
+for (const [name, [base, css, label]] of Object.entries(INVISIBLE_FILLS)) {
+  test(`${name} is never a control fill or the primary`, async t => {
+    const { page } = await openPage(t)
+    const buttons = Array.from({ length: 3 }, () => `<a class="cta" href="/x">${label}</a>`).join(
+      ' '
+    )
+    await page.goto(await servePage(t, html(`<style>${base} ${css}</style>${buttons}`)))
+    const { colors, components } = await createBrand.extract(page)
+    t.not(colors.primary, INVISIBLE)
+    t.not(components.button?.primary?.background, INVISIBLE)
+    t.false(colors.palette.some(({ hex }) => hex === INVISIBLE))
+  })
+}
+
+const INVISIBLE_OVERLAYS = {
+  'clip-path inset': 'clip-path: inset(0 100% 0 0)',
+  'clip-path circle': 'clip-path: circle(0)',
+  'a transparent mask': 'mask-image: linear-gradient(transparent, transparent)',
+  'filter opacity': 'filter: opacity(0)'
+}
+
+for (const [name, css] of Object.entries(INVISIBLE_OVERLAYS)) {
+  test(`a full-page overlay hidden by ${name} is not the background or in the palette`, async t => {
+    const { page } = await openPage(t)
+    await page.goto(
+      await servePage(
+        t,
+        html(`<style>.overlay { position: absolute; left: 0; top: 0; width: 100%; height: 900px; background: ${INVISIBLE}; ${css} }</style>
+        <div class="overlay"></div><div style="height: 900px"></div>`)
+      )
+    )
+    const { colors } = await createBrand.extract(page)
+    t.is(colors.background, '#FFFFFF')
+    t.false(colors.palette.some(({ hex }) => hex === INVISIBLE))
+  })
+}
+
+test('a page with so many inserted rules that CSS.enable outlasts the deadline returns what it shows, marked partial', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      html(`${HOVER_PAGE}<script>
+        const sheet = document.head.appendChild(document.createElement('style')).sheet
+        for (let rule = 0; rule < 30000; rule++) sheet.insertRule(\`.generated-\${rule} { color: #123456 }\`)
+      </script>`)
+    )
+  )
+  const started = Date.now()
+  const { colors, partial } = await createBrand.extract(page)
+  t.log(`settled after ${Date.now() - started}ms`)
+  t.true(partial)
+  t.is(colors.primary, '#533AFD')
+})
+
+test('a page that navigates between marking the document and the first read fails the extraction', async t => {
+  const { page } = await openPage(t)
+  const other = await servePage(
+    t,
+    html('<a class="button" href="/y" style="background:#E11D48">Other</a>')
+  )
+  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  const isolated = page.mainFrame().isolatedRealm()
+  const evaluate = isolated.evaluate
+  let navigated = false
+  isolated.evaluate = async function (...args) {
+    if (typeof args[0] === 'string' && !navigated) {
+      navigated = true
+      await Promise.all([
+        page.waitForNavigation(),
+        page.evaluate(target => {
+          window.location.href = target
+        }, other)
+      ])
+    }
+    return evaluate.apply(page.mainFrame().isolatedRealm(), args)
+  }
+  t.teardown(() => {
+    isolated.evaluate = evaluate
+  })
+  const error = await t.throwsAsync(createBrand.extract(page))
+  t.is(error.code, 'EBRWSRCONTEXTCONNRESET')
+})
+
+test('a late page read that never answers still returns what the screens showed, marked partial', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  const isolated = page.mainFrame().isolatedRealm()
+  const evaluate = isolated.evaluate
+  let lateReads = 0
+  isolated.evaluate = function (...args) {
+    const isLateRead = typeof args[0] === 'string' && args[0].includes('"top":null')
+    if (isLateRead && ++lateReads === 2) return new Promise(() => {})
+    return evaluate.apply(this, args)
+  }
+  t.teardown(() => {
+    isolated.evaluate = evaluate
+  })
+  const { colors, partial } = await createBrand.extract(page)
+  t.true(partial)
+  t.is(colors.primary, '#533AFD')
+})
+
+const VISIBLE_FILLS = {
+  'a pill whose fill is a child clipped to rounded corners': [
+    '.cta { display: inline-block; text-decoration: none } .cta > span { display: block; padding: 12px 24px; color: #FFFFFF; background: #E6007A; clip-path: inset(0 round 999px) }',
+    '<span>Get started</span>'
+  ],
+  'a fill child with a drop shadow': [
+    '.cta { display: inline-block; text-decoration: none } .cta > span { display: block; padding: 12px 24px; color: #FFFFFF; background: #E6007A; filter: drop-shadow(0 2px 4px #00000033) }',
+    '<span>Get started</span>'
+  ],
+  'a gradient sized to contain': [
+    '.cta { display: inline-block; padding: 12px 24px; color: #FFFFFF; text-decoration: none; background: linear-gradient(#E6007A, #E6007A); background-size: contain }',
+    'Get started'
+  ]
+}
+
+for (const [name, [css, label]] of Object.entries(VISIBLE_FILLS)) {
+  test(`${name} is the control fill and the primary`, async t => {
+    const { page } = await openPage(t)
+    const buttons = Array.from({ length: 3 }, () => `<a class="cta" href="/x">${label}</a>`).join(
+      ' '
+    )
+    await page.goto(await servePage(t, html(`<style>${css}</style>${buttons}`)))
+    const { colors, components } = await createBrand.extract(page)
+    t.is(components.button.primary.background, '#E6007A')
+    t.is(colors.primary, '#E6007A')
+  })
+}
+
+test('a fill under a half-transparent wrapper counts for half of the area it covers', async t => {
+  const { page } = await openPage(t)
+  const covering = async css => {
+    await page.goto(
+      await servePage(
+        t,
+        html(`<div style="${css}"><div style="height: 2400px; background: #E6007A"></div></div>`)
+      )
+    )
+    const { colors } = await createBrand.extract(page)
+    return colors.palette.find(({ hex }) => hex === '#E6007A')?.usage ?? 0
+  }
+  const opaque = await covering('')
+  for (const css of ['filter: opacity(50%)', 'opacity: 0.5']) {
+    const translucent = await covering(css)
+    t.true(
+      translucent > 0 && translucent < opaque * 0.75,
+      `${css}: ${translucent} against ${opaque}`
+    )
+  }
+})
+
+test('text is read by the color its glyphs are filled with', async t => {
+  const { page } = await openPage(t)
+  const links = fill =>
+    Array.from(
+      { length: 30 },
+      (_, index) =>
+        `<a href="/${index}" style="color: #E6007A; -webkit-text-fill-color: ${fill}">Read more ${index}</a>`
+    ).join(' ')
+  await page.goto(await servePage(t, html(`<p>${links('#111111')}</p>`)))
+  t.not((await createBrand.extract(page)).colors.primary, '#E6007A')
+  await page.goto(await servePage(t, html(`<p>${links('transparent')}</p>`)))
+  t.not((await createBrand.extract(page)).colors.primary, '#E6007A')
+})
+
+const SHEETS_OVER_BUDGET = 8
+const FILLER_RULES_PER_SHEET = 12000
+
+const sheetOverBudget = index => {
+  const filler = Array.from(
+    { length: FILLER_RULES_PER_SHEET },
+    (_, rule) => `.s${index}-${rule}{color:#123456}`
+  ).join('')
+  return `<style>@media (min-width: ${
+    400 + index * 100
+  }px) { .cta { padding: ${index}px } }${filler}</style>`
+}
+
+test('the same page gives the same result on every extraction, even with more stylesheet text than the budget', async t => {
+  const { page } = await openPage(t)
+  const sheets = Array.from({ length: SHEETS_OVER_BUDGET }, (_, index) =>
+    sheetOverBudget(index)
+  ).join('')
+  const url = await servePage(t, html(`${sheets}${HOVER_PAGE}`))
+  const results = []
+  for (let run = 0; run < 3; run++) {
+    const fresh = await page.browserContext().newPage()
+    await fresh.goto(url)
+    results.push(await createBrand.extract(fresh))
+    await fresh.close()
+  }
+  t.true(results[0].layout.breakpoints.length > 0)
+  t.true(results[0].layout.breakpoints.length < SHEETS_OVER_BUDGET)
+  t.deepEqual(results[1], results[0])
+  t.deepEqual(results[2], results[0])
+})
+
+const GHOST_BASE =
+  '.ghost { position: absolute; left: 0; top: 0; width: 100%; height: 3000px; background: #E6007A }'
+
+const HIDDEN_LAYERS = {
+  'clip-path polygon': '.ghost { clip-path: polygon(0 0, 0 0, 0 0) }',
+  'clip-path path': ".ghost { clip-path: path('M0 0') }",
+  'clip-path to an empty svg clip': '.ghost { clip-path: url(#empty) }',
+  'mask moved off the box':
+    '.ghost { -webkit-mask: linear-gradient(#000, #000) no-repeat -99999px 0 / 10px 10px; mask: linear-gradient(#000, #000) no-repeat -99999px 0 / 10px 10px }',
+  'mask sized to nothing':
+    '.ghost { -webkit-mask: linear-gradient(#000, #000) no-repeat 0 0 / 0 0; mask: linear-gradient(#000, #000) no-repeat 0 0 / 0 0 }',
+  'zero-area clip rect': '.ghost { clip: rect(5px 5px 5px 5px) }',
+  'background clipped to an empty content box':
+    '.ghost { box-sizing: border-box; padding: 0 50%; background-clip: content-box }',
+  'gradient painted off the box':
+    '.ghost { background: linear-gradient(#E6007A, #E6007A) no-repeat -99999px 0 / 10px 10px; background-color: transparent }',
+  'nested opacities': '.ghost { opacity: 0.2 } .ghost-wrap { opacity: 0.2 }'
+}
+
+const ghostPage = css =>
+  html(`<style>${GHOST_BASE} ${css}</style>
+  <svg width="0" height="0" style="position:absolute"><clipPath id="empty"></clipPath></svg>
+  <div class="ghost-wrap"><div class="ghost"></div></div>
+  <div style="position:relative">${HOVER_PAGE}</div><div style="height:2000px"></div>`)
+
+for (const [name, css] of Object.entries(HIDDEN_LAYERS)) {
+  test(`a layer hidden by ${name} is not a color of the page`, async t => {
+    const { colors } = await extract(t, await servePage(t, ghostPage(css)))
+    t.is(colors.background, '#FFFFFF')
+    t.is(colors.primary, '#533AFD')
+    t.false(
+      colors.palette.some(({ hex }) => hex === '#E6007A'),
+      JSON.stringify(colors.palette)
+    )
+  })
+}
+
+test('a layer hidden on a page that fits one screen is not a color of the page', async t => {
+  const { colors } = await extract(
+    t,
+    await servePage(
+      t,
+      `<!doctype html><body style="margin:0;background:#FFFFFF"><style>${GHOST_BASE} ${HIDDEN_LAYERS['clip-path polygon']} .ghost { height: 400px }</style>
+      <div class="ghost-wrap"><div class="ghost"></div></div><a class="button" style="display:inline-block;padding:12px 24px;background:#533AFD;color:#FFFFFF">Start</a></body>`
+    )
+  )
+  t.false(
+    colors.palette.some(({ hex }) => hex === '#E6007A'),
+    JSON.stringify(colors.palette)
+  )
+})
+
+test('a layer hidden on the screens read is dropped below them too', async t => {
+  const { page } = await openPage(t)
+  const tall =
+    html(`<style>.ghost { position: absolute; left: 0; top: 0; width: 100%; height: 40000px; background: #E6007A; clip-path: polygon(0 0, 0 0, 0 0) }</style>
+    <div class="ghost"></div><div style="position:relative">${HOVER_PAGE}</div><div style="height:40000px"></div>`)
+  await page.goto(await servePage(t, tall))
+  const { colors } = await createBrand.extract(page, { timeout: 20000 })
+  t.false(
+    colors.palette.some(({ hex }) => hex === '#E6007A'),
+    JSON.stringify(colors.palette)
+  )
+})
+
+test('a fill the screen paints over the declared one is the fill reported', async t => {
+  const { page } = await openPage(t)
+  const primary = await hoverOf(
+    t,
+    page,
+    '<a class="button" href="/x" style="background:#533AFD;box-shadow:inset 0 0 0 100px #0EA5E9">Buy now</a>'
+  )
+  t.is(primary.background, '#0EA5E9')
+})
+
+test('a hover sweep clipped by a polygon is read from the screen', async t => {
+  const { page } = await openPage(t)
+  const primary = await hoverOf(
+    t,
+    page,
+    `<style>${SWEEP_BASE} .cta::before { clip-path: polygon(0 0, 0 0, 0 100%, 0 100%) } .cta:hover::before { clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%) }</style>
+    <a class="cta" href="/x">Start now</a>`
+  )
+  t.is(primary.background, '#533AFD')
+  t.is(primary.hover.background, '#E11D48')
+})
+
+test('a sticky header counts once, not once per screen scrolled', async t => {
+  const page = html(
+    `<header style="position:sticky;top:0;height:60px;background:#111111"></header>${HOVER_PAGE}<div style="height:8000px"></div>`
+  )
+  const { colors } = await extract(t, await servePage(t, page))
+  const header = colors.palette.find(({ hex }) => hex === '#111111')
+  t.truthy(header)
+  t.true(header.usage < 0.02, String(header.usage))
+})
+
+test('the page is scrolled back to where it was once the extraction ends', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, html(`${HOVER_PAGE}<div style="height:6000px"></div>`)))
+  await page.evaluate(() => window.scrollTo(0, 1234))
+  await createBrand.extract(page)
+  t.is(await page.evaluate(() => window.scrollY), 1234)
+})
+
+test('a page that scrolls itself back still has its first screen judged', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, ghostPage(HIDDEN_LAYERS['clip-path polygon'])))
+  await page.evaluate(() => window.addEventListener('scroll', () => window.scrollTo(0, 0)))
+  const { colors } = await createBrand.extract(page)
+  t.is(colors.background, '#FFFFFF')
+  t.false(colors.palette.some(({ hex }) => hex === '#E6007A'))
+})
+
+test('a screenshot that never answers leaves the declared colors and a partial result, in time', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  recordProtocol(page, { hanging: 'Page.captureScreenshot' })
+  const started = Date.now()
+  const { colors, components, partial } = await createBrand.extract(page)
+  t.true(Date.now() - started < 6000, String(Date.now() - started))
+  t.true(partial)
+  t.is(colors.primary, '#533AFD')
+  t.is(components.button.primary.hover.background, '#4434D4')
+})
+
+test('every screen read is a fresh frame of the scrolled position', async t => {
+  const bands = ['#EF4444', '#22C55E', '#3B82F6', '#EAB308']
+    .map(hex => `<div style="height:800px;background:${hex}"></div>`)
+    .join('')
+  const { colors } = await extract(
+    t,
+    await servePage(t, `<!doctype html><body style="margin:0">${bands}</body>`)
+  )
+  t.deepEqual(colors.palette.map(({ hex }) => hex).sort(), [
+    '#22C55E',
+    '#3B82F6',
+    '#EAB308',
+    '#EF4444'
+  ])
+  t.true(
+    colors.palette.every(({ usage }) => usage === 0.25),
+    JSON.stringify(colors.palette)
+  )
+})
+
+const REVEAL_SECTIONS =
+  '<section class="panel" style="height:700px;background:#7C3AED"></section><section class="panel" style="height:700px;background:#059669"></section><div style="height:900px"></div>'
+
+const REVEALS = {
+  'a class and a CSS transition': `<style>.panel { opacity: 0; transition: opacity 600ms } .panel.in { opacity: 1 }</style>${REVEAL_SECTIONS}
+    <script>
+      const observer = new IntersectionObserver(entries => entries.forEach(entry => entry.isIntersecting && entry.target.classList.add('in')))
+      document.querySelectorAll('.panel').forEach(section => observer.observe(section))
+    </script>`,
+  'a class that starts a keyframe animation': `<style>.panel { opacity: 0 } .panel.in { animation: rise 600ms forwards } @keyframes rise { to { opacity: 1 } }</style>${REVEAL_SECTIONS}
+    <script>
+      const observer = new IntersectionObserver(entries => entries.forEach(entry => entry.isIntersecting && entry.target.classList.add('in')))
+      document.querySelectorAll('.panel').forEach(section => observer.observe(section))
+    </script>`,
+  'a transition that starts after a delay': `<style>.panel { opacity: 0; transition: opacity 400ms 1500ms } .panel.in { opacity: 1 }</style>${REVEAL_SECTIONS}
+    <script>
+      const observer = new IntersectionObserver(entries => entries.forEach(entry => entry.isIntersecting && entry.target.classList.add('in')))
+      document.querySelectorAll('.panel').forEach(section => observer.observe(section))
+    </script>`,
+  'a class that makes them visible': `<style>.panel { visibility: hidden } .panel.in { visibility: visible }</style>${REVEAL_SECTIONS}
+    <script>
+      const observer = new IntersectionObserver(entries => entries.forEach(entry => entry.isIntersecting && entry.target.classList.add('in')))
+      document.querySelectorAll('.panel').forEach(section => observer.observe(section))
+    </script>`,
+  'a clip-path that wipes them in': `<style>.panel { clip-path: inset(0 0 100% 0); transition: clip-path 400ms } .panel.in { clip-path: inset(0) }</style>${REVEAL_SECTIONS}
+    <script>
+      const sections = [...document.querySelectorAll('.panel')]
+      window.addEventListener('scroll', () => sections.forEach(section => section.getBoundingClientRect().top < window.innerHeight && section.classList.add('in')))
+    </script>`,
+  'a script animating opacity frame by frame': `<style>.panel { opacity: 0 }</style>${REVEAL_SECTIONS}
+    <script>
+      const observer = new IntersectionObserver(entries => entries.forEach(({ isIntersecting, target }) => {
+        if (!isIntersecting) return
+        observer.unobserve(target)
+        const started = performance.now()
+        const step = now => {
+          const progress = Math.min(1, (now - started) / 500)
+          target.style.opacity = progress
+          if (progress < 1) requestAnimationFrame(step)
+        }
+        requestAnimationFrame(step)
+      }))
+      document.querySelectorAll('.panel').forEach(section => observer.observe(section))
+    </script>`
+}
+
+for (const [name, reveal] of Object.entries(REVEALS)) {
+  test(`sections revealed on scroll by ${name} are read once revealed`, async t => {
+    const { page } = await openPage(t)
+    await page.goto(
+      await servePage(
+        t,
+        `<!doctype html><body style="margin:0"><div style="height:900px"></div>${reveal}</body>`
+      )
+    )
+    const { colors } = await createBrand.extract(page)
+    const shares = Object.fromEntries(colors.palette.map(({ hex, usage }) => [hex, usage]))
+    t.true(shares['#7C3AED'] > 0.2, JSON.stringify(colors.palette))
+    t.true(shares['#059669'] > 0.2, JSON.stringify(colors.palette))
+  })
+}
+
+test('a section whose paint a script changes every frame casts no vote, so it is never judged hidden', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      html(`<div id="pulse" style="height:400px;background:#0EA5E9"></div>
+        <script>
+          const pulse = document.getElementById('pulse')
+          let frame = 0
+          const step = () => { pulse.style.backgroundColor = ++frame % 2 ? '#F97316' : '#0EA5E9'; requestAnimationFrame(step) }
+          requestAnimationFrame(step)
+        </script>`)
+    )
+  )
+  for (let run = 0; run < 3; run++) {
+    const { palette } = (await createBrand.extract(page)).colors
+    const pulseShare = palette
+      .filter(({ hex }) => hex === '#0EA5E9' || hex === '#F97316')
+      .reduce((sum, { usage }) => sum + usage, 0)
+    t.true(pulseShare > 0.25, JSON.stringify(palette))
+  }
+})
+
+const LONG_REVEAL_COLORS = [
+  '#E11D48',
+  '#2563EB',
+  '#16A34A',
+  '#D97706',
+  '#7C3AED',
+  '#0891B2',
+  '#DB2777'
+]
+
+const longRevealPage = className => `<!doctype html><body style="margin:0;background:#FFFFFF">
+  <style>
+    .ticker { height: 60px; background: #111111; white-space: nowrap; overflow: hidden }
+    .ticker span { display: inline-block; color: #FFFFFF }
+    .${className} { height: 100vh; opacity: 0; transition: opacity 600ms } .${className}.in { opacity: 1 }
+  </style>
+  <div class="ticker"><span id="ticker">NEWS NEWS NEWS NEWS NEWS NEWS</span></div><div style="height:100vh"></div>
+  ${LONG_REVEAL_COLORS.map(
+    color => `<section class="${className}" style="background:${color}"></section>`
+  ).join('')}
+  <section class="${className} held" style="background:#A855F7"></section>
+  <script>
+    let offset = 0
+    const ticker = document.getElementById('ticker')
+    const step = () => { offset = (offset + 1) % 300; ticker.style.transform = 'translateX(-' + offset + 'px)'; requestAnimationFrame(step) }
+    requestAnimationFrame(step)
+    const observer = new IntersectionObserver(entries => entries.forEach(entry => entry.isIntersecting && entry.target.classList.add('in')), { threshold: 0.1 })
+    document.querySelectorAll('.${className}:not(.held)').forEach(section => observer.observe(section))
+  </script></body>`
+
+test('every section revealed down a long page counts the same, whatever its class is called, and one never revealed does not', async t => {
+  const palettes = []
+  for (const className of ['is-in-view', 'reveal']) {
+    const { page } = await openPage(t)
+    await page.goto(await servePage(t, longRevealPage(className)))
+    const { colors } = await createBrand.extract(page)
+    const shares = Object.fromEntries(colors.palette.map(({ hex, usage }) => [hex, usage]))
+    for (const color of LONG_REVEAL_COLORS) {
+      t.true(shares[color] > 0.08, `${className} ${color} ${JSON.stringify(colors.palette)}`)
+    }
+    t.false('#A855F7' in shares, JSON.stringify(colors.palette))
+    palettes.push(colors.palette.filter(({ hex }) => LONG_REVEAL_COLORS.includes(hex)))
+  }
+  t.deepEqual(palettes[1], palettes[0])
+})
+
+const revealedButtonPage = ({
+  className,
+  revealed
+}) => `<!doctype html><body style="margin:0;background:#FFFFFF;font-family:Helvetica,sans-serif;color:#111111">
+  <style>.${className} { opacity: 0; transition: opacity 400ms } .${className}.in { opacity: 1 }</style>
+  <p>${LOREM}</p><div style="height:100vh"></div>
+  <section class="${className}" style="padding:40px;color:#DB2777">
+    <h2 style="font-size:48px">Pink section</h2>
+    <p>${LOREM.repeat(6)}</p>
+    <a class="button" href="#" style="display:inline-block;padding:12px 24px;background:#DB2777;color:#FFFFFF;border-radius:8px">Start now</a>
+  </section>
+  <div style="height:100vh"></div>
+  <script>
+    const observer = new IntersectionObserver(entries => entries.forEach(entry => entry.isIntersecting && ${revealed} && entry.target.classList.add('in')))
+    document.querySelectorAll('.${className}').forEach(section => observer.observe(section))
+  </script></body>`
+
+for (const className of ['reveal', 'slide-up']) {
+  test(`text and controls of a section revealed on scroll count, whatever its class is called (${className})`, async t => {
+    const { page } = await openPage(t)
+    await page.goto(await servePage(t, revealedButtonPage({ className, revealed: true })))
+    const { colors, components, typography } = await createBrand.extract(page)
+    t.is(colors.text, '#DB2777')
+    t.is(components.button.primary?.background, '#DB2777', JSON.stringify(components.button))
+    t.is(typography.scale.h2?.size, 48)
+  })
+
+  test(`text and controls of a section never revealed do not count, whatever its class is called (${className})`, async t => {
+    const { page } = await openPage(t)
+    await page.goto(await servePage(t, revealedButtonPage({ className, revealed: false })))
+    const { colors, components, typography } = await createBrand.extract(page)
+    t.is(colors.text, '#111111')
+    t.not(components.button?.primary?.background, '#DB2777', JSON.stringify(components.button))
+    t.not(typography.scale.h2?.size, 48)
+  })
+}
+
+test('a read of the revealed sections that never answers still returns what the screens showed, marked partial', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, revealedButtonPage({ className: 'reveal', revealed: true })))
+  const isolated = page.mainFrame().isolatedRealm()
+  const evaluate = isolated.evaluate
+  isolated.evaluate = function (...args) {
+    if (typeof args[0] === 'string' && args[0].includes('"scope":"revealed"')) { return new Promise(() => {}) }
+    return evaluate.apply(this, args)
+  }
+  t.teardown(() => {
+    isolated.evaluate = evaluate
+  })
+  const { colors, partial } = await createBrand.extract(page)
+  t.true(partial)
+  t.is(colors.background, '#FFFFFF')
+})
+
+test('cards a script reveals one after another after a delay all count', async t => {
+  const CARD_COLORS = ['#E11D48', '#2563EB', '#16A34A', '#D97706']
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      `<!doctype html><body style="margin:0;background:#FFFFFF"><div style="height:100vh"></div>
+      <div class="grid" style="display:grid;grid-template-columns:repeat(4,1fr);gap:0">
+        ${CARD_COLORS.map(
+          color =>
+            `<div class="card" style="height:400px;opacity:0;transition:opacity 300ms;background:${color}"></div>`
+        ).join('')}
+      </div><div style="height:100vh"></div>
+      <script>
+        const observer = new IntersectionObserver(entries => entries.forEach(entry => {
+          if (!entry.isIntersecting) return
+          observer.unobserve(entry.target)
+          entry.target.querySelectorAll('.card').forEach((card, index) => setTimeout(() => { card.style.opacity = 1 }, 150 + index * 120))
+        }))
+        observer.observe(document.querySelector('.grid'))
+      </script></body>`
+    )
+  )
+  const { colors } = await createBrand.extract(page)
+  for (const color of CARD_COLORS) {
+    t.true(
+      colors.palette.some(({ hex }) => hex === color),
+      `${color} ${JSON.stringify(colors.palette)}`
+    )
+  }
+})
+
+test('a section hidden with visibility that is never revealed does not count', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      html(
+        '<div style="height:100vh"></div><section style="height:100vh;visibility:hidden;background:#DB2777"></section>'
+      )
+    )
+  )
+  const { colors } = await createBrand.extract(page)
+  t.false(
+    colors.palette.some(({ hex }) => hex === '#DB2777'),
+    JSON.stringify(colors.palette)
+  )
+})
+
+test('a section that rises from a low opacity counts at the opacity it reaches', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      `<!doctype html><body style="margin:0;background:#FFFFFF"><div style="height:100vh"></div>
+      <style>.panel { opacity: 0.2; transition: opacity 600ms } .panel.in { opacity: 1 }</style>
+      <section class="panel" style="height:100vh;background:#7C3AED"></section><div style="height:100vh"></div>
+      <script>
+        const observer = new IntersectionObserver(entries => entries.forEach(entry => entry.isIntersecting && entry.target.classList.add('in')))
+        observer.observe(document.querySelector('.panel'))
+      </script></body>`
+    )
+  )
+  const { colors } = await createBrand.extract(page)
+  t.true(
+    colors.palette.find(({ hex }) => hex === '#7C3AED')?.usage > 0.25,
+    JSON.stringify(colors.palette)
+  )
+})
+
+test('sections past the last screen read count like the ones of their kind the screens revealed', async t => {
+  const SECTIONS = 32
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      `<!doctype html><body style="margin:0;background:#FFFFFF;color:#FFFFFF">
+      <style>.band { height: 100vh; opacity: 0; transition: opacity 300ms; background: #0F172A } .band.in { opacity: 1 }</style>
+      <div style="height:100vh;background:#0F172A"></div>
+      ${'<section class="band"><p>Night section</p></section>'.repeat(SECTIONS)}
+      <script>
+        const observer = new IntersectionObserver(entries => entries.forEach(entry => entry.isIntersecting && entry.target.classList.add('in')))
+        document.querySelectorAll('.band').forEach(section => observer.observe(section))
+      </script></body>`
+    )
+  )
+  const { colors } = await createBrand.extract(page)
+  t.is(colors.background, '#0F172A', JSON.stringify(colors.palette))
+})
+
+const observeOnce = (reveal, selector = '.panel') => `<script>
+  const observer = new IntersectionObserver(entries => entries.forEach(entry => {
+    if (!entry.isIntersecting) return
+    observer.unobserve(entry.target)
+    ${reveal}
+  }))
+  document.querySelectorAll('${selector}').forEach(section => observer.observe(section))
+</script>`
+
+test('text of a section with no background a script reveals after a delay counts', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      `<!doctype html><body style="margin:0;background:#FFFFFF;color:#111111;font-family:Helvetica,sans-serif"><p>${LOREM}</p><div style="height:100vh"></div>
+      <section class="panel" style="opacity:0;transition:opacity 300ms;color:#0B5345"><h2 style="font-size:70px">Late</h2><p>${LOREM.repeat(
+        8
+      )}</p></section>
+      <div style="height:100vh"></div>
+      ${observeOnce('setTimeout(() => { entry.target.style.opacity = 1 }, 300)')}</body>`
+    )
+  )
+  const { colors, typography } = await createBrand.extract(page)
+  t.is(colors.text, '#0B5345')
+  t.is(typography.scale.h2?.size, 70)
+})
+
+test('boxes hidden with visibility down a long page never count, however many screens show them', async t => {
+  const tips = Array.from(
+    { length: 40 },
+    () =>
+      '<div style="height:100vh;position:relative"><span style="position:absolute;top:20px;left:20px;width:600px;height:300px;background:#E91E63;visibility:hidden"></span></div>'
+  ).join('')
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, html(tips)))
+  const { colors } = await createBrand.extract(page)
+  t.false(
+    colors.palette.some(({ hex }) => hex === '#E91E63'),
+    JSON.stringify(colors.palette)
+  )
+})
+
+test('a hidden menu that shares tag and classes with sections past the last screen does not decide them', async t => {
+  const SECTIONS = 32
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      `<!doctype html><body style="margin:0;background:#FFFFFF">
+      <nav><div class="panel" style="position:absolute;top:0;width:400px;height:300px;opacity:0;background:#FFFFFF"></div></nav>
+      ${'<div class="panel" style="height:100vh;opacity:0;transition:opacity 300ms;background:#F1C40F"></div>'.repeat(
+        SECTIONS
+      )}
+      ${observeOnce('entry.target.style.opacity = 1', 'body > .panel')}</body>`
+    )
+  )
+  const { colors } = await createBrand.extract(page)
+  t.is(colors.background, '#F1C40F', JSON.stringify(colors.palette))
+})
+
+test('text moved off the canvas or filled transparent never sets the text color or the body type', async t => {
+  const offCanvas = [
+    'text-indent:-99999px;overflow:hidden;white-space:nowrap',
+    'position:absolute;left:-9999px;width:1px;overflow:hidden;white-space:nowrap',
+    'color:transparent'
+  ]
+  for (const style of offCanvas) {
+    const url = await servePage(
+      t,
+      html(
+        `<p>${LOREM}</p><div style="${style};font:700 40px Georgia;color:#1E3A8A">${'Hidden ink. '.repeat(
+          80
+        )}</div>`.replace(';color:#1E3A8A', style === 'color:transparent' ? '' : ';color:#1E3A8A')
+      )
+    )
+    const { colors, typography } = await extract(t, url)
+    t.is(colors.text, '#111111', style)
+    t.not(typography.scale.body?.font, 'Georgia', style)
+  }
+})
+
+test('text of every section revealed down a page with hundreds of faded sections counts', async t => {
+  const SECTIONS = 260
+  const sections = Array.from(
+    { length: SECTIONS },
+    (_, index) =>
+      `<section class="panel" style="height:60px;opacity:0;color:${
+        index === SECTIONS - 1 ? '#C0392B' : '#111111'
+      }"><p>${index === SECTIONS - 1 ? LOREM.repeat(40) : 'Row'}</p></section>`
+  ).join('')
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      `<!doctype html><body style="margin:0;background:#FFFFFF">${sections}${observeOnce(
+        'entry.target.style.opacity = 1'
+      )}</body>`
+    )
+  )
+  const { colors } = await createBrand.extract(page)
+  t.is(colors.text, '#C0392B')
+})
+
+test('text inside a faded box nested in a revealed section counts once', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      `<!doctype html><body style="margin:0;background:#FFFFFF;color:#111111;font-family:Helvetica,sans-serif"><p>${LOREM.repeat(
+        3
+      )}</p><div style="height:100vh"></div>
+      <section class="panel" style="opacity:0"><div class="panel" style="opacity:0;color:#0B5345"><p>${LOREM.repeat(
+        2
+      )}</p></div></section>
+      <div style="height:100vh"></div>
+      ${observeOnce('entry.target.style.opacity = 1')}</body>`
+    )
+  )
+  const { colors } = await createBrand.extract(page)
+  t.is(colors.text, '#111111')
+})
+
+test('text on carousel slides clipped out of view never sets the text color or the body type', async t => {
+  const slides = ['#111111', '#1E3A8A', '#1E3A8A', '#1E3A8A']
+    .map(
+      (color, index) =>
+        `<div style="flex:0 0 600px;color:${color};font:${
+          index ? '700 40px Georgia' : '16px Arial'
+        }">${(index ? 'Hidden slide copy. ' : 'Shown slide. ').repeat(index ? 40 : 4)}</div>`
+    )
+    .join('')
+  const url = await servePage(
+    t,
+    html(
+      `<div style="width:600px;margin:0 auto;overflow:hidden"><div style="display:flex">${slides}</div></div>`
+    )
+  )
+  const { colors, typography } = await extract(t, url)
+  t.is(colors.text, '#111111')
+  t.not(typography.scale.body?.font, 'Georgia')
+})
+
+test('sections past the last screen count like the revealed ones of their size, whatever classes each carries', async t => {
+  const SECTIONS = 32
+  const sections = Array.from(
+    { length: SECTIONS },
+    (_, index) =>
+      `<div class="s-${index}"><section class="panel" style="height:100vh;opacity:0;transition:opacity 300ms;background:#F1C40F"></section></div>`
+  ).join('')
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      `<!doctype html><body style="margin:0;background:#FFFFFF">${sections}${observeOnce(
+        'entry.target.style.opacity = 1'
+      )}</body>`
+    )
+  )
+  const { colors } = await createBrand.extract(page)
+  t.is(colors.background, '#F1C40F', JSON.stringify(colors.palette))
+})
+
+test('a section across the bottom of the first screen that a script reveals after a delay counts', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      `<!doctype html><body style="margin:0;background:#FFFFFF;color:#111111;font-family:Helvetica,sans-serif"><div style="height:600px"></div>
+      <section class="panel" style="height:100vh;opacity:0;transition:opacity 200ms;background:#F1C40F"><h2 style="font-size:70px">Late</h2></section>
+      <div style="height:100vh"></div>
+      <script>
+        window.addEventListener('scroll', () => setTimeout(() => { document.querySelector('.panel').style.opacity = 1 }, 300), { once: true })
+      </script></body>`
+    )
+  )
+  const { colors, typography } = await createBrand.extract(page)
+  t.true(
+    colors.palette.some(({ hex }) => hex === '#F1C40F'),
+    JSON.stringify(colors.palette)
+  )
+  t.is(typography.scale.h2?.size, 70)
+})
+
+test('faded children of a revealed section that hides again count with it', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      `<!doctype html><body style="margin:0;background:#FFFFFF;color:#111111;font-family:Helvetica,sans-serif"><div style="height:100vh"></div>
+      <style>.panel { opacity: 0; transition: opacity 200ms } .panel .part { opacity: 0; transition: opacity 200ms } .panel.in, .panel.in .part { opacity: 1 }</style>
+      <section class="panel" style="height:600px;background:#F1C40F"><h2 class="part" style="font-size:70px">Shown</h2></section>
+      <div style="height:300vh"></div>
+      <script>
+        new IntersectionObserver(entries => entries.forEach(entry => entry.target.classList.toggle('in', entry.isIntersecting))).observe(document.querySelector('.panel'))
+      </script></body>`
+    )
+  )
+  const { colors, typography } = await createBrand.extract(page)
+  t.true(
+    colors.palette.some(({ hex }) => hex === '#F1C40F'),
+    JSON.stringify(colors.palette)
+  )
+  t.is(typography.scale.h2?.size, 70)
+})
+
+test('waiting for a late reveal stops at the deadline share, so the result arrives in time', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      html(
+        '<div style="height:100vh"></div><section style="height:100vh;opacity:0;background:#F1C40F"></section><div style="height:100vh"></div>'
+      )
+    )
+  )
+  const { colors } = await createBrand.extract(page, { timeout: 700 })
+  t.false(colors.palette.some(({ hex }) => hex === '#F1C40F'))
+})
+
+const RED_COPY = `<h2 style="font-size:64px;color:#C0392B">Shown</h2><p style="color:#C0392B">${LOREM.repeat(
+  8
+)}</p>`
+
+test('text below the first screen counts when the body clips only horizontally and its overflow moves to the viewport', async t => {
+  const url = await servePage(
+    t,
+    `<!doctype html><style>html, body { height: 100% } body { margin: 0; overflow-x: hidden; color: #111111; font: 16px Arial }</style><body><p>Intro</p><div style="height:900px"></div>${RED_COPY}</body>`
+  )
+  const { colors, typography } = await extract(t, url)
+  t.is(colors.text, '#C0392B')
+  t.is(typography.scale.h2?.size, 64)
+})
+
+test('text positioned outside a clipping box that does not contain it counts', async t => {
+  const url = await servePage(
+    t,
+    html(
+      `<p>Intro</p><div style="overflow:hidden;height:40px"><div style="position:absolute;top:200px;left:0;width:900px">${RED_COPY}</div></div>`
+    )
+  )
+  const { colors, typography } = await extract(t, url)
+  t.is(colors.text, '#C0392B')
+  t.is(typography.scale.h2?.size, 64)
+})
+
+test('fixed text inside a clipping box escapes it and counts', async t => {
+  const url = await servePage(
+    t,
+    html(
+      `<p>Intro</p><div style="overflow:hidden;height:40px;margin-top:600px"><div style="position:fixed;top:100px;left:0;width:900px">${RED_COPY}</div></div>`
+    )
+  )
+  const { colors } = await extract(t, url)
+  t.is(colors.text, '#C0392B')
+})
+
+test('hover overlays that never show do not hide the revealed cards they sit on past the last screen', async t => {
+  const CARDS = 48
+  const cardShare = async overlay => {
+    const card = `<div class="panel" style="width:300px;height:300px;margin:40px auto;background:#3355CC;position:relative;opacity:0;transition:opacity 300ms">${overlay}</div>`
+    const { page } = await openPage(t)
+    await page.goto(
+      await servePage(
+        t,
+        `<!doctype html><body style="margin:0;background:#FFFFFF">${card.repeat(
+          CARDS
+        )}${observeOnce('entry.target.style.opacity = 1')}</body>`
+      )
+    )
+    const { colors } = await createBrand.extract(page)
+    return colors.palette.find(({ hex }) => hex === '#3355CC')?.usage
+  }
+  t.is(
+    await cardShare('<div style="position:absolute;inset:0;background:#000000;opacity:0"></div>'),
+    await cardShare('')
+  )
+})
+
+test('tiles positioned by a script and revealed after a delay count', async t => {
+  const tiles = Array.from(
+    { length: 6 },
+    (_, index) =>
+      `<div class="panel" style="position:absolute;left:${20 + (index % 3) * 320}px;top:${
+        900 + Math.floor(index / 3) * 420
+      }px;width:300px;height:400px;background:#2ECC71;opacity:0"></div>`
+  ).join('')
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      `<!doctype html><body style="margin:0;background:#FFFFFF"><div style="position:relative;height:2000px">${tiles}</div>
+      <script>
+        window.addEventListener('scroll', () => setTimeout(() => document.querySelectorAll('.panel').forEach(tile => { tile.style.opacity = 1 }), 300), { once: true })
+      </script></body>`
+    )
+  )
+  const { colors } = await createBrand.extract(page)
+  t.is(colors.primary, '#2ECC71', JSON.stringify(colors.palette))
+})
+
+test('sections a few pixels narrower past the last screen count like the revealed ones', async t => {
+  const SHOWN = 22
+  const PAST_CAP = 12
+  const band = inset =>
+    `<section class="panel" style="height:100vh;margin:0 ${inset}px;opacity:0;transition:opacity 300ms;background:#F1C40F"></section>`
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      `<!doctype html><body style="margin:0;background:#FFFFFF">${band(0).repeat(SHOWN)}${band(
+        2
+      ).repeat(PAST_CAP)}${observeOnce('entry.target.style.opacity = 1')}</body>`
+    )
+  )
+  const { colors } = await createBrand.extract(page)
+  t.true(
+    colors.palette.find(({ hex }) => hex === '#F1C40F')?.usage > 0.95,
+    JSON.stringify(colors.palette)
+  )
+})
+
+const slide = (button, copy) =>
+  `<div style="flex:0 0 300px;color:${copy}"><p>${LOREM.repeat(
+    3
+  )}</p><a href="#" style="display:inline-block;padding:12px 24px;background:${button};color:#FFFFFF;border-radius:6px">Start</a></div>`
+
+for (const clipper of ['overflow:hidden', 'contain:paint', 'clip-path:inset(0)']) {
+  test(`controls and text on carousel slides clipped by ${clipper} never decide the primary color`, async t => {
+    const slides = slide('#2563EB', '#111111') + slide('#E91E63', '#C0392B').repeat(3)
+    const url = await servePage(
+      t,
+      html(`<div style="width:300px;${clipper}"><div style="display:flex">${slides}</div></div>`)
+    )
+    const { colors, components } = await extract(t, url)
+    t.is(colors.primary, '#2563EB')
+    t.is(components.button.primary?.background, '#2563EB')
+    t.is(colors.text, '#111111')
+  })
+}
+
+for (const container of [
+  'transform:translateZ(0)',
+  'translate:0px',
+  'rotate:0deg',
+  'scale:1',
+  'perspective:100px',
+  "offset-path:path('M640 20')",
+  'backdrop-filter:blur(0)',
+  'filter:blur(0)',
+  'will-change:transform',
+  'contain:layout'
+]) {
+  test(`fixed text inside a clipping box with ${container} stays clipped`, async t => {
+    const url = await servePage(
+      t,
+      html(
+        `<p>${LOREM}</p><div style="overflow:hidden;height:40px;${container}"><div style="position:fixed;top:300px;left:0;width:900px">${RED_COPY}</div></div>`
+      )
+    )
+    const { colors } = await extract(t, url)
+    t.is(colors.text, '#111111')
+  })
+}
+
+test('absolute text whose containing block is a transformed box inside a clipper stays clipped', async t => {
+  const url = await servePage(
+    t,
+    html(
+      `<p>${LOREM}</p><div style="overflow:hidden;height:40px"><div style="transform:translateZ(0)"><div style="position:absolute;top:300px;left:0;width:900px">${RED_COPY}</div></div></div>`
+    )
+  )
+  const { colors } = await extract(t, url)
+  t.is(colors.text, '#111111')
+})
+
+test('absolute text with no positioned ancestor counts when html and body clip only horizontally', async t => {
+  const url = await servePage(
+    t,
+    `<!doctype html><style>html, body { overflow-x: hidden } body { margin: 0; color: #111111; font: 16px Arial }</style><body><p>Intro</p><div style="position:absolute;top:300px;left:0;width:900px">${RED_COPY}</div></body>`
+  )
+  const { colors } = await extract(t, url)
+  t.is(colors.text, '#C0392B')
+})
+
+test('two tiles positioned by a script and revealed after a delay count', async t => {
+  const tiles = [20, 340]
+    .map(
+      left =>
+        `<div class="panel" style="position:absolute;left:${left}px;top:900px;width:300px;height:400px;background:#2ECC71;opacity:0"></div>`
+    )
+    .join('')
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      `<!doctype html><body style="margin:0;background:#FFFFFF"><div style="position:relative;height:2000px">${tiles}</div>
+      <script>
+        window.addEventListener('scroll', () => setTimeout(() => document.querySelectorAll('.panel').forEach(tile => { tile.style.opacity = 1 }), 300), { once: true })
+      </script></body>`
+    )
+  )
+  const { colors } = await createBrand.extract(page)
+  t.is(colors.primary, '#2ECC71', JSON.stringify(colors.palette))
+})
+
+test('only faded floating boxes laid side by side are tiles, not stacked menu panels or a lone box', async t => {
+  const box = (left, extra = '') =>
+    `<div style="position:absolute;top:1200px;left:${left}px;width:300px;height:300px;background:#2ECC71;opacity:0;${extra}"></div>`
+  const tiledFlags = async boxes => {
+    const { page } = await openPage(t)
+    await page.goto(
+      await servePage(t, html(`<div style="position:relative;height:2000px">${boxes}</div>`))
+    )
+    const raw = await collectRaw(page)
+    return raw.layers.filter(({ floating }) => floating).map(({ tiled }) => tiled)
+  }
+  t.deepEqual(await tiledFlags(box(0) + box(320)), [true, true])
+  t.deepEqual(await tiledFlags(box(0) + box(0) + box(0)), [false, false, false])
+  t.deepEqual(await tiledFlags(box(0)), [false])
+  t.deepEqual(await tiledFlags(box(0) + box(320, 'opacity:1')), [false])
+  t.deepEqual(await tiledFlags(box(0) + box(320, 'position:relative')), [false])
+})
+
+test('controls below the visible part of an inner scroller count, since scrolling it shows them', async t => {
+  const buttons =
+    '<a href="#" style="display:inline-block;margin:8px;padding:12px 24px;background:#1ED760;color:#000000;border-radius:24px">Play</a>'.repeat(
+      6
+    )
+  const url = await servePage(
+    t,
+    html(
+      `<div style="height:600px;overflow:hidden"><div style="height:600px;overflow-y:auto"><div style="height:1200px"></div>${buttons}</div></div>`
+    )
+  )
+  const { colors } = await extract(t, url)
+  t.is(colors.primary, '#1ED760', JSON.stringify(colors.palette))
+})
+
+const PINK_BUTTONS =
+  '<a href="#" style="display:inline-block;margin:8px;padding:12px 24px;background:#E91E63;color:#FFFFFF;border-radius:6px">Hidden</a>'.repeat(
+    6
+  )
+const BLUE_BUTTON =
+  '<a href="#" style="display:inline-block;padding:12px 24px;background:#2563EB;color:#FFFFFF;border-radius:6px">Start</a>'
+
+const hiddenPanels = {
+  'a drawer moved off the canvas that scrolls': `<aside style="position:absolute;top:0;right:0;width:400px;height:100vh;transform:translateX(100%);overflow-y:auto">${PINK_BUTTONS}</aside>`,
+  'a closed dropdown that scrolls': `<div style="max-height:0;overflow-y:auto">${PINK_BUTTONS}</div>`,
+  'a closed full-screen sheet that scrolls': `<div style="position:fixed;inset:0;transform:translateY(100%);overflow-y:auto">${PINK_BUTTONS}</div>`,
+  'a closed bottom sheet': `<div style="position:fixed;left:0;right:0;bottom:0;height:300px;transform:translateY(100%)">${PINK_BUTTONS}</div>`,
+  'carousel slides that scroll': `<div style="width:300px;overflow:hidden"><div style="display:flex"><div style="flex:0 0 300px"></div>${
+    '<div style="flex:0 0 300px;overflow-y:auto">' + PINK_BUTTONS + '</div>'
+  }</div></div>`,
+  'the off-screen slides of a scroll-snap carousel': `<div style="width:300px;overflow-x:auto;scroll-snap-type:x mandatory;display:flex"><div style="flex:0 0 300px;scroll-snap-align:start"></div><div style="flex:0 0 300px;scroll-snap-align:start">${PINK_BUTTONS}</div></div>`,
+  'the rows below the fold of a short scrolling list': `<div style="height:60px;overflow-y:auto"><div style="height:60px"></div>${PINK_BUTTONS}</div>`,
+  'content-visibility auto': `<div style="width:300px;height:60px;content-visibility:auto"><div style="height:60px"></div>${PINK_BUTTONS}</div>`
+}
+
+for (const [name, panel] of Object.entries(hiddenPanels)) {
+  test(`controls in ${name} never decide the primary color`, async t => {
+    const url = await servePage(t, html(`<p>${LOREM}</p>${BLUE_BUTTON}${panel}`))
+    const { colors } = await extract(t, url)
+    t.is(colors.primary, '#2563EB')
+  })
+}
+
+test('an element counts when most of it shows inside its clipping box, and not when most of it is clipped', async t => {
+  const primaryWith = async visible => {
+    const url = await servePage(
+      t,
+      html(
+        `<p>${LOREM}</p>${BLUE_BUTTON}${`<div style="width:${visible}px;overflow:hidden;white-space:nowrap"><a href="#" style="display:inline-block;box-sizing:border-box;width:200px;padding:12px 24px;background:#E91E63;color:#FFFFFF">Hidden</a></div>`.repeat(
+          3
+        )}`
+      )
+    )
+    const { colors } = await extract(t, url)
+    return colors.primary
+  }
+  t.is(await primaryWith(150), '#E91E63')
+  t.is(await primaryWith(50), '#2563EB')
+})
+
+test('the visible part of text whose box is mostly clipped still counts', async t => {
+  const url = await servePage(
+    t,
+    `<!doctype html><body style="margin:0;color:#111111;font:16px Arial"><p>Intro</p><div style="width:1000px;overflow:hidden"><p style="width:4000px;color:#C0392B;white-space:nowrap">${LOREM.repeat(
+      12
+    )}</p></div></body>`
+  )
+  const { colors } = await extract(t, url)
+  t.is(colors.text, '#C0392B')
+})
+
+for (const [wrapper, open, close] of [
+  [
+    'clips',
+    '<div style="position:fixed;inset:0;overflow:hidden"><div id="content">',
+    '</div></div>'
+  ],
+  ['is sized by', '<div id="content" style="position:fixed;top:0;left:0;width:100%">', '</div>']
+]) {
+  test(`text a fixed wrapper that ${wrapper} its content scrolls with the page counts below the first screen`, async t => {
+    const url = await servePage(
+      t,
+      html(`${open}${BLUE_BUTTON}<div style="height:900px"></div>${RED_COPY}${close}
+      <script>
+        const content = document.getElementById('content')
+        document.body.style.height = content.offsetHeight + 'px'
+        window.addEventListener('scroll', () => { content.style.transform = 'translateY(' + -window.scrollY + 'px)' })
+      </script>`)
+    )
+    const { colors } = await extract(t, url)
+    t.is(colors.text, '#C0392B')
+  })
+}
+
+for (const [where, htmlAttributes, bodyAttributes] of [
+  ['html', ' dir="rtl"', ''],
+  ['body', '', ' dir="rtl"']
+]) {
+  test(`a page set right-to-left on ${where} and wider than the viewport is read where it shows`, async t => {
+    const url = await servePage(
+      t,
+      `<!doctype html><html${htmlAttributes}><body${bodyAttributes} style="margin:0;color:#111111;background:#FFFFFF;font:16px Arial"><div style="width:2600px;height:300px;position:relative"><div style="position:absolute;left:0;top:0;width:1200px;height:300px;background:#E91E63"></div></div><p>${LOREM}</p>${BLUE_BUTTON}</body></html>`
+    )
+    const { colors } = await extract(t, url)
+    t.is(colors.primary, '#2563EB')
+    t.false(
+      colors.palette.some(({ hex }) => hex === '#E91E63'),
+      JSON.stringify(colors.palette)
+    )
+  })
+}
+
+test('a vertical right-to-left page wider than the viewport is read where it shows', async t => {
+  const url = await servePage(
+    t,
+    `<!doctype html><html style="writing-mode:vertical-rl"><body style="margin:0;color:#111111;background:#FFFFFF;font:16px Arial"><section style="inline-size:100vh;block-size:100vw">${BLUE_BUTTON}<p>${LOREM}</p></section><section style="inline-size:100vh;background:#FCE4EC;color:#C0392B">${PINK_BUTTONS}<p>${LOREM.repeat(
+      4
+    )}</p></section></body></html>`
+  )
+  const { colors } = await extract(t, url)
+  t.is(colors.primary, '#2563EB')
+  t.is(colors.text, '#111111')
+})
+
+test('a closed full-screen fixed menu waiting below the viewport counts for nothing', async t => {
+  const url = await servePage(
+    t,
+    html(
+      `${BLUE_BUTTON}<p>${LOREM.repeat(
+        6
+      )}</p><div style="position:fixed;inset:0;overflow:hidden;pointer-events:none"><nav style="position:absolute;top:100%;left:0;right:0;height:100%;background:#FCE4EC;color:#C0392B">${PINK_BUTTONS}<p>${LOREM.repeat(
+        12
+      )}</p></nav></div>`
+    )
+  )
+  const { colors } = await extract(t, url)
+  t.is(colors.primary, '#2563EB')
+  t.is(colors.text, '#111111')
+})
+
+test('slides stacked below a full-screen fixed slideshow count for nothing', async t => {
+  const url = await servePage(
+    t,
+    html(
+      `<div style="position:fixed;inset:0;overflow:hidden"><section style="height:100vh">${BLUE_BUTTON}<p>${LOREM}</p></section><section style="height:100vh;background:#FCE4EC;color:#C0392B">${PINK_BUTTONS}<p>${LOREM.repeat(
+        8
+      )}</p></section></div>`
+    )
+  )
+  const { colors } = await extract(t, url)
+  t.is(colors.primary, '#2563EB')
+  t.is(colors.text, '#111111')
+})
+
+test('sections rendered only near the viewport are rendered for the whole extraction, past the screens too', async t => {
+  const section = height =>
+    `<section style="content-visibility:auto;contain-intrinsic-size:auto ${height}px"><div style="height:2000px"></div></section>`
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      html(`${BLUE_BUTTON}${Array.from(
+        { length: 500 },
+        (_, index) =>
+          `<div style="display:none"><p id="hidden-${index}" style="content-visibility:auto"></p></div>`
+      ).join('')}${[900, 901].map(section).join('').repeat(15)}
+      <script>
+        const last = document.body.lastElementChild.previousElementSibling
+        window.lastRendered = false
+        ;(function watch () { window.lastRendered ||= last.offsetHeight === 2000; requestAnimationFrame(watch) })()
+      </script>`)
+    )
+  )
+  t.false(await page.evaluate(() => window.lastRendered))
+  await createBrand.extract(page)
+  t.true(await page.evaluate(() => window.lastRendered))
+})
+
+test('deferred sections keep their own rule when the page inserts content mid-extraction', async t => {
+  const section =
+    '<section style="content-visibility:auto;contain-intrinsic-size:auto 500px"><div style="height:700px;background:#FCE4EC;margin:40px 0"></div></section>'
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      html(`${BLUE_BUTTON}<div id="wrap"><div id="bar" style="position:fixed;top:0;left:0;right:0;height:60px;background:#1E3A8A"></div></div>${section.repeat(
+        6
+      )}
+      <script>
+        window.barTops = new Set()
+        addEventListener('scroll', () => { if (!document.getElementById('promo')) document.body.insertAdjacentHTML('afterbegin', '<div id="promo">promo</div>') })
+        ;(function watch () { window.barTops.add(document.getElementById('bar').getBoundingClientRect().top); requestAnimationFrame(watch) })()
+      </script>`)
+    )
+  )
+  await createBrand.extract(page)
+  t.deepEqual(await page.evaluate(() => [...window.barTops]), [0])
+})
+
+test('the style that renders deferred sections is gone once the extraction ends', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(t, html(`<section style="content-visibility:auto">${BLUE_BUTTON}</section>`))
+  )
+  await createBrand.extract(page)
+  t.is(await page.evaluate(() => document.adoptedStyleSheets.length), 0)
+})
+
+test('panels laid beside the viewport on a page that scrolls sideways count for nothing', async t => {
+  const url = await servePage(
+    t,
+    html(
+      `<div style="display:flex;width:300vw"><section style="width:100vw;height:100vh;flex:none">${BLUE_BUTTON}</section><section style="width:100vw;height:100vh;flex:none;background:#FCE4EC"></section><section style="width:100vw;height:100vh;flex:none;background:#FCE4EC"></section></div>`
+    )
+  )
+  const { colors } = await extract(t, url)
+  t.is(colors.background, '#FFFFFF')
+})
+
+test('a page read while scrolled sideways is never moved sideways and is left where it was', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(t, html(`<div style="width:300vw;height:300vh">${BLUE_BUTTON}</div>`))
+  )
+  await page.evaluate(() => {
+    window.scrollTo(640, 300)
+    window.horizontalPositions = new Set()
+    window.addEventListener('scroll', () => window.horizontalPositions.add(window.scrollX))
+  })
+  await createBrand.extract(page)
+  t.deepEqual(await page.evaluate(() => [window.scrollX, window.scrollY]), [640, 300])
+  t.deepEqual(await page.evaluate(() => [...window.horizontalPositions]), [640])
+})
+
+test('slides off to the side of a tall full-width carousel count for nothing', async t => {
+  const url = await servePage(
+    t,
+    html(
+      `<div style="display:flex;overflow-x:auto;height:500px"><div style="flex:0 0 100%">${BLUE_BUTTON}</div><div style="flex:0 0 100%;color:#C0392B">${PINK_BUTTONS}<p>${LOREM.repeat(
+        8
+      )}</p></div></div>`
+    )
+  )
+  const { colors } = await extract(t, url)
+  t.is(colors.primary, '#2563EB')
+  t.is(colors.text, '#111111')
+})
+
+test('text past the width of html counts in a quirks mode page', async t => {
+  const url = await servePage(
+    t,
+    `<html style="width:600px"><body style="margin:0;color:#111111;font:16px Arial"><p>Intro</p><div style="position:absolute;left:700px;top:100px;width:500px;color:#1E3A8A">${LOREM.repeat(
+      6
+    )}</div></body></html>`
+  )
+  const { colors } = await extract(t, url)
+  t.is(colors.text, '#1E3A8A')
+})
+
+test('a page read while scrolled sideways is judged by what shows there', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      html(
+        '<div style="display:flex;width:200vw"><section style="width:100vw;height:300vh;flex:none;background:#FCE4EC"></section><section style="width:100vw;height:300vh;flex:none;background:#E0F2FE"></section></div>'
+      )
+    )
+  )
+  await page.evaluate(() => window.scrollTo(window.innerWidth, 0))
+  const { colors } = await createBrand.extract(page)
+  t.is(colors.background, '#E0F2FE', JSON.stringify(colors.palette))
+})
+
+test('a page-tall fixed layer whose content stays put while the page scrolls hides what it clips', async t => {
+  const url = await servePage(
+    t,
+    html(`<main id="main">${BLUE_BUTTON}<p>${LOREM.repeat(
+      4
+    )}</p></main><div style="position:fixed;inset:0;overflow:hidden;pointer-events:none"><nav id="menu" style="position:absolute;top:100%;left:0;right:0;background:#FCE4EC;color:#C0392B">${PINK_BUTTONS}${`<p>${LOREM}</p>`.repeat(
+      40
+    )}</nav></div>
+    <script>document.getElementById('main').style.minHeight = document.getElementById('menu').offsetHeight + 'px'</script>`)
+  )
+  const { colors } = await extract(t, url)
+  t.is(colors.primary, '#2563EB')
+  t.is(colors.text, '#111111')
+  t.false(
+    colors.palette.some(({ hex }) => hex === '#FCE4EC'),
+    JSON.stringify(colors.palette)
+  )
+})
+
+test('a fixed layer that eases its content after the scroll counts below the first screen', async t => {
+  const url = await servePage(
+    t,
+    html(`<div style="position:fixed;inset:0;overflow:hidden"><div><div id="content">${BLUE_BUTTON}<div style="height:900px"></div>${RED_COPY}</div></div></div>
+    <script>
+      const content = document.getElementById('content')
+      document.body.style.height = content.offsetHeight + 'px'
+      let shown = 0
+      ;(function ease () {
+        shown += (window.scrollY - shown) * 0.15
+        content.style.transform = 'translateY(' + -shown + 'px)'
+        requestAnimationFrame(ease)
+      })()
+    </script>`)
+  )
+  const { colors } = await extract(t, url)
+  t.is(colors.text, '#C0392B')
+})
+
+test('the background of a fixed box moved out of the viewport counts for nothing', async t => {
+  const url = await servePage(
+    t,
+    html(
+      `${BLUE_BUTTON}${`<p>${LOREM}</p>`.repeat(
+        120
+      )}<div style="position:fixed;bottom:0;left:0;right:0;height:80vh;transform:translateY(100%);background:#111827"></div>`
+    )
+  )
+  const { colors } = await extract(t, url)
+  t.false(
+    colors.palette.some(({ hex }) => hex === '#111827'),
+    JSON.stringify(colors.palette)
+  )
+})
+
+test('a scroller closed by its clip-path hides what it holds', async t => {
+  const url = await servePage(
+    t,
+    html(
+      `${BLUE_BUTTON}<p>${LOREM.repeat(
+        4
+      )}</p><div style="position:fixed;inset:0;overflow-y:auto;clip-path:circle(1px at 100% 0);background:#FCE4EC;color:#C0392B"><nav>${PINK_BUTTONS}<p>${LOREM.repeat(
+        16
+      )}</p></nav></div>`
+    )
+  )
+  const { colors } = await extract(t, url)
+  t.is(colors.primary, '#2563EB')
+  t.is(colors.text, '#111111')
+  t.false(
+    colors.palette.some(({ hex }) => hex === '#FCE4EC'),
+    JSON.stringify(colors.palette)
+  )
+})
+
+test('the motion probe leaves an easing layer at rest where it found it, and marks it as moving with the page', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      html(`<div id="layer" style="position:fixed;inset:0;overflow:hidden"><div id="content">${`<p>${LOREM}</p>`.repeat(
+        60
+      )}</div></div>
+      <script>
+        const content = document.getElementById('content')
+        document.body.style.height = content.offsetHeight + 'px'
+        window.shown = 0
+        ;(function ease () {
+          window.shown += (window.scrollY - window.shown) * 0.15
+          content.style.transform = 'translateY(' + -window.shown + 'px)'
+          requestAnimationFrame(ease)
+        })()
+      </script>`)
+    )
+  )
+  const moving = await page.evaluate(`(async () => {
+    await (${findScrollingLayers})({ documentKey: 'probe' })
+    return globalThis['probe:scrolling-layers'].has(document.getElementById('layer'))
+  })()`)
+  t.true(moving)
+  t.true(
+    await page.evaluate(() => window.shown < 2),
+    String(await page.evaluate(() => window.shown))
+  )
+  t.is(await page.evaluate(() => window.scrollY), 0)
+})
+
+test('a box clipped by its parent counts as much as the part of it that shows', async t => {
+  const read = async height => {
+    const url = await servePage(
+      t,
+      html(
+        `${BLUE_BUTTON}<section style="height:2100px;overflow:hidden"><div style="height:${height}px;background:#0F172A;color:#F8FAFC">${`<p>${LOREM}</p>`.repeat(
+          8
+        )}</div></section>${`<p>${LOREM}</p>`.repeat(30)}`
+      )
+    )
+    const { colors } = await extract(t, url)
+    return colors.palette
+  }
+  t.deepEqual(await read(6300), await read(2100))
+})
+
+test('a page read while scrolled to the bottom finds the layer that moves its content', async t => {
+  const smoother =
+    html(`<div style="position:fixed;inset:0;overflow:hidden"><div><div id="content">${BLUE_BUTTON}<div style="height:900px"></div>${RED_COPY}<div style="height:900px"></div></div></div></div>
+  <script>
+    const content = document.getElementById('content')
+    document.body.style.height = content.offsetHeight + 'px'
+    window.addEventListener('scroll', () => { content.style.transform = 'translateY(' + -window.scrollY + 'px)' })
+  </script>`)
+  const read = async top => {
+    const { page } = await openPage(t)
+    await page.goto(await servePage(t, smoother))
+    await page.evaluate(scrollTop => window.scrollTo(0, scrollTop), top)
+    const { colors } = await createBrand.extract(page)
+    return colors
+  }
+  const atTop = await read(0)
+  t.is(atTop.text, '#C0392B')
+  t.deepEqual(await read(99999), atTop)
+})
+
+test('a class shared with boxes rendered as usual never changes how those boxes paint', async t => {
+  const url = await servePage(
+    t,
+    html(
+      `<div class="panel" style="content-visibility:auto"></div><div class="panel" style="width:300px;height:0">${PINK_BUTTONS}</div>${BLUE_BUTTON}`
+    )
+  )
+  const { colors } = await extract(t, url)
+  t.is(colors.primary, '#E91E63')
+})
+
+test('a box faded up into a clipping section counts as much as the same box shown from the start', async t => {
+  const read = async faded => {
+    const box = `<section style="overflow:hidden;height:420px"><div class="reveal" style="height:420px;background:#0F172A;color:#F8FAFC">${`<p>${LOREM}</p>`.repeat(
+      3
+    )}</div></section>`
+    const url = await servePage(
+      t,
+      html(`${
+        faded
+          ? '<style>.reveal { opacity: 0; transform: translateY(100px); transition: opacity .3s, transform .3s } .reveal.shown { opacity: 1; transform: none }</style>'
+          : ''
+      }${BLUE_BUTTON}${box.repeat(6)}
+      <script>document.querySelectorAll('section').forEach(section => new IntersectionObserver(entries => entries.forEach(entry => { if (entry.isIntersecting) section.firstChild.classList.add('shown') })).observe(section))</script>`)
+    )
+    const { colors } = await extract(t, url)
+    return colors.palette.find(({ hex }) => hex === '#0F172A').usage
+  }
+  const [faded, shown] = [await read(true), await read(false)]
+  t.true(Math.abs(faded - shown) < 0.05, `${faded} against ${shown}`)
+})
+
+test('a page that snaps its own scroll is left where it was even when the motion probe scrolls it', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      html(`<nav style="position:fixed;top:0;left:0;width:300px;height:100vh;overflow:hidden;transform:translateX(-100%)"><div style="height:3000px"></div></nav>${'<section style="height:100vh"></section>'.repeat(
+        6
+      )}
+      <script>
+        let busy = false
+        let last = window.scrollY
+        window.addEventListener('scroll', () => {
+          const direction = Math.sign(window.scrollY - last)
+          if (busy || !direction) return
+          const from = window.scrollY
+          const to = Math.max(0, Math.min(document.documentElement.scrollHeight - innerHeight, (Math.round(last / innerHeight) + direction) * innerHeight))
+          busy = true
+          const start = performance.now()
+          ;(function step (now) {
+            const progress = Math.min(1, (now - start) / 700)
+            window.scrollTo(0, from + (to - from) * progress)
+            if (progress < 1) return requestAnimationFrame(step)
+            busy = false
+            last = window.scrollY
+          })(start)
+        })
+      </script>`)
+    )
+  )
+  await createBrand.extract(page)
+  t.is(await page.evaluate(() => window.scrollY), 0)
+})

@@ -1,0 +1,314 @@
+'use strict'
+
+const { default: test } = require('ava')
+
+const { parseBreakpoints, parseFontFaces, parseMotion } = require('../../src/derive/stylesheets')
+
+test('breakpoints read px, em and range syntax, deduplicated and ascending', t => {
+  const css = `
+    @media (min-width: 1024px) { a { color: red } }
+    @media screen and (max-width: 40em) { a { color: red } }
+    @media (width >= 1440px) { a { color: red } }
+    @media (600px <= width) { a { color: red } }
+    @media (min-width: 1024px) and (prefers-color-scheme: dark) { a { color: red } }
+    @media print { a { color: red } }`
+  t.deepEqual(parseBreakpoints([css]), [600, 640, 1024, 1440])
+})
+
+test('a max-width one pixel below a min-width folds into it', t => {
+  const css = `
+    @media (max-width: 767.98px) { a { color: red } }
+    @media (max-width: 1023px) { a { color: red } }
+    @media (min-width: 1024px) { a { color: red } }`
+  t.deepEqual(parseBreakpoints([css]), [768, 1024])
+})
+
+test('a width no screen reaches is a hack, not a breakpoint', t => {
+  t.deepEqual(
+    parseBreakpoints([
+      '@media (min-width: 768px) {} @media (min-width: 8192px) {} @media (max-width: 19455px) {}'
+    ]),
+    [768]
+  )
+})
+
+test('breakpoints merge every stylesheet', t => {
+  t.deepEqual(
+    parseBreakpoints(['@media (min-width: 640px) {}', '@media (min-width: 1280px) {}']),
+    [640, 1280]
+  )
+})
+
+test('font faces resolve relative urls against their stylesheet and skip data urls', t => {
+  const text = `
+    @font-face { font-family: "Brand Sans"; src: url(../fonts/brand.woff2) format("woff2"), url('/fonts/brand.woff'); font-weight: 100 900; }
+    @font-face { font-family: Inline; src: url(data:font/woff2;base64,AAAA) format("woff2"); }`
+  t.deepEqual(parseFontFaces([{ text, url: 'https://cdn.example.com/css/site.css' }]), [
+    {
+      family: 'Brand Sans',
+      url: 'https://cdn.example.com/fonts/brand.woff2',
+      format: 'woff2',
+      weight: '100 900',
+      style: 'normal',
+      unicodeRange: null
+    },
+    {
+      family: 'Brand Sans',
+      url: 'https://cdn.example.com/fonts/brand.woff',
+      format: 'woff',
+      weight: '100 900',
+      style: 'normal',
+      unicodeRange: null
+    }
+  ])
+})
+
+test('motion counts transition durations and easings, ignoring 0s', t => {
+  const css = `
+    a { transition: color .15s ease, background-color 150ms ease; }
+    b { transition: opacity 0.3s cubic-bezier(.25, 1, .5, 1); }
+    i { transition-duration: 0s; }
+    u { transition: transform 800ms linear; }`
+  t.deepEqual(parseMotion([css]), {
+    durations: [150, 300, 800],
+    easings: ['ease', 'cubic-bezier(.25, 1, .5, 1)', 'linear']
+  })
+})
+
+test('motion is null without transitions', t => {
+  t.is(parseMotion(['a { color: red }']), null)
+})
+
+test('media queries inside comments and strings are not breakpoints', t => {
+  const css = `/* @media (min-width: 9999px) { */
+    a::before { content: "@media (min-width: 4242px) {" }
+    @media (min-width: 768px) { a { color: red } }`
+  t.deepEqual(parseBreakpoints([css]), [768])
+})
+
+test('a media query list counts unless every query in it is print-only', t => {
+  const css = [
+    '@media print, screen and (min-width: 600px) { a { color: red } }',
+    '@media print, only print and (min-width: 700px) { a { color: red } }',
+    '@media not print and (min-width: 800px) { a { color: red } }'
+  ].join(' ')
+  t.deepEqual(parseBreakpoints([css]), [600, 800])
+})
+
+test('a font file with no extension and no declared format has no format', t => {
+  const text =
+    '@font-face { font-family: a; src: url(/fonts/a?v=1), url(/fonts/b.WOFF2#x), url(/fonts/c) format("woff"), url(/fonts.v2/d) }'
+  t.deepEqual(
+    parseFontFaces([{ text, url: 'https://cdn.example.com/css/site.css' }]).map(
+      ({ url, format }) => [url, format]
+    ),
+    [
+      ['https://cdn.example.com/fonts/a?v=1', null],
+      ['https://cdn.example.com/fonts/b.WOFF2#x', 'woff2'],
+      ['https://cdn.example.com/fonts/c', 'woff'],
+      ['https://cdn.example.com/fonts.v2/d', null]
+    ]
+  )
+})
+
+test('only a max-width folds into the min-width above it', t => {
+  const css = `
+    @media (min-width: 901px) { a { color: red } }
+    @media (min-width: 902px) { a { color: red } }
+    @media (max-width: 767px) { a { color: red } }
+    @media (min-width: 768px) { a { color: red } }`
+  t.deepEqual(parseBreakpoints([css]), [768, 901, 902])
+})
+
+test('a data url in src keeps the other sources', t => {
+  const text =
+    '@font-face { font-family: F; src: url(data:font/woff2;base64,AAAA) format("woff2"), url(/f.woff); unicode-range: U+0000-00FF; }'
+  const [face] = parseFontFaces([{ text, url: 'https://x.com/a.css' }])
+  t.like(face, { url: 'https://x.com/f.woff', format: 'woff', unicodeRange: 'U+0000-00FF' })
+})
+
+test('transition delays, prefixed duplicates and custom properties are not durations', t => {
+  const css = `
+    a { transition: opacity 200ms ease 1s; }
+    b { -webkit-transition: color 300ms; transition: color 300ms; --transition: 999ms; }
+    c { -webkit-transition: color 400ms; }`
+  t.deepEqual(parseMotion([css]), { durations: [200, 300, 400], easings: ['ease'] })
+})
+
+test('print-only media queries are not breakpoints', t => {
+  const css =
+    '@media print and (max-width: 600px) { a { color: red } } @media screen and (min-width: 768px) { a { color: red } }'
+  t.deepEqual(parseBreakpoints([css]), [768])
+})
+
+test('hostile stylesheets parse in linear time', t => {
+  const hostile = [
+    '@media '.repeat(40000),
+    '@font-face{'.repeat(40000),
+    '/* '.repeat(40000),
+    '('.repeat(300000),
+    '"'.repeat(300000)
+  ]
+  for (const text of hostile) {
+    const started = Date.now()
+    parseBreakpoints([text])
+    parseFontFaces([{ text, url: 'https://example.com/' }])
+    parseMotion([text])
+    t.true(Date.now() - started < 500, `${text.slice(0, 12)} took ${Date.now() - started}ms`)
+  }
+})
+
+test('nested rules keep their media prelude', t => {
+  const css =
+    '@media (min-width: 1024px) { @supports (display: grid) { .a { transition: color 120ms } } }'
+  t.deepEqual(parseBreakpoints([css]), [1024])
+  t.deepEqual(parseMotion([css]).durations, [120])
+})
+
+test('escaped characters in selectors do not open strings or blocks', t => {
+  const css = String.raw`.content-\[\'\'\]{content:''} .w-\(--x\)\{{width:1px} @media (min-width: 900px) { .a { transition: color 90ms } }`
+  t.deepEqual(parseBreakpoints([css]), [900])
+  t.deepEqual(parseMotion([css]).durations, [90])
+})
+
+test('an unterminated string ends at its line and an unterminated comment at the end of the sheet', t => {
+  const css =
+    'a { content: "oops\n} @media (min-width: 700px) { a { transition: color 70ms } } /* b { transition: color 900ms } }'
+  t.deepEqual(parseBreakpoints([css]), [700])
+  t.deepEqual(parseMotion([css]).durations, [70])
+})
+
+test('a comment opener inside a string or an unquoted url is not a comment', t => {
+  const css =
+    'a::before { content: "/*" } b { background: url(/img/*.png) } @media (min-width: 768px) { a { transition: color 80ms } }'
+  t.deepEqual(parseBreakpoints([css]), [768])
+  t.deepEqual(parseMotion([css]).durations, [80])
+})
+
+test('comma-heavy values, digit runs and long preludes parse in linear time', t => {
+  const inputs = [
+    `a{transition:${','.repeat(4 * 1024 * 1024)}}`,
+    Array.from({ length: 8000 }, (_, index) => `@media ${String(index).padStart(990, '9')}{}`).join(
+      ''
+    ),
+    `@media ${'('.repeat(200000)}{}`,
+    `a{transition:${'x'.repeat(4 * 1024 * 1024)}}`
+  ]
+  for (const text of inputs) {
+    const started = Date.now()
+    parseBreakpoints([text])
+    parseMotion([text])
+    t.true(Date.now() - started < 1000, `${text.slice(0, 16)} took ${Date.now() - started}ms`)
+  }
+})
+
+test('a media feature past the prelude cap is not read', t => {
+  const css = `@media screen and ${'(hover: hover) and '.repeat(
+    60
+  )}(min-width: 900px) { a { color: red } } @media (min-width: 500px) { a { color: red } }`
+  t.deepEqual(parseBreakpoints([css]), [500])
+})
+
+test('a declaration longer than the cap is dropped', t => {
+  const css = `a { transition: color 100ms, ${'opacity 1ms, '.repeat(
+    200
+  )}x 1ms } b { transition: color 300ms }`
+  t.deepEqual(parseMotion([css]).durations, [300])
+})
+
+test('font sources with parentheses, format hints and escaped family names', t => {
+  const css = String.raw`@font-face { font-family: 'Brand\ Sans'; src: url("f(1).woff2") format("woff2 supports variations"), url('/f.ttf') format('truetype') }`
+  t.deepEqual(
+    parseFontFaces([{ text: css, url: 'https://example.com/css/site.css' }]).map(
+      ({ family, url, format }) => [family, url, format]
+    ),
+    [
+      ['Brand Sans', 'https://example.com/css/f(1).woff2', 'woff2'],
+      ['Brand Sans', 'https://example.com/f.ttf', 'truetype']
+    ]
+  )
+})
+
+test('an uppercase @MEDIA is a breakpoint', t => {
+  t.deepEqual(parseBreakpoints(['@MEDIA (min-width: 640px) { a { color: red } }']), [640])
+})
+
+test('a quote before a real comment does not hide the comment', t => {
+  const css =
+    'a::before { content: "/*" } /* ) b { transition: color 900ms } */ c { transition: color 90ms }'
+  t.deepEqual(parseMotion([css]).durations, [90])
+})
+
+test('keywords match in any case and only print is not a breakpoint', t => {
+  const css =
+    '@MEDIA (MIN-WIDTH: 768PX) { A { TRANSITION: COLOR 120MS EASE-OUT } } @media only print and (min-width: 600px) { a { color: red } }'
+  t.deepEqual(parseBreakpoints([css]), [768])
+  t.deepEqual(parseMotion([css]), { durations: [120], easings: ['ease-out'] })
+})
+
+test('commas and parentheses inside quoted names or urls do not break the source list', t => {
+  const css =
+    '@font-face { font-family: Brand; src: local("Brand (Regular"), url("/brand,v2.woff2") format("woff2"), url(/brand.woff) format("woff") }'
+  t.deepEqual(
+    parseFontFaces([{ text: css, url: 'https://example.com/' }]).map(({ url }) => url),
+    ['https://example.com/brand,v2.woff2', 'https://example.com/brand.woff']
+  )
+})
+
+test('unclosed easing functions inside quoted transitions parse in linear time', t => {
+  for (const opener of ['steps(', 'cubic-bezier(']) {
+    const block = `a{transition:1s "${opener.repeat(Math.floor(1900 / opener.length))}"}`
+    const text = block.repeat(Math.floor((2 * 1024 * 1024) / block.length))
+    const started = Date.now()
+    parseMotion([text])
+    t.true(Date.now() - started < 150, `${opener} took ${Date.now() - started}ms`)
+  }
+})
+
+test('breakpoints keep the 40 most used widths', t => {
+  const rare = Array.from(
+    { length: 100 },
+    (_, index) => `@media (min-width: ${1000 + index}px) { a { color: red } }`
+  ).join('')
+  const common = Array.from(
+    { length: 40 },
+    (_, index) =>
+      `@media (min-width: ${300 + index}px) { a { color: red } } @media screen and (min-width: ${
+        300 + index
+      }px) { b { color: red } }`
+  ).join('')
+  const breakpoints = parseBreakpoints([rare + common])
+  t.is(breakpoints.length, 40)
+  t.deepEqual(
+    breakpoints,
+    Array.from({ length: 40 }, (_, index) => 300 + index)
+  )
+})
+
+test('past the breakpoint cap the most used widths stay, the smallest first on a tie', t => {
+  const css = Array.from(
+    { length: 41 },
+    (_, index) => `@media (min-width: ${140 - index}px) { a { color: red } }`
+  ).join(' ')
+  t.deepEqual(
+    parseBreakpoints([css]),
+    Array.from({ length: 40 }, (_, index) => 100 + index)
+  )
+})
+
+test('every CSS whitespace before a quoted font url is skipped', t => {
+  const text = [' ', '\t', '\n', '\r', '\f']
+    .map(
+      (space, index) =>
+        `@font-face { font-family: f${index}; src: url(${space}"/f${index}.woff2") }`
+    )
+    .join(' ')
+  t.deepEqual(
+    parseFontFaces([{ text, url: 'https://example.com/' }]).map(({ url }) => url),
+    [0, 1, 2, 3, 4].map(index => `https://example.com/f${index}.woff2`)
+  )
+})
+
+test('a prefixed property that is not a transition is not motion', t => {
+  t.is(parseMotion(['d { -webkit-animation: spin 700ms linear; --transition-speed: none }']), null)
+})

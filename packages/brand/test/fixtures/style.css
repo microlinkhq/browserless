@@ -1,0 +1,6 @@
+@media (min-width: 768px) { .cards { gap: 48px; } }
+@media (max-width: 767.98px) { .cards { flex-direction: column; } }
+@media (min-width: 64em) { main { padding: 64px 24px; } }
+@media (width >= 1440px) { main { max-width: 1266px; } }
+.cta:hover { background-color: #4434D4; }
+@font-face { font-family: "Brand Sans"; src: url("/fonts/brand.woff2") format("woff2"); font-weight: 100 900; }

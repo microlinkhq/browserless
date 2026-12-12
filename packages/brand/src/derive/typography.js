@@ -1,0 +1,276 @@
+'use strict'
+
+const { MAX_FAMILY_LENGTH, MAX_FONT_FACES, MAX_STYLESHEET_FACES } = require('../limits')
+
+const MIN_STYLE_CHARACTERS = 200
+const MIN_FAMILY_SHARE = 0.02
+const DISPLAY_MIN_CHARACTERS = 20
+const WEIGHT_KEYWORDS = { normal: 400, bold: 700 }
+const LATIN_RANGE = /U\+0{0,4}(?:0|20)\b|U\+0{0,4}(?:0|1|2)[0-9A-F]?\?/i
+const MAX_FILES = 12
+const SYSTEM_FAMILIES = new Set([
+  '-apple-system',
+  'blinkmacsystemfont',
+  'system-ui',
+  'ui-sans-serif',
+  'segoe ui'
+])
+const BUILDER_HASH_MIN_LENGTH = 5
+const HEX_DIGITS = /^[0-9a-f]+$/i
+const FALLBACK_ALIAS = /(?:^__.+_Fallback_[0-9a-f]+$|\sFallback$)/i
+const BUILDER_PREFIX = /^(?:wfont_[0-9a-f]+_|orig_)/i
+const FONT_HOSTS = [
+  [/(^|\.)fonts\.(gstatic|googleapis)\.com$/, 'google'],
+  [/(^|\.)(use|p)\.typekit\.net$/, 'adobe']
+]
+
+const unquote = name => name.trim().replace(/^["']|["']$/g, '')
+
+const unhash = family => {
+  if (!family.startsWith('__')) return family
+  const separator = family.lastIndexOf('_')
+  const hash = family.slice(separator + 1)
+  if (separator <= 2 || hash.length < BUILDER_HASH_MIN_LENGTH || !HEX_DIGITS.test(hash)) {
+    return family
+  }
+  return family.slice(2, separator).replace(/_/g, ' ')
+}
+
+const cleanFamily = name => unhash(unquote(name).replace(BUILDER_PREFIX, ''))
+
+const MAX_STACK_NAMES = 16
+
+const splitStack = stack =>
+  stack
+    .split(',', MAX_STACK_NAMES)
+    .map(unquote)
+    .filter(name => name && !FALLBACK_ALIAS.test(name))
+    .map(cleanFamily)
+
+const isSystemStack = families => SYSTEM_FAMILIES.has((families[0] || '').toLowerCase())
+
+const renderedFamily = (stack, { loaded, declared }) => {
+  const families = splitStack(stack)
+  if (isSystemStack(families)) return 'system-ui'
+  return (
+    families.find(family => loaded.has(family)) ??
+    families.find(family => !declared.has(family)) ??
+    null
+  )
+}
+
+const toScaleEntry = (style, fontSet) =>
+  style && {
+    font: renderedFamily(style.family, fontSet),
+    size: style.size,
+    weight: style.weight,
+    lineHeight: style.lineHeight,
+    letterSpacing: style.letterSpacing
+  }
+
+const mostUsed = (textStyles, predicate) =>
+  textStyles.find(
+    ([style, characters]) => characters >= MIN_STYLE_CHARACTERS && predicate(style)
+  )?.[0] ?? null
+
+const toScale = ({ textStyles, headings, code }, fontSet) => {
+  const body = textStyles[0]?.[0] ?? null
+  const { H1: h1, H2: h2, H3: h3, H4: h4 } = headings
+  const leadCeiling = (h3 ?? h2 ?? h1)?.size ?? Infinity
+  const pick = predicate => (body ? mostUsed(textStyles, predicate) : null)
+  const display = h1
+    ? textStyles.find(
+      ([style, characters]) => style.size > h1.size && characters >= DISPLAY_MIN_CHARACTERS
+    )?.[0] ?? null
+    : null
+
+  return Object.fromEntries(
+    Object.entries({
+      display,
+      h1,
+      h2,
+      h3,
+      h4,
+      lead: pick(style => style.size > body.size && style.size < leadCeiling),
+      body,
+      small: pick(style => style.size < body.size),
+      code
+    }).map(([name, style]) => [name, toScaleEntry(style, fontSet) ?? null])
+  )
+}
+
+const fontRole = (stack, isCode, isBodyFamily) => {
+  const families = stack.split(',', MAX_STACK_NAMES).map(unquote)
+  if (
+    (isCode && !isBodyFamily) ||
+    families.includes('monospace') ||
+    families.includes('ui-monospace')
+  ) {
+    return 'mono'
+  }
+  if (families.at(-1) === 'serif') return 'serif'
+  return isBodyFamily ? 'sans' : 'display'
+}
+
+const fontSource = (files, faces) => {
+  for (const { url } of files) {
+    const host = new URL(url).hostname
+    const match = FONT_HOSTS.find(([pattern]) => pattern.test(host))
+    if (match) return match[1]
+  }
+  return files.length || faces.length ? 'self-hosted' : 'system'
+}
+
+const toWeight = value => WEIGHT_KEYWORDS[value] ?? Number(value)
+
+const fontWeights = (faces, usedWeights) => {
+  const ranges = faces
+    .map(({ weight }) => String(weight).split(/\s+/).map(toWeight).filter(Number.isFinite))
+    .filter(range => range.length)
+  if (ranges.some(range => range.length > 1)) {
+    const bounds = ranges.flat()
+    return { variable: true, weights: [Math.min(...bounds), Math.max(...bounds)] }
+  }
+  const weights = ranges.length ? ranges.flat() : usedWeights
+  return { variable: false, weights: [...new Set(weights)].sort((a, b) => a - b) }
+}
+
+const isLatin = ({ unicodeRange }) => !unicodeRange || LATIN_RANGE.test(unicodeRange)
+
+const pickFiles = faces => {
+  const byVariant = new Map()
+  for (const face of faces) {
+    const variant = `${face.weight}|${face.style}`
+    const current = byVariant.get(variant)
+    if (!current || (!isLatin(current) && isLatin(face))) byVariant.set(variant, face)
+  }
+  return [...byVariant.values()]
+    .slice(0, MAX_FILES)
+    .map(({ url, format, weight, style }) => ({ url, format, weight, style }))
+}
+
+const familyUsage = ({ families }, fontSet) => {
+  const usage = new Map()
+  for (const [stack, characters] of families) {
+    const family = renderedFamily(stack, fontSet)
+    if (!family) continue
+    const entry = usage.get(family) ?? { stack, characters: 0 }
+    entry.characters += characters
+    usage.set(family, entry)
+  }
+  return usage
+}
+
+const facesByFamily = fontFaces => {
+  const grouped = new Map()
+  for (const face of fontFaces.slice(0, MAX_STYLESHEET_FACES)) {
+    if (face.family.length > MAX_FAMILY_LENGTH) continue
+    const key = cleanFamily(face.family).toLowerCase()
+    if (!grouped.has(key)) grouped.set(key, [])
+    grouped.get(key).push(face)
+  }
+  return grouped
+}
+
+const toFonts = (raw, scale, fontSet, fontFaces) => {
+  const usage = familyUsage(raw, fontSet)
+  const stylesheetFaces = facesByFamily(fontFaces)
+  const total = [...usage.values()].reduce((sum, { characters }) => sum + characters, 0)
+  const bodyFamilies = new Set(
+    raw.textStyles.map(([style]) => renderedFamily(style.family, fontSet))
+  )
+  const usedWeights = family =>
+    Object.values(scale)
+      .filter(entry => entry?.font === family)
+      .map(({ weight }) => weight)
+
+  return [...usage.entries()]
+    .filter(
+      ([family, { characters }]) =>
+        characters / total >= MIN_FAMILY_SHARE ||
+        family === scale.h1?.font ||
+        family === scale.code?.font
+    )
+    .sort((a, b) => b[1].characters - a[1].characters)
+    .map(([family, { stack }]) => {
+      const faces = raw.fonts.filter(face => face.loaded && cleanFamily(face.family) === family)
+      const files = pickFiles(stylesheetFaces.get(family.toLowerCase()) ?? [])
+      return {
+        family,
+        role: fontRole(stack, family === scale.code?.font, bodyFamilies.has(family)),
+        fallbacks: splitStack(stack).filter(name => name !== family),
+        ...fontWeights(faces, usedWeights(family)),
+        source: family === 'system-ui' ? 'system' : fontSource(files, faces),
+        files
+      }
+    })
+}
+
+const capFamily = family => {
+  if (typeof family !== 'string' || family.length <= MAX_FAMILY_LENGTH) return family
+  const lastSeparator = family.lastIndexOf(',', MAX_FAMILY_LENGTH)
+  return family.slice(0, lastSeparator > 0 ? lastSeparator : MAX_FAMILY_LENGTH)
+}
+
+const capStyle = style => style && { ...style, family: capFamily(style.family) }
+
+const mergeCapped = pairs => {
+  const merged = new Map()
+  for (const [key, weight] of pairs) merged.set(key, (merged.get(key) || 0) + weight)
+  return [...merged]
+}
+
+const withCappedFamilies = raw => ({
+  ...raw,
+  families: mergeCapped(raw.families.map(([family, weight]) => [capFamily(family), weight])),
+  textStyles: raw.textStyles.map(([style, weight]) => [capStyle(style), weight]),
+  headings: Object.fromEntries(
+    Object.entries(raw.headings).map(([tag, style]) => [tag, capStyle(style)])
+  ),
+  code: capStyle(raw.code),
+  fonts: raw.fonts.filter(face => face.family.length <= MAX_FAMILY_LENGTH).slice(0, MAX_FONT_FACES)
+})
+
+const PATCH_FACE_MAX_CODE_POINTS = 32
+const HEX_RADIX = 16
+const WILDCARD = /\?/g
+
+const rangeSize = part => {
+  const [start, end] = part.trim().replace(/^U\+/i, '').split('-')
+  const wildcards = start.match(WILDCARD)?.length ?? 0
+  if (wildcards) return HEX_RADIX ** wildcards
+  const first = parseInt(start, HEX_RADIX)
+  const last = end === undefined ? first : parseInt(end, HEX_RADIX)
+  return last - first + 1
+}
+
+const coveredCodePoints = unicodeRange =>
+  unicodeRange
+    ? unicodeRange.split(',').reduce((total, part) => total + rangeSize(part), 0)
+    : Infinity
+
+const isPatchFace = face => coveredCodePoints(face.unicodeRange) <= PATCH_FACE_MAX_CODE_POINTS
+
+const patchFamilies = fonts => {
+  const families = new Map()
+  for (const face of fonts) {
+    const family = cleanFamily(face.family)
+    families.set(family, (families.get(family) ?? true) && isPatchFace(face))
+  }
+  return new Set([...families].filter(([, patch]) => patch).map(([family]) => family))
+}
+
+module.exports = (untrusted, { fontFaces = [] } = {}) => {
+  const raw = withCappedFamilies(untrusted)
+  const patches = patchFamilies(raw.fonts)
+  const typefaces = raw.fonts.filter(face => !patches.has(cleanFamily(face.family)))
+  const fontSet = {
+    loaded: new Set(typefaces.filter(face => face.loaded).map(face => cleanFamily(face.family))),
+    declared: new Set(raw.fonts.map(face => cleanFamily(face.family)))
+  }
+  const scale = toScale(raw, fontSet)
+  return { fonts: toFonts(raw, scale, fontSet, fontFaces), scale }
+}
+
+module.exports.cleanFamily = cleanFamily
+module.exports.splitStack = splitStack

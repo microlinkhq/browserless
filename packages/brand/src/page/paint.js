@@ -1,0 +1,372 @@
+'use strict'
+
+module.exports = function createPaint () {
+  const RGB = /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:\s*[,/]\s*([\d.]+)(%?))?\s*\)$/
+  const UNRESOLVED =
+    /currentcolor|^(?:canvas|canvastext|linktext|visitedtext|activetext|buttonface|buttontext|buttonborder|field|fieldtext|highlight|highlighttext|selecteditem|selecteditemtext|mark|marktext|graytext|accentcolor|accentcolortext)$/i
+  const SENTINEL = '#01020300'
+  const MAX_SHADOW_LENGTH = 2000
+  const context = document
+    .createElementNS('http://www.w3.org/1999/xhtml', 'canvas')
+    .getContext('2d', { willReadFrequently: true })
+  const cache = new Map()
+
+  const byte = value => Math.round(value).toString(16).padStart(2, '0').toUpperCase()
+
+  const COLOR_FUNCTION_SOURCE = '(?:rgba?|hsla?|oklch|oklab|lab|lch|hwb|color)\\([^()]*\\)'
+  const COLOR_FUNCTION = new RegExp(COLOR_FUNCTION_SOURCE, 'g')
+  const NUMBER = /-?[\d.]+(?:e-?\d+)?/g
+
+  const fromChannels = (r, g, b, alpha) => {
+    const alphaByte = byte(Math.min(Math.max(alpha, 0), 1) * 255)
+    if (alphaByte === '00') return null
+    return `#${byte(r)}${byte(g)}${byte(b)}${alphaByte === 'FF' ? '' : alphaByte}`
+  }
+
+  const paint = value => {
+    context.clearRect(0, 0, 1, 1)
+    context.fillStyle = SENTINEL
+    context.fillStyle = value
+    context.fillRect(0, 0, 1, 1)
+    return context.getImageData(0, 0, 1, 1).data
+  }
+
+  const convertFunction = value => {
+    if (UNRESOLVED.test(value.trim())) return null
+    const [r, g, b] = paint(`rgb(from ${value} r g b / 1)`)
+    const [alpha] = paint(`rgb(from ${value} calc(alpha * 255) 0 0 / 1)`)
+    return fromChannels(r, g, b, alpha / 255)
+  }
+
+  const convert = value => {
+    const match = value.match(RGB)
+    if (!match) return convertFunction(value)
+    const alpha = match[4] === undefined ? 1 : Number(match[4]) / (match[5] ? 100 : 1)
+    return fromChannels(+match[1], +match[2], +match[3], alpha)
+  }
+
+  const toHex = value => {
+    if (!value || value === 'transparent' || value === 'none') return null
+    if (!cache.has(value)) cache.set(value, convert(value))
+    return cache.get(value)
+  }
+
+  const shadow = value =>
+    !value || value === 'none' || value.length > MAX_SHADOW_LENGTH
+      ? null
+      : value.replace(COLOR_FUNCTION, color => toHex(color) || 'transparent')
+
+  const SINGLE_COLOR_FUNCTION = new RegExp(COLOR_FUNCTION_SOURCE)
+  const CHILD_COVERAGE = 0.8
+
+  const ownTextNodes = element =>
+    [...element.childNodes].filter(node => node.nodeType === 3 && node.textContent.trim())
+
+  const ownTextLength = element =>
+    ownTextNodes(element).reduce((length, node) => length + node.textContent.trim().length, 0)
+
+  const COVERING_SIZE = /^(?:auto|cover|contain|100%)(?: (?:auto|100%))?$/
+
+  const gradientCoversBox = style => COVERING_SIZE.test(style.backgroundSize.split(',')[0].trim())
+
+  const gradientFill = style => {
+    if (
+      style.backgroundImage === 'none' ||
+      style.backgroundClip === 'text' ||
+      !gradientCoversBox(style)
+    ) { return null }
+    const stop = style.backgroundImage.match(SINGLE_COLOR_FUNCTION)
+    return stop ? toHex(stop[0]) : null
+  }
+
+  const MIN_PSEUDO_OPACITY = 0.1
+  const OPAQUE_HEX_LENGTH = 7
+
+  const transformScale = transform => {
+    if (transform === 'none') return 1
+    const values = transform.match(NUMBER)?.map(Number) ?? []
+    if (values.length < 4) return 1
+    const [a, b, c, d] = transform.startsWith('matrix3d')
+      ? [values[0], values[1], values[4], values[5]]
+      : values
+    return Math.hypot(a, b) * Math.hypot(c, d)
+  }
+
+  const transformTranslation = transform => {
+    if (transform === 'none') return [0, 0]
+    const values = transform.match(NUMBER)?.map(Number) ?? []
+    if (transform.startsWith('matrix3d')) return [values[12] ?? 0, values[13] ?? 0]
+    return [values[4] ?? 0, values[5] ?? 0]
+  }
+
+  const visibleShare = (offset, length) =>
+    length > 0 ? Math.max(0, 1 - Math.abs(offset) / length) : 0
+
+  const UNCLIPPED_INSET = /^inset\(0(?:px|%)?(?: 0(?:px|%)?){0,3}(?: round [^)]*)?\)$/
+  const ZERO_RADIUS_SHAPE = /^(?:circle|ellipse)\((?:0(?:px|%)?\b(?!\.))/
+  const INSET_SHAPE = /^inset\(([^)]*?)(?:\s+round\b[^)]*)?\)$/
+  const HIDDEN_RECT_CLIP = /^rect\(0px,? 0px,? 0px,? 0px\)$/
+  const FILTER_OPACITY = /opacity\(([\d.]+)(%?)\)/g
+  const TRANSPARENT_COLOR = /^(?:transparent|rgba\([^)]*,\s*0\)|#[\da-f]{6}00)$/i
+  const PERCENT = 100
+
+  const isUnclipped = clipPath => clipPath === 'none' || UNCLIPPED_INSET.test(clipPath)
+
+  const toPixels = (length, size) =>
+    length.endsWith('%') ? (parseFloat(length) * size) / PERCENT : parseFloat(length) || 0
+
+  const insetEdges = values => {
+    const [top, right = top, bottom = top, left = right] = values
+    return { top, right, bottom, left }
+  }
+
+  const isInsetToNothing = (clipPath, width, height) => {
+    const match = clipPath.match(INSET_SHAPE)
+    if (!match) return false
+    const { top, right, bottom, left } = insetEdges(match[1].trim().split(/\s+/))
+    return (
+      toPixels(left, width) + toPixels(right, width) >= width ||
+      toPixels(top, height) + toPixels(bottom, height) >= height
+    )
+  }
+
+  const isClippedToNothing = (style, width, height) =>
+    ZERO_RADIUS_SHAPE.test(style.clipPath) ||
+    isInsetToNothing(style.clipPath, width, height) ||
+    (style.position === 'absolute' || style.position === 'fixed'
+      ? HIDDEN_RECT_CLIP.test(style.clip)
+      : false)
+
+  const filterOpacity = filter => {
+    let opacity = 1
+    for (const [, value, percent] of filter.matchAll(FILTER_OPACITY)) {
+      opacity *= percent ? Number(value) / PERCENT : Number(value)
+    }
+    return opacity
+  }
+
+  const maskColors = mask => [...mask.matchAll(COLOR_FUNCTION)].map(([color]) => color)
+
+  const isMaskedOut = mask =>
+    mask !== 'none' &&
+    !mask.includes('url(') &&
+    (maskColors(mask).length > 0 || mask.includes('transparent')) &&
+    maskColors(mask).every(color => TRANSPARENT_COLOR.test(color.replace(/\s+/g, ' ')))
+
+  const removesPaint = (style, width, height) =>
+    isClippedToNothing(style, width, height) ||
+    filterOpacity(style.filter) < MIN_PSEUDO_OPACITY ||
+    isMaskedOut(style.maskImage ?? style.webkitMaskImage ?? 'none')
+
+  const isPainted = style =>
+    style.visibility === 'visible' &&
+    style.contentVisibility !== 'hidden' &&
+    isUnclipped(style.clipPath) &&
+    style.clip === 'auto' &&
+    filterOpacity(style.filter) >= 1 &&
+    (style.maskImage ?? 'none') === 'none' &&
+    (style.webkitMaskImage ?? 'none') === 'none' &&
+    parseFloat(style.opacity) >= MIN_PSEUDO_OPACITY
+
+  const offset = value => parseFloat(value) || 0
+
+  const individualTranslation = translate => {
+    if (!translate || translate === 'none') return [0, 0]
+    const [x = '0', y = '0'] = translate.split(/\s+/)
+    return [parseFloat(x) || 0, parseFloat(y) || 0]
+  }
+
+  const individualScale = scale => {
+    if (!scale || scale === 'none') return 1
+    const [x, y = x] = scale.split(/\s+/).map(Number)
+    return Math.abs(x * y)
+  }
+
+  const coversElement = (style, rect) => {
+    if (!isPainted(style)) return false
+    const [translateX, translateY] = transformTranslation(style.transform)
+    const [individualX, individualY] = individualTranslation(style.translate)
+    const x = translateX + individualX + offset(style.left) + offset(style.marginLeft)
+    const y = translateY + individualY + offset(style.top) + offset(style.marginTop)
+    const width = parseFloat(style.width) || 0
+    const height = parseFloat(style.height) || 0
+    const scale = transformScale(style.transform) * individualScale(style.scale)
+    return (
+      width * height * scale * visibleShare(x, width) * visibleShare(y, height) >=
+      rect.width * rect.height * CHILD_COVERAGE
+    )
+  }
+
+  const PSEUDO_ELEMENTS = ['::before', '::after']
+
+  const coveringPseudoFills = (element, rect) =>
+    PSEUDO_ELEMENTS.flatMap(pseudo => {
+      const style = settledStyle(element, pseudo)
+      if (style.content === 'none' || !coversElement(style, rect)) return []
+      const fill = toHex(style.backgroundColor) || gradientFill(style)
+      return fill ? [{ fill, style }] : []
+    })
+
+  const isOpaqueHex = hex => hex.length === OPAQUE_HEX_LENGTH
+  const isStackingContext = style =>
+    (style.position !== 'static' && style.zIndex !== 'auto') ||
+    style.isolation === 'isolate' ||
+    style.transform !== 'none' ||
+    Number(style.opacity) < 1
+
+  const paintsAboveBackground = (pseudoStyle, style) =>
+    pseudoStyle.zIndex === 'auto' || Number(pseudoStyle.zIndex) >= 0 || isStackingContext(style)
+
+  const overlayFill = (element, style, rect) =>
+    coveringPseudoFills(element, rect).find(
+      ({ fill, style: pseudoStyle }) =>
+        isOpaqueHex(fill) &&
+        Number(pseudoStyle.opacity) === 1 &&
+        paintsAboveBackground(pseudoStyle, style)
+    )?.fill ?? null
+
+  const pseudoFill = (element, rect) => coveringPseudoFills(element, rect)[0]?.fill ?? null
+
+  const coveringChild = (element, rect) => {
+    const child = element.firstElementChild
+    if (!child || child !== element.lastElementChild) return null
+    const childRect = child.getBoundingClientRect()
+    return childRect.width * childRect.height < rect.width * rect.height * CHILD_COVERAGE
+      ? null
+      : child
+  }
+
+  const childFill = (element, rect) => {
+    const child = coveringChild(element, rect)
+    if (!child) return null
+    const style = settledStyle(child)
+    if (!isPainted(style)) return null
+    return toHex(style.backgroundColor) || gradientFill(style)
+  }
+
+  const controlFill = (element, style, rect) =>
+    overlayFill(element, style, rect) ||
+    toHex(style.backgroundColor) ||
+    gradientFill(style) ||
+    pseudoFill(element, rect) ||
+    childFill(element, rect)
+
+  const TRANSPARENT_ALPHA = /^#[\dA-F]{6}00$/i
+
+  const textPaint = style => {
+    const hex = toHex(style.webkitTextFillColor || style.color)
+    return hex && !TRANSPARENT_ALPHA.test(hex) ? hex : null
+  }
+
+  const labelColor = (element, style) => {
+    if (ownTextLength(element) > 0) return textPaint(style)
+    const walker = document.createTreeWalker(element, window.NodeFilter.SHOW_TEXT)
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (node.textContent.trim() && node.parentElement.checkVisibility()) {
+        return textPaint(settledStyle(node.parentElement))
+      }
+    }
+    return textPaint(style)
+  }
+
+  const SETTLED_PROPERTIES = [
+    'backgroundColor',
+    'backgroundImage',
+    'color',
+    'borderTopColor',
+    'boxShadow',
+    'outlineColor',
+    'outlineWidth',
+    'textDecorationLine',
+    'opacity',
+    'clipPath',
+    'visibility',
+    'filter',
+    'left',
+    'top',
+    'transform',
+    'translate',
+    'scale',
+    'maskImage'
+  ]
+  const STILL_TRANSITION = /^0s(?:, 0s)*$/
+
+  const animationsOf = (element, pseudo) =>
+    pseudo
+      ? element
+        .getAnimations({ subtree: true })
+        .filter(({ effect }) => effect?.target === element && effect.pseudoElement === pseudo)
+      : element.getAnimations()
+
+  const animationEnds = (element, pseudo) => {
+    const ends = {}
+    for (const animation of animationsOf(element, pseudo)) {
+      const keyframe = animation.effect?.getKeyframes().at(-1) ?? {}
+      for (const property of SETTLED_PROPERTIES) { if (property in keyframe) ends[property] = keyframe[property] }
+    }
+    return ends
+  }
+
+  const settledStyle = (element, pseudo = null) => {
+    const style = window.getComputedStyle(element, pseudo)
+    if (style.animationName === 'none' && STILL_TRANSITION.test(style.transitionDuration)) { return style }
+    const ends = animationEnds(element, pseudo)
+    return new Proxy(style, {
+      get: (target, property) => {
+        if (property in ends) return ends[property]
+        const value = target[property]
+        return typeof value === 'function' ? value.bind(target) : value
+      }
+    })
+  }
+
+  const hasPaintRemover = style =>
+    style.clipPath !== 'none' ||
+    style.clip !== 'auto' ||
+    style.filter !== 'none' ||
+    (style.maskImage ?? 'none') !== 'none'
+
+  const isClippedAway = (element, style) => {
+    if (!hasPaintRemover(style)) return false
+    const rect = element.getBoundingClientRect()
+    return removesPaint(style, rect.width, rect.height)
+  }
+
+  const paintedOpacity = (element, style) =>
+    isClippedAway(element, style) ? 0 : parseFloat(style.opacity) * filterOpacity(style.filter)
+
+  const opacityChain = (ownOpacity = paintedOpacity) => {
+    const cache = new Map()
+    const chain = element => {
+      if (!element || element === document.documentElement) return 1
+      if (cache.has(element)) return cache.get(element)
+      const opacity =
+        ownOpacity(element, window.getComputedStyle(element)) *
+        chain(element.parentElement ?? element.getRootNode().host ?? null)
+      cache.set(element, opacity)
+      return opacity
+    }
+    return chain
+  }
+
+  const shownOpacity = (chain, element) =>
+    window.getComputedStyle(element).visibility === 'visible' ? chain(element) : 0
+
+  return {
+    toHex,
+    shadow,
+    ownTextNodes,
+    ownTextLength,
+    controlFill,
+    labelColor,
+    settledStyle,
+    coveringChild,
+    removesPaint,
+    filterOpacity,
+    textPaint,
+    isClippedAway,
+    paintedOpacity,
+    opacityChain,
+    shownOpacity
+  }
+}
