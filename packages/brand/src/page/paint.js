@@ -263,10 +263,12 @@ module.exports = function createPaint () {
     'position'
   ])
 
+  const parentOf = element => element.parentElement ?? element.getRootNode().host ?? null
+
   const boxParentOf = element => {
-    let parent = element.parentElement ?? element.getRootNode().host
+    let parent = parentOf(element)
     while (parent && window.getComputedStyle(parent).display === 'contents') {
-      parent = parent.parentElement ?? parent.getRootNode().host
+      parent = parentOf(parent)
     }
     return parent
   }
@@ -378,7 +380,7 @@ module.exports = function createPaint () {
     return ends
   }
 
-  const CURRENT_COLOR_FOLLOWERS = [
+  const COLOR_DEPENDENT_PROPERTIES = [
     'color',
     'backgroundColor',
     'borderTopColor',
@@ -388,9 +390,8 @@ module.exports = function createPaint () {
   ]
 
   const SEEK_INSIDE_MS = 1
-  const REVERSED_DIRECTIONS = new Set(['reverse', 'alternate-reverse'])
-
   const SEEK_INSIDE_PERCENT = 0.01
+  const REVERSED_DIRECTIONS = new Set(['reverse', 'alternate-reverse'])
 
   const lastKeyframeTime = animation => {
     const { delay, duration, direction } = animation.effect.getComputedTiming()
@@ -417,7 +418,7 @@ module.exports = function createPaint () {
   }
 
   const inheritsFrom = (element, target) => {
-    for (let node = element; node; node = node.parentElement ?? node.getRootNode().host) {
+    for (let node = element; node; node = parentOf(node)) {
       if (node === target) return true
     }
     return false
@@ -433,7 +434,7 @@ module.exports = function createPaint () {
   const readAtColorEnd = (animations, style, ends) => {
     const resumeAt = animations.map(animation => animation.currentTime)
     for (const animation of animations) animation.currentTime = lastKeyframeTime(animation)
-    for (const property of CURRENT_COLOR_FOLLOWERS) {
+    for (const property of COLOR_DEPENDENT_PROPERTIES) {
       if (!(property in ends)) ends[property] = style[property]
     }
     animations.forEach((animation, index) => {
@@ -479,8 +480,7 @@ module.exports = function createPaint () {
       if (!element || element === document.documentElement) return 1
       if (cache.has(element)) return cache.get(element)
       const opacity =
-        ownOpacity(element, window.getComputedStyle(element)) *
-        chain(element.parentElement ?? element.getRootNode().host ?? null)
+        ownOpacity(element, window.getComputedStyle(element)) * chain(parentOf(element))
       cache.set(element, opacity)
       return opacity
     }
@@ -503,6 +503,7 @@ module.exports = function createPaint () {
     filterOpacity,
     lengthIn,
     lengthTokens,
+    parentOf,
     textPaint,
     isClippedAway,
     paintedOpacity,

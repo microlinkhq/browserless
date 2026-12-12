@@ -1,9 +1,10 @@
 'use strict'
 
-module.exports = ({ documentKey }, { ownTextNodes, ownTextLength, lengthIn, lengthTokens }) => {
+module.exports = (
+  { documentKey },
+  { ownTextNodes, ownTextLength, lengthIn, lengthTokens, parentOf }
+) => {
   const MIN_PAINTED_SHARE = 0.5
-
-  const parentOf = element => element.parentElement ?? element.getRootNode().host ?? null
 
   const CLIPPING = new Set(['hidden', 'clip'])
   const SCROLLING = new Set(['auto', 'scroll'])
@@ -226,7 +227,6 @@ module.exports = ({ documentKey }, { ownTextNodes, ownTextLength, lengthIn, leng
     isClippedOut,
     paintBoxOf,
     paintedTextLength,
-    parentOf,
     visibleArea
   }
 }

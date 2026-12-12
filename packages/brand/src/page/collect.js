@@ -70,6 +70,7 @@ module.exports = (
     isClippedAway: isPaintClippedAway,
     paintedOpacity,
     opacityChain,
+    parentOf,
     shownOpacity: shownThrough
   } = paint
   const {
@@ -82,7 +83,6 @@ module.exports = (
     isClippedOut,
     paintBoxOf,
     paintedTextLength,
-    parentOf,
     visibleArea
   } = createClip({ documentKey }, paint)
   const alphaOf = hex => (hex.length === 9 ? parseInt(hex.slice(7), 16) / 255 : 1)
