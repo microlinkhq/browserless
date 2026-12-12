@@ -128,7 +128,7 @@ module.exports = (
 
   const tally = () => new Map()
   const add = (map, key, weight = 1) => {
-    if (key === null || key === undefined || key === '') return
+    if (key === null) return
     map.set(key, (map.get(key) || 0) + weight)
   }
   const byWeightThenKey = (a, b) => b[1] - a[1] || (String(a[0]) < String(b[0]) ? -1 : 1)
@@ -215,7 +215,7 @@ module.exports = (
     const range = document.createRange()
     range.selectNodeContents(element)
     const label = range.getBoundingClientRect()
-    if (label.width === 0 || label.height === 0) return null
+    if (label.width * label.height === 0) return null
     const insets = [
       label.top - rect.top,
       rect.right - label.right,

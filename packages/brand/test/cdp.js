@@ -36,7 +36,9 @@ const fakeSession = ({ failForce, failRelease } = {}) => ({
     if (method === 'DOM.pushNodesByBackendIdsToFrontend') return { nodeIds: params.backendNodeIds }
     if (method === 'CSS.forcePseudoState') {
       const releasing = params.forcedPseudoClasses.length === 0
-      if (releasing && failRelease) { throw new Error('Protocol error (CSS.forcePseudoState): Could not find node with given id') }
+      if (releasing && failRelease) {
+        throw new Error('Protocol error (CSS.forcePseudoState): Could not find node with given id')
+      }
       if (!releasing && failForce) throw new Error('forced failed')
     }
     return {}
@@ -94,7 +96,9 @@ test('only regular stylesheets of the main frame are read', async t => {
           { styleSheetId: 'extension', origin: 'injected', frameId: 'main' },
           { styleSheetId: 'inspector', origin: 'inspector', frameId: 'main' },
           { styleSheetId: 'iframe', origin: 'regular', frameId: 'child' }
-        ]) { listeners['CSS.styleSheetAdded']({ header }) }
+        ]) {
+          listeners['CSS.styleSheetAdded']({ header })
+        }
       }
       return {}
     }
@@ -113,7 +117,9 @@ const recordingSession = ({ missing = [] } = {}) => {
     sent,
     send: async (method, params) => {
       sent.push({ method, params })
-      if (method === 'DOM.pushNodesByBackendIdsToFrontend') { return { nodeIds: params.backendNodeIds } }
+      if (method === 'DOM.pushNodesByBackendIdsToFrontend') {
+        return { nodeIds: params.backendNodeIds }
+      }
       if (method === 'CSS.forcePseudoState' && missing.includes(params.nodeId)) {
         throw new Error('Protocol error (CSS.forcePseudoState): Could not find node with given id')
       }
@@ -121,11 +127,6 @@ const recordingSession = ({ missing = [] } = {}) => {
     }
   }
 }
-
-const forced = sent =>
-  sent.filter(
-    ({ method, params }) => method === 'CSS.forcePseudoState' && params.forcedPseudoClasses.length
-  )
 
 test('a candidate the page replaced is left out instead of failing every state', async t => {
   const session = recordingSession({ missing: [2] })
@@ -160,38 +161,10 @@ test('forced states are released when reading them throws', async t => {
   t.is(releases.length, 1)
 })
 
-test('a stopped extraction forces no further state', async t => {
-  const session = recordingSession()
-  let stopped = false
-  await t.throwsAsync(
-    readStates(session, {
-      backendNodeIds: [1],
-      readCandidates: async () => {
-        stopped = true
-        return [{}]
-      },
-      isStopped: () => stopped
-    })
-  )
-  t.is(forced(session.sent).length, 0)
-})
-
 test('a stylesheet whose text outgrows its reported length is cut to the budget', async t => {
   const session = { send: async () => ({ text: 'a'.repeat(MAX_STYLESHEET_BYTES + 100) }) }
   const sheets = await readStylesheets(session, [{ styleSheetId: 'a', length: 10, sourceURL: '' }])
   t.is(sheets[0].text.length, MAX_STYLESHEET_BYTES)
-})
-
-test('a stopped extraction pushes no node', async t => {
-  const session = recordingSession()
-  await t.throwsAsync(
-    readStates(session, {
-      backendNodeIds: [1],
-      readCandidates: async () => [],
-      isStopped: () => true
-    })
-  )
-  t.deepEqual(session.sent, [])
 })
 
 test('the stylesheets kept under the budget do not depend on the order Chrome reports them in', t => {

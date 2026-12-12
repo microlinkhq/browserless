@@ -823,6 +823,68 @@ test('tallies leaving the page are capped, whatever the page holds', async t => 
   t.is(raw.cards.length, 200)
 })
 
+const rawOf = async (t, body) => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, `<!doctype html><body style="margin:0">${body}</body>`))
+  return collectRaw(page)
+}
+
+test('text in a box too narrow to read is not counted', async t => {
+  const raw = await rawOf(
+    t,
+    `<p style="width:2px;overflow:hidden;color:#E11D48">${LOREM}</p><p style="color:#111111">${LOREM}</p>`
+  )
+  t.false(raw.texts.some(([hex]) => hex === '#E11D48'))
+})
+
+test('text colors painted on as many characters are listed by hex', async t => {
+  const raw = await rawOf(t, '<p style="color:#BBBBBB">abcd</p><p style="color:#AAAAAA">abcd</p>')
+  t.deepEqual(raw.texts, [
+    ['#AAAAAA', 4],
+    ['#BBBBBB', 4]
+  ])
+})
+
+test('a zero-width border with a style and a color is no border', async t => {
+  const raw = await rawOf(
+    t,
+    '<a href="#" style="display:inline-block;padding:12px 24px;background:#533AFD;color:#FFFFFF;border:0 solid #E5E7EB">Start now</a>'
+  )
+  t.is(raw.controls[0].border, null)
+})
+
+test('a video with only a poster or only a source child is media over the paint', async t => {
+  const raw = await rawOf(
+    t,
+    '<video poster="/poster.png" style="display:block;width:320px;height:180px"></video><video style="display:block;width:320px;height:180px"><source src="/clip.mp4" type="video/mp4"></video>'
+  )
+  t.is(raw.layers.filter(({ hex }) => hex === null).length, 2)
+})
+
+test('a submit input is a button and a text input is not', async t => {
+  const input = type =>
+    `<input type="${type}" value="Go" title="Go" style="padding:12px 24px;background:#E11D48;color:#FFFFFF;border:0;width:120px;height:44px">`
+  t.is((await rawOf(t, input('submit'))).controls[0]?.background, '#E11D48')
+  t.deepEqual((await rawOf(t, input('text'))).controls, [])
+})
+
+for (const [position, veil] of [
+  ['fixed', true],
+  ['sticky', true],
+  ['static', false]
+]) {
+  test(`a large translucent ${position} box is ${
+    veil ? '' : 'not '
+  }a veil over the page`, async t => {
+    const raw = await rawOf(
+      t,
+      `<div style="position:${position};top:0;width:100vw;height:100vh;background:rgba(0,0,0,0.5)"></div><div style="height:200vh"></div>`
+    )
+    const layer = raw.layers.find(({ hex }) => hex === '#00000080')
+    t.is(Boolean(layer?.veil), veil)
+  })
+}
+
 test('siblings whose inlined text would flood Node are counted, so the candidate is not forced', async t => {
   const { page } = await openPage(t)
   const siblings = `<div hidden>${'漢'.repeat(9999)}</div>`.repeat(40)
@@ -2280,6 +2342,45 @@ test('a late page read that never answers still returns what the screens showed,
   t.is(colors.primary, '#533AFD')
 })
 
+for (const skipped of ['layout', 'typography']) {
+  test(`skipping ${skipped} alone still reads the stylesheets the other group needs`, async t => {
+    const { page } = await openPage(t)
+    await page.goto(await serveFixture(t))
+    const calls = recordProtocol(page)
+    await createBrand.extract(page, { groups: { [skipped]: false } })
+    t.true(calls.some(({ method }) => method === 'CSS.getStyleSheetText'))
+  })
+}
+
+for (const skipped of ['colors', 'components']) {
+  test(`skipping ${skipped} alone still reads breakpoints from the stylesheets`, async t => {
+    const { layout } = await extract(t, await serveFixture(t), { groups: { [skipped]: false } })
+    t.deepEqual(layout.breakpoints, [768, 1024, 1440])
+  })
+}
+
+test('a frame inside the page navigating does not stop the extraction', async t => {
+  const { page } = await openPage(t)
+  const url = await serveRoutes(t, {
+    '/': {
+      headers: { 'content-type': 'text/html' },
+      body: html(`${HOVER_PAGE}<iframe id="frame" src="/frame?0"></iframe><script>
+        let visit = 0
+        setInterval(() => { document.getElementById('frame').src = '/frame?' + ++visit }, 20)
+      </script>`)
+    },
+    ...Object.fromEntries(
+      Array.from({ length: 1000 }, (_, visit) => [
+        `/frame?${visit}`,
+        { headers: { 'content-type': 'text/html' }, body: `<p>${visit}</p>` }
+      ])
+    )
+  })
+  await page.goto(url)
+  const { colors } = await createBrand.extract(page)
+  t.is(colors.primary, '#533AFD')
+})
+
 const VISIBLE_FILLS = {
   'a pill whose fill is a child clipped to rounded corners': [
     '.cta { display: inline-block; text-decoration: none } .cta > span { display: block; padding: 12px 24px; color: #FFFFFF; background: #E6007A; clip-path: inset(0 round 999px) }',
@@ -2485,9 +2586,14 @@ test('a page that scrolls itself back still has its first screen judged', async 
   const { page } = await openPage(t)
   await page.goto(await servePage(t, ghostPage(HIDDEN_LAYERS['clip-path polygon'])))
   await page.evaluate(() => window.addEventListener('scroll', () => window.scrollTo(0, 0)))
+  const calls = recordProtocol(page)
   const { colors } = await createBrand.extract(page)
   t.is(colors.background, '#FFFFFF')
   t.false(colors.palette.some(({ hex }) => hex === '#E6007A'))
+  const screens = calls.filter(
+    ({ method, params }) => method === 'Page.captureScreenshot' && params.clip.scale === 0.25
+  )
+  t.is(screens.length, 1)
 })
 
 test('a screenshot that never answers leaves the declared colors and a partial result, in time', async t => {
@@ -2696,7 +2802,9 @@ test('a read of the revealed sections that never answers still returns what the 
   const isolated = page.mainFrame().isolatedRealm()
   const evaluate = isolated.evaluate
   isolated.evaluate = function (...args) {
-    if (typeof args[0] === 'string' && args[0].includes('"scope":"revealed"')) { return new Promise(() => {}) }
+    if (typeof args[0] === 'string' && args[0].includes('"scope":"revealed"')) {
+      return new Promise(() => {})
+    }
     return evaluate.apply(this, args)
   }
   t.teardown(() => {
