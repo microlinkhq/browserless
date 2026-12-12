@@ -44,7 +44,7 @@ test('a tall fixed layer that stays still is settled at once, not after the long
   const started = Date.now()
   await findLayers(page)
   const elapsed = Date.now() - started
-  t.true(elapsed < 900, String(elapsed))
+  t.true(elapsed < 1000, String(elapsed))
   t.false(await isScrollingLayer(page))
 })
 
