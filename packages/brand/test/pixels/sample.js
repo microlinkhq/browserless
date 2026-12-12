@@ -477,3 +477,29 @@ test('the late check does not wait for a faded line of text in the flow, such as
     awaitsReveal({ layers, screens: [screenOf(layers, 0, blank), screenOf(layers, 100, blank)] })
   )
 })
+
+test('rows below a screen are not judged by the bottom edge of its screenshot', t => {
+  const page = { ...DOCUMENT, height: 200 }
+  const layers = [layer('#22C55E', 50, 200)]
+  const image = solidImage(WIDTH, HEIGHT, '#FFFFFF', [
+    { left: 0, top: 50, right: WIDTH, bottom: HEIGHT - 1, hex: '#22C55E' }
+  ])
+  const paint = samplePaint({ layers, document: page, screens: [screenOf(layers, 0, image)] })
+  t.is(shareOf(paint, '#22C55E'), 0.75)
+})
+
+test('only page roots are reported as revealed roots', t => {
+  const { revealedRoots } = sampleScreens({ layers: [layer('#E6007A')], document: DOCUMENT })
+  t.deepEqual(revealedRoots, [])
+})
+
+test('paint with the same share is listed by hex', t => {
+  const paint = samplePaint({
+    layers: [layer('#22C55E', 0, 500), layer('#111111', 500, 1000)],
+    document: DOCUMENT
+  })
+  t.deepEqual(paint, [
+    ['#111111', 0.5],
+    ['#22C55E', 0.5]
+  ])
+})

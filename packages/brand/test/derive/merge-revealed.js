@@ -86,3 +86,12 @@ test('tallies with the same weight come out in the same order whichever side the
     ['#222222', 10]
   ])
 })
+
+test('tally keys with the same weight keep plain string order', t => {
+  const page = { texts: [['a b', 1]] }
+  const revealed = { texts: [['a', 1]] }
+  t.deepEqual(mergeRevealed(page, revealed).texts, [
+    ['a', 1],
+    ['a b', 1]
+  ])
+})

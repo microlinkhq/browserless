@@ -1,5 +1,6 @@
 'use strict'
 
+const { MAX_STYLESHEET_FACES } = require('../limits')
 const { scanCss, splitDeclarations, splitTopLevel } = require('./css')
 
 const ROOT_FONT_SIZE = 16
@@ -7,7 +8,6 @@ const MAX_MOTION = 3
 const WIDTH_FEATURE = /(min|max)-width\s*:\s*([\d.]+)(px|em|rem)/gi
 const RANGE_AFTER = /width\s*(>=|<=|>|<)\s*([\d.]+)(px|em|rem)/gi
 const RANGE_BEFORE = /(?<![\d.])([\d.]+)(px|em|rem)\s*(>=|<=|>|<)\s*width/gi
-const PRINT_ONLY = /^@media\s+(?:only\s+)?print\b/i
 const SOURCE_FORMAT = /format\(\s*["']?([\w-]+)/i
 const ESCAPE = /\\(.)/g
 const TIME = /(?<![\w.-])([\d.]+)(ms|s)\b/i
@@ -45,7 +45,6 @@ const mediaWidths = prelude => [
 ]
 
 const MAX_BREAKPOINTS = 40
-const MAX_FONT_FACES = 1000
 const MAX_FACE_SOURCES = 8
 
 const countInto = (counts, key) => counts.set(key, (counts.get(key) || 0) + 1)
@@ -66,7 +65,13 @@ const toBreakpoints = preludes => {
     .sort((a, b) => a - b)
 }
 
-const isMediaPrelude = prelude => /^@media\b/i.test(prelude) && !PRINT_ONLY.test(prelude)
+const MEDIA_RULE = /^@media\b/i
+const PRINT_QUERY = /^(?:only\s+)?print\b/i
+
+const isPrintOnly = prelude =>
+  splitTopLevel(prelude.replace(MEDIA_RULE, '')).every(query => PRINT_QUERY.test(query.trim()))
+
+const isMediaPrelude = prelude => MEDIA_RULE.test(prelude) && !isPrintOnly(prelude)
 
 const resolveUrl = (url, base) => {
   try {
@@ -76,8 +81,10 @@ const resolveUrl = (url, base) => {
   }
 }
 
+const FILE_EXTENSION = /\.([\w-]+)$/
+
 const formatOf = (url, declared) =>
-  (declared ?? url.split(/[?#]/)[0].split('.').pop()).toLowerCase()
+  (declared ?? new URL(url).pathname.match(FILE_EXTENSION)?.[1])?.toLowerCase() ?? null
 
 const URL_OPENER = 'url('
 
@@ -175,7 +182,8 @@ const analyzeStylesheets = sheets => {
       },
       onRule: ({ preludes: stack, block }) => {
         if (stack.at(-1)?.toLowerCase() === '@font-face') {
-          if (fontFaces.length < MAX_FONT_FACES) { fontFaces.push(...toFontFaces(splitDeclarations(block), url)) }
+          const room = MAX_STYLESHEET_FACES - fontFaces.length
+          if (room > 0) fontFaces.push(...toFontFaces(splitDeclarations(block), url).slice(0, room))
         } else if (TRANSITION.test(block)) {
           countMotion(splitDeclarations(block), durations, easings)
         }
@@ -198,7 +206,6 @@ const parseFontFaces = sheets => analyzeStylesheets(sheets).fontFaces
 const parseMotion = texts => analyzeStylesheets(asSheets(texts)).motion
 
 module.exports = {
-  MAX_FONT_FACES,
   analyzeStylesheets,
   parseBreakpoints,
   parseFontFaces,

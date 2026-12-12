@@ -2,7 +2,8 @@
 
 const { default: test } = require('ava')
 
-const { analyzeStylesheets, MAX_FONT_FACES } = require('../../src/derive/stylesheets')
+const { analyzeStylesheets } = require('../../src/derive/stylesheets')
+const { MAX_STYLESHEET_FACES } = require('../../src/limits')
 const deriveTypography = require('../../src/derive/typography')
 const deriveLayout = require('../../src/derive/layout')
 const { raw, style } = require('./_fixture')
@@ -108,6 +109,6 @@ test('a 2 MB sheet of font faces with hundreds of sources each is cut at the fac
     )
   )
   const { fontFaces } = analyzeStylesheets([{ text: sheet, url: 'https://example.com/' }])
-  t.true(fontFaces.length <= MAX_FONT_FACES + 8)
+  t.is(fontFaces.length, MAX_STYLESHEET_FACES)
   t.true(elapsed < 60, `took ${elapsed}ms`)
 })

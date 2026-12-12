@@ -165,3 +165,59 @@ test('the target going away closes the session and rejects what is pending', asy
   t.is(exceeded, 0)
   t.true(session.detached)
 })
+
+test('a frame that is not JSON closes the session instead of throwing out of the socket', async t => {
+  const { page } = await startBrowser(t, ({ socket }) => socket.send('{"id":'))
+  let exceeded = 0
+  const session = await openSession(page, { budget: 4096, onExceeded: () => exceeded++ })
+  await t.throwsAsync(session.send('DOM.enable'), { message: 'Brand session closed' })
+  t.is(exceeded, 1)
+  t.true(session.detached)
+})
+
+test('a listener that throws closes the session instead of throwing out of the socket', async t => {
+  const { page } = await startBrowser(t, ({ socket }) =>
+    socket.send(event('DOM.attributeModified', { name: 'id' }))
+  )
+  let exceeded = 0
+  const session = await openSession(page, { budget: 4096, onExceeded: () => exceeded++ })
+  session.on('DOM.attributeModified', () => {
+    throw new Error('listener failed')
+  })
+  await t.throwsAsync(session.send('DOM.enable'), { message: 'Brand session closed' })
+  t.is(exceeded, 1)
+  t.true(session.detached)
+})
+
+test('removing a listener leaves the other listeners of the event in place', async t => {
+  const { page } = await startBrowser(t, ({ socket, id }) => {
+    socket.send(event('DOM.attributeModified', { name: 'id' }))
+    socket.send(JSON.stringify({ id, result: {} }))
+  })
+  const session = await openSession(page, { budget: 4096, onExceeded: () => t.fail() })
+  const seen = []
+  const removed = () => seen.push('removed')
+  session.on('DOM.attributeModified', removed)
+  session.on('DOM.attributeModified', () => seen.push('kept'))
+  session.off('DOM.attributeModified', removed)
+  await session.send('DOM.enable')
+  t.deepEqual(seen, ['kept'])
+  await session.detach()
+})
+
+test('only the detach of its own target closes the session', async t => {
+  const { page } = await startBrowser(t, ({ socket, id }) => {
+    socket.send(
+      JSON.stringify({ method: 'Target.detachedFromTarget', params: { sessionId: 'other' } })
+    )
+    socket.send(event('Target.targetInfoChanged', { sessionId: SESSION_ID }))
+    socket.send(JSON.stringify({ id, result: { ok: true } }))
+  })
+  const session = await openSession(page, { budget: 4096, onExceeded: () => t.fail() })
+  const seen = []
+  session.on('Target.targetInfoChanged', params => seen.push(params.sessionId))
+  t.deepEqual(await session.send('DOM.enable'), { ok: true })
+  t.deepEqual(seen, [SESSION_ID])
+  t.false(session.detached)
+  await session.detach()
+})

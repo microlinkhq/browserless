@@ -17,7 +17,7 @@ const planWindows = (boxes, viewportHeight, maxWindows) => {
   const ordered = boxes
     .map((box, candidate) => box && { ...box, candidate })
     .filter(Boolean)
-    .sort((a, b) => a.top - b.top || a.candidate - b.candidate)
+    .sort((a, b) => a.top - b.top)
   const windows = []
   for (const box of ordered) {
     const last = windows.at(-1)
@@ -73,8 +73,7 @@ const isVeiled = (declared, shown) => {
 
 const explains = (declared, shown) => !differs(declared, shown) || isVeiled(declared, shown)
 
-const candidateOf = entry =>
-  entry?.candidate === null || entry?.candidate === undefined ? null : entry.candidate
+const candidateOf = entry => entry.candidate ?? null
 
 const restVerdict = (entry, shownByCandidate) => {
   const candidate = candidateOf(entry)
@@ -84,7 +83,9 @@ const restVerdict = (entry, shownByCandidate) => {
     !entry.background ||
     !isOpaque(entry.background) ||
     explains(entry.background, shown.fill)
-  ) { return entry }
+  ) {
+    return entry
+  }
   if (shown.around && !differs(shown.fill, shown.around)) return null
   return { ...entry, background: shown.fill }
 }
@@ -92,11 +93,15 @@ const restVerdict = (entry, shownByCandidate) => {
 const withoutBackground = ({ background, ...rest }) => (Object.keys(rest).length ? rest : null)
 
 const shownState = (declared, shown, rest) => {
-  if (!differs(shown, rest)) { return declared && 'background' in declared ? withoutBackground(declared) : declared }
+  if (!differs(shown, rest)) {
+    return declared && 'background' in declared ? withoutBackground(declared) : declared
+  }
   if (
     declared?.background &&
     (!isOpaque(declared.background) || explains(declared.background, shown))
-  ) { return declared }
+  ) {
+    return declared
+  }
   return { ...declared, background: shown }
 }
 

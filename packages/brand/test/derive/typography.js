@@ -364,3 +364,59 @@ test('a font stack with thousands of names only splits its first names', t => {
   )
   t.true(fonts[0].fallbacks.length < 16)
 })
+
+test('a builder prefix with a short or non-hex hash is a real family name', t => {
+  t.is(deriveTypography.cleanFamily('__Inter_abc'), '__Inter_abc')
+  t.is(deriveTypography.cleanFamily('__Inter_zzzzzz'), '__Inter_zzzzzz')
+})
+
+test('a loaded web font with no stylesheet file is still self-hosted', t => {
+  const stack = 'Brand Sans, sans-serif'
+  const { fonts } = deriveTypography(
+    raw({
+      families: [[stack, 500]],
+      textStyles: [[style({ family: stack }), 500]],
+      fonts: [{ family: 'Brand Sans', weight: '400', style: 'normal', loaded: true }]
+    })
+  )
+  t.is(fonts[0].source, 'self-hosted')
+})
+
+test('a Latin file is kept over another subset of the same variant', t => {
+  const stack = 'Brand Sans, sans-serif'
+  const face = (url, unicodeRange) => ({
+    family: 'Brand Sans',
+    url,
+    format: 'woff2',
+    weight: '400',
+    style: 'normal',
+    unicodeRange
+  })
+  const { fonts } = deriveTypography(
+    raw({
+      families: [[stack, 500]],
+      textStyles: [[style({ family: stack }), 500]],
+      fonts: [{ family: 'Brand Sans', weight: '400', style: 'normal', loaded: true }]
+    }),
+    {
+      fontFaces: [
+        face('https://example.com/latin.woff2', 'U+0000-00FF'),
+        face('https://example.com/cyrillic.woff2', 'U+0400-045F'),
+        face('https://example.com/latin-again.woff2', 'U+0000-00FF')
+      ]
+    }
+  )
+  t.deepEqual(
+    fonts[0].files.map(({ url }) => url),
+    ['https://example.com/latin.woff2']
+  )
+})
+
+test('a font stack past the length cap is cut at its last whole family', t => {
+  const stack = `${'A'.repeat(10)}, ${'B'.repeat(2000)}`
+  const { fonts } = deriveTypography(
+    raw({ families: [[stack, 500]], textStyles: [[style({ family: stack }), 500]] })
+  )
+  t.is(fonts[0].family, 'A'.repeat(10))
+  t.deepEqual(fonts[0].fallbacks, [])
+})

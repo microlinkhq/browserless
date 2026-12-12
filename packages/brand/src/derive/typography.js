@@ -1,13 +1,13 @@
 'use strict'
 
+const { MAX_FAMILY_LENGTH, MAX_FONT_FACES, MAX_STYLESHEET_FACES } = require('../limits')
+
 const MIN_STYLE_CHARACTERS = 200
 const MIN_FAMILY_SHARE = 0.02
 const DISPLAY_MIN_CHARACTERS = 20
 const WEIGHT_KEYWORDS = { normal: 400, bold: 700 }
 const LATIN_RANGE = /U\+0{0,4}(?:0|20)\b|U\+0{0,4}(?:0|1|2)[0-9A-F]?\?/i
 const MAX_FILES = 12
-const { MAX_FAMILY_LENGTH, MAX_FONT_FACES } = require('../limits')
-const MAX_STYLESHEET_FACES = 1000
 const SYSTEM_FAMILIES = new Set([
   '-apple-system',
   'blinkmacsystemfont',
@@ -30,7 +30,9 @@ const unhash = family => {
   if (!family.startsWith('__')) return family
   const separator = family.lastIndexOf('_')
   const hash = family.slice(separator + 1)
-  if (separator <= 2 || hash.length < BUILDER_HASH_MIN_LENGTH || !HEX_DIGITS.test(hash)) { return family }
+  if (separator <= 2 || hash.length < BUILDER_HASH_MIN_LENGTH || !HEX_DIGITS.test(hash)) {
+    return family
+  }
   return family.slice(2, separator).replace(/_/g, ' ')
 }
 
@@ -103,7 +105,9 @@ const fontRole = (stack, isCode, isBodyFamily) => {
     (isCode && !isBodyFamily) ||
     families.includes('monospace') ||
     families.includes('ui-monospace')
-  ) { return 'mono' }
+  ) {
+    return 'mono'
+  }
   if (families.at(-1) === 'serif') return 'serif'
   return isBodyFamily ? 'sans' : 'display'
 }
@@ -237,7 +241,7 @@ const rangeSize = part => {
   if (wildcards) return HEX_RADIX ** wildcards
   const first = parseInt(start, HEX_RADIX)
   const last = end === undefined ? first : parseInt(end, HEX_RADIX)
-  return Number.isNaN(first) || Number.isNaN(last) ? Infinity : last - first + 1
+  return last - first + 1
 }
 
 const coveredCodePoints = unicodeRange =>

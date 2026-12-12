@@ -14,19 +14,13 @@ const derive = require('./derive')
 const EMPTY_RAW = require('./derive/empty-raw')
 const { MAX_TALLY_ENTRIES, MAX_FAMILY_LENGTH, MAX_FONT_FACES } = require('./limits')
 const { enableDomains, readStylesheets, readStates, FORCED_STATES } = require('./cdp')
-const createPaint = require('./page/paint')
 const collect = require('./page/collect')
 const { renderDeferred, stopRenderingDeferred } = require('./page/deferred')
 const { findScrollingLayers, forgetScrollingLayers } = require('./page/scrolling-layers')
 const readCandidateStates = require('./page/read-states')
 const { recordRunningTransitions, finishForcedTransitions } = require('./page/transitions')
-const {
-  settleScroll,
-  measureScreen,
-  restoreScroll,
-  candidateBoxes,
-  probeCandidates
-} = require('./page/screen')
+const { pageScript } = require('./page/script')
+const { measureScreen, restoreScroll, candidateBoxes, probeCandidates } = require('./page/screen')
 const { decode } = require('./pixels/image')
 const { samplePaint, awaitsReveal } = require('./pixels/sample')
 const { planWindows, readFills, applyFills } = require('./pixels/fills')
@@ -40,6 +34,7 @@ const TEARDOWN_TIMEOUT = 2000
 const SCREENS_DEADLINE_SHARE = 0.35
 const DOMAINS_DEADLINE_SHARE = 0.75
 const FILLS_DEADLINE_SHARE = 0.85
+const FINISH_DEADLINE_SHARE = 0.9
 const LATE_REVEAL_MS = 600
 const PAUSE_STEP_MS = 50
 const MAX_SCREENS = 20
@@ -59,9 +54,10 @@ const PAGE_LIMITS = {
 
 const DOCUMENT_REPLACED = 'brand:document-replaced'
 const inMarkedDocument = (fn, options) =>
-  `globalThis[${JSON.stringify(options.documentKey)}] ? (${fn})(${JSON.stringify(
+  `globalThis[${JSON.stringify(options.documentKey)}] ? ${pageScript(
+    fn,
     options
-  )}, ${createPaint}, ${settleScroll}) : ${JSON.stringify(DOCUMENT_REPLACED)}`
+  )} : ${JSON.stringify(DOCUMENT_REPLACED)}`
 
 const markDocument = ({ documentKey }) => {
   globalThis[documentKey] = true
@@ -195,6 +191,14 @@ const run = async (
       throw error
     })
   const pastShare = share => Date.now() > deadlineAt(share)
+  const untilShare = async (read, share, fallback) => {
+    const giveUp = () => {
+      incomplete = true
+      return fallback
+    }
+    const milliseconds = deadlineAt(share) - Date.now()
+    return milliseconds > 0 ? pTimeout(read(), { milliseconds, fallback: giveUp }) : giveUp()
+  }
   const viewport = raw.viewport
   let onNavigated = noop
   const navigated = new Promise((resolve, reject) => {
@@ -242,14 +246,18 @@ const run = async (
         track: indicesOf(previous)
       })
       if (previous) previous.after = screen.tracked
-      if (previous && (screen.before !== previous.scrollY || screen.scrollY <= previous.scrollY)) { break }
+      if (previous && (screen.before !== previous.scrollY || screen.scrollY <= previous.scrollY)) {
+        break
+      }
       const image = await capture(SCREEN_SCALE, screen)
       if (!image) break
       screens.push({ ...screen, image, scale: SCREEN_SCALE })
       if (screen.scrollY + screen.height >= raw.document.height) break
     }
     const last = screens.at(-1)
-    if (last && !last.after) { last.after = (await scrollTo(measureScreen, { top: null, track: indicesOf(last) })).tracked }
+    if (last && !last.after) {
+      last.after = (await scrollTo(measureScreen, { top: null, track: indicesOf(last) })).tracked
+    }
     return screens
   }
   const dormant = raw.layers.flatMap((layer, index) => (layer.dormant ? [index] : []))
@@ -265,11 +273,27 @@ const run = async (
   }
   const finish = async ({ screens, ...parts }) => {
     if (!screens.length) return deriveFrom(parts)
-    if (awaitsReveal({ layers: raw.layers, screens })) { await pause(screensEndedAt + LATE_REVEAL_MS - Date.now()) }
-    const { tracked: late } = await step(scrollTo(measureScreen, { top: null, track: dormant }))
+    if (awaitsReveal({ layers: raw.layers, screens })) {
+      await pause(screensEndedAt + LATE_REVEAL_MS - Date.now())
+    }
+    const { tracked: late } = await step(
+      untilShare(
+        () => scrollTo(measureScreen, { top: null, track: dormant }),
+        FINISH_DEADLINE_SHARE,
+        {
+          tracked: []
+        }
+      )
+    )
     const { paint, revealedRoots } = sampled({ screens, late })
     const revealed = revealedRoots.length
-      ? await step(readDocument(collect, { scope: 'revealed', revealed: revealedRoots, roots }))
+      ? await step(
+        untilShare(
+          () => readDocument(collect, { scope: 'revealed', revealed: revealedRoots, roots }),
+          FINISH_DEADLINE_SHARE,
+          null
+        )
+      )
       : null
     return deriveFrom({ ...parts, paint, revealed })
   }

@@ -71,7 +71,9 @@ const compositeFrom = (stack, start, canvasRgb) => {
     const { layer, live } = stack[index]
     if (!layer.hex) return null
     if (live.rgb) {
-      for (let channel = 0; channel < 3; channel++) { rgb[channel] += remaining * live.alpha * live.rgb[channel] }
+      for (let channel = 0; channel < 3; channel++) {
+        rgb[channel] += remaining * live.alpha * live.rgb[channel]
+      }
     }
     remaining *= 1 - (live.rgb ? live.alpha : 0)
   }
@@ -221,8 +223,7 @@ const judgeScreens = (layers, page, screens, late) => {
             right,
             bottom: bottom + screen.scrollY
           })
-        }))
-        .filter(({ left, top, right, bottom }) => right > left && bottom > top),
+        })),
       rowSpan(grid, page.height)
     )
     for (let row = 0; row < grid.rows; row++) {
@@ -235,7 +236,9 @@ const judgeScreens = (layers, page, screens, late) => {
         if (
           stack.some(entry => unsettled.has(entry.index) || isChanging(entry)) ||
           !isSameStack(stack, afterAt(row, x, y))
-        ) { continue }
+        ) {
+          continue
+        }
         judgeAt(
           stack,
           dominantRgbAt(screen.image, x * screen.scale, (y - screen.scrollY) * screen.scale)

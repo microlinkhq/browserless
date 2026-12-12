@@ -642,7 +642,7 @@ test('variable names longer than the cap are dropped', async t => {
 
 const collectRaw = async page => {
   const collect = require('../src/page/collect')
-  const createPaint = require('../src/page/paint')
+  const { pageScript } = require('../src/page/script')
   const options = {
     candidatesKey: '__brandTest',
     maxElements: 5000,
@@ -652,10 +652,7 @@ const collectRaw = async page => {
     maxFamilyLength: MAX_FAMILY_LENGTH,
     maxFontFaces: MAX_FONT_FACES
   }
-  return page
-    .mainFrame()
-    .isolatedRealm()
-    .evaluate(`(${collect})(${JSON.stringify(options)}, ${createPaint})`)
+  return page.mainFrame().isolatedRealm().evaluate(pageScript(collect, options))
 }
 
 test('font stacks and font faces are capped before they leave the page', async t => {
@@ -663,7 +660,9 @@ test('font stacks and font faces are capped before they leave the page', async t
   const giant = `"${'F'.repeat(5000)}", sans-serif`
   await page.goto(await servePage(t, html(`<p style='font-family:${giant}'>${LOREM}</p>`)))
   await page.evaluate(() => {
-    for (let index = 0; index < 300; index++) { document.fonts.add(new window.FontFace(`Face ${index}`, 'local(nothing)')) }
+    for (let index = 0; index < 300; index++) {
+      document.fonts.add(new window.FontFace(`Face ${index}`, 'local(nothing)'))
+    }
   })
   const raw = await collectRaw(page)
   t.true(raw.families.every(([family]) => family.length <= 1000))
@@ -680,7 +679,9 @@ test('an extraction that fails still cleans up before it rejects', async t => {
   const cleared = []
   realm.evaluate = async (fn, ...args) => {
     const value = await evaluateInRealm(fn, ...args)
-    if (['clearCandidates', 'stopRenderingDeferred', 'forgetScrollingLayers'].includes(fn.name)) { cleared.push(fn.name) }
+    if (['clearCandidates', 'stopRenderingDeferred', 'forgetScrollingLayers'].includes(fn.name)) {
+      cleared.push(fn.name)
+    }
     return value
   }
   t.teardown(() => {
@@ -1506,7 +1507,9 @@ test('a control left after a long forced state shows its own color at once, not 
     const send = session.send
     session.send = async (method, params) => {
       const response = await send(method, params)
-      if (method === 'CSS.forcePseudoState' && params.forcedPseudoClasses.includes('hover')) { await new Promise(resolve => setTimeout(resolve, 300)) }
+      if (method === 'CSS.forcePseudoState' && params.forcedPseudoClasses.includes('hover')) {
+        await new Promise(resolve => setTimeout(resolve, 300))
+      }
       return response
     }
     return session
@@ -1857,7 +1860,9 @@ test('every pipe route is released once its extraction ends', async t => {
   await page.goto(await servePage(t, html(HOVER_PAGE)))
   await Promise.all(Array.from({ length: 4 }, () => createBrand.extract(page)))
   const released = Date.now() + ROUTE_RELEASE_MS
-  while (demuxPipe(pipe).routed() > 0 && Date.now() < released) { await new Promise(resolve => setTimeout(resolve, 10)) }
+  while (demuxPipe(pipe).routed() > 0 && Date.now() < released) {
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
   t.is(demuxPipe(pipe).routed(), 0)
 })
 
@@ -2256,6 +2261,25 @@ test('a page that navigates between marking the document and the first read fail
   t.is(error.code, 'EBRWSRCONTEXTCONNRESET')
 })
 
+test('a late page read that never answers still returns what the screens showed, marked partial', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  const isolated = page.mainFrame().isolatedRealm()
+  const evaluate = isolated.evaluate
+  let lateReads = 0
+  isolated.evaluate = function (...args) {
+    const isLateRead = typeof args[0] === 'string' && args[0].includes('"top":null')
+    if (isLateRead && ++lateReads === 2) return new Promise(() => {})
+    return evaluate.apply(this, args)
+  }
+  t.teardown(() => {
+    isolated.evaluate = evaluate
+  })
+  const { colors, partial } = await createBrand.extract(page)
+  t.true(partial)
+  t.is(colors.primary, '#533AFD')
+})
+
 const VISIBLE_FILLS = {
   'a pill whose fill is a child clipped to rounded corners': [
     '.cta { display: inline-block; text-decoration: none } .cta > span { display: block; padding: 12px 24px; color: #FFFFFF; background: #E6007A; clip-path: inset(0 round 999px) }',
@@ -2620,7 +2644,9 @@ test('every section revealed down a long page counts the same, whatever its clas
     await page.goto(await servePage(t, longRevealPage(className)))
     const { colors } = await createBrand.extract(page)
     const shares = Object.fromEntries(colors.palette.map(({ hex, usage }) => [hex, usage]))
-    for (const color of LONG_REVEAL_COLORS) { t.true(shares[color] > 0.08, `${className} ${color} ${JSON.stringify(colors.palette)}`) }
+    for (const color of LONG_REVEAL_COLORS) {
+      t.true(shares[color] > 0.08, `${className} ${color} ${JSON.stringify(colors.palette)}`)
+    }
     t.false('#A855F7' in shares, JSON.stringify(colors.palette))
     palettes.push(colors.palette.filter(({ hex }) => LONG_REVEAL_COLORS.includes(hex)))
   }
@@ -2663,6 +2689,23 @@ for (const className of ['reveal', 'slide-up']) {
     t.not(typography.scale.h2?.size, 48)
   })
 }
+
+test('a read of the revealed sections that never answers still returns what the screens showed, marked partial', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, revealedButtonPage({ className: 'reveal', revealed: true })))
+  const isolated = page.mainFrame().isolatedRealm()
+  const evaluate = isolated.evaluate
+  isolated.evaluate = function (...args) {
+    if (typeof args[0] === 'string' && args[0].includes('"scope":"revealed"')) { return new Promise(() => {}) }
+    return evaluate.apply(this, args)
+  }
+  t.teardown(() => {
+    isolated.evaluate = evaluate
+  })
+  const { colors, partial } = await createBrand.extract(page)
+  t.true(partial)
+  t.is(colors.background, '#FFFFFF')
+})
 
 test('cards a script reveals one after another after a delay all count', async t => {
   const CARD_COLORS = ['#E11D48', '#2563EB', '#16A34A', '#D97706']

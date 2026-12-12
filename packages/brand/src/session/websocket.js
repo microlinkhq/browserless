@@ -40,11 +40,21 @@ const openWebSocketSession = async (page, { budget, onExceeded }) => {
   })
   browser.on('disconnected', onBrowserGone)
 
-  socket.on('message', data => {
-    if (!channel.count(data.length)) return
+  const deliver = data => {
     const message = JSON.parse(data)
     if (isOwnDetach(message, attachment.sessionId)) channel.close(contextDisconnected())
-    else if (message.id !== undefined || message.sessionId === attachment.sessionId) { channel.dispatch(message) }
+    else if (message.id !== undefined || message.sessionId === attachment.sessionId) {
+      channel.dispatch(message)
+    }
+  }
+
+  socket.on('message', data => {
+    if (!channel.count(data.length)) return
+    try {
+      deliver(data)
+    } catch {
+      channel.exceed()
+    }
   })
   socket.on('close', () => channel.close(contextDisconnected()))
   socket.on('error', error => {

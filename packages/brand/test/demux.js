@@ -15,7 +15,9 @@ const routed = (sessionId, inner) =>
 
 const chunked = (buffer, size) => {
   const chunks = []
-  for (let offset = 0; offset < buffer.length; offset += size) { chunks.push(buffer.subarray(offset, offset + size)) }
+  for (let offset = 0; offset < buffer.length; offset += size) {
+    chunks.push(buffer.subarray(offset, offset + size))
+  }
   return chunks
 }
 
@@ -134,4 +136,23 @@ test('a large message for puppeteer streams through without waiting for its end'
   for (const chunk of chunks.slice(2)) demux.write(chunk)
   demux.write(Buffer.from([0]))
   t.is(forwarded(), `${screenshot}\0`)
+})
+
+test('a routed head whose session id runs past the head budget is forwarded before it completes', t => {
+  const { demux, forwarded } = setup()
+  demux.write(Buffer.concat([ROUTED_PREFIX, Buffer.from('x'.repeat(70))]))
+  t.true(forwarded().length > 0)
+})
+
+test('events other than data still reach the stream listeners once demuxed', t => {
+  const { EventEmitter } = require('node:events')
+  const { demuxPipe } = require('../src/session/demux')
+  const stream = new EventEmitter()
+  demuxPipe(stream)
+  let ended = false
+  stream.on('end', () => {
+    ended = true
+  })
+  stream.emit('end')
+  t.true(ended)
 })

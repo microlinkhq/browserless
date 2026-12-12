@@ -2,6 +2,8 @@
 
 const sharp = require('sharp')
 
+const { alphaOf, parse, toByte } = require('../derive/color')
+
 const NEIGHBORHOOD_RADIUS = 1
 
 const decode = async base64 => {
@@ -43,17 +45,12 @@ const dominantRgbAt = (image, x, y) => {
   return best
 }
 
-const byte = value => Math.round(value).toString(16).padStart(2, '0').toUpperCase()
+const toHex = ([r, g, b]) => `#${toByte(r)}${toByte(g)}${toByte(b)}`
 
-const toHex = ([r, g, b]) => `#${byte(r)}${byte(g)}${byte(b)}`
-
-const toRgb = hex => [
-  parseInt(hex.slice(1, 3), 16),
-  parseInt(hex.slice(3, 5), 16),
-  parseInt(hex.slice(5, 7), 16)
-]
-
-const alphaOf = hex => (hex.length === 9 ? parseInt(hex.slice(7, 9), 16) / 255 : 1)
+const toRgb = hex => {
+  const { r, g, b } = parse(hex)
+  return [r, g, b]
+}
 
 const isNear = (a, b, tolerance) =>
   Math.abs(a[0] - b[0]) <= tolerance &&

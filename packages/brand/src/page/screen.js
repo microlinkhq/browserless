@@ -13,7 +13,7 @@ const settleScroll = async top => {
   await frame()
 }
 
-const measureScreen = async ({ candidatesKey, top, track = [] }, createPaint, settle) => {
+const measureScreen = async ({ candidatesKey, top, track = [] }, { createPaint, settleScroll }) => {
   const { toHex, filterOpacity, opacityChain, shownOpacity, isClippedAway } = createPaint()
   const layers = globalThis[`${candidatesKey}:layers`] ?? []
   const trackedOpacity = opacityChain()
@@ -27,7 +27,7 @@ const measureScreen = async ({ candidatesKey, top, track = [] }, createPaint, se
   })
   const before = window.scrollY
   if (top === null) return { before, tracked }
-  await settle(top)
+  await settleScroll(top)
   const width = window.innerWidth
   const height = window.innerHeight
   const animatedTargets = new Set(
@@ -85,12 +85,12 @@ const candidateBoxes = ({ candidatesKey }) =>
     return { top: rect.top + window.scrollY, bottom: rect.bottom + window.scrollY }
   })
 
-const probeCandidates = async ({ candidatesKey, top }, _, settle) => {
+const probeCandidates = async ({ candidatesKey, top }, { settleScroll }) => {
   const MIN_INSET = 4
   const AROUND_OFFSET = 3
   const MAX_TEXT_NODES = 20
   const MAX_GRAPHICS = 10
-  await settle(top)
+  await settleScroll(top)
 
   const unite = (box, rect) =>
     rect.width > 0 && rect.height > 0
@@ -154,7 +154,9 @@ const probeCandidates = async ({ candidatesKey, top }, _, settle) => {
       rect.left < 0 ||
       rect.bottom > window.innerHeight ||
       rect.right > window.innerWidth
-    ) { return null }
+    ) {
+      return null
+    }
     const content = contentBox(element)
     const left = content ? content.left - rect.left : rect.width / 4
     const right = content ? rect.right - content.right : rect.width / 4

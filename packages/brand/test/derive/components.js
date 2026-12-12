@@ -118,3 +118,32 @@ test('a control without a readable label color is ranked without failing', t => 
   })
   t.is(button.primary.background, '#00ADD8')
 })
+
+test('a button sharing only the fill of the primary is still the secondary', t => {
+  const controls = [control({ candidate: 0 }), control({ color: '#000000', candidate: 1 })]
+  const { button } = deriveComponents(raw({ controls }), { primary: '#533AFD' })
+  t.like(button.secondary, { background: '#533AFD', color: '#000000' })
+})
+
+test('between buttons used as often, the one higher on the page is the primary', t => {
+  const controls = [
+    control({ color: '#000000', top: 500, candidate: 0 }),
+    control({ top: 10, candidate: 1 })
+  ]
+  const { button } = deriveComponents(raw({ controls }), { primary: '#533AFD' })
+  t.is(button.primary.color, '#FFFFFF')
+})
+
+test('a card shadow is normalized like layout shadows', t => {
+  const cards = [
+    {
+      background: null,
+      radius: 8,
+      padding: [16, 16, 16, 16],
+      border: null,
+      shadow: '0px 1px 2px #0000001A, 0px 0px 0px #00000000',
+      count: 1
+    }
+  ]
+  t.is(deriveComponents(raw({ cards }), {}).card.shadow, '0 1px 2px #0000001A')
+})

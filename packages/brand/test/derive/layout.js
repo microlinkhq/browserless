@@ -95,3 +95,18 @@ test('a shadow with thousands of layers normalizes in linear time', t => {
   deriveLayout(raw({ shadows: [[value, 1]] }))
   t.true(Date.now() - started < 1000)
 })
+
+test('radius is full only when a pill radius was painted', t => {
+  t.deepEqual(deriveLayout(raw({ radius: [[8, 3]] })).radius, { scale: [8], full: false })
+  t.deepEqual(
+    deriveLayout(
+      raw({
+        radius: [
+          [8, 3],
+          ['full', 1]
+        ]
+      })
+    ).radius,
+    { scale: [8], full: true }
+  )
+})

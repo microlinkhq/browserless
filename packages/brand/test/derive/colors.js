@@ -766,3 +766,65 @@ test('solid text outranks faded fine print that is used more, and material text 
   const fadedOnly = deriveColors(raw({ texts: [['#0000008F', 2670]] }))
   t.is(fadedOnly.text, '#0000008F')
 })
+
+test('a declared surface variable picks its painted surface over a busier one', t => {
+  const paint = [
+    ['#FFFFFF', 0.6],
+    ['#F4F4F5', 0.25],
+    ['#F8FAFC', 0.15]
+  ]
+  t.is(deriveColors(raw({ paint })).surface, '#F4F4F5')
+  const declared = deriveColors(
+    raw({ paint, variables: { '--surface': { value: '#F8FAFC', color: '#F8FAFC' } } })
+  )
+  t.is(declared.surface, '#F8FAFC')
+})
+
+test('a pale painted area with no other evidence is never primary', t => {
+  const colors = deriveColors(
+    raw({
+      paint: [
+        ['#FFFFFF', 0.7],
+        ['#FFEFD5', 0.3]
+      ]
+    })
+  )
+  t.is(colors.primary, null)
+})
+
+test('brand colors with the same score rank by hex', t => {
+  const ranked = deriveColors.rankBrandColors({
+    areas: [['#FFFFFF', 1]],
+    total: 1,
+    controls: [],
+    links: [
+      ['#FF0000', 1],
+      ['#00FF00', 1]
+    ],
+    variables: []
+  })
+  t.deepEqual(
+    ranked.map(({ hex }) => hex),
+    ['#00FF00', '#FF0000']
+  )
+})
+
+test('a logo color counts only when it is both chromatic and a large share', t => {
+  t.is(deriveColors(raw(), { logoColors: [{ hex: '#777777', share: 0.9 }] }).primary, null)
+  t.is(deriveColors(raw(), { logoColors: [{ hex: '#FF5A1F', share: 0.1 }] }).primary, null)
+})
+
+test('palette usage is a share of all the paint, whatever it sums to', t => {
+  const colors = deriveColors(
+    raw({
+      paint: [
+        ['#FFFFFF', 1],
+        ['#000000', 1]
+      ]
+    })
+  )
+  t.deepEqual(colors.palette, [
+    { hex: '#FFFFFF', usage: 0.5 },
+    { hex: '#000000', usage: 0.5 }
+  ])
+})

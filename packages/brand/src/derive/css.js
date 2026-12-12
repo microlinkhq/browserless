@@ -93,7 +93,7 @@ const scanCss = (source, { onRule = noop, onPrelude = noop } = {}) => {
   let match
 
   const emitBlock = end => {
-    if (end > segmentStart && text.slice(segmentStart, end).trim()) {
+    if (text.slice(segmentStart, end).trim()) {
       onRule({ preludes, block: text.slice(segmentStart, end) })
     }
   }

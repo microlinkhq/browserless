@@ -71,7 +71,7 @@ const toByte = value => Math.round(value).toString(16).padStart(2, '0').toUpperC
 
 const composite = (hex, background) => {
   const top = parse(hex)
-  if (top.alpha === 1 || !background) return opaque(hex)
+  if (top.alpha === 1) return opaque(hex)
   const bottom = parse(background)
   const mix = key => top[key] * top.alpha + bottom[key] * (1 - top.alpha)
   return `#${toByte(mix('r'))}${toByte(mix('g'))}${toByte(mix('b'))}`
@@ -90,5 +90,6 @@ module.exports = {
   luminance,
   opaque,
   parse,
-  saturation
+  saturation,
+  toByte
 }

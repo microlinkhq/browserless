@@ -10,7 +10,8 @@ const {
   isLight,
   luminance,
   saturation,
-  opaque
+  opaque,
+  toByte
 } = require('./color')
 
 const DEFAULT_CANVAS = '#FFFFFF'
@@ -52,16 +53,13 @@ const isPercent = value => Number.isFinite(value) && value >= 0 && value <= 100
 const hslToHex = (hue, s, l) => {
   if (!Number.isFinite(hue) || !isPercent(s) || !isPercent(l)) return null
   const h = ((hue % 360) + 360) % 360
-  const saturation = s / 100
+  const saturationRatio = s / 100
   const lightness = l / 100
-  const amount = saturation * Math.min(lightness, 1 - lightness)
+  const amount = saturationRatio * Math.min(lightness, 1 - lightness)
   const component = n => {
     const k = (n + h / 30) % 12
     const value = lightness - amount * Math.max(-1, Math.min(k - 3, 9 - k, 1))
-    return Math.round(value * 255)
-      .toString(16)
-      .padStart(2, '0')
-      .toUpperCase()
+    return toByte(value * 255)
   }
   return `#${component(0)}${component(8)}${component(4)}`
 }
@@ -254,7 +252,9 @@ const monochromePrimary = (controls, pageBackground) => {
     if (
       alphaOf(background) < BACKGROUND_MIN_ALPHA ||
       isLight(opaque(background)) === isLight(pageBackground)
-    ) { continue }
+    ) {
+      continue
+    }
     fills.set(opaque(background), (fills.get(opaque(background)) || 0) + count)
   }
   const [top] = [...fills.entries()].sort((a, b) => b[1] - a[1])

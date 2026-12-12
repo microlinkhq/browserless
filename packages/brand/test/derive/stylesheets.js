@@ -86,6 +86,31 @@ test('media queries inside comments and strings are not breakpoints', t => {
   t.deepEqual(parseBreakpoints([css]), [768])
 })
 
+test('a media query list counts unless every query in it is print-only', t => {
+  const css = [
+    '@media print, screen and (min-width: 600px) { a { color: red } }',
+    '@media print, only print and (min-width: 700px) { a { color: red } }',
+    '@media not print and (min-width: 800px) { a { color: red } }'
+  ].join(' ')
+  t.deepEqual(parseBreakpoints([css]), [600, 800])
+})
+
+test('a font file with no extension and no declared format has no format', t => {
+  const text =
+    '@font-face { font-family: a; src: url(/fonts/a?v=1), url(/fonts/b.WOFF2#x), url(/fonts/c) format("woff"), url(/fonts.v2/d) }'
+  t.deepEqual(
+    parseFontFaces([{ text, url: 'https://cdn.example.com/css/site.css' }]).map(
+      ({ url, format }) => [url, format]
+    ),
+    [
+      ['https://cdn.example.com/fonts/a?v=1', null],
+      ['https://cdn.example.com/fonts/b.WOFF2#x', 'woff2'],
+      ['https://cdn.example.com/fonts/c', 'woff'],
+      ['https://cdn.example.com/fonts.v2/d', null]
+    ]
+  )
+})
+
 test('only a max-width folds into the min-width above it', t => {
   const css = `
     @media (min-width: 901px) { a { color: red } }
@@ -258,4 +283,32 @@ test('breakpoints keep the 40 most used widths', t => {
     breakpoints,
     Array.from({ length: 40 }, (_, index) => 300 + index)
   )
+})
+
+test('past the breakpoint cap the most used widths stay, the smallest first on a tie', t => {
+  const css = Array.from(
+    { length: 41 },
+    (_, index) => `@media (min-width: ${140 - index}px) { a { color: red } }`
+  ).join(' ')
+  t.deepEqual(
+    parseBreakpoints([css]),
+    Array.from({ length: 40 }, (_, index) => 100 + index)
+  )
+})
+
+test('every CSS whitespace before a quoted font url is skipped', t => {
+  const text = [' ', '\t', '\n', '\r', '\f']
+    .map(
+      (space, index) =>
+        `@font-face { font-family: f${index}; src: url(${space}"/f${index}.woff2") }`
+    )
+    .join(' ')
+  t.deepEqual(
+    parseFontFaces([{ text, url: 'https://example.com/' }]).map(({ url }) => url),
+    [0, 1, 2, 3, 4].map(index => `https://example.com/f${index}.woff2`)
+  )
+})
+
+test('a prefixed property that is not a transition is not motion', t => {
+  t.is(parseMotion(['d { -webkit-animation: spin 700ms linear; --transition-speed: none }']), null)
 })

@@ -1,6 +1,6 @@
 'use strict'
 
-module.exports = ({ candidatesKey }, createPaint) => {
+module.exports = ({ candidatesKey }, { createPaint }) => {
   const { toHex, shadow, controlFill, labelColor, settledStyle } = createPaint()
 
   const outline = style => {

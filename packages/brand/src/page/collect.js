@@ -14,7 +14,7 @@ module.exports = (
     revealed = [],
     roots = []
   },
-  createPaint
+  { createPaint, createClip }
 ) => {
   if (!document.documentElement) return null
 
@@ -51,7 +51,6 @@ module.exports = (
     'IFRAME'
   ])
   const MAX_FADED_ROOTS = 1000
-  const MIN_PAINTED_SHARE = 0.5
   const KIND_WIDTH_STEP = 10
   const MAX_TILE_SCAN = 50
   const REVEALED_SCOPE = 'revealed'
@@ -59,11 +58,11 @@ module.exports = (
   const TEXT_INPUTS =
     'input:not([type]), input[type=text], input[type=email], input[type=search], input[type=password], input[type=url], input[type=tel], textarea'
 
+  const paint = createPaint()
   const {
     toHex,
     shadow,
     ownTextNodes,
-    ownTextLength,
     controlFill,
     labelColor,
     settledStyle,
@@ -72,7 +71,20 @@ module.exports = (
     paintedOpacity,
     opacityChain,
     shownOpacity: shownThrough
-  } = createPaint()
+  } = paint
+  const {
+    CLIPPING,
+    canvasWidth,
+    clipAround,
+    containingBlockOf,
+    hasPaintedText,
+    intersect,
+    isClippedOut,
+    paintBoxOf,
+    paintedTextLength,
+    parentOf,
+    visibleArea
+  } = createClip({ documentKey }, paint)
   const alphaOf = hex => (hex.length === 9 ? parseInt(hex.slice(7), 16) / 255 : 1)
   const viewportWidth = window.innerWidth
   const viewportHeight = window.innerHeight
@@ -83,17 +95,13 @@ module.exports = (
     return Number.isFinite(number) ? Math.round(number * 100) / 100 : 0
   }
 
-  const parentOf = element => element.parentElement ?? element.getRootNode().host ?? null
-
-  const isEntranceAnimated = (element, style) => style.animationName !== 'none'
+  const isEntranceAnimated = style => style.animationName !== 'none'
 
   const layerAt = index => globalThis[`${candidatesKey}:layers`]?.[index]
   const revealedRoots = new Set(revealed.map(layerAt).filter(Boolean))
   const otherRoots = new Set(roots.map(layerAt).filter(Boolean))
   const ownOpacity = (element, style) =>
-    revealedRoots.has(element) || isEntranceAnimated(element, style)
-      ? 1
-      : paintedOpacity(element, style)
+    revealedRoots.has(element) || isEntranceAnimated(style) ? 1 : paintedOpacity(element, style)
 
   const effectiveOpacity = opacityChain(ownOpacity)
 
@@ -117,224 +125,6 @@ module.exports = (
     shownOpacity(element) < MIN_OPACITY
 
   const isReadable = rect => rect.width >= MIN_READABLE_SIZE && rect.height >= MIN_READABLE_SIZE
-
-  const CLIPPING = new Set(['hidden', 'clip'])
-  const SCROLLING = new Set(['auto', 'scroll'])
-  const MIN_PAGE_SCROLLER_SHARE = 0.5
-
-  const intersect = (a, b) => ({
-    left: Math.max(a.left, b.left),
-    top: Math.max(a.top, b.top),
-    right: Math.min(a.right, b.right),
-    bottom: Math.min(a.bottom, b.bottom)
-  })
-
-  const canvasWidth = window.visualViewport?.width ?? document.documentElement.clientWidth
-
-  const canvasRect = () => ({
-    left: 0,
-    top: -window.scrollY,
-    right: canvasWidth,
-    bottom: Infinity
-  })
-
-  const viewportRect = () => ({ left: 0, top: 0, right: canvasWidth, bottom: window.innerHeight })
-
-  const VISIBLE_OVERFLOW = 'visible'
-
-  const isViewportScroller = element =>
-    element === document.documentElement ||
-    (element === document.body &&
-      window.getComputedStyle(document.documentElement).overflowX === VISIBLE_OVERFLOW &&
-      window.getComputedStyle(document.documentElement).overflowY === VISIBLE_OVERFLOW)
-
-  const CONTAINING_CONTAIN = /paint|layout|strict|content/
-  const CLIPPING_CONTAIN = /paint|strict|content/
-
-  const containsFixed = style =>
-    style.transform !== 'none' ||
-    style.translate !== 'none' ||
-    style.rotate !== 'none' ||
-    style.scale !== 'none' ||
-    style.perspective !== 'none' ||
-    (style.offsetPath ?? 'none') !== 'none' ||
-    style.filter !== 'none' ||
-    (style.backdropFilter ?? 'none') !== 'none' ||
-    /transform|perspective|filter/.test(style.willChange) ||
-    CONTAINING_CONTAIN.test(style.contain)
-
-  const containsAbsolute = style => style.position !== 'static' || containsFixed(style)
-
-  const containingBlockOf = (element, position) => {
-    const contains = position === 'fixed' ? containsFixed : containsAbsolute
-    for (
-      let node = parentOf(element);
-      node && node !== document.documentElement;
-      node = parentOf(node)
-    ) {
-      if (contains(window.getComputedStyle(node))) return node
-    }
-    return null
-  }
-
-  const clipAround = (element, style) => {
-    if (style.position !== 'fixed' && style.position !== 'absolute') { return clipRectOf(parentOf(element)) }
-    const containingBlock = containingBlockOf(element, style.position)
-    return containingBlock === null && style.position === 'fixed'
-      ? viewportRect()
-      : clipRectOf(containingBlock)
-  }
-
-  const scrollingLayers = globalThis[`${documentKey}:scrolling-layers`]
-
-  const isScrollingLayer = (element, style) =>
-    style.position === 'fixed' && Boolean(scrollingLayers?.has(element))
-
-  const isPageScroller = (element, style, rect) =>
-    !isViewportScroller(element) &&
-    rect.height >= window.innerHeight * MIN_PAGE_SCROLLER_SHARE &&
-    (SCROLLING.has(style.overflowY) || isScrollingLayer(element, style))
-
-  const scrolledClip = (outer, rect) => {
-    const bounded = intersect(outer, rect)
-    return visibleArea(bounded) > 0 ? { ...bounded, top: -Infinity, bottom: Infinity } : bounded
-  }
-
-  const lengthIn = (token, reference) => {
-    if (token === '0') return 0
-    if (token.endsWith('%')) return (parseFloat(token) / 100) * reference
-    return token.endsWith('px') ? parseFloat(token) : NaN
-  }
-
-  const shapeCenter = (position, rect) => {
-    const [x = '50%', y = '50%'] = position ? position.trim().split(/\s+/) : []
-    return [rect.left + lengthIn(x, rect.width), rect.top + lengthIn(y, rect.height)]
-  }
-
-  const insetBox = (values, rect) => {
-    const [top, right = top, bottom = top, left = right] = values
-      .split(' round ')[0]
-      .trim()
-      .split(/\s+/)
-    return {
-      left: rect.left + lengthIn(left, rect.width),
-      top: rect.top + lengthIn(top, rect.height),
-      right: rect.right - lengthIn(right, rect.width),
-      bottom: rect.bottom - lengthIn(bottom, rect.height)
-    }
-  }
-
-  const ellipseBox = (values, rect, isCircle) => {
-    const [radii, position] = values.split(' at ')
-    const [first, second = first] = radii.trim().split(/\s+/)
-    const circleReference = Math.hypot(rect.width, rect.height) / Math.SQRT2
-    const radiusX = lengthIn(first, isCircle ? circleReference : rect.width)
-    const radiusY = isCircle ? radiusX : lengthIn(second, rect.height)
-    const [x, y] = shapeCenter(position, rect)
-    return { left: x - radiusX, top: y - radiusY, right: x + radiusX, bottom: y + radiusY }
-  }
-
-  const polygonBox = (values, rect) => {
-    const points = values
-      .replace(/^(nonzero|evenodd),/, '')
-      .split(',')
-      .map(point => point.trim().split(/\s+/))
-      .map(([x, y]) => [rect.left + lengthIn(x, rect.width), rect.top + lengthIn(y, rect.height)])
-    const xs = points.map(([x]) => x)
-    const ys = points.map(([, y]) => y)
-    return {
-      left: Math.min(...xs),
-      top: Math.min(...ys),
-      right: Math.max(...xs),
-      bottom: Math.max(...ys)
-    }
-  }
-
-  const CLIP_SHAPES = {
-    inset: insetBox,
-    circle: (values, rect) => ellipseBox(values, rect, true),
-    ellipse: (values, rect) => ellipseBox(values, rect, false),
-    polygon: polygonBox
-  }
-
-  const paintBoxOf = (style, rect) => {
-    const shape = /^(inset|circle|ellipse|polygon)\((.*)\)/.exec(style.clipPath)
-    if (!shape) return rect
-    const box = CLIP_SHAPES[shape[1]](shape[2], rect)
-    return Object.values(box).some(Number.isNaN) ? rect : intersect(box, rect)
-  }
-
-  const clipsOverflow = overflow => CLIPPING.has(overflow) || SCROLLING.has(overflow)
-
-  const ownClip = (element, style, box) => {
-    if (CLIPPING_CONTAIN.test(style.contain) || style.clipPath !== 'none') return box
-    if (isViewportScroller(element)) return null
-    const clipsX = clipsOverflow(style.overflowX)
-    const clipsY = clipsOverflow(style.overflowY)
-    if (!clipsX && !clipsY) return null
-    return {
-      left: clipsX ? box.left : -Infinity,
-      right: clipsX ? box.right : Infinity,
-      top: clipsY ? box.top : -Infinity,
-      bottom: clipsY ? box.bottom : Infinity
-    }
-  }
-
-  const clipRects = new Map()
-  const remember = (element, clip) => {
-    clipRects.set(element, clip)
-    return clip
-  }
-  const clipRectOf = element => {
-    if (!element || element === document.documentElement) return canvasRect()
-    if (clipRects.has(element)) return clipRects.get(element)
-    const style = window.getComputedStyle(element)
-    const outer = clipAround(element, style)
-    const rect = element.getBoundingClientRect()
-    const box = paintBoxOf(style, rect)
-    if (isPageScroller(element, style, rect)) return remember(element, scrolledClip(outer, box))
-    const own = ownClip(element, style, box)
-    return remember(element, own ? intersect(outer, own) : outer)
-  }
-
-  const isClippedOut = (element, style, rect) => {
-    const area = rect.width * rect.height
-    return (
-      area > 0 &&
-      visibleArea(intersect(rect, clipAround(element, style))) / area < MIN_PAINTED_SHARE
-    )
-  }
-
-  const visibleArea = rect =>
-    Math.max(0, rect.right - rect.left) * Math.max(0, rect.bottom - rect.top)
-
-  const canvasShare = (range, element) => {
-    const clip = clipRectOf(element)
-    let total = 0
-    let shown = 0
-    for (const line of range.getClientRects()) {
-      total += line.width * line.height
-      shown += visibleArea(intersect(line, clip))
-    }
-    return total ? shown / total : 0
-  }
-
-  const contentsOf = element => {
-    const range = document.createRange()
-    range.selectNodeContents(element)
-    return range
-  }
-
-  const paintedTextLength = element => {
-    const nodes = ownTextNodes(element)
-    if (!nodes.length) return 0
-    const range = document.createRange()
-    range.setStartBefore(nodes[0])
-    range.setEndAfter(nodes.at(-1))
-    return Math.round(ownTextLength(element) * canvasShare(range, element))
-  }
-
-  const hasPaintedText = element => canvasShare(contentsOf(element), element) >= MIN_PAINTED_SHARE
 
   const tally = () => new Map()
   const add = (map, key, weight = 1) => {
@@ -387,7 +177,12 @@ module.exports = (
   const radiusOf = (style, rect) => {
     const radius = px(style.borderTopLeftRadius.split(' ')[0])
     if (radius <= 0) return null
-    if (style.borderTopLeftRadius.endsWith('%') || radius >= Math.min(rect.width, rect.height) / 2) { return 'full' }
+    if (
+      style.borderTopLeftRadius.endsWith('%') ||
+      radius >= Math.min(rect.width, rect.height) / 2
+    ) {
+      return 'full'
+    }
     return radius
   }
 
@@ -508,7 +303,9 @@ module.exports = (
   const nodeBytes = node => {
     if (node.nodeType !== 1) return (node.nodeValue?.length ?? 0) * MAX_ESCAPED_CHARACTER_BYTES
     let characters = node.tagName.length
-    for (const attribute of node.attributes) { characters += attribute.name.length + attribute.value.length }
+    for (const attribute of node.attributes) {
+      characters += attribute.name.length + attribute.value.length
+    }
     const only = node.firstChild
     if (only && only === node.lastChild && only.nodeType === 3) {
       characters += Math.min(only.nodeValue.length, MAX_INLINED_TEXT)
@@ -660,7 +457,9 @@ module.exports = (
         sibling.tagName !== element.tagName ||
         !isFloating(sibling) ||
         shownOpacity(sibling) >= MIN_OPACITY
-      ) { continue }
+      ) {
+        continue
+      }
       if (!overlaps(own, sibling.getBoundingClientRect())) return true
     }
     return false
@@ -697,7 +496,9 @@ module.exports = (
     ]
     if (clipped.some(inset => inset > 0)) layer.clipped = clipped
     if (veil) layer.veil = true
-    if (dormant) { Object.assign(layer, { dormant: true, faded: shown, ...fadedTraits(element, rect) }) }
+    if (dormant) {
+      Object.assign(layer, { dormant: true, faded: shown, ...fadedTraits(element, rect) })
+    }
     if (root) layer.root = true
     layers.push(layer)
     layerElements.push(element)
@@ -752,7 +553,9 @@ module.exports = (
     const readable = isReadable(rect)
 
     const background = toHex(style.backgroundColor)
-    if (background) { addLayer(rect, background, element, { veil: isOverlay(style, rect, background) }) }
+    if (background) {
+      addLayer(rect, background, element, { veil: isOverlay(style, rect, background) })
+    }
     if (isMedia(element)) addLayer(rect, null, element)
     const clippedOut = isClippedOut(element, style, rect)
 
@@ -762,7 +565,9 @@ module.exports = (
       const heading = /^H[1-6]$/.test(tag)
       add(element.closest('a') ? linkTexts : texts, glyphs, characters * (heading ? 4 : 1))
       add(families, capFamily(style.fontFamily), characters)
-      if (!heading && !element.closest(CODE_SELECTOR)) { add(textStyles, JSON.stringify(textStyle(element, style)), characters) }
+      if (!heading && !element.closest(CODE_SELECTOR)) {
+        add(textStyles, JSON.stringify(textStyle(element, style)), characters)
+      }
       if (tag === 'A') add(links, glyphs)
     }
 
