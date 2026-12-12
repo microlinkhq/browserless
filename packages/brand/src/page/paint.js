@@ -379,6 +379,7 @@ module.exports = function createPaint () {
   }
 
   const CURRENT_COLOR_FOLLOWERS = [
+    'color',
     'backgroundColor',
     'borderTopColor',
     'outlineColor',
@@ -390,12 +391,32 @@ module.exports = function createPaint () {
 
   const SEEKABLE_STATES = new Set(['running', 'paused'])
 
-  const animatesColor = animation =>
-    SEEKABLE_STATES.has(animation.playState) &&
-    animation.effect?.getKeyframes().some(keyframe => 'color' in keyframe)
+  const isSeekable = animation => SEEKABLE_STATES.has(animation.playState)
 
-  const followCurrentColor = (element, pseudo, style, ends) => {
-    const animations = animationsOf(element, pseudo).filter(animatesColor)
+  let pageColorAnimations = null
+
+  const colorAnimations = () => {
+    pageColorAnimations ??= document
+      .getAnimations()
+      .filter(animation => animation.effect?.getKeyframes().some(keyframe => 'color' in keyframe))
+    return pageColorAnimations.filter(isSeekable)
+  }
+
+  const inheritsFrom = (element, target) => {
+    for (let node = element; node; node = node.parentElement ?? node.getRootNode().host) {
+      if (node === target) return true
+    }
+    return false
+  }
+
+  const colorAnimationsOver = (element, pseudo) =>
+    colorAnimations().filter(({ effect }) =>
+      effect.pseudoElement === null
+        ? inheritsFrom(element, effect.target)
+        : effect.target === element && effect.pseudoElement === pseudo
+    )
+
+  const readAtColorEnd = (animations, style, ends) => {
     const resumeAt = animations.map(animation => animation.currentTime)
     for (const animation of animations) {
       const { delay, duration } = animation.effect.getComputedTiming()
@@ -411,11 +432,12 @@ module.exports = function createPaint () {
 
   const settledStyle = (element, pseudo = null) => {
     const style = window.getComputedStyle(element, pseudo)
-    if (style.animationName === 'none' && STILL_TRANSITION.test(style.transitionDuration)) {
-      return style
-    }
-    const ends = animationEnds(element, pseudo)
-    followCurrentColor(element, pseudo, style, ends)
+    const isStill =
+      style.animationName === 'none' && STILL_TRANSITION.test(style.transitionDuration)
+    const colorAnimationsHere = colorAnimationsOver(element, pseudo)
+    if (isStill && !colorAnimationsHere.length) return style
+    const ends = isStill ? {} : animationEnds(element, pseudo)
+    readAtColorEnd(colorAnimationsHere, style, ends)
     return new Proxy(style, {
       get: (target, property) => {
         if (property in ends) return ends[property]

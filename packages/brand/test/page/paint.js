@@ -275,6 +275,79 @@ test('a color still animating is read at its end, and so is everything that foll
   t.not(read.stillAnimating, 'rgb(0, 0, 255)')
 })
 
+test('a color animating on an ancestor is read at its end on the text that inherits it', async t => {
+  const { run } = await openDocument(
+    t,
+    `<section style="color:#FF0000;animation:shift 100s linear"><p id="child" style="border:2px solid">text</p><p id="own" style="color:#00FF00">text</p></section>
+    <div id="host" style="color:#FF0000;animation:shift 100s linear"></div>
+    <section style="color:#FF0000;animation:shift 100s linear"><a id="pseudo" class="mark">text</a></section>`,
+    '<style>@keyframes shift { to { color: #0000FF } } .mark::before { content: "x"; border: 2px solid }</style>'
+  )
+  const read = await run((_, { createPaint }) => {
+    const host = document.getElementById('host')
+    host.attachShadow({ mode: 'open' }).innerHTML = '<p>text</p>'
+    const { settledStyle, textPaint, toHex } = createPaint()
+    const of = (element, pseudo) => {
+      const style = settledStyle(element, pseudo)
+      return {
+        text: textPaint(style),
+        color: toHex(style.color),
+        border: toHex(style.borderTopColor)
+      }
+    }
+    return {
+      child: of(document.getElementById('child')),
+      own: of(document.getElementById('own')).text,
+      shadow: of(host.shadowRoot.querySelector('p')).text,
+      pseudo: of(document.getElementById('pseudo'), '::before'),
+      stillAnimating: window.getComputedStyle(document.getElementById('child')).color
+    }
+  })
+  t.deepEqual(read.child, { text: '#0000FF', color: '#0000FF', border: '#0000FF' })
+  t.is(read.own, '#00FF00')
+  t.is(read.shadow, '#0000FF')
+  t.deepEqual(read.pseudo, { text: '#0000FF', color: '#0000FF', border: '#0000FF' })
+  t.not(read.stillAnimating, 'rgb(0, 0, 255)')
+})
+
+test('reading a style seeks only the color animations it inherits from', async t => {
+  const { run } = await openDocument(
+    t,
+    `<p id="other" style="animation:shift 100s linear">text</p>
+    <p id="marked" class="both">text</p>
+    <p id="twin" class="both">text</p>
+    <p id="plain">text</p>`,
+    `<style>
+      @keyframes shift { to { color: #0000FF } }
+      .both::before, .both::after { content: 'x'; animation: shift 100s linear }
+    </style>`
+  )
+  const seeks = await run((_, { createPaint }) => {
+    const { set } = Object.getOwnPropertyDescriptor(window.Animation.prototype, 'currentTime')
+    const seeks = []
+    Object.defineProperty(window.Animation.prototype, 'currentTime', {
+      configurable: true,
+      get: Object.getOwnPropertyDescriptor(window.Animation.prototype, 'currentTime').get,
+      set (value) {
+        seeks.push(`${this.effect.target.id}${this.effect.pseudoElement ?? ''}`)
+        set.call(this, value)
+      }
+    })
+    const { settledStyle } = createPaint()
+    const seeksOf = (id, pseudo) => {
+      seeks.length = 0
+      settledStyle(document.getElementById(id), pseudo)
+      return [...new Set(seeks)]
+    }
+    return {
+      plain: seeksOf('plain'),
+      marked: seeksOf('marked'),
+      before: seeksOf('marked', '::before')
+    }
+  })
+  t.deepEqual(seeks, { plain: [], marked: [], before: ['marked::before'] })
+})
+
 test('a color animation that already finished is read without being replayed', async t => {
   const { page, run } = await openDocument(
     t,
