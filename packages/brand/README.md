@@ -59,7 +59,7 @@ Extraction takes about 270 ms on a one-screen page once loaded, about 2 s on a p
 
 Reading stylesheets costs the most on CSS-in-JS pages: Chrome's `CSS.enable` grows faster than the number of rules added through `insertRule` (about 0.8 s at 10,000, 3.6 s at 20,000 and over 8 s at 30,000, all of it in Chrome, not in Node). The page's own values are collected before any domain is enabled, and enabling has to end by 75% of the deadline: past it the session is closed and the result is what the page declares, without states or stylesheet values, marked `partial`. Reading only `colors` enables no DevTools domain at all; it only takes the screenshots.
 
-The whole extraction runs under a deadline (`timeout`, 10 seconds by default). Screens are read until 35% of it and control windows until 85%. It fails with `EBRWSRTIMEOUT` instead of waiting on a page that blocks its main thread. An extraction cut short stops at its next step and is torn down at once by closing its connection.
+The whole extraction runs under a deadline (`timeout`, 10 seconds by default). Screens are read until 35% of it, control windows until 85%, and the read of candidates after the screens until 90%: past it they are judged from the screens alone and the result is `partial`. It fails with `EBRWSRTIMEOUT` instead of waiting on a page that blocks its main thread. An extraction cut short stops at its next step and is torn down at once by closing its connection.
 
 Several rules follow what [dembrandt](https://github.com/dembrandt/dembrandt) and [designlang](https://github.com/Manavarya09/design-extract) learned on real sites: the vouched brand color and its declared-variable boost, paint-aware text color, the coarsest spacing grid, and dropping placeholder shadow layers.
 
