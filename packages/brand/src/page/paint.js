@@ -387,11 +387,25 @@ module.exports = function createPaint () {
     'boxShadow'
   ]
 
-  const SEEK_BEFORE_END_MS = 1
+  const SEEK_INSIDE_MS = 1
+  const REVERSED_DIRECTIONS = new Set(['reverse', 'alternate-reverse'])
+
+  const SEEK_INSIDE_PERCENT = 0.01
+
+  const lastKeyframeTime = animation => {
+    const { delay, duration, direction } = animation.effect.getComputedTiming()
+    const reversed = REVERSED_DIRECTIONS.has(direction)
+    if (typeof duration === 'number') {
+      return reversed ? delay + SEEK_INSIDE_MS : delay + duration - SEEK_INSIDE_MS
+    }
+    const span = duration.to('percent').value
+    return window.CSS.percent(reversed ? SEEK_INSIDE_PERCENT : span - SEEK_INSIDE_PERCENT)
+  }
 
   const SEEKABLE_STATES = new Set(['running', 'paused'])
 
-  const isSeekable = animation => SEEKABLE_STATES.has(animation.playState)
+  const isSeekable = animation =>
+    SEEKABLE_STATES.has(animation.playState) && animation.currentTime !== null
 
   let pageColorAnimations = null
 
@@ -418,10 +432,7 @@ module.exports = function createPaint () {
 
   const readAtColorEnd = (animations, style, ends) => {
     const resumeAt = animations.map(animation => animation.currentTime)
-    for (const animation of animations) {
-      const { delay, duration } = animation.effect.getComputedTiming()
-      animation.currentTime = delay + duration - SEEK_BEFORE_END_MS
-    }
+    for (const animation of animations) animation.currentTime = lastKeyframeTime(animation)
     for (const property of CURRENT_COLOR_FOLLOWERS) {
       if (!(property in ends)) ends[property] = style[property]
     }

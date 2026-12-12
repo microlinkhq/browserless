@@ -233,6 +233,8 @@ test('a color still animating is read at its end, and so is everything that foll
     <p id="own" style="color:#FF0000;-webkit-text-fill-color:#00FF00;border:2px solid #00FF00;animation:shift 100s linear">text</p>
     <p id="clear" style="color:rgba(0, 0, 0, 0)">text</p>
     <p id="coincides" style="color:#FF0000;-webkit-text-fill-color:#FF0000;border:2px solid #FF0000;animation:shift 100s linear">text</p>
+    <p id="reversed" style="color:#FF0000;border:2px solid;animation:shift 100s linear reverse">text</p>
+    <p id="alternating" style="color:#FF0000;border:2px solid;animation:shift 100s linear infinite alternate-reverse">text</p>
     <p id="paused" style="color:#FF0000;border:2px solid;animation:shift 100s linear paused">text</p>
     <p id="glow" style="color:#FF0000;box-shadow:0 0 0 2px;animation:shift 100s linear, glow 100s linear">text</p>`,
     '<style>@keyframes shift { to { color: #0000FF } } @keyframes glow { to { box-shadow: 0 0 0 4px #00FF00 } }</style>'
@@ -255,6 +257,8 @@ test('a color still animating is read at its end, and so is everything that foll
       clear: of('clear').text,
       coincides: of('coincides'),
       paused: of('paused'),
+      reversed: of('reversed'),
+      alternating: of('alternating'),
       stillAnimating: window.getComputedStyle(document.getElementById('follows')).color,
       glow: of('glow').shadow
     }
@@ -272,6 +276,8 @@ test('a color still animating is read at its end, and so is everything that foll
   t.is(read.glow, '#00FF00 0px 0px 0px 4px')
   t.like(read.coincides, { text: '#FF0000', border: '#FF0000' })
   t.like(read.paused, { text: '#0000FF', border: '#0000FF' })
+  t.like(read.reversed, { text: '#0000FF', border: '#0000FF' })
+  t.like(read.alternating, { text: '#0000FF', border: '#0000FF' })
   t.not(read.stillAnimating, 'rgb(0, 0, 255)')
 })
 
@@ -346,6 +352,60 @@ test('reading a style seeks only the color animations it inherits from', async t
     }
   })
   t.deepEqual(seeks, { plain: [], marked: [], before: ['marked::before'] })
+})
+
+test('a scroll-driven color animation is read at its last keyframe and left where the scroll puts it', async t => {
+  const { page, run } = await openDocument(
+    t,
+    `<div style="height:3000px">
+      <p id="driven" style="color:#FF0000;border:2px solid;animation:shift linear both;animation-timeline:scroll()">text</p>
+      <p id="flipped" style="color:#FF0000;border:2px solid;animation:shift linear both reverse;animation-timeline:scroll()">text</p>
+      <p id="twin" style="color:#FF0000;border:2px solid;animation:shift linear both;animation-timeline:scroll()">text</p>
+    </div>`,
+    '<style>@keyframes shift { to { color: #0000FF } }</style>'
+  )
+  await page.evaluate(async () => {
+    window.scrollTo(0, 100)
+    await new Promise(resolve =>
+      window.requestAnimationFrame(() => window.requestAnimationFrame(resolve))
+    )
+  })
+  const read = await run((_, { createPaint }) => {
+    const { settledStyle, textPaint, toHex } = createPaint()
+    const progress = () =>
+      document.getElementById('driven').getAnimations()[0].currentTime.toString()
+    const before = progress()
+    const of = id => {
+      const style = settledStyle(document.getElementById(id))
+      return { text: textPaint(style), border: toHex(style.borderTopColor) }
+    }
+    return { driven: of('driven'), flipped: of('flipped'), restored: progress() === before, before }
+  })
+  t.deepEqual(read.driven, { text: '#0000FF', border: '#0000FF' })
+  t.deepEqual(read.flipped, { text: '#0000FF', border: '#0000FF' })
+  t.true(read.restored, read.before)
+  const progressAfterScroll = await page.evaluate(async () => {
+    window.scrollTo(0, 900)
+    await new Promise(resolve =>
+      window.requestAnimationFrame(() => window.requestAnimationFrame(resolve))
+    )
+    const progress = id => document.getElementById(id).getAnimations()[0].currentTime.toString()
+    return [progress('driven'), progress('twin')]
+  })
+  t.is(progressAfterScroll[0], progressAfterScroll[1])
+})
+
+test('a color animation whose timeline is not active is read as it shows', async t => {
+  const { run } = await openDocument(
+    t,
+    '<p id="still" style="color:#FF0000;border:2px solid;animation:shift linear both;animation-timeline:scroll()">text</p>',
+    '<style>@keyframes shift { to { color: #0000FF } }</style>'
+  )
+  const read = await run((_, { createPaint }) => {
+    const { settledStyle, toHex } = createPaint()
+    return toHex(settledStyle(document.getElementById('still')).borderTopColor)
+  })
+  t.is(typeof read, 'string')
 })
 
 test('a color animation that already finished is read without being replayed', async t => {
