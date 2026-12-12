@@ -67,9 +67,40 @@ test('a private dependent is never published, so it pins nothing', async () => {
   assert.deepEqual(findStalePins(graph), [])
 })
 
+const optionalPin = (dependencyField, spec = '1.0.0') =>
+  createWorkspace({
+    core: { dependencies: { goto: '1.0.0' } },
+    goto: { devDependencies: { core: '1.0.0' } },
+    pdf: { [dependencyField]: { goto: spec } }
+  })
+
+test('an optional dependency is published, so it pins too', async () => {
+  assert.deepEqual(findStalePins(await optionalPin('optionalDependencies')), [
+    'a release of core bumps goto but not pdf, which pins it'
+  ])
+})
+
+test('a peer dependency is published, so it pins too', async () => {
+  assert.deepEqual(findStalePins(await optionalPin('peerDependencies')), [
+    'a release of core bumps goto but not pdf, which pins it'
+  ])
+})
+
+test('a workspace star is published as the exact version, so it pins', async () => {
+  assert.deepEqual(findStalePins(await optionalPin('dependencies', 'workspace:*')), [
+    'a release of core bumps goto but not pdf, which pins it'
+  ])
+})
+
+test('an open range accepts the new version, so it pins nothing', async () => {
+  assert.deepEqual(findStalePins(await optionalPin('peerDependencies', '>=1')), [])
+})
+
 test('force-publish is read from the release script', () => {
   assert.equal(forcePublishOf('lerna publish --yes --force-publish --sort'), true)
+  assert.equal(forcePublishOf('lerna publish --yes --force-publish'), true)
   assert.equal(forcePublishOf('lerna publish --force-publish=core,pdf --yes'), 'core,pdf')
+  assert.equal(forcePublishOf('lerna publish --force-publish core,pdf --yes'), 'core,pdf')
   assert.equal(forcePublishOf('lerna publish --yes --force-publisher'), undefined)
   assert.equal(forcePublishOf('lerna publish --yes --sort'), undefined)
 })

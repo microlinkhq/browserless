@@ -4,12 +4,26 @@ import { fileURLToPath } from 'node:url'
 import { PackageGraph, Project, collectPackages, getPackagesForOption } from '@lerna-lite/core'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const FORCE_PUBLISH = /--force-publish(?:=(?<names>\S+))?(?=\s|$)/
+const FORCE_PUBLISH = '--force-publish'
+const PUBLISHED_DEPENDENCY_FIELDS = ['dependencies', 'optionalDependencies', 'peerDependencies']
+
+const EXACT_VERSION = /^\d+\.\d+\.\d+$/
+
+const isPin = spec => {
+  const range = spec.replace(/^workspace:/, '')
+  return range === '*' || EXACT_VERSION.test(range)
+}
+
+const isFlag = arg => arg === undefined || arg.startsWith('-')
 
 export const forcePublishOf = releaseScript => {
-  const match = releaseScript.match(FORCE_PUBLISH)
-  if (!match) return undefined
-  return match.groups.names ?? true
+  const args = releaseScript.split(/\s+/)
+  const index = args.findIndex(arg => arg === FORCE_PUBLISH || arg.startsWith(`${FORCE_PUBLISH}=`))
+  if (index === -1) return undefined
+  const [, names] = args[index].split('=')
+  if (names) return names
+  const next = args[index + 1]
+  return isFlag(next) ? true : next
 }
 
 export const loadPackageGraph = async root =>
@@ -24,7 +38,12 @@ const releasedPackages = (graph, forced, changed) =>
 
 const publishedPinners = (graph, name) =>
   [...graph.get(name).localDependents.values()].filter(
-    dependent => !dependent.pkg.private && name in (dependent.pkg.dependencies ?? {})
+    dependent =>
+      !dependent.pkg.private &&
+      PUBLISHED_DEPENDENCY_FIELDS.some(field => {
+        const spec = dependent.pkg[field]?.[name]
+        return spec !== undefined && isPin(spec)
+      })
   )
 
 export const findStalePins = (graph, forcePublish) => {
