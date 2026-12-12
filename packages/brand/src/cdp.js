@@ -1,0 +1,155 @@
+'use strict'
+
+const MAX_STYLESHEETS = 300
+const MAX_STYLESHEET_BYTES = 2 * 1024 * 1024
+
+const BASE_STATE = 'base'
+
+const FORCED_STATES = {
+  hover: ['hover'],
+  focus: ['focus', 'focus-visible']
+}
+
+const enableDomains = async (session, frameId) => {
+  const headers = []
+  const onStylesheet = ({ header }) => {
+    if (header.origin === 'regular' && header.frameId === frameId) headers.push(header)
+  }
+  session.on('CSS.styleSheetAdded', onStylesheet)
+  try {
+    await session.send('DOM.enable')
+    await session.send('CSS.enable')
+  } finally {
+    session.off('CSS.styleSheetAdded', onStylesheet)
+  }
+  await session.send('DOM.getDocument', { depth: 0 })
+  return headers
+}
+
+const SHEET_ORDER = [
+  'sourceURL',
+  'startLine',
+  'startColumn',
+  'length',
+  'endLine',
+  'endColumn',
+  'title'
+]
+
+const compareSheets = (a, b) => {
+  for (const key of SHEET_ORDER) {
+    const left = a[key] ?? ''
+    const right = b[key] ?? ''
+    if (left < right) return -1
+    if (left > right) return 1
+  }
+  return 0
+}
+
+const withinBudget = headers => {
+  const kept = []
+  let remaining = MAX_STYLESHEET_BYTES
+  for (const header of [...headers].sort(compareSheets).slice(0, MAX_STYLESHEETS)) {
+    const length = header.length ?? 0
+    if (length > remaining) continue
+    kept.push(header)
+    remaining -= length
+  }
+  return kept
+}
+
+const readStylesheets = async (session, headers) => {
+  const sheets = await Promise.all(
+    withinBudget(headers).map(({ styleSheetId, sourceURL }) =>
+      session
+        .send('CSS.getStyleSheetText', { styleSheetId })
+        .then(({ text }) => ({ text: text.slice(0, MAX_STYLESHEET_BYTES), url: sourceURL }))
+        .catch(() => null)
+    )
+  )
+  return sheets.filter(Boolean)
+}
+
+const toNodeIds = async (session, backendNodeIds) => {
+  const { nodeIds } = await session.send('DOM.pushNodesByBackendIdsToFrontend', { backendNodeIds })
+  return nodeIds
+}
+
+const forceOn = async (session, nodeIds, forcedPseudoClasses) => {
+  const results = await Promise.allSettled(
+    nodeIds.map(nodeId =>
+      nodeId
+        ? session.send('CSS.forcePseudoState', { nodeId, forcedPseudoClasses })
+        : Promise.reject(nodeId)
+    )
+  )
+  return results.flatMap(({ status }, candidate) => (status === 'rejected' ? [candidate] : []))
+}
+
+const forceOff = (session, nodeIds) =>
+  Promise.allSettled(
+    nodeIds
+      .filter(Boolean)
+      .map(nodeId => session.send('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: [] }))
+  )
+
+const changedProperties = (base, forced) =>
+  Object.fromEntries(Object.entries(forced).filter(([name, value]) => value !== base[name]))
+
+const diffStates = (base, forcedByState, unreadable = new Set()) => {
+  const states = {}
+  for (const [state, forced] of Object.entries(forcedByState)) {
+    forced.forEach((values, candidate) => {
+      if (unreadable.has(candidate)) return
+      const changed = changedProperties(base[candidate] ?? {}, values)
+      if (Object.keys(changed).length) (states[candidate] ??= {})[state] = changed
+    })
+  }
+  return states
+}
+
+const readStates = async (
+  session,
+  {
+    backendNodeIds,
+    readCandidates,
+    recordTransitions = async () => {},
+    finishTransitions = async () => {},
+    onSettled = async () => {},
+    isStopped = () => false
+  }
+) => {
+  if (!backendNodeIds.length) return {}
+  if (isStopped()) throw new Error('Brand extraction stopped')
+  const nodeIds = await toNodeIds(session, backendNodeIds)
+  const base = await readCandidates()
+  await onSettled(BASE_STATE)
+  const forcedByState = {}
+  const unreadable = new Set()
+  for (const [state, pseudoClasses] of Object.entries(FORCED_STATES)) {
+    if (isStopped()) throw new Error('Brand extraction stopped')
+    await recordTransitions()
+    try {
+      for (const candidate of await forceOn(session, nodeIds, pseudoClasses)) { unreadable.add(candidate) }
+      forcedByState[state] = await readCandidates()
+      await finishTransitions()
+      await onSettled(state)
+    } finally {
+      await forceOff(session, nodeIds)
+      await finishTransitions()
+    }
+  }
+  return diffStates(base, forcedByState, unreadable)
+}
+
+module.exports = {
+  enableDomains,
+  readStylesheets,
+  readStates,
+  diffStates,
+  withinBudget,
+  BASE_STATE,
+  FORCED_STATES,
+  MAX_STYLESHEETS,
+  MAX_STYLESHEET_BYTES
+}

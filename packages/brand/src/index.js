@@ -1,0 +1,425 @@
+'use strict'
+
+const createGoto = require('@browserless/goto')
+const { createCapture, SCREENSHOT_DEFAULT_OPTS } = require('@browserless/screenshot')
+const {
+  browserTimeout,
+  contextDisconnected,
+  ensureError,
+  isContextDestroyed
+} = require('@browserless/errors')
+const pTimeout = require('p-timeout').default
+
+const derive = require('./derive')
+const EMPTY_RAW = require('./derive/empty-raw')
+const { MAX_TALLY_ENTRIES, MAX_FAMILY_LENGTH, MAX_FONT_FACES } = require('./limits')
+const { enableDomains, readStylesheets, readStates, FORCED_STATES } = require('./cdp')
+const createPaint = require('./page/paint')
+const collect = require('./page/collect')
+const { renderDeferred, stopRenderingDeferred } = require('./page/deferred')
+const { findScrollingLayers, forgetScrollingLayers } = require('./page/scrolling-layers')
+const readCandidateStates = require('./page/read-states')
+const { recordRunningTransitions, finishForcedTransitions } = require('./page/transitions')
+const {
+  settleScroll,
+  measureScreen,
+  restoreScroll,
+  candidateBoxes,
+  probeCandidates
+} = require('./page/screen')
+const { decode } = require('./pixels/image')
+const { samplePaint, awaitsReveal } = require('./pixels/sample')
+const { planWindows, readFills, applyFills } = require('./pixels/fills')
+const { mergeRevealed } = require('./derive/merge-revealed')
+const protocol = require('./session')
+
+const CANDIDATES_KEY = '__browserlessBrandCandidates'
+const DEFAULT_TIMEOUT = 10000
+const CLEANUP_TIMEOUT = 500
+const TEARDOWN_TIMEOUT = 2000
+const SCREENS_DEADLINE_SHARE = 0.35
+const DOMAINS_DEADLINE_SHARE = 0.75
+const FILLS_DEADLINE_SHARE = 0.85
+const LATE_REVEAL_MS = 600
+const PAUSE_STEP_MS = 50
+const MAX_SCREENS = 20
+const MAX_STATE_WINDOWS = 3
+const SCREEN_SCALE = 0.25
+const CAPTURE_TIMEOUT = 3000
+const STATE_SCALE = 0.5
+const MAX_SESSION_BYTES = 16 * 1024 * 1024
+const PAGE_LIMITS = {
+  maxElements: 5000,
+  maxTallyEntries: MAX_TALLY_ENTRIES,
+  maxFamilyLength: MAX_FAMILY_LENGTH,
+  maxFontFaces: MAX_FONT_FACES,
+  maxVariables: 2000,
+  maxVariableLength: 200
+}
+
+const DOCUMENT_REPLACED = 'brand:document-replaced'
+const inMarkedDocument = (fn, options) =>
+  `globalThis[${JSON.stringify(options.documentKey)}] ? (${fn})(${JSON.stringify(
+    options
+  )}, ${createPaint}, ${settleScroll}) : ${JSON.stringify(DOCUMENT_REPLACED)}`
+
+const markDocument = ({ documentKey }) => {
+  globalThis[documentKey] = true
+}
+const clearCandidates = ({ candidatesKey, documentKey }) => {
+  delete globalThis[candidatesKey]
+  delete globalThis[`${candidatesKey}:transitions`]
+  delete globalThis[`${candidatesKey}:layers`]
+  delete globalThis[documentKey]
+}
+const listCandidates = candidatesKey => globalThis[candidatesKey] ?? []
+
+let extractions = 0
+const nextCandidatesKey = () => `${CANDIDATES_KEY}${++extractions}`
+
+const realm = page => page.mainFrame().isolatedRealm()
+
+const candidateBackendIds = async (page, candidatesKey) => {
+  const handle = await realm(page).evaluateHandle(listCandidates, candidatesKey)
+  try {
+    const properties = await handle.getProperties()
+    const elements = [...properties.entries()]
+      .filter(([index]) => /^\d+$/.test(index))
+      .sort(([a], [b]) => a - b)
+      .map(([, property]) => property.asElement())
+    try {
+      return await Promise.all(elements.map(element => element.backendNodeId()))
+    } finally {
+      await Promise.allSettled(elements.map(element => element.dispose()))
+    }
+  } finally {
+    await handle.dispose()
+  }
+}
+
+const noop = () => {}
+
+const needsStylesheets = groups => groups.layout !== false || groups.typography !== false
+
+const captureArea = async (session, scale, { scrollY, width, height }) => {
+  const { cssLayoutViewport } = await session.send('Page.getLayoutMetrics')
+  const { data } = await session.send('Page.captureScreenshot', {
+    format: 'png',
+    captureBeyondViewport: false,
+    clip: { x: cssLayoutViewport.pageX, y: scrollY, width, height, scale }
+  })
+  return decode(data)
+}
+
+const run = async (
+  { page, connect, cleanups, isAbandoned, deadlineAt },
+  { groups, logoColors }
+) => {
+  const candidatesKey = nextCandidatesKey()
+  const options = { ...PAGE_LIMITS, candidatesKey, documentKey: `${candidatesKey}:document` }
+  const evaluate = fn => realm(page).evaluate(fn, options)
+  const evaluateMarked = (fn, extra) =>
+    realm(page).evaluate(inMarkedDocument(fn, { ...options, ...extra }))
+  const readDocument = async (fn, extra) => {
+    const value = await evaluateMarked(fn, extra)
+    if (value === DOCUMENT_REPLACED) throw contextDisconnected()
+    return value
+  }
+  let replaced = false
+  const step = async promise => {
+    const value = await promise.catch(error => {
+      throw replaced ? contextDisconnected() : error
+    })
+    if (isAbandoned()) throw new Error('Brand extraction abandoned')
+    if (replaced) throw contextDisconnected()
+    return value
+  }
+  const withColors = groups.colors !== false
+  const withComponents = groups.components !== false
+  const withStylesheets = needsStylesheets(groups)
+  cleanups.push(() => evaluate(clearCandidates))
+  cleanups.push(() => evaluate(stopRenderingDeferred))
+  await step(evaluate(markDocument))
+  await step(evaluate(renderDeferred))
+  const home = await step(evaluate(() => ({ top: window.scrollY, left: window.scrollX })))
+  cleanups.push(() => realm(page).evaluate(restoreScroll, home))
+  cleanups.push(() => evaluate(forgetScrollingLayers))
+  await step(readDocument(findScrollingLayers))
+  const raw = (await step(readDocument(collect))) ?? EMPTY_RAW
+  let incomplete = false
+  const sampled = ({ screens = [], late = [] }) =>
+    raw.document
+      ? samplePaint({ layers: raw.layers, document: raw.document, screens, late })
+      : { paint: [], revealedRoots: [] }
+  const deriveFrom = ({
+    paint = sampled({}).paint,
+    revealed = null,
+    fills = {},
+    states = {},
+    stylesheets = []
+  }) => {
+    const shown = applyFills(
+      { ...mergeRevealed(raw, revealed), paint },
+      states,
+      fills,
+      Object.keys(FORCED_STATES)
+    )
+    return {
+      ...derive(shown.raw, { stylesheets, states: shown.states, groups, logoColors }),
+      partial: incomplete
+    }
+  }
+
+  if (!withColors && !withStylesheets && !withComponents) return deriveFrom({})
+  const frameId = page.mainFrame()._id
+  let cutShort = false
+  const session = await step(
+    connect({
+      budget: MAX_SESSION_BYTES,
+      onExceeded: () => {
+        cutShort = true
+        incomplete = true
+      }
+    }).catch(() => null)
+  )
+  if (!session) {
+    incomplete = true
+    return deriveFrom({})
+  }
+  session.on('DOM.documentUpdated', () => {
+    replaced = true
+  })
+  const unlessCutShort = (promise, fallback) =>
+    promise.catch(error => {
+      if (cutShort) return fallback
+      throw error
+    })
+  const pastShare = share => Date.now() > deadlineAt(share)
+  const viewport = raw.viewport
+  let onNavigated = noop
+  const navigated = new Promise((resolve, reject) => {
+    onNavigated = frame => {
+      if (frame !== page.mainFrame()) return
+      replaced = true
+      reject(contextDisconnected())
+    }
+  })
+  navigated.catch(noop)
+  page.on('framenavigatednewdocument', onNavigated)
+  cleanups.push(() => page.off('framenavigatednewdocument', onNavigated))
+  let capturing = true
+  const capture = async (scale, area) => {
+    if (!capturing) return null
+    const image = await step(
+      Promise.race([
+        pTimeout(captureArea(session, scale, area), {
+          milliseconds: CAPTURE_TIMEOUT,
+          fallback: () => null
+        }),
+        navigated
+      ])
+    )
+    if (!image) {
+      capturing = false
+      incomplete = true
+    }
+    return image
+  }
+
+  const scrollTo = (fn, extra) => step(readDocument(fn, extra))
+
+  const indicesOf = screen => (screen ? screen.rects.map(([index]) => index) : [])
+  const captureScreens = async () => {
+    const screens = []
+    for (let index = 0; index < MAX_SCREENS && raw.document; index++) {
+      if (pastShare(SCREENS_DEADLINE_SHARE)) {
+        incomplete = true
+        break
+      }
+      const previous = screens.at(-1)
+      const screen = await scrollTo(measureScreen, {
+        top: index * viewport.height,
+        track: indicesOf(previous)
+      })
+      if (previous) previous.after = screen.tracked
+      if (previous && (screen.before !== previous.scrollY || screen.scrollY <= previous.scrollY)) { break }
+      const image = await capture(SCREEN_SCALE, screen)
+      if (!image) break
+      screens.push({ ...screen, image, scale: SCREEN_SCALE })
+      if (screen.scrollY + screen.height >= raw.document.height) break
+    }
+    const last = screens.at(-1)
+    if (last && !last.after) { last.after = (await scrollTo(measureScreen, { top: null, track: indicesOf(last) })).tracked }
+    return screens
+  }
+  const dormant = raw.layers.flatMap((layer, index) => (layer.dormant ? [index] : []))
+  const roots = raw.layers.flatMap((layer, index) => (layer.root ? [index] : []))
+  let screensEndedAt = 0
+  const pause = async milliseconds => {
+    const until = Date.now() + milliseconds
+    while (Date.now() < until && !pastShare(FILLS_DEADLINE_SHARE)) {
+      await step(
+        new Promise(resolve => setTimeout(resolve, Math.min(PAUSE_STEP_MS, until - Date.now())))
+      )
+    }
+  }
+  const finish = async ({ screens, ...parts }) => {
+    if (!screens.length) return deriveFrom(parts)
+    if (awaitsReveal({ layers: raw.layers, screens })) { await pause(screensEndedAt + LATE_REVEAL_MS - Date.now()) }
+    const { tracked: late } = await step(scrollTo(measureScreen, { top: null, track: dormant }))
+    const { paint, revealedRoots } = sampled({ screens, late })
+    const revealed = revealedRoots.length
+      ? await step(readDocument(collect, { scope: 'revealed', revealed: revealedRoots, roots }))
+      : null
+    return deriveFrom({ ...parts, paint, revealed })
+  }
+  const screens = withColors ? await step(unlessCutShort(captureScreens(), [])) : []
+  screensEndedAt = Date.now()
+  if (!withStylesheets && !withComponents) return finish({ screens })
+
+  const enabled = settleWithin(
+    enableDomains(session, frameId),
+    Math.max(0, deadlineAt(DOMAINS_DEADLINE_SHARE) - Date.now()),
+    () => {
+      cutShort = true
+      incomplete = true
+      session.detach()
+    }
+  )
+  const headers = await step(unlessCutShort(enabled, []))
+  const stylesheetsRead = withStylesheets
+    ? unlessCutShort(readStylesheets(session, headers), [])
+    : Promise.resolve([])
+
+  const fills = {}
+  const readShownFills = async windows => {
+    const shown = {}
+    for (const { top, candidates } of windows) {
+      if (pastShare(FILLS_DEADLINE_SHARE)) {
+        incomplete = true
+        break
+      }
+      const { scrollY, points } = await scrollTo(probeCandidates, { top })
+      const image = await capture(STATE_SCALE, {
+        scrollY,
+        width: viewport.width,
+        height: viewport.height
+      })
+      if (!image) break
+      Object.assign(shown, readFills(image, STATE_SCALE, points, candidates))
+    }
+    return shown
+  }
+  const readForcedStates = async () => {
+    const backendNodeIds = await step(candidateBackendIds(page, options.candidatesKey))
+    const windows = planWindows(
+      await step(readDocument(candidateBoxes)),
+      viewport.height,
+      MAX_STATE_WINDOWS
+    )
+    return readStates(session, {
+      backendNodeIds,
+      readCandidates: () => readDocument(readCandidateStates),
+      recordTransitions: () => evaluate(recordRunningTransitions),
+      finishTransitions: () => evaluate(finishForcedTransitions),
+      onSettled: async state => {
+        fills[state] = await readShownFills(windows)
+      },
+      isStopped: () => isAbandoned() || cutShort
+    })
+  }
+  const states =
+    withComponents && !cutShort ? await step(unlessCutShort(readForcedStates(), {})) : {}
+  const stylesheets = await step(stylesheetsRead)
+  return finish({ screens, fills, states, stylesheets })
+}
+
+const settleWithin = (promise, milliseconds, onLate) => {
+  const timer = setTimeout(onLate, milliseconds)
+  return promise.finally(() => clearTimeout(timer))
+}
+
+const onceCrashed = page => {
+  let happened = false
+  let onError = noop
+  const promise = new Promise((resolve, reject) => {
+    onError = () => {
+      happened = true
+      reject(contextDisconnected())
+    }
+    page.once('error', onError)
+  })
+  promise.catch(noop)
+  return { promise, happened: () => happened, stop: () => page.off('error', onError) }
+}
+
+const runCleanups = cleanups => Promise.allSettled(cleanups.map(cleanup => cleanup()))
+
+const extract = async (page, { groups = {}, logoColors, timeout = DEFAULT_TIMEOUT } = {}) => {
+  let abandoned = false
+  const cleanups = []
+  let sessionReady = Promise.resolve(null)
+  const connect = limits => {
+    sessionReady = protocol.openSession(page, limits)
+    return sessionReady
+  }
+  const crash = onceCrashed(page)
+  const startedAt = Date.now()
+  const deadlineAt = share => startedAt + timeout * share
+  const running = Promise.race([
+    run(
+      { page, connect, cleanups, isAbandoned: () => abandoned, deadlineAt },
+      { groups, logoColors }
+    ),
+    crash.promise
+  ])
+  const teardown = () =>
+    Promise.all([
+      sessionReady.then(opened => opened?.detach(), noop),
+      pTimeout(runCleanups(cleanups), { milliseconds: TEARDOWN_TIMEOUT }).catch(noop)
+    ])
+  const finishWithin = promise => pTimeout(promise, { milliseconds: CLEANUP_TIMEOUT }).catch(noop)
+  try {
+    const result = await pTimeout(running, {
+      milliseconds: timeout,
+      fallback: () => {
+        abandoned = true
+        throw browserTimeout({ timeout })
+      }
+    })
+    await finishWithin(teardown())
+    return result
+  } catch (error) {
+    abandoned = abandoned || crash.happened()
+    const done = teardown()
+    if (!abandoned) await finishWithin(done)
+    throw isContextDestroyed(error) ? contextDisconnected() : ensureError(error)
+  } finally {
+    crash.stop()
+  }
+}
+
+const prepareOpts = ({
+  waitUntil = SCREENSHOT_DEFAULT_OPTS.waitUntil,
+  isPageReady = SCREENSHOT_DEFAULT_OPTS.isPageReady,
+  ...opts
+}) => ({ ...opts, waitUntil, isPageReady })
+
+module.exports = ({ goto, ...gotoOpts } = {}) => {
+  goto = goto || createGoto(gotoOpts)
+  const capture = createCapture(goto)
+
+  const brand =
+    page =>
+      async (url, { groups, logoColors, extractTimeout, ...opts } = {}) => {
+        await capture.prepare(page, url, prepareOpts(opts), {})
+        return extract(page, { groups, logoColors, timeout: extractTimeout })
+      }
+
+  brand.extract = extract
+  return brand
+}
+
+module.exports.extract = extract
+module.exports.derive = derive
+module.exports.MAX_SESSION_BYTES = MAX_SESSION_BYTES

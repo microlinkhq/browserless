@@ -1,0 +1,214 @@
+'use strict'
+
+const { default: test } = require('ava')
+
+const {
+  diffStates,
+  enableDomains,
+  readStylesheets,
+  withinBudget,
+  MAX_STYLESHEETS,
+  MAX_STYLESHEET_BYTES
+} = require('../src/cdp')
+
+test('a forced state keeps only the properties that change', t => {
+  const base = [{ background: '#FFFFFF', color: '#111111' }]
+  t.deepEqual(diffStates(base, { hover: [{ background: '#EEEEEE', color: '#111111' }] }), {
+    0: { hover: { background: '#EEEEEE' } }
+  })
+})
+
+test('a hover to transparent is reported as null', t => {
+  const base = [{ background: '#FFFFFF' }]
+  t.deepEqual(diffStates(base, { hover: [{ background: null }] }), {
+    0: { hover: { background: null } }
+  })
+})
+
+test('a candidate with no change has no state', t => {
+  t.deepEqual(diffStates([{ color: '#111111' }], { hover: [{ color: '#111111' }] }), {})
+})
+
+const { readStates } = require('../src/cdp')
+
+const fakeSession = ({ failForce, failRelease } = {}) => ({
+  send: async (method, params) => {
+    if (method === 'DOM.pushNodesByBackendIdsToFrontend') return { nodeIds: params.backendNodeIds }
+    if (method === 'CSS.forcePseudoState') {
+      const releasing = params.forcedPseudoClasses.length === 0
+      if (releasing && failRelease) { throw new Error('Protocol error (CSS.forcePseudoState): Could not find node with given id') }
+      if (!releasing && failForce) throw new Error('forced failed')
+    }
+    return {}
+  }
+})
+
+test('a failing release never hides the states that were read', async t => {
+  const states = await readStates(fakeSession({ failRelease: true }), {
+    backendNodeIds: [1],
+    readCandidates: (() => {
+      let call = 0
+      return async () => [call++ === 0 ? { background: '#FFFFFF' } : { background: '#EEEEEE' }]
+    })()
+  })
+  t.deepEqual(states, { 0: { hover: { background: '#EEEEEE' }, focus: { background: '#EEEEEE' } } })
+})
+
+test('a state that cannot be forced on any candidate yields no states', async t => {
+  const states = await readStates(fakeSession({ failForce: true, failRelease: true }), {
+    backendNodeIds: [1],
+    readCandidates: (() => {
+      let call = 0
+      return async () => [call++ === 0 ? { background: '#FFFFFF' } : { background: '#EEEEEE' }]
+    })()
+  })
+  t.deepEqual(states, {})
+})
+
+test('the stylesheet budget is applied from header lengths, before any text is fetched', t => {
+  const header = (id, length) => ({ styleSheetId: id, length })
+  const oversized = withinBudget([
+    header('a', MAX_STYLESHEET_BYTES + 1),
+    header('b', 10),
+    header('c', MAX_STYLESHEET_BYTES - 20),
+    header('d', 10),
+    header('e', 1)
+  ])
+  t.deepEqual(
+    oversized.map(({ styleSheetId }) => styleSheetId),
+    ['e', 'b', 'd']
+  )
+  const many = Array.from({ length: MAX_STYLESHEETS + 50 }, (_, index) => header(String(index), 1))
+  t.is(withinBudget(many).length, MAX_STYLESHEETS)
+})
+
+test('only regular stylesheets of the main frame are read', async t => {
+  const listeners = {}
+  const session = {
+    on: (event, listener) => (listeners[event] = listener),
+    off: event => delete listeners[event],
+    send: async method => {
+      if (method === 'CSS.enable') {
+        for (const header of [
+          { styleSheetId: 'page', origin: 'regular', frameId: 'main' },
+          { styleSheetId: 'extension', origin: 'injected', frameId: 'main' },
+          { styleSheetId: 'inspector', origin: 'inspector', frameId: 'main' },
+          { styleSheetId: 'iframe', origin: 'regular', frameId: 'child' }
+        ]) { listeners['CSS.styleSheetAdded']({ header }) }
+      }
+      return {}
+    }
+  }
+  const headers = await enableDomains(session, 'main')
+  t.deepEqual(
+    headers.map(({ styleSheetId }) => styleSheetId),
+    ['page']
+  )
+  t.deepEqual(Object.keys(listeners), [])
+})
+
+const recordingSession = ({ missing = [] } = {}) => {
+  const sent = []
+  return {
+    sent,
+    send: async (method, params) => {
+      sent.push({ method, params })
+      if (method === 'DOM.pushNodesByBackendIdsToFrontend') { return { nodeIds: params.backendNodeIds } }
+      if (method === 'CSS.forcePseudoState' && missing.includes(params.nodeId)) {
+        throw new Error('Protocol error (CSS.forcePseudoState): Could not find node with given id')
+      }
+      return {}
+    }
+  }
+}
+
+const forced = sent =>
+  sent.filter(
+    ({ method, params }) => method === 'CSS.forcePseudoState' && params.forcedPseudoClasses.length
+  )
+
+test('a candidate the page replaced is left out instead of failing every state', async t => {
+  const session = recordingSession({ missing: [2] })
+  let call = 0
+  const states = await readStates(session, {
+    backendNodeIds: [1, 2, 0],
+    readCandidates: async () =>
+      call++ === 0
+        ? [{ background: '#FFFFFF' }, { background: '#FFFFFF' }, { background: '#FFFFFF' }]
+        : [{ background: '#EEEEEE' }, { background: '#EEEEEE' }, { background: '#EEEEEE' }]
+  })
+  t.deepEqual(Object.keys(states), ['0'])
+  t.false(session.sent.some(({ params }) => params?.nodeId === 0))
+})
+
+test('forced states are released when reading them throws', async t => {
+  const session = recordingSession()
+  let call = 0
+  await t.throwsAsync(
+    readStates(session, {
+      backendNodeIds: [1],
+      readCandidates: async () => {
+        if (call++ > 0) throw new Error('read failed')
+        return [{}]
+      }
+    }),
+    { message: 'read failed' }
+  )
+  const releases = session.sent.filter(
+    ({ method, params }) => method === 'CSS.forcePseudoState' && !params.forcedPseudoClasses.length
+  )
+  t.is(releases.length, 1)
+})
+
+test('a stopped extraction forces no further state', async t => {
+  const session = recordingSession()
+  let stopped = false
+  await t.throwsAsync(
+    readStates(session, {
+      backendNodeIds: [1],
+      readCandidates: async () => {
+        stopped = true
+        return [{}]
+      },
+      isStopped: () => stopped
+    })
+  )
+  t.is(forced(session.sent).length, 0)
+})
+
+test('a stylesheet whose text outgrows its reported length is cut to the budget', async t => {
+  const session = { send: async () => ({ text: 'a'.repeat(MAX_STYLESHEET_BYTES + 100) }) }
+  const sheets = await readStylesheets(session, [{ styleSheetId: 'a', length: 10, sourceURL: '' }])
+  t.is(sheets[0].text.length, MAX_STYLESHEET_BYTES)
+})
+
+test('a stopped extraction pushes no node', async t => {
+  const session = recordingSession()
+  await t.throwsAsync(
+    readStates(session, {
+      backendNodeIds: [1],
+      readCandidates: async () => [],
+      isStopped: () => true
+    })
+  )
+  t.deepEqual(session.sent, [])
+})
+
+test('the stylesheets kept under the budget do not depend on the order Chrome reports them in', t => {
+  const headers = Array.from({ length: 12 }, (_, index) => ({
+    styleSheetId: `sheet-${index}`,
+    sourceURL: `https://example.com/${index % 4}.css`,
+    startLine: index,
+    startColumn: 0,
+    length: 400 * 1024 + index
+  }))
+  const kept = order => withinBudget(order).map(({ styleSheetId }) => styleSheetId)
+  const expected = kept(headers)
+  t.true(expected.length < headers.length)
+  for (let shuffle = 1; shuffle < 12; shuffle++) {
+    const reordered = headers.map(
+      (header, index) => headers[(index * 5 + shuffle) % headers.length]
+    )
+    t.deepEqual(kept(reordered), expected)
+  }
+})
