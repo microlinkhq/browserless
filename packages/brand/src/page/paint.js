@@ -84,9 +84,15 @@ module.exports = function createPaint () {
   const MIN_PSEUDO_OPACITY = 0.1
   const OPAQUE_HEX_LENGTH = 7
 
+  const matrixValues = transform =>
+    transform
+      .slice(transform.indexOf('(') + 1)
+      .match(NUMBER)
+      ?.map(Number) ?? []
+
   const transformScale = transform => {
     if (transform === 'none') return 1
-    const values = transform.match(NUMBER)?.map(Number) ?? []
+    const values = matrixValues(transform)
     if (values.length < 4) return 1
     const [a, b, c, d] = transform.startsWith('matrix3d')
       ? [values[0], values[1], values[4], values[5]]
@@ -96,7 +102,7 @@ module.exports = function createPaint () {
 
   const transformTranslation = transform => {
     if (transform === 'none') return [0, 0]
-    const values = transform.match(NUMBER)?.map(Number) ?? []
+    const values = matrixValues(transform)
     if (transform.startsWith('matrix3d')) return [values[12] ?? 0, values[13] ?? 0]
     return [values[4] ?? 0, values[5] ?? 0]
   }
@@ -241,6 +247,8 @@ module.exports = function createPaint () {
     'clipPath',
     'maskImage',
     'webkitMaskBoxImageSource',
+    'webkitBoxReflect',
+    'offsetPath',
     'viewTransitionName'
   ]
   const STACKING_CONTAIN = /layout|paint|strict|content/
@@ -260,10 +268,14 @@ module.exports = function createPaint () {
     'mix-blend-mode',
     'contain',
     'view-transition-name',
-    'position'
+    'position',
+    'offset-path',
+    'transform-style',
+    '-webkit-box-reflect'
   ])
 
-  const parentOf = element => element.parentElement ?? element.getRootNode().host ?? null
+  const parentOf = element =>
+    element.assignedSlot ?? element.parentElement ?? element.getRootNode().host ?? null
 
   const boxParentOf = element => {
     let parent = parentOf(element)
@@ -284,6 +296,8 @@ module.exports = function createPaint () {
     STACKED_UNLESS_NONE.some(property => (style[property] ?? 'none') !== 'none') ||
     style.mixBlendMode !== 'normal' ||
     style.isolation === 'isolate' ||
+    style.contentVisibility === 'auto' ||
+    style.transformStyle === 'preserve-3d' ||
     STACKING_CONTAIN.test(style.contain) ||
     style.willChange.split(/,\s*/).some(property => STACKING_WILL_CHANGE.has(property))
 
@@ -372,6 +386,7 @@ module.exports = function createPaint () {
   const animationEnds = (element, pseudo) => {
     const ends = {}
     for (const animation of animationsOf(element, pseudo)) {
+      if (animation.currentTime === null) continue
       const keyframe = animation.effect?.getKeyframes().at(-1) ?? {}
       for (const property of SETTLED_PROPERTIES) {
         if (property in keyframe) ends[property] = keyframe[property]
@@ -403,19 +418,72 @@ module.exports = function createPaint () {
     return window.CSS.percent(reversed ? SEEK_INSIDE_PERCENT : span - SEEK_INSIDE_PERCENT)
   }
 
+  const forThisTask = compute => {
+    let value = null
+    return () => {
+      if (value === null) {
+        value = compute()
+        queueMicrotask(() => {
+          value = null
+        })
+      }
+      return value
+    }
+  }
+
+  const openShadowRootsIn = scope =>
+    [...scope.querySelectorAll('*')].flatMap(element =>
+      element.shadowRoot ? [element.shadowRoot, ...openShadowRootsIn(element.shadowRoot)] : []
+    )
+
+  const animatesColor = animation =>
+    animation.effect?.getKeyframes().some(keyframe => 'color' in keyframe)
+
+  const pageColorAnimations = forThisTask(() =>
+    [document, ...openShadowRootsIn(document)]
+      .flatMap(scope => scope.getAnimations())
+      .filter(animatesColor)
+  )
+
+  const flatChildrenOf = element => {
+    if (element.shadowRoot) return [...element.shadowRoot.children]
+    const assigned = element.localName === 'slot' ? element.assignedElements({ flatten: true }) : []
+    return assigned.length ? assigned : [...element.children]
+  }
+
+  const hasTransition = (element, pseudo) => {
+    const style = window.getComputedStyle(element, pseudo)
+    return (
+      !STILL_TRANSITION.test(style.transitionDuration) ||
+      !STILL_TRANSITION.test(style.transitionDelay)
+    )
+  }
+
+  const PSEUDO_TARGETS = [null, ...PSEUDO_ELEMENTS]
+
+  const transitionsUnder = element =>
+    flatChildrenOf(element).some(
+      child =>
+        PSEUDO_TARGETS.some(pseudo => hasTransition(child, pseudo)) || transitionsUnder(child)
+    )
+
+  const transitionsUnderTarget = forThisTask(() => new Map())
+
+  const seekStartsTransitions = ({ effect }) => {
+    if (effect.pseudoElement !== null) return false
+    const known = transitionsUnderTarget()
+    if (!known.has(effect.target)) known.set(effect.target, transitionsUnder(effect.target))
+    return known.get(effect.target)
+  }
+
   const SEEKABLE_STATES = new Set(['running', 'paused'])
 
   const isSeekable = animation =>
-    SEEKABLE_STATES.has(animation.playState) && animation.currentTime !== null
+    SEEKABLE_STATES.has(animation.playState) &&
+    animation.currentTime !== null &&
+    !seekStartsTransitions(animation)
 
-  let pageColorAnimations = null
-
-  const colorAnimations = () => {
-    pageColorAnimations ??= document
-      .getAnimations()
-      .filter(animation => animation.effect?.getKeyframes().some(keyframe => 'color' in keyframe))
-    return pageColorAnimations.filter(isSeekable)
-  }
+  const colorAnimations = () => pageColorAnimations().filter(isSeekable)
 
   const inheritsFrom = (element, target) => {
     for (let node = element; node; node = parentOf(node)) {

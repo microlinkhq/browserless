@@ -36,7 +36,9 @@ const findScrollingLayers = async ({ documentKey }) => {
       let child = tallestChildOf(layer);
       child && chain.length <= MAX_PROBE_DEPTH;
       child = tallestChildOf(child)
-    ) { chain.push(child) }
+    ) {
+      chain.push(child)
+    }
     return chain
   }
 
@@ -68,8 +70,13 @@ const findScrollingLayers = async ({ documentKey }) => {
     return previous
   }
 
+  const probe = {}
+  globalThis[`${documentKey}:scrolling-probe`] = probe
+  const isCurrent = () => globalThis[`${documentKey}:scrolling-probe`] === probe
+
   const home = { top: window.scrollY, left: window.scrollX }
   const before = await settle(() => false)
+  if (!isCurrent()) return
   const isFollowing = (tops, index) =>
     tops.some(
       (top, probe) =>
@@ -79,6 +86,7 @@ const findScrollingLayers = async ({ documentKey }) => {
   const after = await settle(isFollowing)
   window.scrollTo({ ...home, behavior: 'instant' })
   await settle((tops, index) => isStill(tops, before[index]))
+  if (!isCurrent()) return
 
   globalThis[`${documentKey}:scrolling-layers`] = new WeakSet(
     layers.filter((layer, index) => isFollowing(after[index], index)).map(({ element }) => element)
@@ -87,6 +95,7 @@ const findScrollingLayers = async ({ documentKey }) => {
 
 const forgetScrollingLayers = ({ documentKey }) => {
   delete globalThis[`${documentKey}:scrolling-layers`]
+  delete globalThis[`${documentKey}:scrolling-probe`]
 }
 
 module.exports = { findScrollingLayers, forgetScrollingLayers }

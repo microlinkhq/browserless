@@ -31,4 +31,12 @@ const screenshotOf = async page => {
   }
 }
 
-module.exports = { openDocument, screenshotOf }
+const afterLayout = page =>
+  page.evaluate(
+    () =>
+      new Promise(resolve =>
+        window.requestAnimationFrame(() => window.requestAnimationFrame(resolve))
+      )
+  )
+
+module.exports = { afterLayout, openDocument, screenshotOf }

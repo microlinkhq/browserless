@@ -517,9 +517,8 @@ test('a huge box-shadow is dropped without stalling the process', async t => {
     t,
     html(`<div style="width:200px;height:200px;box-shadow:${layers}">card</div>`)
   )
-  const started = Date.now()
-  const { layout } = await extract(t, url)
-  t.true(Date.now() - started < 8000)
+  const { layout, partial } = await extract(t, url)
+  t.false(partial)
   t.false(layout.shadows.some(shadow => shadow.length > 2000))
 })
 
@@ -542,6 +541,54 @@ test('a deadline that fires mid extraction stops it and still restores the page'
     )
   t.deepEqual(after, { transition: '0.2s' })
   t.false(candidates)
+})
+
+test('a deadline that fires while a state is forced forces no further state', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  const calls = recordProtocol(page, { slow: { method: 'CSS.forcePseudoState', ms: 4000 } })
+  await t.throwsAsync(createBrand.extract(page, { timeout: 3000 }), { code: 'EBRWSRTIMEOUT' })
+  const rejectedAt = Date.now()
+  await new Promise(resolve => setTimeout(resolve, 6000))
+  t.true(forcing(calls).some(({ at }) => at < rejectedAt))
+  t.deepEqual(
+    forcing(calls).filter(({ at }) => at > rejectedAt),
+    []
+  )
+})
+
+test('a session cut short while a state is forced, after screenshots stopped answering, forces no further state', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, html(`${HOVER_PAGE}<div id="sibling"></div>`)))
+  const calls = recordProtocol(page)
+  const recorded = sessionHooks.get(page)
+  sessionHooks.set(page, session => {
+    const wrapped = recorded(session)
+    const send = wrapped.send
+    let churning = false
+    wrapped.send = async (method, params = {}) => {
+      if (method === 'Page.captureScreenshot') return new Promise(() => {})
+      const response = await send(method, params)
+      if (method === 'CSS.forcePseudoState' && params.forcedPseudoClasses.length && !churning) {
+        churning = true
+        await page.evaluate(() => {
+          const big = 'y'.repeat(1024 * 1024)
+          const sibling = document.getElementById('sibling')
+          let count = 0
+          setInterval(() => {
+            for (let index = 0; index < 3; index++) sibling.setAttribute('data-x', big + count++)
+          }, 0)
+        })
+        await new Promise(resolve => setTimeout(resolve, 1500))
+      }
+      return response
+    }
+    return wrapped
+  })
+  const { partial } = await createBrand.extract(page, { timeout: 20000 })
+  t.true(partial)
+  t.true(calls.session.detached)
+  t.is(forcing(calls).length, 1)
 })
 
 test('the extraction is finished, cleanup included, when it resolves', async t => {
@@ -3326,6 +3373,26 @@ test('only faded floating boxes laid side by side are tiles, not stacked menu pa
   t.deepEqual(await tiledFlags(box(0)), [false])
   t.deepEqual(await tiledFlags(box(0) + box(320, 'opacity:1')), [false])
   t.deepEqual(await tiledFlags(box(0) + box(320, 'position:relative')), [false])
+})
+
+test('faded floating boxes laid side by side at the top of a shadow tree are tiles', async t => {
+  const box = left =>
+    `<div style="position:absolute;top:1200px;left:${left}px;width:300px;height:300px;background:#2ECC71;opacity:0"></div>`
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      html(`<div id="host" style="position:relative;height:2000px"><p>light</p></div>
+      <script>document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML = '${box(
+        0
+      )}${box(320)}<slot></slot>'</script>`)
+    )
+  )
+  const raw = await collectRaw(page)
+  t.deepEqual(
+    raw.layers.filter(({ floating }) => floating).map(({ tiled }) => tiled),
+    [true, true]
+  )
 })
 
 test('controls below the visible part of an inner scroller count, since scrolling it shows them', async t => {

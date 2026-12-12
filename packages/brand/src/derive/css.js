@@ -19,11 +19,14 @@ const skipString = (text, start) => {
 }
 
 const COMMENT_TOKEN = /url\(|["'\\]|\/\*/gi
-const UNQUOTED_URL = /^\s*[^"'\s]/
+const WHITESPACE = /\s/
+const QUOTES = new Set(['"', "'"])
 
 const skipUrl = (text, start) => {
-  if (!UNQUOTED_URL.test(text.slice(start, start + 2))) return start
-  const end = text.indexOf(')', start)
+  let index = start
+  while (index < text.length && WHITESPACE.test(text[index])) index++
+  if (index === text.length || QUOTES.has(text[index])) return index
+  const end = text.indexOf(')', index)
   return end === -1 ? text.length : end + 1
 }
 

@@ -6,6 +6,7 @@ const { samplePaint: sampleScreens, awaitsReveal } = require('../../src/pixels/s
 
 const samplePaint = input => sampleScreens(input).paint
 const { solidImage } = require('./_image')
+const { assertLinear } = require('../_linear')
 
 const WIDTH = 100
 const HEIGHT = 100
@@ -117,6 +118,85 @@ test('a point a layer moved into or out of between measure and capture casts no 
   const away = screenOf(layers, 0, solidImage(WIDTH, HEIGHT, '#FFFFFF'))
   away.after = [[0, 0, 200, WIDTH, 300, 1]]
   t.is(shareOf(samplePaint({ layers, document: DOCUMENT, screens: [away] }), '#0EA5E9'), 0.1)
+})
+
+test('a paintless wrapper seen only after the capture does not stop the points it covers from voting', t => {
+  const layers = [layer(null, 0, 100, { root: true }), layer('#0EA5E9', 0, 100)]
+  const screen = screenOf(layers, 0, solidImage(WIDTH, HEIGHT, '#FFFFFF'))
+  t.is(shareOf(samplePaint({ layers, document: DOCUMENT, screens: [screen] }), '#0EA5E9'), 0)
+})
+
+test('the margin a clip removes is not taken for movement after the capture', t => {
+  const layers = [
+    layer('#533AFD', 0, 200),
+    layer('#0EA5E9', 0, 100, { clipped: [0, 0, WIDTH / 2, 0] })
+  ]
+  const screen = screenOf(
+    layers,
+    0,
+    solidImage(WIDTH, HEIGHT, '#FFFFFF', [
+      { left: 0, top: 0, right: WIDTH / 2, bottom: 100, hex: '#0EA5E9' }
+    ])
+  )
+  t.is(shareOf(samplePaint({ layers, document: DOCUMENT, screens: [screen] }), '#533AFD'), 0)
+})
+
+test('a match that needs an image to be see-through casts no vote', t => {
+  const layers = [
+    layer('#0000FF', 0, 100),
+    layer(null, 0, 100),
+    layer('#FF0000', 0, 100, { alpha: 0.5 }),
+    layer('#00FF00', 0, 100, { alpha: 0.5 })
+  ]
+  const screen = screenOf(layers, 0, solidImage(WIDTH, HEIGHT, '#800080'))
+  t.is(shareOf(samplePaint({ layers, document: DOCUMENT, screens: [screen] }), '#00FF00'), 0.05)
+})
+
+test('a box over an image is checked against the pixels, and refuted where they do not show it', t => {
+  const layers = [
+    layer('#0000FF', 0, 100),
+    layer(null, 0, 100),
+    layer('#FFFF00', 0, 100, { alpha: 0.998 }),
+    layer('#00FF00', 0, 100, { alpha: 0.5 })
+  ]
+  const screen = screenOf(layers, 0, solidImage(WIDTH, HEIGHT, '#FFFF00'))
+  t.is(shareOf(samplePaint({ layers, document: DOCUMENT, screens: [screen] }), '#00FF00'), 0)
+})
+
+test('an image faded out to nothing hides nothing from the check', t => {
+  const layers = [
+    layer('#0000FF', 0, 100),
+    layer(null, 0, 100, { alpha: 0 }),
+    layer('#00FF00', 0, 100, { alpha: 0.5 })
+  ]
+  const seen = screenOf(layers, 0, solidImage(WIDTH, HEIGHT, '#008080'))
+  const refuted = screenOf(layers, 0, solidImage(WIDTH, HEIGHT, '#0000FF'))
+  t.is(
+    shareOf(samplePaint({ layers, document: DOCUMENT, screens: [seen, refuted] }), '#00FF00'),
+    0.025
+  )
+})
+
+test('a box whose background is cleared when its screen is taken casts no vote there', t => {
+  const layers = [layer('#0000FF', 0, 100), layer('#00FF00', 0, 100)]
+  const refuted = screenOf(layers, 0, solidImage(WIDTH, HEIGHT, '#0000FF'))
+  const cleared = screenOf(layers, 0, solidImage(WIDTH, HEIGHT, '#0000FF'))
+  cleared.rects[1][5] = null
+  t.is(
+    shareOf(samplePaint({ layers, document: DOCUMENT, screens: [refuted, cleared] }), '#00FF00'),
+    0
+  )
+})
+
+test('thousands of faint overlapping layers are judged in linear time per point', t => {
+  assertLinear(t, scale => {
+    const layers = [
+      layer('#0000FF', 0, 100),
+      ...Array.from({ length: 1000 * scale }, () => layer('#FF000003', 0, 100, { alpha: 0.01 }))
+    ]
+    const screen = screenOf(layers, 0, solidImage(WIDTH, HEIGHT, '#00FF00'))
+    return () => samplePaint({ layers, document: DOCUMENT, screens: [screen] })
+  })
 })
 
 test('a screen whose positions could not be checked after its capture casts no vote', t => {

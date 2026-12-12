@@ -7,7 +7,7 @@ const SAMPLE_COLUMNS = 16
 const SAMPLE_ROWS = 200
 const MIN_SAMPLE_ROW_HEIGHT = 10
 const SAMPLE_MIN_REMAINING = 0.05
-const OPAQUE_REMAINING = 1 / 255
+const HIDDEN_REMAINING = 1 / 255
 const PIXEL_TOLERANCE = 6
 const NEAR_TOLERANCE = 24
 const MIN_SHOWN_WEIGHT = 0.05
@@ -64,21 +64,28 @@ const modelWeights = (stack, canvas, add, alphaOf = declaredAlpha) => {
   if (remaining > SAMPLE_MIN_REMAINING) add(canvas, remaining, null)
 }
 
-const compositeFrom = (stack, start, canvasRgb) => {
-  let remaining = 1
-  const rgb = [0, 0, 0]
-  for (let index = start; index < stack.length && remaining > OPAQUE_REMAINING; index++) {
+const blend = (top, alpha, below) => [
+  alpha * top[0] + (1 - alpha) * below[0],
+  alpha * top[1] + (1 - alpha) * below[1],
+  alpha * top[2] + (1 - alpha) * below[2]
+]
+
+const suffixComposites = (stack, canvasRgb) => {
+  const composites = new Array(stack.length + 1)
+  composites[stack.length] = canvasRgb
+  let known = canvasRgb
+  let throughToUnknown = 0
+  for (let index = stack.length - 1; index >= 0; index--) {
     const { layer, live } = stack[index]
-    if (!layer.hex) return null
-    if (live.rgb) {
-      for (let channel = 0; channel < 3; channel++) {
-        rgb[channel] += remaining * live.alpha * live.rgb[channel]
-      }
+    if (!layer.hex && live.alpha > 0) {
+      throughToUnknown = 1
+    } else if (live.rgb) {
+      known = blend(live.rgb, live.alpha, known)
+      throughToUnknown *= 1 - live.alpha
     }
-    remaining *= 1 - (live.rgb ? live.alpha : 0)
+    composites[index] = throughToUnknown > HIDDEN_REMAINING ? null : known
   }
-  for (let channel = 0; channel < 3; channel++) rgb[channel] += remaining * canvasRgb[channel]
-  return rgb
+  return composites
 }
 
 const distance = (a, b) =>
@@ -87,8 +94,9 @@ const distance = (a, b) =>
 const visibleFrom = (stack, pixel, canvasRgb) => {
   let nearest = -1
   let nearestDistance = NEAR_TOLERANCE
+  const composites = suffixComposites(stack, canvasRgb)
   for (let start = 0; start <= stack.length; start++) {
-    const color = compositeFrom(stack, start, canvasRgb)
+    const color = composites[start]
     if (!color) continue
     if (isNear(color, pixel, PIXEL_TOLERANCE)) return start
     const gap = distance(color, pixel)
@@ -104,8 +112,10 @@ const isSameStack = (measured, captured) =>
   measured.length === captured.length &&
   measured.every(({ index }, position) => captured[position].index === index)
 
-const toLive = (hex, alpha) =>
-  hex ? { rgb: toRgb(hex), alpha: alphaOfHex(hex) * alpha } : { rgb: null, alpha: 0 }
+const toLive = (layer, hex, alpha) => {
+  if (hex) return { rgb: toRgb(hex), alpha: alphaOfHex(hex) * alpha }
+  return { rgb: null, alpha: layer.hex ? 0 : alpha }
+}
 
 const toLayers = layers =>
   layers.map((layer, index) => ({ ...layer, index, rgb: layer.hex ? toRgb(layer.hex) : null }))
@@ -201,29 +211,26 @@ const judgeScreens = (layers, page, screens, late) => {
 
   for (const screen of screens) {
     if (!screen.after) continue
-    const toDocument = ([index, left, top, right, bottom]) => ({
-      index,
-      left,
-      top: top + screen.scrollY,
-      right,
-      bottom: bottom + screen.scrollY
-    })
-    const afterAt = createIndex(screen.after.map(toDocument), rowSpan(grid, page.height))
-    const unsettled = new Set(screen.unsettled)
-    const stackAt = createIndex(
-      screen.rects
+    const placedBoxes = (observed, extraOf = () => ({})) =>
+      observed
         .filter(([index]) => !isPaintless(layers[index]))
-        .map(([index, left, top, right, bottom, hex, alpha]) => ({
+        .map(([index, left, top, right, bottom, ...rest]) => ({
           index,
-          layer: layers[index],
-          live: toLive(hex, alpha),
+          ...extraOf(index, rest),
           ...clipLive(layers[index], {
             left,
             top: top + screen.scrollY,
             right,
             bottom: bottom + screen.scrollY
           })
-        })),
+        }))
+    const afterAt = createIndex(placedBoxes(screen.after), rowSpan(grid, page.height))
+    const unsettled = new Set(screen.unsettled)
+    const stackAt = createIndex(
+      placedBoxes(screen.rects, (index, [hex, alpha]) => ({
+        layer: layers[index],
+        live: toLive(layers[index], hex, alpha)
+      })),
       rowSpan(grid, page.height)
     )
     for (let row = 0; row < grid.rows; row++) {

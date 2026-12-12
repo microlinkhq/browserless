@@ -1,0 +1,26 @@
+'use strict'
+
+const { default: test } = require('ava')
+
+const { growthOf } = require('./_linear')
+
+const LINEAR_STEPS = 20000000
+const QUADRATIC_SIDE = 4000
+
+const spin = steps => {
+  let sum = 0
+  for (let step = 0; step < steps; step++) sum += step % 7
+  return sum
+}
+
+test('work that grows with the input passes the growth check', t => {
+  t.true(growthOf(scale => () => spin(LINEAR_STEPS * scale)).linear)
+})
+
+test('work that grows with the square of the input fails the growth check', t => {
+  t.false(growthOf(scale => () => spin((QUADRATIC_SIDE * scale) ** 2)).linear)
+})
+
+test('work too fast to time passes the growth check', t => {
+  t.true(growthOf(scale => () => spin(1000 * scale ** 4)).linear)
+})

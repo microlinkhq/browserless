@@ -4,6 +4,7 @@ const { default: test } = require('ava')
 
 const deriveLayout = require('../../src/derive/layout')
 const { raw } = require('./_fixture')
+const { assertLinear } = require('../_linear')
 
 test('spacing base is the coarsest grid within tolerance of the best fit', t => {
   const spacing = [
@@ -87,13 +88,13 @@ test('shadows keep at most five distinct values', t => {
 })
 
 test('a shadow with thousands of layers normalizes in linear time', t => {
-  const value = Array.from(
-    { length: 50000 },
-    (_, index) => `#0000001A 0px ${index % 9}px 1px`
-  ).join(', ')
-  const started = Date.now()
-  deriveLayout(raw({ shadows: [[value, 1]] }))
-  t.true(Date.now() - started < 1000)
+  assertLinear(t, scale => {
+    const value = Array.from(
+      { length: 50000 * scale },
+      (_, index) => `#0000001A 0px ${index % 9}px 1px`
+    ).join(', ')
+    return () => deriveLayout(raw({ shadows: [[value, 1]] }))
+  })
 })
 
 test('radius is full only when a pill radius was painted', t => {

@@ -2,7 +2,7 @@
 
 const { default: test } = require('ava')
 
-const { openDocument, screenshotOf } = require('./_page')
+const { afterLayout, openDocument, screenshotOf } = require('./_page')
 
 const FILL = '#533AFD'
 const OVERLAY = '#E11D48'
@@ -47,11 +47,18 @@ const STACKING_TRIGGERS = {
       'mix-blend-mode',
       'contain',
       'view-transition-name',
-      'position'
+      'position',
+      'offset-path',
+      'transform-style',
+      '-webkit-box-reflect'
     ].map(property => [`will-change ${property}`, `will-change:${property}`])
   ),
   'will-change listing several properties': 'will-change:left, opacity',
-  'view-transition-name': 'view-transition-name:probe'
+  'view-transition-name': 'view-transition-name:probe',
+  'content-visibility auto': 'content-visibility:auto',
+  'offset-path': 'offset-path:path("M0 0")',
+  'transform-style preserve-3d': 'transform-style:preserve-3d',
+  'box-reflect': '-webkit-box-reflect:below'
 }
 
 const NOT_STACKING = {
@@ -62,6 +69,7 @@ const NOT_STACKING = {
   'contain size': 'contain:size',
   'will-change scroll-position': 'will-change:scroll-position',
   'will-change z-index': 'will-change:z-index',
+  'will-change content-visibility': 'will-change:content-visibility',
   'container-type size': 'container-type:size',
   'container-type inline-size': 'container-type:inline-size',
   'will-change contents': 'will-change:contents'
@@ -130,6 +138,19 @@ const OVERLAYS = [
     pseudo: 'position:absolute;inset:0;translate:2px 0'
   },
   {
+    name: 'a pseudo-element lifted by a 3D transform',
+    pseudo: 'position:absolute;inset:0;transform:translate3d(0,0,1px)'
+  },
+  {
+    name: 'a pseudo-element moved off by a 3D transform',
+    pseudo: 'position:absolute;inset:0;transform:translate3d(-101%,0,1px)'
+  },
+  {
+    name: 'a pseudo-element shrunk away by a 3D scale',
+    pseudo:
+      'position:absolute;inset:0;transform:scale3d(0.1,0.1,1) translateZ(1px);transform-origin:0 0'
+  },
+  {
     name: 'a pseudo-element moved off by a transform percentage',
     pseudo: 'position:absolute;inset:0;transform:translateX(-101%)'
   }
@@ -158,6 +179,7 @@ const overlayDocument = cases =>
 
 test('a covering pseudo-element is the fill exactly when it paints over the background', async t => {
   const { page, run } = await openDocument(t, overlayDocument(OVERLAYS))
+  await afterLayout(page)
   const read = await run((_, { createPaint }) => {
     const { controlFill } = createPaint()
     return [...document.querySelectorAll('.t')].map(element => {
@@ -402,10 +424,157 @@ test('a color animation whose timeline is not active is read as it shows', async
     '<style>@keyframes shift { to { color: #0000FF } }</style>'
   )
   const read = await run((_, { createPaint }) => {
-    const { settledStyle, toHex } = createPaint()
-    return toHex(settledStyle(document.getElementById('still')).borderTopColor)
+    const { settledStyle, textPaint, toHex } = createPaint()
+    const style = settledStyle(document.getElementById('still'))
+    return {
+      color: toHex(style.color),
+      text: textPaint(style),
+      border: toHex(style.borderTopColor)
+    }
   })
-  t.is(typeof read, 'string')
+  t.deepEqual(read, { color: '#FF0000', text: '#FF0000', border: '#FF0000' })
+})
+
+test('a scroll-driven color animation with a range and several iterations is read at its last keyframe', async t => {
+  const { page, run } = await openDocument(
+    t,
+    `<div style="height:3000px">
+      <p id="ranged" style="color:#FF0000;border:2px solid;animation:shift linear both;animation-timeline:scroll();animation-range:20% 60%;animation-iteration-count:2">text</p>
+    </div>`,
+    '<style>@keyframes shift { to { color: #0000FF } }</style>'
+  )
+  await afterLayout(page)
+  const read = await run((_, { createPaint }) => {
+    const { settledStyle, textPaint, toHex } = createPaint()
+    const style = settledStyle(document.getElementById('ranged'))
+    return { text: textPaint(style), border: toHex(style.borderTopColor) }
+  })
+  t.deepEqual(read, { text: '#0000FF', border: '#0000FF' })
+})
+
+test('a color animation inside a shadow tree, or on the shadow wrapper of a slot, is read at its end', async t => {
+  const { run } = await openDocument(
+    t,
+    '<div id="inside"></div><div id="nesting"></div><div id="slotting"><p id="slotted" style="border:2px solid">text</p></div>'
+  )
+  const read = await run((_, { createPaint }) => {
+    const keyframes = '<style>@keyframes shift { to { color: #0000FF } }</style>'
+    const inside = document.getElementById('inside').attachShadow({ mode: 'open' })
+    inside.innerHTML = `${keyframes}<section style="color:#FF0000;animation:shift 100s linear"><p style="border:2px solid">text</p></section>`
+    document.getElementById('slotting').attachShadow({
+      mode: 'open'
+    }).innerHTML = `${keyframes}<section style="color:#FF0000;animation:shift 100s linear"><slot></slot></section>`
+    const outer = document.getElementById('nesting').attachShadow({ mode: 'open' })
+    outer.innerHTML = '<div></div>'
+    const nested = outer.querySelector('div').attachShadow({ mode: 'open' })
+    nested.innerHTML = inside.innerHTML
+    const { settledStyle, textPaint, toHex } = createPaint()
+    const of = element => {
+      const style = settledStyle(element)
+      return { text: textPaint(style), border: toHex(style.borderTopColor) }
+    }
+    return {
+      inside: of(inside.querySelector('p')),
+      nested: of(nested.querySelector('p')),
+      slotted: of(document.getElementById('slotted'))
+    }
+  })
+  t.deepEqual(read, {
+    inside: { text: '#0000FF', border: '#0000FF' },
+    nested: { text: '#0000FF', border: '#0000FF' },
+    slotted: { text: '#0000FF', border: '#0000FF' }
+  })
+})
+
+test('a slotted element is faded by the shadow wrapper it renders inside', async t => {
+  const { run } = await openDocument(t, '<div id="host"><p id="slotted">text</p></div>')
+  const opacity = await run((_, { createPaint }) => {
+    document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML =
+      '<section style="opacity:0"><slot></slot></section>'
+    return createPaint().opacityChain()(document.getElementById('slotted'))
+  })
+  t.is(opacity, 0)
+})
+
+test('a color animation that starts after an earlier read is still read at its end', async t => {
+  const { run } = await openDocument(
+    t,
+    '<p id="first">text</p><p id="late" style="color:#FF0000;border:2px solid">text</p>',
+    '<style>@keyframes shift { to { color: #0000FF } }</style>'
+  )
+  const read = await run(async (_, { createPaint }) => {
+    const { settledStyle, toHex } = createPaint()
+    settledStyle(document.getElementById('first'))
+    await new Promise(resolve => setTimeout(resolve, 0))
+    const late = document.getElementById('late')
+    late.style.animation = 'shift 100s linear'
+    return toHex(settledStyle(late).borderTopColor)
+  })
+  t.is(read, '#0000FF')
+})
+
+test('a color animation is not seeked when a transition under it would react, and the page is left untouched', async t => {
+  const { page, run } = await openDocument(
+    t,
+    `<section id="animated" style="color:#FF0000;border:2px solid;animation:shift 100s linear paused"><p id="kid" style="border:2px solid;transition:color 5s linear">text</p></section>
+    <section id="pseudoAnimated" style="color:#FF0000;border:2px solid;animation:shift 100s linear paused"><p class="later">text</p></section>
+    <section id="delayed" style="color:#FF0000;border:2px solid;animation:shift 100s linear paused"><p style="transition:color 0s 1s">text</p></section>
+    <section id="deep" style="color:#FF0000;border:2px solid;animation:shift 100s linear paused"><div><p style="transition:color 5s">text</p></div></section>
+    <section id="hosting" style="color:#FF0000;border:2px solid;animation:shift 100s linear paused"><div id="host"></div></section>
+    <div id="slotHost"><p style="transition:color 5s">text</p></div>
+    <p id="pseudoOwner" class="glowing"><span style="transition:color 5s">text</span></p>
+    <p id="self" style="color:#FF0000;border:2px solid;transition:color 5s, border-color 5s;animation:shift 100s linear paused">text</p>`,
+    '<style>@keyframes shift { to { color: #0000FF } } .later::after { content: "x"; transition: color 5s } .glowing::before { content: "x"; color: #FF0000; border: 2px solid; animation: shift 100s linear paused }</style>'
+  )
+  await page.evaluate(() => {
+    document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML =
+      '<p style="transition:color 5s">text</p>'
+    document.getElementById('slotHost').attachShadow({ mode: 'open' }).innerHTML =
+      '<style>@keyframes shift { to { color: #0000FF } }</style><section style="color:#FF0000;border:2px solid;animation:shift 100s linear paused"><slot></slot></section>'
+  })
+  await afterLayout(page)
+  const transitionsNow = () =>
+    page.evaluate(() =>
+      [
+        document,
+        ...[...document.querySelectorAll('*')].flatMap(element => element.shadowRoot ?? [])
+      ]
+        .flatMap(scope => scope.getAnimations())
+        .filter(animation => animation instanceof window.CSSTransition)
+        .map(animation => animation.effect.target.outerHTML)
+    )
+  const transitionsBefore = await transitionsNow()
+  const read = await run((_, { createPaint }) => {
+    const slotRoot = document.getElementById('slotHost').shadowRoot
+    const { settledStyle, toHex } = createPaint()
+    const borderOf = (element, pseudo) => toHex(settledStyle(element, pseudo).borderTopColor)
+    const of = id => borderOf(document.getElementById(id))
+    const borders = {
+      animated: of('animated'),
+      kid: of('kid'),
+      pseudoAnimated: of('pseudoAnimated'),
+      delayed: of('delayed'),
+      deep: of('deep'),
+      hosting: of('hosting'),
+      slotWrapper: borderOf(slotRoot.querySelector('section')),
+      pseudoOwner: borderOf(document.getElementById('pseudoOwner'), '::before'),
+      self: of('self')
+    }
+    return { borders, kid: window.getComputedStyle(document.getElementById('kid')).color }
+  })
+  await afterLayout(page)
+  const transitionsAfter = await transitionsNow()
+  t.not(read.borders.animated, '#0000FF')
+  t.not(read.borders.kid, '#0000FF')
+  t.not(read.borders.pseudoAnimated, '#0000FF')
+  t.not(read.borders.delayed, '#0000FF')
+  t.not(read.borders.deep, '#0000FF')
+  t.not(read.borders.hosting, '#0000FF')
+  t.not(read.borders.slotWrapper, '#0000FF')
+  t.is(read.borders.pseudoOwner, '#0000FF')
+  t.is(read.borders.self, '#0000FF')
+  t.not(read.kid, 'rgb(0, 0, 255)')
+  t.deepEqual(transitionsAfter, transitionsBefore)
 })
 
 test('a color animation that already finished is read without being replayed', async t => {

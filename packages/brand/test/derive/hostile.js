@@ -7,10 +7,10 @@ const { MAX_STYLESHEET_FACES } = require('../../src/limits')
 const deriveTypography = require('../../src/derive/typography')
 const deriveLayout = require('../../src/derive/layout')
 const { raw, style } = require('./_fixture')
+const { assertLinear, growthOf } = require('../_linear')
 
 const UNIT_LENGTH = 1900
 const SHEET_LENGTH = 128 * 1024
-const MAX_CASE_MS = 150
 
 const TOKENS = [
   ' ',
@@ -53,13 +53,8 @@ const WRAPPERS = [
 const toUnit = (prefix, repeated) =>
   prefix + repeated.repeat(Math.ceil(UNIT_LENGTH / repeated.length)).slice(0, UNIT_LENGTH)
 
-const toSheet = block => block.repeat(Math.max(1, Math.floor(SHEET_LENGTH / block.length)))
-
-const timed = fn => {
-  const started = Date.now()
-  fn()
-  return Date.now() - started
-}
+const toSheet = (block, scale) =>
+  block.repeat(Math.max(1, Math.floor((SHEET_LENGTH * scale) / block.length)))
 
 const deriveAll = (text, family) => {
   const { fontFaces } = analyzeStylesheets([{ text, url: 'https://example.com/' }])
@@ -82,14 +77,13 @@ test('no page-controlled string makes derive super-linear', t => {
     for (const repeated of TOKENS) {
       const unit = toUnit(prefix, repeated)
       for (const wrap of WRAPPERS) {
-        const sheet = toSheet(wrap(unit))
-        const elapsed = Math.min(
-          timed(() => deriveAll(sheet, unit)),
-          timed(() => deriveAll(sheet, unit))
-        )
-        if (elapsed > MAX_CASE_MS) {
+        const { linear, detail } = growthOf(scale => {
+          const sheet = toSheet(wrap(unit), scale)
+          return () => deriveAll(sheet, unit)
+        })
+        if (!linear) {
           slow.push(
-            `${JSON.stringify(prefix)} + ${JSON.stringify(repeated)} in ${wrap('X')}: ${elapsed}ms`
+            `${JSON.stringify(prefix)} + ${JSON.stringify(repeated)} in ${wrap('X')}: ${detail}`
           )
         }
       }
@@ -102,13 +96,11 @@ test('a 2 MB sheet of font faces with hundreds of sources each is cut at the fac
   const face = `@font-face{font-family:a;src:${Array.from({ length: 280 }, () => 'url(a)').join(
     ','
   )}}`
-  const sheet = face.repeat(Math.floor((2 * 1024 * 1024) / face.length))
-  const elapsed = Math.min(
-    ...[0, 1].map(() =>
-      timed(() => analyzeStylesheets([{ text: sheet, url: 'https://example.com/' }]))
-    )
-  )
-  const { fontFaces } = analyzeStylesheets([{ text: sheet, url: 'https://example.com/' }])
+  const sheetOf = scale => face.repeat(Math.floor((2 * 1024 * 1024 * scale) / face.length))
+  assertLinear(t, scale => {
+    const text = sheetOf(scale)
+    return () => analyzeStylesheets([{ text, url: 'https://example.com/' }])
+  })
+  const { fontFaces } = analyzeStylesheets([{ text: sheetOf(1), url: 'https://example.com/' }])
   t.is(fontFaces.length, MAX_STYLESHEET_FACES)
-  t.true(elapsed < 60, `took ${elapsed}ms`)
 })

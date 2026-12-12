@@ -450,7 +450,7 @@ module.exports = (
 
   const isTiled = element => {
     const own = element.getBoundingClientRect()
-    const siblings = parentOf(element)?.children ?? []
+    const siblings = element.parentNode?.children ?? []
     for (let index = 0; index < Math.min(siblings.length, MAX_TILE_SCAN); index++) {
       const sibling = siblings[index]
       if (

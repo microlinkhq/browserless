@@ -115,16 +115,19 @@ const readStates = async (
     readCandidates,
     recordTransitions = async () => {},
     finishTransitions = async () => {},
-    onSettled = async () => {}
+    onSettled = async () => {},
+    isStopped = () => false
   }
 ) => {
   if (!backendNodeIds.length) return {}
+  if (isStopped()) throw new Error('Brand extraction stopped')
   const nodeIds = await toNodeIds(session, backendNodeIds)
   const base = await readCandidates()
   await onSettled(BASE_STATE)
   const forcedByState = {}
   const unreadable = new Set()
   for (const [state, pseudoClasses] of Object.entries(FORCED_STATES)) {
+    if (isStopped()) throw new Error('Brand extraction stopped')
     await recordTransitions()
     try {
       for (const candidate of await forceOn(session, nodeIds, pseudoClasses)) {

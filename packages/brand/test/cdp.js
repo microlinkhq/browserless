@@ -128,6 +128,39 @@ const recordingSession = ({ missing = [] } = {}) => {
   }
 }
 
+const forced = sent =>
+  sent.filter(
+    ({ method, params }) => method === 'CSS.forcePseudoState' && params.forcedPseudoClasses.length
+  )
+
+test('a stopped extraction forces no further state', async t => {
+  const session = recordingSession()
+  let stopped = false
+  await t.throwsAsync(
+    readStates(session, {
+      backendNodeIds: [1],
+      readCandidates: async () => {
+        stopped = true
+        return [{}]
+      },
+      isStopped: () => stopped
+    })
+  )
+  t.is(forced(session.sent).length, 0)
+})
+
+test('a stopped extraction pushes no node', async t => {
+  const session = recordingSession()
+  await t.throwsAsync(
+    readStates(session, {
+      backendNodeIds: [1],
+      readCandidates: async () => [],
+      isStopped: () => true
+    })
+  )
+  t.deepEqual(session.sent, [])
+})
+
 test('a candidate the page replaced is left out instead of failing every state', async t => {
   const session = recordingSession({ missing: [2] })
   let call = 0

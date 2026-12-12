@@ -4,6 +4,7 @@ const { default: test } = require('ava')
 
 const deriveTypography = require('../../src/derive/typography')
 const { raw, style } = require('./_fixture')
+const { assertLinear } = require('../_linear')
 
 test('font family names drop builder hashes, aliases and quotes', t => {
   t.is(deriveTypography.cleanFamily('__Inter_a1b2c3'), 'Inter')
@@ -297,52 +298,56 @@ test('font files are capped at twelve', t => {
 
 test('thousands of giant font stacks derive in linear time', t => {
   const stack = index => `${String(index).padStart(6, '0')}${', X'.repeat(10000)}, sans-serif`
-  const families = Array.from({ length: 2000 }, (_, index) => [stack(index), 10])
-  const textStyles = families.map(([family]) => [style({ family }), 10])
-  const faces = families.map((_, index) => ({
-    family: `${'F'.repeat(20000)}${index}`,
-    weight: '400',
-    style: 'normal',
-    loaded: true
-  }))
-  const started = Date.now()
-  const { fonts } = deriveTypography(raw({ families, textStyles, fonts: faces }))
-  t.true(Date.now() - started < 1000, `took ${Date.now() - started}ms`)
+  const inputOf = scale => {
+    const families = Array.from({ length: 2000 * scale }, (_, index) => [stack(index), 10])
+    const textStyles = families.map(([family]) => [style({ family }), 10])
+    const fonts = families.map((_, index) => ({
+      family: `${'F'.repeat(20000)}${index}`,
+      weight: '400',
+      style: 'normal',
+      loaded: true
+    }))
+    return raw({ families, textStyles, fonts })
+  }
+  assertLinear(t, scale => {
+    const input = inputOf(scale)
+    return () => deriveTypography(input)
+  })
+  const { fonts } = deriveTypography(inputOf(1))
   t.true(fonts.every(({ fallbacks }) => fallbacks.join(', ').length <= 1000))
 })
 
 test('builder-hash-shaped family names clean in linear time', t => {
   const family = index => `__${'_'.repeat(490)}${'a'.repeat(490)}!${index}`
-  const fontFaces = Array.from({ length: 1000 }, (_, index) => ({
-    family: family(index),
-    url: `https://example.com/${index}.woff2`,
-    format: 'woff2',
-    weight: '400',
-    style: 'normal',
-    unicodeRange: null
-  }))
-  const fonts = fontFaces
-    .slice(0, 200)
-    .map(({ family }) => ({ family, weight: '400', style: 'normal', loaded: true }))
-  const started = Date.now()
-  deriveTypography(raw({ fonts }), { fontFaces })
-  t.true(Date.now() - started < 150, `took ${Date.now() - started}ms`)
+  assertLinear(t, scale => {
+    const fontFaces = Array.from({ length: 1000 * scale }, (_, index) => ({
+      family: family(index),
+      url: `https://example.com/${index}.woff2`,
+      format: 'woff2',
+      weight: '400',
+      style: 'normal',
+      unicodeRange: null
+    }))
+    const fonts = fontFaces
+      .slice(0, 200)
+      .map(({ family }) => ({ family, weight: '400', style: 'normal', loaded: true }))
+    return () => deriveTypography(raw({ fonts }), { fontFaces })
+  })
 })
 
 test('thousands of giant stylesheet face families derive in linear time', t => {
-  const fontFaces = Array.from({ length: 1000 }, (_, index) => ({
-    family: `${'F'.repeat(20000)}${index}`,
-    url: `https://example.com/${index}.woff2`,
-    format: 'woff2',
-    weight: '400',
-    style: 'normal',
-    unicodeRange: null
-  }))
-  const started = Date.now()
-  deriveTypography(raw({ families: [['Inter, sans-serif', 100]], textStyles: [[style(), 100]] }), {
-    fontFaces
+  const input = raw({ families: [['Inter, sans-serif', 100]], textStyles: [[style(), 100]] })
+  assertLinear(t, scale => {
+    const fontFaces = Array.from({ length: 1000 * scale }, (_, index) => ({
+      family: `${'F'.repeat(20000)}${index}`,
+      url: `https://example.com/${index}.woff2`,
+      format: 'woff2',
+      weight: '400',
+      style: 'normal',
+      unicodeRange: null
+    }))
+    return () => deriveTypography(input, { fontFaces })
   })
-  t.true(Date.now() - started < 150, `took ${Date.now() - started}ms`)
 })
 
 test('the body font keeps its role when an inline code element is set in it', t => {

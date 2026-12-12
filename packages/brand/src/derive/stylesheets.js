@@ -53,6 +53,7 @@ const MAX_BREAKPOINT_PX = 4000
 
 const toBreakpoints = preludes => {
   const widths = [...preludes]
+    .flatMap(screenQueries)
     .flatMap(mediaWidths)
     .filter(width => width.px > 0 && width.px <= MAX_BREAKPOINT_PX)
   const mins = new Set(widths.filter(({ kind }) => kind === MIN).map(width => width.px))
@@ -68,10 +69,10 @@ const toBreakpoints = preludes => {
 const MEDIA_RULE = /^@media\b/i
 const PRINT_QUERY = /^(?:only\s+)?print\b/i
 
-const isPrintOnly = prelude =>
-  splitTopLevel(prelude.replace(MEDIA_RULE, '')).every(query => PRINT_QUERY.test(query.trim()))
+const screenQueries = prelude =>
+  splitTopLevel(prelude.replace(MEDIA_RULE, '')).filter(query => !PRINT_QUERY.test(query.trim()))
 
-const isMediaPrelude = prelude => MEDIA_RULE.test(prelude) && !isPrintOnly(prelude)
+const isMediaPrelude = prelude => MEDIA_RULE.test(prelude) && screenQueries(prelude).length > 0
 
 const resolveUrl = (url, base) => {
   try {

@@ -3,6 +3,7 @@
 const { default: test } = require('ava')
 
 const { parseBreakpoints, parseFontFaces, parseMotion } = require('../../src/derive/stylesheets')
+const { assertLinear } = require('../_linear')
 
 test('breakpoints read px, em and range syntax, deduplicated and ascending', t => {
   const css = `
@@ -135,6 +136,16 @@ test('transition delays, prefixed duplicates and custom properties are not durat
   t.deepEqual(parseMotion([css]), { durations: [200, 300, 400], easings: ['ease'] })
 })
 
+test('a width inside a print query of a mixed list is not a breakpoint', t => {
+  t.deepEqual(
+    parseBreakpoints([
+      '@media print and (min-width: 600px), screen and (min-width: 900px) { a { color: red } }',
+      '@media only print and (max-width: 500px), (width >= 1200px) { a { color: red } }'
+    ]),
+    [900, 1200]
+  )
+})
+
 test('print-only media queries are not breakpoints', t => {
   const css =
     '@media print and (max-width: 600px) { a { color: red } } @media screen and (min-width: 768px) { a { color: red } }'
@@ -143,18 +154,25 @@ test('print-only media queries are not breakpoints', t => {
 
 test('hostile stylesheets parse in linear time', t => {
   const hostile = [
-    '@media '.repeat(40000),
-    '@font-face{'.repeat(40000),
-    '/* '.repeat(40000),
-    '('.repeat(300000),
-    '"'.repeat(300000)
+    ['@media ', 40000],
+    ['@font-face{', 40000],
+    ['/* ', 40000],
+    ['(', 300000],
+    ['"', 300000]
   ]
-  for (const text of hostile) {
-    const started = Date.now()
-    parseBreakpoints([text])
-    parseFontFaces([{ text, url: 'https://example.com/' }])
-    parseMotion([text])
-    t.true(Date.now() - started < 500, `${text.slice(0, 12)} took ${Date.now() - started}ms`)
+  for (const [unit, count] of hostile) {
+    assertLinear(
+      t,
+      scale => {
+        const text = unit.repeat(count * scale)
+        return () => {
+          parseBreakpoints([text])
+          parseFontFaces([{ text, url: 'https://example.com/' }])
+          parseMotion([text])
+        }
+      },
+      unit
+    )
   }
 })
 
@@ -185,20 +203,56 @@ test('a comment opener inside a string or an unquoted url is not a comment', t =
   t.deepEqual(parseMotion([css]).durations, [80])
 })
 
+test('any run of whitespace before an unquoted url keeps its comment opener inside the url', t => {
+  for (const space of ['', ' ', '  ', '\n\t  ']) {
+    const css = `b { background: url(${space}/img/*.png) } @media (min-width: 768px) { a { transition: color 80ms } }`
+    t.deepEqual(parseBreakpoints([css]), [768], JSON.stringify(space))
+    t.deepEqual(parseMotion([css]).durations, [80], JSON.stringify(space))
+  }
+})
+
+test('whitespace before a quoted url still lets the quote hide a comment opener', t => {
+  const css =
+    'b { background: url(  "/a).png") } /* @media (min-width: 999px) {} */ @media (min-width: 768px) {}'
+  t.deepEqual(parseBreakpoints([css]), [768])
+})
+
+test('a real comment after a url with only whitespace inside is still stripped', t => {
+  const css =
+    'b { background: url(   ) } /* @media (min-width: 999px) {} */ @media (min-width: 768px) {}'
+  t.deepEqual(parseBreakpoints([css]), [768])
+})
+
+test('urls opened over long whitespace runs parse in linear time', t => {
+  assertLinear(t, scale => {
+    const text = `a{background:url(${' '.repeat(1024 * 1024 * scale)}/*`.repeat(4)
+    return () => parseBreakpoints([text])
+  })
+})
+
 test('comma-heavy values, digit runs and long preludes parse in linear time', t => {
-  const inputs = [
-    `a{transition:${','.repeat(4 * 1024 * 1024)}}`,
-    Array.from({ length: 8000 }, (_, index) => `@media ${String(index).padStart(990, '9')}{}`).join(
-      ''
-    ),
-    `@media ${'('.repeat(200000)}{}`,
-    `a{transition:${'x'.repeat(4 * 1024 * 1024)}}`
-  ]
-  for (const text of inputs) {
-    const started = Date.now()
-    parseBreakpoints([text])
-    parseMotion([text])
-    t.true(Date.now() - started < 1000, `${text.slice(0, 16)} took ${Date.now() - started}ms`)
+  const inputs = {
+    commas: scale => `a{transition:${','.repeat(4 * 1024 * 1024 * scale)}}`,
+    digits: scale =>
+      Array.from(
+        { length: 8000 * scale },
+        (_, index) => `@media ${String(index).padStart(990, '9')}{}`
+      ).join(''),
+    parentheses: scale => `@media ${'('.repeat(200000 * scale)}{}`,
+    letters: scale => `a{transition:${'x'.repeat(4 * 1024 * 1024 * scale)}}`
+  }
+  for (const [name, input] of Object.entries(inputs)) {
+    assertLinear(
+      t,
+      scale => {
+        const text = input(scale)
+        return () => {
+          parseBreakpoints([text])
+          parseMotion([text])
+        }
+      },
+      name
+    )
   }
 })
 
@@ -258,10 +312,14 @@ test('commas and parentheses inside quoted names or urls do not break the source
 test('unclosed easing functions inside quoted transitions parse in linear time', t => {
   for (const opener of ['steps(', 'cubic-bezier(']) {
     const block = `a{transition:1s "${opener.repeat(Math.floor(1900 / opener.length))}"}`
-    const text = block.repeat(Math.floor((2 * 1024 * 1024) / block.length))
-    const started = Date.now()
-    parseMotion([text])
-    t.true(Date.now() - started < 150, `${opener} took ${Date.now() - started}ms`)
+    assertLinear(
+      t,
+      scale => {
+        const text = block.repeat(Math.floor((2 * 1024 * 1024 * scale) / block.length))
+        return () => parseMotion([text])
+      },
+      opener
+    )
   }
 })
 
