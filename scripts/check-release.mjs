@@ -7,17 +7,18 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const FORCE_PUBLISH = '--force-publish'
 const PUBLISHED_DEPENDENCY_FIELDS = ['dependencies', 'optionalDependencies', 'peerDependencies']
 
-const EXACT_VERSION = /^\d+\.\d+\.\d+$/
+const EXACT_VERSION = /^\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?$/
+const WORKSPACE_EXACT_RANGES = ['', '*']
 
 const isPin = spec => {
   const range = spec.replace(/^workspace:/, '')
-  return range === '*' || EXACT_VERSION.test(range)
+  return WORKSPACE_EXACT_RANGES.includes(range) || EXACT_VERSION.test(range)
 }
 
 const isFlag = arg => arg === undefined || arg.startsWith('-')
 
 export const forcePublishOf = releaseScript => {
-  const args = releaseScript.split(/\s+/)
+  const args = releaseScript.trim().split(/\s+/)
   const index = args.findIndex(arg => arg === FORCE_PUBLISH || arg.startsWith(`${FORCE_PUBLISH}=`))
   if (index === -1) return undefined
   const [, names] = args[index].split('=')

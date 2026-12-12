@@ -92,6 +92,18 @@ test('a workspace star is published as the exact version, so it pins', async () 
   ])
 })
 
+test('a bare workspace protocol is published as the exact version, so it pins', async () => {
+  assert.deepEqual(findStalePins(await optionalPin('dependencies', 'workspace:')), [
+    'a release of core bumps goto but not pdf, which pins it'
+  ])
+})
+
+test('an exact prerelease version pins', async () => {
+  assert.deepEqual(findStalePins(await optionalPin('dependencies', 'workspace:1.0.0-beta.1+build.5')), [
+    'a release of core bumps goto but not pdf, which pins it'
+  ])
+})
+
 test('an open range accepts the new version, so it pins nothing', async () => {
   assert.deepEqual(findStalePins(await optionalPin('peerDependencies', '>=1')), [])
 })
@@ -99,6 +111,7 @@ test('an open range accepts the new version, so it pins nothing', async () => {
 test('force-publish is read from the release script', () => {
   assert.equal(forcePublishOf('lerna publish --yes --force-publish --sort'), true)
   assert.equal(forcePublishOf('lerna publish --yes --force-publish'), true)
+  assert.equal(forcePublishOf('lerna publish --yes --force-publish '), true)
   assert.equal(forcePublishOf('lerna publish --force-publish=core,pdf --yes'), 'core,pdf')
   assert.equal(forcePublishOf('lerna publish --force-publish core,pdf --yes'), 'core,pdf')
   assert.equal(forcePublishOf('lerna publish --yes --force-publisher'), undefined)
