@@ -431,18 +431,25 @@ module.exports = function createPaint () {
     }
   }
 
-  const openShadowRootsIn = scope =>
-    [...scope.querySelectorAll('*')].flatMap(element =>
-      element.shadowRoot ? [element.shadowRoot, ...openShadowRootsIn(element.shadowRoot)] : []
-    )
+  const openShadowRoots = () => {
+    const roots = []
+    const scopes = [document]
+    while (scopes.length) {
+      for (const element of scopes.pop().querySelectorAll('*')) {
+        if (element.shadowRoot) {
+          roots.push(element.shadowRoot)
+          scopes.push(element.shadowRoot)
+        }
+      }
+    }
+    return roots
+  }
 
   const animatesColor = animation =>
     animation.effect?.getKeyframes().some(keyframe => 'color' in keyframe)
 
   const pageColorAnimations = forThisTask(() =>
-    [document, ...openShadowRootsIn(document)]
-      .flatMap(scope => scope.getAnimations())
-      .filter(animatesColor)
+    [document, ...openShadowRoots()].flatMap(scope => scope.getAnimations()).filter(animatesColor)
   )
 
   const flatChildrenOf = element => {
@@ -461,11 +468,18 @@ module.exports = function createPaint () {
 
   const PSEUDO_TARGETS = [null, ...PSEUDO_ELEMENTS]
 
-  const transitionsUnder = element =>
-    flatChildrenOf(element).some(
-      child =>
-        PSEUDO_TARGETS.some(pseudo => hasTransition(child, pseudo)) || transitionsUnder(child)
-    )
+  const MAX_TRANSITION_SCAN = 5000
+
+  const transitionsUnder = target => {
+    const pending = flatChildrenOf(target)
+    for (let scanned = 0; pending.length; scanned++) {
+      if (scanned === MAX_TRANSITION_SCAN) return true
+      const element = pending.pop()
+      if (PSEUDO_TARGETS.some(pseudo => hasTransition(element, pseudo))) return true
+      for (const child of flatChildrenOf(element)) pending.push(child)
+    }
+    return false
+  }
 
   const transitionsUnderTarget = forThisTask(() => new Map())
 

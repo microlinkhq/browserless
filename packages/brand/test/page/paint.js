@@ -577,6 +577,46 @@ test('a color animation is not seeked when a transition under it would react, an
   t.deepEqual(transitionsAfter, transitionsBefore)
 })
 
+test('a color animation over more elements than the transition scan covers is read as it shows', async t => {
+  const { run } = await openDocument(
+    t,
+    `<section id="deep" style="color:#FF0000;border:2px solid;animation:shift 100s linear paused">${'<span>'.repeat(
+      20000
+    )}text${'</span>'.repeat(20000)}</section>
+    <section id="wide" style="color:#FF0000;border:2px solid;animation:shift 100s linear paused">${'<i></i>'.repeat(
+      5001
+    )}</section>
+    <section id="within" style="color:#FF0000;border:2px solid;animation:shift 100s linear paused">${'<i></i>'.repeat(
+      5000
+    )}</section>`,
+    '<style>@keyframes shift { to { color: #0000FF } }</style>'
+  )
+  const read = await run((_, { createPaint }) => {
+    const { settledStyle, toHex } = createPaint()
+    const borderOf = id => toHex(settledStyle(document.getElementById(id)).borderTopColor)
+    return { deep: borderOf('deep'), wide: borderOf('wide'), within: borderOf('within') }
+  })
+  t.deepEqual(read, { deep: '#FF0000', wide: '#FF0000', within: '#0000FF' })
+})
+
+test('shadow trees nested thousands deep are searched for color animations without exhausting the stack', async t => {
+  const { run } = await openDocument(t, '<div id="top"></div>')
+  const read = await run((_, { createPaint }) => {
+    let host = document.getElementById('top')
+    for (let depth = 0; depth < 6000; depth++) {
+      const root = host.attachShadow({ mode: 'open' })
+      root.innerHTML = '<div></div>'
+      host = root.firstChild
+    }
+    host.attachShadow({ mode: 'open' }).innerHTML =
+      '<style>@keyframes shift { to { color: #0000FF } }</style><p style="color:#FF0000;border:2px solid;animation:shift 100s linear paused">text</p>'
+    const { settledStyle, toHex } = createPaint()
+    const paragraph = host.shadowRoot.querySelector('p')
+    return toHex(settledStyle(paragraph).borderTopColor)
+  })
+  t.is(read, '#0000FF')
+})
+
 test('a color animation that already finished is read without being replayed', async t => {
   const { page, run } = await openDocument(
     t,
