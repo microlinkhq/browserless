@@ -1,6 +1,6 @@
 'use strict'
 
-module.exports = ({ documentKey }, { ownTextNodes, ownTextLength }) => {
+module.exports = ({ documentKey }, { ownTextNodes, ownTextLength, lengthIn, lengthTokens }) => {
   const MIN_PAINTED_SHARE = 0.5
 
   const parentOf = element => element.parentElement ?? element.getRootNode().host ?? null
@@ -89,22 +89,13 @@ module.exports = ({ documentKey }, { ownTextNodes, ownTextLength }) => {
     return visibleArea(bounded) > 0 ? { ...bounded, top: -Infinity, bottom: Infinity } : bounded
   }
 
-  const lengthIn = (token, reference) => {
-    if (token === '0') return 0
-    if (token.endsWith('%')) return (parseFloat(token) / 100) * reference
-    return token.endsWith('px') ? parseFloat(token) : NaN
-  }
-
   const shapeCenter = (position, rect) => {
-    const [x = '50%', y = '50%'] = position ? position.trim().split(/\s+/) : []
+    const [x = '50%', y = '50%'] = position ? lengthTokens(position) : []
     return [rect.left + lengthIn(x, rect.width), rect.top + lengthIn(y, rect.height)]
   }
 
   const insetBox = (values, rect) => {
-    const [top, right = top, bottom = top, left = right] = values
-      .split(' round ')[0]
-      .trim()
-      .split(/\s+/)
+    const [top, right = top, bottom = top, left = right] = lengthTokens(values.split(' round ')[0])
     return {
       left: rect.left + lengthIn(left, rect.width),
       top: rect.top + lengthIn(top, rect.height),
@@ -115,7 +106,7 @@ module.exports = ({ documentKey }, { ownTextNodes, ownTextLength }) => {
 
   const ellipseBox = (values, rect, isCircle) => {
     const [radii, position] = values.split(' at ')
-    const [first, second = first] = radii.trim().split(/\s+/)
+    const [first, second = first] = lengthTokens(radii)
     const circleReference = Math.hypot(rect.width, rect.height) / Math.SQRT2
     const radiusX = lengthIn(first, isCircle ? circleReference : rect.width)
     const radiusY = isCircle ? radiusX : lengthIn(second, rect.height)
@@ -127,7 +118,7 @@ module.exports = ({ documentKey }, { ownTextNodes, ownTextLength }) => {
     const points = values
       .replace(/^(nonzero|evenodd),/, '')
       .split(',')
-      .map(point => point.trim().split(/\s+/))
+      .map(lengthTokens)
       .map(([x, y]) => [rect.left + lengthIn(x, rect.width), rect.top + lengthIn(y, rect.height)])
     const xs = points.map(([x]) => x)
     const ys = points.map(([, y]) => y)

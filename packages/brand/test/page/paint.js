@@ -1,0 +1,276 @@
+'use strict'
+
+const { default: test } = require('ava')
+
+const { openDocument, screenshotOf } = require('./_page')
+
+const FILL = '#533AFD'
+const OVERLAY = '#E11D48'
+const BLANK = '#FFFFFF'
+const BELOW = 'z-index:-1;position:absolute;inset:0'
+
+const STACKING_TRIGGERS = {
+  'position relative with a z-index': 'position:relative;z-index:0',
+  'position fixed': 'position:fixed',
+  'position sticky': 'position:sticky;top:0',
+  opacity: 'opacity:0.999',
+  transform: 'transform:translateZ(0)',
+  translate: 'translate:0px',
+  rotate: 'rotate:0deg',
+  scale: 'scale:1',
+  filter: 'filter:brightness(1)',
+  'backdrop-filter': 'backdrop-filter:blur(0px)',
+  perspective: 'perspective:100px',
+  'clip-path': 'clip-path:inset(0)',
+  'mask-image': 'mask-image:linear-gradient(#000,#000)',
+  'mask-box-image': '-webkit-mask-box-image:linear-gradient(#000,#000)',
+  'mix-blend-mode': 'mix-blend-mode:multiply',
+  isolation: 'isolation:isolate',
+  'contain layout': 'contain:layout',
+  'contain paint': 'contain:paint',
+  'contain strict': 'contain:strict',
+  'contain content': 'contain:content',
+  ...Object.fromEntries(
+    [
+      'opacity',
+      'transform',
+      'translate',
+      'rotate',
+      'scale',
+      'filter',
+      'backdrop-filter',
+      'perspective',
+      'clip-path',
+      'mask',
+      'mask-image',
+      'isolation',
+      'mix-blend-mode',
+      'contain',
+      'view-transition-name',
+      'position'
+    ].map(property => [`will-change ${property}`, `will-change:${property}`])
+  ),
+  'will-change listing several properties': 'will-change:left, opacity',
+  'view-transition-name': 'view-transition-name:probe'
+}
+
+const NOT_STACKING = {
+  nothing: '',
+  'position relative without a z-index': 'position:relative',
+  'a z-index on a static box': 'z-index:1',
+  'overflow hidden': 'overflow:hidden',
+  'contain size': 'contain:size',
+  'will-change scroll-position': 'will-change:scroll-position',
+  'will-change z-index': 'will-change:z-index',
+  'container-type size': 'container-type:size',
+  'container-type inline-size': 'container-type:inline-size',
+  'will-change contents': 'will-change:contents'
+}
+
+const OVERLAYS = [
+  ...Object.entries(STACKING_TRIGGERS).map(([name, target]) => ({
+    name: `a pseudo-element below a box that is a stacking context by ${name}`,
+    target,
+    pseudo: BELOW
+  })),
+  ...Object.entries(NOT_STACKING).map(([name, target]) => ({
+    name: `a pseudo-element below a box with ${name}`,
+    target,
+    pseudo: BELOW
+  })),
+  {
+    name: 'a pseudo-element below a flex item with a z-index',
+    wrap: 'display:flex',
+    target: 'z-index:1',
+    pseudo: BELOW
+  },
+  {
+    name: 'a pseudo-element below a grid item with a z-index',
+    wrap: 'display:grid',
+    target: 'z-index:1',
+    pseudo: BELOW
+  },
+  { name: 'a pseudo-element at z-index 0', pseudo: 'position:absolute;inset:0;z-index:0' },
+  { name: 'a pseudo-element without a z-index', pseudo: 'position:absolute;inset:0' },
+  {
+    name: 'a static pseudo-element with a negative z-index',
+    target: 'display:block',
+    pseudo: 'display:block;height:100%;z-index:-1'
+  },
+  {
+    name: 'a pseudo-element that is a flex item with a negative z-index',
+    target: 'display:flex',
+    pseudo: 'width:100%;height:100%;z-index:-1'
+  },
+  {
+    name: 'a pseudo-element moved off by left',
+    pseudo: 'position:absolute;top:0;left:-100%;width:100%;height:100%'
+  },
+  {
+    name: 'a pseudo-element moved off by a translate percentage',
+    pseudo: 'position:absolute;inset:0;translate:-101% 0'
+  },
+  {
+    name: 'a pseudo-element moved off by a translate calc',
+    pseudo: 'position:absolute;inset:0;translate:calc(-100% - 2px) 0'
+  },
+  {
+    name: 'a pseudo-element moved down by a translate percentage',
+    pseudo: 'position:absolute;inset:0;translate:0 101%'
+  },
+  {
+    name: 'a pseudo-element nudged by translate',
+    pseudo: 'position:absolute;inset:0;translate:2px 0'
+  },
+  {
+    name: 'a pseudo-element moved off by a transform percentage',
+    pseudo: 'position:absolute;inset:0;transform:translateX(-101%)'
+  }
+]
+
+const overlayDocument = cases =>
+  `<style>
+    .grid { display:flex; flex-wrap:wrap; gap:20px; padding:20px }
+    .w { position:relative; overflow:hidden; width:120px; height:40px }
+    .t { width:120px; height:40px; background:${FILL} }
+    .t::before { content:''; background:${OVERLAY} }
+    ${cases
+      .map(
+        ({ wrap = '', target = '', pseudo = '' }, index) =>
+          `.w${index} { ${wrap} } .t${index} { ${target} } .t${index}::before { ${pseudo} }`
+      )
+      .join('\n')}
+  </style><div class="grid">${cases
+    .map((_, index) => `<div class="w w${index}"><div class="t t${index}"></div></div>`)
+    .join('')}</div>`
+
+test('a covering pseudo-element is the fill exactly when it paints over the background', async t => {
+  const { page, run } = await openDocument(t, overlayDocument(OVERLAYS))
+  const read = await run((_, { createPaint }) => {
+    const { controlFill } = createPaint()
+    return [...document.querySelectorAll('.t')].map(element => {
+      const rect = element.getBoundingClientRect()
+      return {
+        fill: controlFill(element, window.getComputedStyle(element), rect),
+        center: [rect.left + rect.width / 2, rect.top + rect.height / 2],
+        inView: rect.bottom <= window.innerHeight && rect.right <= window.innerWidth
+      }
+    })
+  })
+  const paintedAt = await screenshotOf(page)
+  const mismatches = OVERLAYS.flatMap(({ name }, index) => {
+    const { fill, center, inView } = read[index]
+    const painted = paintedAt(...center, [FILL, OVERLAY])
+    return inView && fill === painted ? [] : [{ name, fill, painted, inView }]
+  })
+  t.deepEqual(mismatches, [])
+})
+
+const PAINT_REMOVERS = {
+  nothing: '',
+  'filter opacity(0)': 'filter:opacity(0)',
+  'filter opacity(0.05)': 'filter:opacity(0.05)',
+  'filter brightness(1)': 'filter:brightness(1)',
+  'a fully transparent mask': 'mask-image:linear-gradient(transparent,transparent)',
+  'a mask transparent only at the edge':
+    'mask-image:linear-gradient(90deg,transparent 0 10%,#000 10%)',
+  'an image mask beside a transparent gradient':
+    "mask-image:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1' height='1'%3E%3Crect width='1' height='1'/%3E%3C/svg%3E\"),linear-gradient(transparent,transparent)",
+  'a clip-path inset to nothing': 'clip-path:inset(0 100% 0 0)',
+  'a clip-path inset to nothing by calc': 'clip-path:inset(0 calc(50% + 60px) 0 0)',
+  'a clip-path inset by calc that keeps the box': 'clip-path:inset(0 calc(50% - 60px) 0 0)',
+  'a zero-radius circle': 'clip-path:circle(0px)'
+}
+
+test('a box is clipped away exactly when nothing of it is painted', async t => {
+  const names = Object.keys(PAINT_REMOVERS)
+  const { page, run } = await openDocument(
+    t,
+    `<style>
+      .grid { display:flex; flex-wrap:wrap; gap:20px; padding:20px }
+      .r { width:120px; height:40px; background:${OVERLAY} }
+      ${names.map((name, index) => `.r${index} { ${PAINT_REMOVERS[name]} }`).join('\n')}
+    </style><div class="grid">${names
+      .map((_, index) => `<div class="r r${index}"></div>`)
+      .join('')}</div>`
+  )
+  await page.evaluate(() => new Promise(resolve => setTimeout(resolve, 100)))
+  const read = await run((_, { createPaint }) => {
+    const { isClippedAway } = createPaint()
+    return [...document.querySelectorAll('.r')].map(element => {
+      const rect = element.getBoundingClientRect()
+      return {
+        clipped: isClippedAway(element, window.getComputedStyle(element)),
+        center: [rect.left + rect.width / 2, rect.top + rect.height / 2]
+      }
+    })
+  })
+  const paintedAt = await screenshotOf(page)
+  const mismatches = names.flatMap((name, index) => {
+    const { clipped, center } = read[index]
+    const blank = paintedAt(...center, [OVERLAY, BLANK]) === BLANK
+    return clipped === blank ? [] : [{ name, clipped, blank }]
+  })
+  t.deepEqual(mismatches, [])
+})
+
+test('a color still animating is read at its end, and so is everything that follows it', async t => {
+  const { run } = await openDocument(
+    t,
+    `<p id="follows" style="color:#FF0000;border:2px solid;outline:2px solid;box-shadow:0 0 0 2px;background-color:currentcolor;animation:shift 100s linear">text</p>
+    <p id="own" style="color:#FF0000;-webkit-text-fill-color:#00FF00;border:2px solid #00FF00;animation:shift 100s linear">text</p>
+    <p id="clear" style="color:rgba(0, 0, 0, 0)">text</p>
+    <p id="glow" style="color:#FF0000;box-shadow:0 0 0 2px;animation:shift 100s linear, glow 100s linear">text</p>`,
+    '<style>@keyframes shift { to { color: #0000FF } } @keyframes glow { to { box-shadow: 0 0 0 4px #00FF00 } }</style>'
+  )
+  const read = await run((_, { createPaint }) => {
+    const { settledStyle, textPaint, toHex, shadow } = createPaint()
+    const of = id => {
+      const style = settledStyle(document.getElementById(id))
+      return {
+        text: textPaint(style),
+        background: toHex(style.backgroundColor),
+        border: toHex(style.borderTopColor),
+        outline: toHex(style.outlineColor),
+        shadow: shadow(style.boxShadow)
+      }
+    }
+    return {
+      follows: of('follows'),
+      own: of('own'),
+      clear: of('clear').text,
+      glow: of('glow').shadow
+    }
+  })
+  t.deepEqual(read.follows, {
+    text: '#0000FF',
+    background: '#0000FF',
+    border: '#0000FF',
+    outline: '#0000FF',
+    shadow: '#0000FF 0px 0px 0px 2px'
+  })
+  t.is(read.own.text, '#00FF00')
+  t.is(read.own.border, '#00FF00')
+  t.is(read.clear, null)
+  t.is(read.glow, '#00FF00 0px 0px 0px 4px')
+})
+
+test("a pseudo-element's settled style ignores the animations of its element and of other pseudo-elements", async t => {
+  const { run } = await openDocument(
+    t,
+    `<style>
+      @keyframes fade { to { opacity: 0 } }
+      @keyframes tint { to { background-color: #0000FF } }
+      #box { width:100px; height:40px; animation: fade 100s linear }
+      #box::before { content:''; display:block; height:10px; background:#FF0000; animation: tint 100s linear }
+      #box::after { content:''; display:block; height:10px; animation: fade 100s linear }
+      #child::before { content:''; display:block; height:10px; animation: fade 100s linear }
+    </style><div id="box"><div id="child"></div></div>`
+  )
+  const read = await run((_, { createPaint }) => {
+    const { settledStyle } = createPaint()
+    const style = settledStyle(document.getElementById('box'), '::before')
+    return { opacity: style.opacity, background: style.backgroundColor }
+  })
+  t.deepEqual(read, { opacity: '1', background: 'rgb(0, 0, 255)' })
+})

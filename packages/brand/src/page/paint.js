@@ -74,7 +74,9 @@ module.exports = function createPaint () {
       style.backgroundImage === 'none' ||
       style.backgroundClip === 'text' ||
       !gradientCoversBox(style)
-    ) { return null }
+    ) {
+      return null
+    }
     const stop = style.backgroundImage.match(SINGLE_COLOR_FUNCTION)
     return stop ? toHex(stop[0]) : null
   }
@@ -104,16 +106,32 @@ module.exports = function createPaint () {
 
   const UNCLIPPED_INSET = /^inset\(0(?:px|%)?(?: 0(?:px|%)?){0,3}(?: round [^)]*)?\)$/
   const ZERO_RADIUS_SHAPE = /^(?:circle|ellipse)\((?:0(?:px|%)?\b(?!\.))/
-  const INSET_SHAPE = /^inset\(([^)]*?)(?:\s+round\b[^)]*)?\)$/
+  const INSET_SHAPE = /^inset\((.*?)(?:\s+round\b.*)?\)$/
   const HIDDEN_RECT_CLIP = /^rect\(0px,? 0px,? 0px,? 0px\)$/
   const FILTER_OPACITY = /opacity\(([\d.]+)(%?)\)/g
   const TRANSPARENT_COLOR = /^(?:transparent|rgba\([^)]*,\s*0\)|#[\da-f]{6}00)$/i
   const PERCENT = 100
 
-  const isUnclipped = clipPath => clipPath === 'none' || UNCLIPPED_INSET.test(clipPath)
+  const LENGTH_TERM = /[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:px|%)/gi
+  const CALC = /^calc\((.*)\)$/
+  const SPACED_OPERATOR = /\s+([+-])\s+/g
 
-  const toPixels = (length, size) =>
-    length.endsWith('%') ? (parseFloat(length) * size) / PERCENT : parseFloat(length) || 0
+  const lengthIn = (token, reference) => {
+    const body = token.replace(CALC, '$1').replace(/\s+/g, '')
+    const terms = body.match(LENGTH_TERM)
+    if (!terms || terms.join('') !== body) return NaN
+    return terms.reduce(
+      (sum, term) =>
+        sum + (term.endsWith('%') ? (parseFloat(term) * reference) / PERCENT : parseFloat(term)),
+      0
+    )
+  }
+
+  const pixelsIn = (token, reference) => lengthIn(token, reference) || 0
+
+  const lengthTokens = value => value.trim().replace(SPACED_OPERATOR, '$1').split(/\s+/)
+
+  const isUnclipped = clipPath => clipPath === 'none' || UNCLIPPED_INSET.test(clipPath)
 
   const insetEdges = values => {
     const [top, right = top, bottom = top, left = right] = values
@@ -123,10 +141,10 @@ module.exports = function createPaint () {
   const isInsetToNothing = (clipPath, width, height) => {
     const match = clipPath.match(INSET_SHAPE)
     if (!match) return false
-    const { top, right, bottom, left } = insetEdges(match[1].trim().split(/\s+/))
+    const { top, right, bottom, left } = insetEdges(lengthTokens(match[1]))
     return (
-      toPixels(left, width) + toPixels(right, width) >= width ||
-      toPixels(top, height) + toPixels(bottom, height) >= height
+      pixelsIn(left, width) + pixelsIn(right, width) >= width ||
+      pixelsIn(top, height) + pixelsIn(bottom, height) >= height
     )
   }
 
@@ -147,11 +165,14 @@ module.exports = function createPaint () {
 
   const maskColors = mask => [...mask.matchAll(COLOR_FUNCTION)].map(([color]) => color)
 
-  const isMaskedOut = mask =>
-    mask !== 'none' &&
-    !mask.includes('url(') &&
-    (maskColors(mask).length > 0 || mask.includes('transparent')) &&
-    maskColors(mask).every(color => TRANSPARENT_COLOR.test(color.replace(/\s+/g, ' ')))
+  const isMaskedOut = mask => {
+    const colors = maskColors(mask)
+    return (
+      !mask.includes('url(') &&
+      colors.length > 0 &&
+      colors.every(color => TRANSPARENT_COLOR.test(color.replace(/\s+/g, ' ')))
+    )
+  }
 
   const removesPaint = (style, width, height) =>
     isClippedToNothing(style, width, height) ||
@@ -170,10 +191,9 @@ module.exports = function createPaint () {
 
   const offset = value => parseFloat(value) || 0
 
-  const individualTranslation = translate => {
-    if (!translate || translate === 'none') return [0, 0]
-    const [x = '0', y = '0'] = translate.split(/\s+/)
-    return [parseFloat(x) || 0, parseFloat(y) || 0]
+  const individualTranslation = (translate, width, height) => {
+    const [x = '0px', y = '0px'] = lengthTokens(translate)
+    return [pixelsIn(x, width), pixelsIn(y, height)]
   }
 
   const individualScale = scale => {
@@ -184,12 +204,12 @@ module.exports = function createPaint () {
 
   const coversElement = (style, rect) => {
     if (!isPainted(style)) return false
-    const [translateX, translateY] = transformTranslation(style.transform)
-    const [individualX, individualY] = individualTranslation(style.translate)
-    const x = translateX + individualX + offset(style.left) + offset(style.marginLeft)
-    const y = translateY + individualY + offset(style.top) + offset(style.marginTop)
     const width = parseFloat(style.width) || 0
     const height = parseFloat(style.height) || 0
+    const [translateX, translateY] = transformTranslation(style.transform)
+    const [individualX, individualY] = individualTranslation(style.translate, width, height)
+    const x = translateX + individualX + offset(style.left) + offset(style.marginLeft)
+    const y = translateY + individualY + offset(style.top) + offset(style.marginTop)
     const scale = transformScale(style.transform) * individualScale(style.scale)
     return (
       width * height * scale * visibleShare(x, width) * visibleShare(y, height) >=
@@ -208,21 +228,67 @@ module.exports = function createPaint () {
     })
 
   const isOpaqueHex = hex => hex.length === OPAQUE_HEX_LENGTH
-  const isStackingContext = style =>
-    (style.position !== 'static' && style.zIndex !== 'auto') ||
-    style.isolation === 'isolate' ||
-    style.transform !== 'none' ||
-    Number(style.opacity) < 1
+  const FLEX_OR_GRID = /flex|grid/
+  const ALWAYS_STACKED_POSITIONS = new Set(['fixed', 'sticky'])
+  const STACKED_UNLESS_NONE = [
+    'transform',
+    'translate',
+    'rotate',
+    'scale',
+    'filter',
+    'backdropFilter',
+    'perspective',
+    'clipPath',
+    'maskImage',
+    'webkitMaskBoxImageSource',
+    'viewTransitionName'
+  ]
+  const STACKING_CONTAIN = /layout|paint|strict|content/
+  const STACKING_WILL_CHANGE = new Set([
+    'opacity',
+    'transform',
+    'translate',
+    'rotate',
+    'scale',
+    'filter',
+    'backdrop-filter',
+    'perspective',
+    'clip-path',
+    'mask',
+    'mask-image',
+    'isolation',
+    'mix-blend-mode',
+    'contain',
+    'view-transition-name',
+    'position'
+  ])
 
-  const paintsAboveBackground = (pseudoStyle, style) =>
-    pseudoStyle.zIndex === 'auto' || Number(pseudoStyle.zIndex) >= 0 || isStackingContext(style)
+  const zIndexApplies = (style, container) =>
+    style.position !== 'static' || FLEX_OR_GRID.test(window.getComputedStyle(container).display)
+
+  const isStackingContext = (element, style) =>
+    ALWAYS_STACKED_POSITIONS.has(style.position) ||
+    (style.zIndex !== 'auto' &&
+      zIndexApplies(style, element.parentElement ?? element.getRootNode().host ?? element)) ||
+    Number(style.opacity) < 1 ||
+    STACKED_UNLESS_NONE.some(property => (style[property] ?? 'none') !== 'none') ||
+    style.mixBlendMode !== 'normal' ||
+    style.isolation === 'isolate' ||
+    STACKING_CONTAIN.test(style.contain) ||
+    style.willChange.split(/,\s*/).some(property => STACKING_WILL_CHANGE.has(property))
+
+  const paintsAboveBackground = (pseudoStyle, element, style) =>
+    Number(pseudoStyle.zIndex) >= 0 ||
+    pseudoStyle.zIndex === 'auto' ||
+    !zIndexApplies(pseudoStyle, element) ||
+    isStackingContext(element, style)
 
   const overlayFill = (element, style, rect) =>
     coveringPseudoFills(element, rect).find(
       ({ fill, style: pseudoStyle }) =>
         isOpaqueHex(fill) &&
         Number(pseudoStyle.opacity) === 1 &&
-        paintsAboveBackground(pseudoStyle, style)
+        paintsAboveBackground(pseudoStyle, element, style)
     )?.fill ?? null
 
   const pseudoFill = (element, rect) => coveringPseudoFills(element, rect)[0]?.fill ?? null
@@ -251,12 +317,7 @@ module.exports = function createPaint () {
     pseudoFill(element, rect) ||
     childFill(element, rect)
 
-  const TRANSPARENT_ALPHA = /^#[\dA-F]{6}00$/i
-
-  const textPaint = style => {
-    const hex = toHex(style.webkitTextFillColor || style.color)
-    return hex && !TRANSPARENT_ALPHA.test(hex) ? hex : null
-  }
+  const textPaint = style => toHex(style.webkitTextFillColor)
 
   const labelColor = (element, style) => {
     if (ownTextLength(element) > 0) return textPaint(style)
@@ -302,15 +363,37 @@ module.exports = function createPaint () {
     const ends = {}
     for (const animation of animationsOf(element, pseudo)) {
       const keyframe = animation.effect?.getKeyframes().at(-1) ?? {}
-      for (const property of SETTLED_PROPERTIES) { if (property in keyframe) ends[property] = keyframe[property] }
+      for (const property of SETTLED_PROPERTIES) {
+        if (property in keyframe) ends[property] = keyframe[property]
+      }
     }
     return ends
   }
 
+  const CURRENT_COLOR_FOLLOWERS = [
+    'backgroundColor',
+    'borderTopColor',
+    'outlineColor',
+    'webkitTextFillColor'
+  ]
+
+  const followCurrentColor = (style, ends) => {
+    if (!('color' in ends)) return
+    for (const property of CURRENT_COLOR_FOLLOWERS) {
+      if (!(property in ends) && style[property] === style.color) ends[property] = ends.color
+    }
+    if (!('boxShadow' in ends) && style.boxShadow.includes(style.color)) {
+      ends.boxShadow = style.boxShadow.replaceAll(style.color, ends.color)
+    }
+  }
+
   const settledStyle = (element, pseudo = null) => {
     const style = window.getComputedStyle(element, pseudo)
-    if (style.animationName === 'none' && STILL_TRANSITION.test(style.transitionDuration)) { return style }
+    if (style.animationName === 'none' && STILL_TRANSITION.test(style.transitionDuration)) {
+      return style
+    }
     const ends = animationEnds(element, pseudo)
+    followCurrentColor(style, ends)
     return new Proxy(style, {
       get: (target, property) => {
         if (property in ends) return ends[property]
@@ -363,6 +446,8 @@ module.exports = function createPaint () {
     coveringChild,
     removesPaint,
     filterOpacity,
+    lengthIn,
+    lengthTokens,
     textPaint,
     isClippedAway,
     paintedOpacity,

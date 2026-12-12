@@ -169,7 +169,7 @@ module.exports = (
 
   const border = style => {
     const width = px(style.borderTopWidth)
-    if (width === 0 || style.borderTopStyle === 'none') return null
+    if (width === 0) return null
     const color = toHex(style.borderTopColor)
     return color ? `${width}px ${style.borderTopStyle} ${color}` : null
   }

@@ -9,7 +9,7 @@ module.exports = ({ candidatesKey }, { createPaint }) => {
     return color ? `${parseFloat(style.outlineWidth)}px ${style.outlineStyle} ${color}` : null
   }
 
-  const hasBorder = style => style.borderTopStyle !== 'none' && parseFloat(style.borderTopWidth) > 0
+  const hasBorder = style => parseFloat(style.borderTopWidth) > 0
 
   const read = element => {
     const style = settledStyle(element)
