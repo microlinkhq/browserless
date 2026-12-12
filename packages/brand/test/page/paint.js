@@ -85,6 +85,13 @@ const OVERLAYS = [
     pseudo: BELOW
   },
   {
+    name: 'a pseudo-element below a flex item, through a display contents box, with a z-index',
+    wrap: 'display:flex',
+    inner: true,
+    target: 'z-index:1',
+    pseudo: BELOW
+  },
+  {
     name: 'a pseudo-element below a grid item with a z-index',
     wrap: 'display:grid',
     target: 'z-index:1',
@@ -141,7 +148,12 @@ const overlayDocument = cases =>
       )
       .join('\n')}
   </style><div class="grid">${cases
-    .map((_, index) => `<div class="w w${index}"><div class="t t${index}"></div></div>`)
+    .map(({ inner }, index) => {
+      const target = `<div class="t t${index}"></div>`
+      return `<div class="w w${index}">${
+        inner ? `<div style="display:contents">${target}</div>` : target
+      }</div>`
+    })
     .join('')}</div>`
 
 test('a covering pseudo-element is the fill exactly when it paints over the background', async t => {
@@ -220,6 +232,8 @@ test('a color still animating is read at its end, and so is everything that foll
     `<p id="follows" style="color:#FF0000;border:2px solid;outline:2px solid;box-shadow:0 0 0 2px;background-color:currentcolor;animation:shift 100s linear">text</p>
     <p id="own" style="color:#FF0000;-webkit-text-fill-color:#00FF00;border:2px solid #00FF00;animation:shift 100s linear">text</p>
     <p id="clear" style="color:rgba(0, 0, 0, 0)">text</p>
+    <p id="coincides" style="color:#FF0000;-webkit-text-fill-color:#FF0000;border:2px solid #FF0000;animation:shift 100s linear">text</p>
+    <p id="paused" style="color:#FF0000;border:2px solid;animation:shift 100s linear paused">text</p>
     <p id="glow" style="color:#FF0000;box-shadow:0 0 0 2px;animation:shift 100s linear, glow 100s linear">text</p>`,
     '<style>@keyframes shift { to { color: #0000FF } } @keyframes glow { to { box-shadow: 0 0 0 4px #00FF00 } }</style>'
   )
@@ -239,6 +253,9 @@ test('a color still animating is read at its end, and so is everything that foll
       follows: of('follows'),
       own: of('own'),
       clear: of('clear').text,
+      coincides: of('coincides'),
+      paused: of('paused'),
+      stillAnimating: window.getComputedStyle(document.getElementById('follows')).color,
       glow: of('glow').shadow
     }
   })
@@ -253,6 +270,37 @@ test('a color still animating is read at its end, and so is everything that foll
   t.is(read.own.border, '#00FF00')
   t.is(read.clear, null)
   t.is(read.glow, '#00FF00 0px 0px 0px 4px')
+  t.like(read.coincides, { text: '#FF0000', border: '#FF0000' })
+  t.like(read.paused, { text: '#0000FF', border: '#0000FF' })
+  t.not(read.stillAnimating, 'rgb(0, 0, 255)')
+})
+
+test('a color animation that already finished is read without being replayed', async t => {
+  const { page, run } = await openDocument(
+    t,
+    '<p id="done" style="color:#FF0000;border:2px solid;animation:shift 1ms linear forwards">text</p>',
+    '<style>@keyframes shift { to { color: #0000FF } }</style>'
+  )
+  await page.evaluate(async () => {
+    const [animation] = document.getElementById('done').getAnimations()
+    await animation.finished
+    window.finishes = 0
+    animation.addEventListener('finish', () => window.finishes++)
+    document.getElementById('done').addEventListener('animationend', () => window.finishes++)
+  })
+  const read = await run((_, { createPaint }) => {
+    const { settledStyle, textPaint, toHex } = createPaint()
+    const style = settledStyle(document.getElementById('done'))
+    return { text: textPaint(style), border: toHex(style.borderTopColor) }
+  })
+  await page.evaluate(
+    () =>
+      new Promise(resolve =>
+        window.requestAnimationFrame(() => window.requestAnimationFrame(resolve))
+      )
+  )
+  t.deepEqual(read, { text: '#0000FF', border: '#0000FF' })
+  t.is(await page.evaluate(() => window.finishes), 0)
 })
 
 test("a pseudo-element's settled style ignores the animations of its element and of other pseudo-elements", async t => {

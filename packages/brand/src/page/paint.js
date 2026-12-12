@@ -263,13 +263,21 @@ module.exports = function createPaint () {
     'position'
   ])
 
+  const boxParentOf = element => {
+    let parent = element.parentElement ?? element.getRootNode().host
+    while (parent && window.getComputedStyle(parent).display === 'contents') {
+      parent = parent.parentElement ?? parent.getRootNode().host
+    }
+    return parent
+  }
+
   const zIndexApplies = (style, container) =>
-    style.position !== 'static' || FLEX_OR_GRID.test(window.getComputedStyle(container).display)
+    style.position !== 'static' ||
+    (Boolean(container) && FLEX_OR_GRID.test(window.getComputedStyle(container).display))
 
   const isStackingContext = (element, style) =>
     ALWAYS_STACKED_POSITIONS.has(style.position) ||
-    (style.zIndex !== 'auto' &&
-      zIndexApplies(style, element.parentElement ?? element.getRootNode().host ?? element)) ||
+    (style.zIndex !== 'auto' && zIndexApplies(style, boxParentOf(element))) ||
     Number(style.opacity) < 1 ||
     STACKED_UNLESS_NONE.some(property => (style[property] ?? 'none') !== 'none') ||
     style.mixBlendMode !== 'normal' ||
@@ -374,17 +382,31 @@ module.exports = function createPaint () {
     'backgroundColor',
     'borderTopColor',
     'outlineColor',
-    'webkitTextFillColor'
+    'webkitTextFillColor',
+    'boxShadow'
   ]
 
-  const followCurrentColor = (style, ends) => {
-    if (!('color' in ends)) return
+  const SEEK_BEFORE_END_MS = 1
+
+  const SEEKABLE_STATES = new Set(['running', 'paused'])
+
+  const animatesColor = animation =>
+    SEEKABLE_STATES.has(animation.playState) &&
+    animation.effect?.getKeyframes().some(keyframe => 'color' in keyframe)
+
+  const followCurrentColor = (element, pseudo, style, ends) => {
+    const animations = animationsOf(element, pseudo).filter(animatesColor)
+    const resumeAt = animations.map(animation => animation.currentTime)
+    for (const animation of animations) {
+      const { delay, duration } = animation.effect.getComputedTiming()
+      animation.currentTime = delay + duration - SEEK_BEFORE_END_MS
+    }
     for (const property of CURRENT_COLOR_FOLLOWERS) {
-      if (!(property in ends) && style[property] === style.color) ends[property] = ends.color
+      if (!(property in ends)) ends[property] = style[property]
     }
-    if (!('boxShadow' in ends) && style.boxShadow.includes(style.color)) {
-      ends.boxShadow = style.boxShadow.replaceAll(style.color, ends.color)
-    }
+    animations.forEach((animation, index) => {
+      animation.currentTime = resumeAt[index]
+    })
   }
 
   const settledStyle = (element, pseudo = null) => {
@@ -393,7 +415,7 @@ module.exports = function createPaint () {
       return style
     }
     const ends = animationEnds(element, pseudo)
-    followCurrentColor(style, ends)
+    followCurrentColor(element, pseudo, style, ends)
     return new Proxy(style, {
       get: (target, property) => {
         if (property in ends) return ends[property]
