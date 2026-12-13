@@ -510,7 +510,7 @@ test('a color animation that starts after an earlier read is still read at its e
   t.is(read, '#0000FF')
 })
 
-test('a color animation is not seeked when a transition under it would react, and the page is left untouched', async t => {
+test('a color animation is not held when a transition under it would react, and the page is left untouched', async t => {
   const { page, run } = await openDocument(
     t,
     `<section id="animated" style="color:#FF0000;border:2px solid;animation:shift 100s linear paused"><p id="kid" style="border:2px solid;transition:color 5s linear">text</p></section>
