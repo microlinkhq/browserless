@@ -83,7 +83,6 @@ module.exports = (
     hasPaintedText,
     intersect,
     isClippedOut,
-    isPositionedOut,
     paintBoxOf,
     paintedTextLength,
     visibleArea
@@ -362,9 +361,9 @@ module.exports = (
   }
 
   const escapesClipper = (element, clipper) => {
-    const style = window.getComputedStyle(element)
-    if (!isPositionedOut(style)) return false
-    const containingBlock = containingBlockOf(element, style.position)
+    const { position } = window.getComputedStyle(element)
+    if (position !== 'fixed' && position !== 'absolute') return false
+    const containingBlock = containingBlockOf(element, position)
     return containingBlock === null || !clipper.contains(containingBlock)
   }
 

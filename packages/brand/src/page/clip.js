@@ -228,7 +228,6 @@ module.exports = (
     hasPaintedText,
     intersect,
     isClippedOut,
-    isPositionedOut,
     paintBoxOf,
     paintedTextLength,
     visibleArea
