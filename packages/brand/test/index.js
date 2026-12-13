@@ -4116,3 +4116,314 @@ test('a page that snaps its own scroll is left where it was even when the motion
   await createBrand.extract(page)
   t.is(await page.evaluate(() => window.scrollY), 0)
 })
+
+const MOVED_COLOR = '#7C3AED'
+const MOVED_FILL = '#0EA5E9'
+
+const onScrolledInto = (selector, reveal) => `<script>
+  const observer = new IntersectionObserver(entries => entries.forEach(entry => {
+    if (!entry.isIntersecting) return
+    observer.unobserve(entry.target)
+    ;(${reveal})(entry.target)
+  }))
+  document.querySelectorAll('${selector}').forEach(target => observer.observe(target))
+</script>`
+
+const maskedLinesPage = ({
+  raised
+}) => `<!doctype html><body style="margin:0;background:#FFFFFF;font:16px Helvetica,sans-serif;color:#111111">
+  <style>.mask { display: block; overflow: hidden } .line { display: block; transform: translateY(110%); transition: transform 500ms }</style>
+  <p>${LOREM}</p><div style="height:100vh"></div>
+  <section class="split" style="color:${MOVED_COLOR};padding:40px">
+    <h2 style="font:700 64px Georgia,serif;margin:0">${Array.from(
+      { length: 4 },
+      (_, index) =>
+        `<span class="mask"><span class="line">Raised line ${index} of the story</span></span>`
+    ).join('')}</h2>
+    <p><span class="mask"><span class="line">${LOREM.repeat(3)}</span></span></p>
+  </section>
+  <div style="height:100vh"></div>
+  ${
+    raised
+      ? onScrolledInto(
+        '.split',
+        "section => section.querySelectorAll('.line').forEach((line, index) => setTimeout(() => { line.style.transform = 'none' }, index * 80))"
+      )
+      : ''
+  }
+</body>`
+
+for (const raised of [true, false]) {
+  test(`lines ${
+    raised
+      ? 'raised out of their masks on scroll count'
+      : 'that stay inside their masks do not count'
+  }`, async t => {
+    const { page } = await openPage(t)
+    await page.goto(await servePage(t, maskedLinesPage({ raised })))
+    const { colors, typography } = await createBrand.extract(page)
+    if (raised) {
+      t.is(colors.text, MOVED_COLOR)
+      t.is(typography.scale.h2?.size, 64, JSON.stringify(typography.scale))
+      t.true(
+        typography.fonts.some(({ family }) => family === 'Georgia'),
+        JSON.stringify(typography.fonts)
+      )
+    } else {
+      t.is(colors.text, '#111111')
+      t.not(typography.scale.h2?.size, 64)
+    }
+  })
+}
+
+const pinnedPanelsPage = `<!doctype html><body style="margin:0;background:#FFFFFF;font:16px Helvetica,sans-serif;color:#111111">
+  <p>${LOREM}</p><div style="height:100vh"></div>
+  <section class="pinned" style="height:300vh;position:relative">
+    <div style="position:sticky;top:0;height:100vh;overflow:hidden">
+      <div class="track" style="display:flex;width:300vw;height:100%">
+        <div style="flex:0 0 100vw;background:#FFFFFF"><p>${LOREM}</p></div>
+        <div style="flex:0 0 100vw;background:${MOVED_FILL};color:${MOVED_COLOR}"><h2 style="font:700 56px Georgia,serif">Second panel</h2><p>${LOREM.repeat(
+  8
+)}</p>
+          <a href="#" style="display:inline-block;padding:12px 24px;background:${MOVED_COLOR};color:#FFFFFF;border-radius:8px">Book a demo</a></div>
+        <div style="flex:0 0 100vw;background:${MOVED_FILL};color:${MOVED_COLOR}"><p>${LOREM.repeat(
+  8
+)}</p>
+          <a href="#" style="display:inline-block;padding:12px 24px;background:${MOVED_COLOR};color:#FFFFFF;border-radius:8px">Book a demo</a></div>
+      </div>
+    </div>
+  </section>
+  <div style="height:100vh"></div>
+  <script>
+    const section = document.querySelector('.pinned')
+    const track = document.querySelector('.track')
+    const move = () => {
+      const progress = Math.min(1, Math.max(0, (window.scrollY - section.offsetTop) / (section.offsetHeight - window.innerHeight)))
+      track.style.transform = 'translateX(' + (-progress * 200) + 'vw)'
+    }
+    window.addEventListener('scroll', move, { passive: true })
+    move()
+  </script>
+</body>`
+
+test('panels a pinned section slides in sideways while the page scrolls count', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, pinnedPanelsPage))
+  const { colors, components, typography } = await createBrand.extract(page)
+  t.true(
+    colors.palette.some(({ hex }) => hex === MOVED_FILL),
+    JSON.stringify(colors.palette)
+  )
+  t.is(colors.primary, MOVED_COLOR)
+  t.is(components.button.primary?.background, MOVED_COLOR, JSON.stringify(components.button))
+  t.is(typography.scale.h2?.size, 56)
+})
+
+const grownClipPage = ({
+  grown
+}) => `<!doctype html><body style="margin:0;background:#FFFFFF;font:16px Helvetica,sans-serif;color:#111111">
+  <p>${LOREM}</p><div style="height:100vh"></div>
+  <div class="wipe" style="width:0;overflow:hidden;transition:width 500ms">
+    <div style="width:100vw;height:70vh;background:${MOVED_FILL};color:${MOVED_COLOR}"><p>${LOREM.repeat(
+  10
+)}</p></div>
+  </div>
+  <div style="height:100vh"></div>
+  ${grown ? onScrolledInto('.wipe', "wipe => { wipe.style.width = '100%' }") : ''}
+</body>`
+
+for (const grown of [true, false]) {
+  test(`content ${
+    grown
+      ? 'uncovered by a clipping box that grows on scroll counts'
+      : 'inside a clipping box that never grows does not count'
+  }`, async t => {
+    const { page } = await openPage(t)
+    await page.goto(await servePage(t, grownClipPage({ grown })))
+    const { colors } = await createBrand.extract(page)
+    t.is(
+      colors.palette.some(({ hex }) => hex === MOVED_FILL),
+      grown,
+      JSON.stringify(colors.palette)
+    )
+    t.is(colors.text === MOVED_COLOR, grown)
+  })
+}
+
+test('a drawer moved off the canvas that a scroll never opens does not count', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      html(
+        `<div style="height:200vh"></div><aside style="position:absolute;top:0;left:0;width:320px;height:100vh;transform:translateX(-100%);background:${MOVED_FILL};color:${MOVED_COLOR}">${PINK_BUTTONS}<p>${LOREM.repeat(
+          8
+        )}</p></aside><div style="position:fixed;top:0;right:0;width:320px;height:100vh;transform:translateX(100%);background:${MOVED_FILL};color:${MOVED_COLOR}">${PINK_BUTTONS}<p>${LOREM.repeat(
+          8
+        )}</p></div>`
+      )
+    )
+  )
+  const { colors, components } = await createBrand.extract(page)
+  t.false(
+    colors.palette.some(({ hex }) => hex === MOVED_FILL),
+    JSON.stringify(colors.palette)
+  )
+  t.is(colors.text, '#111111')
+  t.not(components.button?.primary?.background, '#E91E63')
+})
+
+test('a header that slides down once the page is scrolled counts', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      html(
+        `<header class="bar" style="position:fixed;top:0;left:0;right:0;height:80px;background:#0F766E;transform:translateY(-100%);transition:transform 600ms">
+          <a href="#" style="display:inline-block;margin:16px;padding:12px 24px;background:${MOVED_COLOR};color:#FFFFFF;border-radius:8px">Sign up</a></header>
+        <div style="height:300vh"></div>
+        <script>window.addEventListener('scroll', () => { document.querySelector('.bar').style.transform = window.scrollY > 200 ? 'none' : 'translateY(-100%)' }, { passive: true })</script>`
+      )
+    )
+  )
+  const { colors, components } = await createBrand.extract(page)
+  t.true(
+    colors.palette.some(({ hex }) => hex === '#0F766E'),
+    JSON.stringify(colors.palette)
+  )
+  t.is(components.button.primary?.background, MOVED_COLOR, JSON.stringify(components.button))
+})
+
+const ESCAPED_PATHS = {
+  'through a collapsed box': inner => `<div style="width:0;overflow:hidden">${inner}</div>`,
+  directly: inner => inner
+}
+
+for (const [path, wrap] of Object.entries(ESCAPED_PATHS)) {
+  test(`text positioned out of a raised line to a box around it counts once (${path})`, async t => {
+    const { page } = await openPage(t)
+    await page.goto(
+      await servePage(
+        t,
+        `<!doctype html><body style="margin:0;background:#FFFFFF;font:16px Helvetica,sans-serif;color:#111111">
+        <p>${LOREM.repeat(3)}</p><div style="height:100vh"></div>
+        <div class="frame" style="position:relative;padding-top:400px">
+          <div style="overflow:hidden;height:40px"><div class="line" style="margin-top:60px;height:40px;transition:margin-top 300ms;color:${MOVED_COLOR}">Raised
+            ${wrap(
+              `<p style="position:absolute;top:0;left:0;margin:0;color:#B91C1C">${LOREM.repeat(
+                2
+              )}</p>`
+            )}
+          </div></div>
+        </div>
+        <div style="height:100vh"></div>
+        ${onScrolledInto(
+          '.frame',
+          "frame => { frame.querySelector('.line').style.marginTop = '0px' }"
+        )}
+        </body>`
+      )
+    )
+    const { colors } = await createBrand.extract(page)
+    t.is(colors.text, '#111111')
+  })
+}
+
+const staggeredLinesPage = ({
+  padded
+}) => `<!doctype html><body style="margin:0;background:#FFFFFF;font:16px Helvetica,sans-serif;color:#111111">
+  <style>.mask { display: block; overflow: hidden; padding-bottom: ${
+    padded ? '0.12em' : '0'
+  } } .line { display: block; transform: translateY(${
+  padded ? 100 : 110
+}%); transition: transform 1000ms cubic-bezier(0.22, 1, 0.36, 1); background: ${MOVED_FILL} }</style>
+  <p>${LOREM.repeat(3)}</p><div style="height:100vh"></div>
+  <section class="split" style="color:${MOVED_COLOR};padding:40px">
+    <h2 style="font:700 28px Georgia,serif;margin:0">${Array.from(
+      { length: 8 },
+      (_, index) =>
+        `<span class="mask"><span class="line">Staggered line ${index} of the story</span></span>`
+    ).join('')}</h2>
+  </section>
+  <div style="height:100vh"></div>
+  ${onScrolledInto(
+    '.split',
+    "section => section.querySelectorAll('.line').forEach((line, index) => setTimeout(() => { line.style.transform = 'none' }, index * 150))"
+  )}
+</body>`
+
+for (const padded of [false, true]) {
+  test(`every line of a slow staggered reveal counts, small lines${
+    padded ? ' peeking out of padded masks' : ''
+  } included`, async t => {
+    const { page } = await openPage(t)
+    await page.goto(await servePage(t, staggeredLinesPage({ padded })))
+    const { colors, typography } = await createBrand.extract(page)
+    const fill = colors.palette.find(({ hex }) => hex === MOVED_FILL)?.usage ?? 0
+    t.true(fill > 0.03, JSON.stringify(colors.palette))
+    t.is(typography.scale.h2?.size, 28, JSON.stringify(typography.scale))
+  })
+}
+
+test('a card that slides in slowly from off the canvas counts', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      `<!doctype html><body style="margin:0;background:#FFFFFF;overflow-x:hidden;font:16px Helvetica,sans-serif;color:#111111">
+      <p>${LOREM.repeat(3)}</p><div style="height:100vh"></div>
+      <section class="slide"><div class="card" style="margin:40px;height:60vh;background:${MOVED_FILL};color:${MOVED_COLOR};transform:translateX(110vw);transition:transform 700ms ease-out">
+        <h3 style="font:700 44px Georgia,serif">Sliding card</h3></div></section>
+      <div style="height:100vh"></div>
+      ${onScrolledInto(
+        '.slide',
+        "section => { section.querySelector('.card').style.transform = 'none' }"
+      )}
+      </body>`
+    )
+  )
+  const { colors, typography } = await createBrand.extract(page)
+  t.true(
+    colors.palette.some(({ hex }) => hex === MOVED_FILL),
+    JSON.stringify(colors.palette)
+  )
+  t.is(typography.scale.h3?.size, 44)
+})
+
+test('text of a line already in view before it is raised counts once', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      `<!doctype html><body style="margin:0;background:#FFFFFF;font:16px Helvetica,sans-serif;color:#111111">
+      <p>${LOREM.repeat(3)}</p><div style="height:100vh"></div>
+      <section class="reveal" style="padding:40px"><div style="overflow:hidden;height:300px"><div class="line" style="height:300px;transform:translateY(100%);transition:transform 600ms">
+        <span style="position:relative;top:-260px;display:block;color:#0A7D5A">${LOREM.repeat(
+          2
+        )}</span></div></div></section>
+      <div style="height:100vh"></div>
+      ${onScrolledInto(
+        '.reveal',
+        "section => { section.querySelector('.line').style.transform = 'none' }"
+      )}
+      </body>`
+    )
+  )
+  const { colors } = await createBrand.extract(page)
+  t.is(colors.text, '#111111')
+})
+
+test('text a fixed chat panel has scrolled above the top of the page does not count', async t => {
+  const url = await servePage(
+    t,
+    html(
+      `<div id="chat" style="position:fixed;right:20px;bottom:20px;width:320px;height:480px;overflow-y:auto">${`<p style="color:#C0392B">${LOREM}</p>`.repeat(
+        40
+      )}${'<p>Latest reply.</p>'.repeat(
+        20
+      )}</div><script>const chat = document.getElementById('chat'); chat.scrollTop = chat.scrollHeight</script>`
+    )
+  )
+  const { colors } = await extract(t, url)
+  t.is(colors.text, '#111111')
+})

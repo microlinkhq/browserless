@@ -13,7 +13,11 @@ const settleScroll = async top => {
   await frame()
 }
 
-const measureScreen = async ({ candidatesKey, top, track = [] }, { createPaint, settleScroll }) => {
+const measureScreen = async (
+  { candidatesKey, documentKey, top, track = [], masked = [] },
+  { createPaint, createClip, settleScroll }
+) => {
+  const paint = createPaint()
   const {
     toHex,
     filterOpacity,
@@ -22,19 +26,45 @@ const measureScreen = async ({ candidatesKey, top, track = [] }, { createPaint, 
     isClippedAway,
     isBoxless,
     pageAnimations
-  } = createPaint()
+  } = paint
   const layers = globalThis[`${candidatesKey}:layers`] ?? []
+  const maskedIndices = new Set(masked)
+  const HIDDEN_BOX = [0, 0, 0, 0, 0]
+  const placesNow = () => {
+    let clip = null
+    const places = new Map()
+    const placeAt = (element, rect) => {
+      if (!places.has(element)) {
+        clip ??= createClip({ documentKey }, paint)
+        places.set(element, clip.placeOf(element, window.getComputedStyle(element), rect))
+      }
+      return places.get(element)
+    }
+    const shownBox = (index, element, rect) => {
+      if (!maskedIndices.has(index)) return [rect.left, rect.top, rect.right, rect.bottom, 1]
+      const { box, share } = placeAt(element, rect)
+      return share > 0 ? [box.left, box.top, box.right, box.bottom, share] : HIDDEN_BOX
+    }
+    const motion = () =>
+      masked.flatMap(index => {
+        const element = layers[index]
+        if (!element?.isConnected) return []
+        return [[index, ...placeAt(element, element.getBoundingClientRect()).offset]]
+      })
+    return { shownBox, motion }
+  }
+  const beforeScroll = placesNow()
+  const trackedBox = beforeScroll.shownBox
   const trackedOpacity = opacityChain()
   const tracked = track.flatMap(index => {
     const element = layers[index]
     if (!element?.isConnected) return []
     const rect = element.getBoundingClientRect()
-    return [
-      [index, rect.left, rect.top, rect.right, rect.bottom, shownOpacity(trackedOpacity, element)]
-    ]
+    const [left, boxTop, right, bottom, share] = trackedBox(index, element, rect)
+    return [[index, left, boxTop, right, bottom, shownOpacity(trackedOpacity, element), share]]
   })
   const before = window.scrollY
-  if (top === null) return { before, tracked }
+  if (top === null) return { before, tracked, motion: beforeScroll.motion() }
   await settleScroll(top)
   const width = window.innerWidth
   const height = window.innerHeight
@@ -70,6 +100,8 @@ const measureScreen = async ({ candidatesKey, top, track = [] }, { createPaint, 
     shownOpacity(opacityOf, element),
     shownOpacity(endOpacityOf, element)
   ]
+  const afterScroll = placesNow()
+  const shownBox = afterScroll.shownBox
   const rects = []
   const unsettled = []
   layers.forEach((element, index) => {
@@ -77,10 +109,20 @@ const measureScreen = async ({ candidatesKey, top, track = [] }, { createPaint, 
     const rect = element.getBoundingClientRect()
     if (rect.width <= 0 || rect.height <= 0) return
     if (rect.bottom <= 0 || rect.top >= height || rect.right <= 0 || rect.left >= width) return
-    rects.push([index, rect.left, rect.top, rect.right, rect.bottom, ...livePaint(element)])
+    const [left, boxTop, right, bottom, share] = shownBox(index, element, rect)
+    rects.push([index, left, boxTop, right, bottom, ...livePaint(element), share])
     if (isAnimated(element) === 0) unsettled.push(index)
   })
-  return { before, tracked, scrollY: window.scrollY, width, height, rects, unsettled }
+  return {
+    before,
+    tracked,
+    scrollY: window.scrollY,
+    width,
+    height,
+    rects,
+    unsettled,
+    motion: afterScroll.motion()
+  }
 }
 
 const candidateBoxes = ({ candidatesKey }) =>

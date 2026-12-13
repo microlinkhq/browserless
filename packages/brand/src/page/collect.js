@@ -12,6 +12,7 @@ module.exports = (
     maxFontFaces,
     scope = 'page',
     revealed = [],
+    unmasked = [],
     roots = []
   },
   { createPaint, createClip }
@@ -51,12 +52,21 @@ module.exports = (
     'IFRAME'
   ])
   const MAX_FADED_ROOTS = 1000
+  const MAX_COLLAPSED_CHILDREN = 50
+  const MASKED_SHARE = 0.25
   const KIND_WIDTH_STEP = 10
   const MAX_TILE_SCAN = 50
   const REVEALED_SCOPE = 'revealed'
   const PROSE_PARENTS = 'p, li, td, dd, blockquote, figcaption'
   const TEXT_INPUTS =
     'input:not([type]), input[type=text], input[type=email], input[type=search], input[type=password], input[type=url], input[type=tel], textarea'
+
+  const layerAt = index => globalThis[`${candidatesKey}:layers`]?.[index]
+  const revealedRoots = new Set(revealed.map(layerAt).filter(Boolean))
+  const unmaskedRoots = new Set(unmasked.map(layerAt).filter(Boolean))
+  const otherRoots = new Set(roots.map(layerAt).filter(Boolean))
+  const SHOWN_KEY = `${candidatesKey}:shown`
+  const readAlready = new Set(scope === 'revealed' ? globalThis[SHOWN_KEY] ?? [] : [])
 
   const paint = createPaint()
   const {
@@ -79,14 +89,16 @@ module.exports = (
     CLIPPING,
     canvasWidth,
     clipAround,
+    clipsThrough,
     containingBlockOf,
     hasPaintedText,
     intersect,
     isClippedOut,
     paintBoxOf,
     paintedTextLength,
+    placeOf,
     visibleArea
-  } = createClip({ documentKey }, paint)
+  } = createClip({ documentKey, unmasked: unmaskedRoots }, paint)
   const alphaOf = hex => (hex.length === 9 ? parseInt(hex.slice(7), 16) / 255 : 1)
   const viewportWidth = window.innerWidth
   const viewportHeight = window.innerHeight
@@ -99,9 +111,6 @@ module.exports = (
 
   const isEntranceAnimated = style => style.animationName !== 'none'
 
-  const layerAt = index => globalThis[`${candidatesKey}:layers`]?.[index]
-  const revealedRoots = new Set(revealed.map(layerAt).filter(Boolean))
-  const otherRoots = new Set(roots.map(layerAt).filter(Boolean))
   const ownOpacity = (element, style) =>
     revealedRoots.has(element) || isEntranceAnimated(style) ? 1 : paintedOpacity(element, style)
 
@@ -112,11 +121,14 @@ module.exports = (
   const paintedChain = opacityChain()
   const shownOpacity = element => shownThrough(paintedChain, element)
 
+  let unmaskedRoot = null
+
+  const isOnPage = rect =>
+    unmaskedRoot !== null || (rect.right > 0 && rect.bottom + window.scrollY > 0)
+
   const isVisible = (element, rect) =>
     rect.width > 0 &&
     rect.height > 0 &&
-    rect.right > 0 &&
-    rect.bottom + window.scrollY > 0 &&
     element.checkVisibility({ visibilityProperty: true }) &&
     isOpaqueEnough(element)
 
@@ -391,13 +403,16 @@ module.exports = (
   function * walk (root) {
     const clippers = []
     const acceptNode = node => {
-      if (isRevealedScope && otherRoots.has(node)) return window.NodeFilter.FILTER_REJECT
+      if (isRevealedScope && isReadElsewhere(node)) {
+        return window.NodeFilter.FILTER_REJECT
+      }
       if (isSkipped(node)) {
         if (!isRevealedScope && isClippedAway(node)) recordFaded(node, node.getBoundingClientRect())
         return window.NodeFilter.FILTER_REJECT
       }
       if (!isOverflowClipper(node)) return window.NodeFilter.FILTER_ACCEPT
       clippers.push(node)
+      if (!isRevealedScope) recordCollapsed(node)
       return window.NodeFilter.FILTER_REJECT
     }
     const walker = document.createTreeWalker(root, window.NodeFilter.SHOW_ELEMENT, { acceptNode })
@@ -410,8 +425,17 @@ module.exports = (
     }
   }
 
+  const escapesUnmaskedRoot = node => unmaskedRoot !== null && !clipsThrough(node, unmaskedRoot)
+
+  const isReadElsewhere = node =>
+    otherRoots.has(node) || readAlready.has(node) || escapesUnmaskedRoot(node)
+
   function * walkSubtree (element) {
-    if (isSkipped(element)) return
+    if (
+      isSkipped(element) ||
+      (isRevealedScope && readAlready.has(element)) ||
+      escapesUnmaskedRoot(element)
+    ) { return }
     if (isOverflowClipper(element)) {
       for (const escaped of escapedFrom(element)) yield * walkSubtree(escaped)
       return
@@ -473,14 +497,32 @@ module.exports = (
     return { kind: kindOf(element, rect, floating), floating, tiled: floating && isTiled(element) }
   }
 
+  const MASKED_KIND = 'masked'
+
+  const documentBox = box => ({
+    left: box.left,
+    top: box.top + window.scrollY,
+    right: box.right,
+    bottom: box.bottom + window.scrollY
+  })
+
+  const maskedTraits = (element, rect, { share, box, offset }) => ({
+    masked: true,
+    kind: `${MASKED_KIND}:${kindOf(element, rect, isFloating(element))}`,
+    floating: isFloating(element),
+    tiled: false,
+    rest: offset,
+    ...(share > 0 ? { peek: documentBox(box) } : {})
+  })
+
   const paintedBoxOf = (element, rect) => {
     const style = window.getComputedStyle(element)
     return intersect(paintBoxOf(style, rect), clipAround(element, style))
   }
 
-  const addLayer = (rect, hex, element, { veil = false, root = false } = {}) => {
+  const addLayer = (rect, hex, element, { veil = false, root = false, masked = null } = {}) => {
     const shown = shownOpacity(element)
-    const dormant = (hex !== null || root) && shown < MIN_OPACITY
+    const dormant = masked !== null || ((hex !== null || root) && shown < MIN_OPACITY)
     const painted = dormant ? rect : paintedBoxOf(element, rect)
     if (visibleArea(painted) === 0) return
     const layer = {
@@ -500,7 +542,11 @@ module.exports = (
     if (clipped.some(inset => inset > 0)) layer.clipped = clipped
     if (veil) layer.veil = true
     if (dormant) {
-      Object.assign(layer, { dormant: true, faded: shown, ...fadedTraits(element, rect) })
+      Object.assign(
+        layer,
+        { dormant: true, faded: shown },
+        masked ? maskedTraits(element, rect, masked) : fadedTraits(element, rect)
+      )
     }
     if (root) layer.root = true
     layers.push(layer)
@@ -526,10 +572,58 @@ module.exports = (
     if (background || root) addLayer(rect, background, element, { root })
   }
 
+  const maskedShares = new Map()
+  const readInMasked = []
+
+  const maskedPlace = (element, rect) => {
+    const place = placeOf(element, window.getComputedStyle(element), rect)
+    return place.share < MASKED_SHARE ? place : null
+  }
+
+  const isRootInMasked = element => {
+    const parentShare = maskedShares.get(parentOf(element))
+    return parentShare === undefined || parentShare > 0
+  }
+
+  const recordMasked = (element, rect, place) => {
+    maskedShares.set(element, place.share)
+    const background = toHex(settledStyle(element).backgroundColor)
+    const root = isRootInMasked(element) && fadedRoots < MAX_FADED_ROOTS
+    if (root) fadedRoots++
+    if (background || root) addLayer(rect, background, element, { root, masked: place })
+  }
+
+  const recordCollapsed = clipper => {
+    const children = clipper.children
+    for (let index = 0; index < Math.min(children.length, MAX_COLLAPSED_CHILDREN); index++) {
+      const child = children[index]
+      if (isSkipped(child) || escapesClipper(child, clipper)) continue
+      const rect = child.getBoundingClientRect()
+      if (rect.width > 0 && rect.height > 0 && isOpaqueEnough(child)) {
+        recordMasked(child, rect, placeOf(child, window.getComputedStyle(child), rect))
+      }
+    }
+  }
+
+  const headingAround = root => root.parentElement?.closest('h1, h2, h3, h4') ?? null
+
+  const readHeadingAround = root => {
+    const heading = headingAround(root)
+    if (!heading || headings[heading.tagName]) return
+    const textual = textStyleOf(heading, settledStyle(heading))
+    if (textPaint(textual) && heading.textContent.trim()) {
+      headings[heading.tagName] = textStyle(heading, textual)
+    }
+  }
+
   function * revealedElements () {
     for (const root of revealedRoots) {
-      if (root.isConnected) yield * walkSubtree(root)
+      if (!root.isConnected) continue
+      unmaskedRoot = unmaskedRoots.has(root) ? root : null
+      yield * walkSubtree(root)
+      readHeadingAround(root)
     }
+    unmaskedRoot = null
   }
 
   const bodyBackground =
@@ -550,6 +644,15 @@ module.exports = (
       if (!isRevealedScope) recordFaded(element, rect)
       continue
     }
+    if (!isRevealedScope) {
+      const masked = maskedPlace(element, rect)
+      if (masked) {
+        recordMasked(element, rect, masked)
+        continue
+      }
+      if (maskedShares.has(parentOf(element))) readInMasked.push(element)
+    }
+    if (!isOnPage(rect)) continue
     const style = settledStyle(element)
     const area = rect.width * rect.height
     const tag = element.tagName.toUpperCase()
@@ -803,6 +906,7 @@ module.exports = (
 
   globalThis[candidatesKey] = candidates
   globalThis[`${candidatesKey}:layers`] = layerElements
+  globalThis[SHOWN_KEY] = readInMasked
 
   return {
     viewport: { width: viewportWidth, height: viewportHeight },

@@ -1,10 +1,12 @@
 'use strict'
 
 module.exports = (
-  { documentKey },
+  { documentKey, unmasked = new Set() },
   { ownTextNodes, ownTextLength, lengthIn, lengthTokens, parentOf, isBoxless }
 ) => {
   const MIN_PAINTED_SHARE = 0.5
+  const MAX_PAINTED_TEXT_NODES = 50
+  const UNBOUNDED = { left: -Infinity, top: -Infinity, right: Infinity, bottom: Infinity }
 
   const CLIPPING = new Set(['hidden', 'clip'])
   const SCROLLING = new Set(['auto', 'scroll'])
@@ -69,12 +71,24 @@ module.exports = (
   const isPositionedOut = style =>
     !isBoxless(style) && (style.position === 'fixed' || style.position === 'absolute')
 
+  const clippingParentOf = (element, style) =>
+    isPositionedOut(style) ? containingBlockOf(element, style.position) : parentOf(element)
+
   const clipAround = (element, style) => {
-    if (!isPositionedOut(style)) return clipRectOf(parentOf(element))
-    const containingBlock = containingBlockOf(element, style.position)
-    return containingBlock === null && style.position === 'fixed'
+    if (unmasked.has(element)) return UNBOUNDED
+    const clippingParent = clippingParentOf(element, style)
+    return clippingParent === null && style.position === 'fixed' && isPositionedOut(style)
       ? viewportRect()
-      : clipRectOf(containingBlock)
+      : clipRectOf(clippingParent)
+  }
+
+  const clipsThrough = (element, ancestor) => {
+    let node = element
+    while (node && node !== document.documentElement) {
+      if (node === ancestor) return true
+      node = clippingParentOf(node, window.getComputedStyle(node))
+    }
+    return false
   }
 
   const scrollingLayers = globalThis[`${documentKey}:scrolling-layers`]
@@ -181,6 +195,27 @@ module.exports = (
     return remember(element, own ? intersect(outer, own) : outer)
   }
 
+  const PLACE_STEP = 2
+  const SHARE_STEP = 100
+  const finiteOr = value => (Number.isFinite(value) ? value : 0)
+  const step = (value, size) => Math.round(value * size) / size
+
+  const placeOf = (element, style, rect) => {
+    const clip = clipAround(element, style)
+    const box = intersect(rect, clip)
+    const area = rect.width * rect.height
+    const share = area > 0 ? visibleArea(box) / area : 0
+    return {
+      box,
+      share,
+      offset: [
+        step(rect.left - finiteOr(clip.left), PLACE_STEP),
+        step(rect.top - finiteOr(clip.top), PLACE_STEP),
+        step(share, SHARE_STEP)
+      ]
+    }
+  }
+
   const isClippedOut = (element, style, rect) => {
     const area = rect.width * rect.height
     return (
@@ -203,12 +238,6 @@ module.exports = (
     return total ? shown / total : 0
   }
 
-  const contentsOf = element => {
-    const range = document.createRange()
-    range.selectNodeContents(element)
-    return range
-  }
-
   const paintedTextLength = element => {
     const nodes = ownTextNodes(element)
     if (!nodes.length) return 0
@@ -218,18 +247,39 @@ module.exports = (
     return Math.round(ownTextLength(element) * canvasShare(range, element))
   }
 
-  const hasPaintedText = element => canvasShare(contentsOf(element), element) >= MIN_PAINTED_SHARE
+  const hasPaintedText = element => {
+    const walker = document.createTreeWalker(element, window.NodeFilter.SHOW_TEXT)
+    const range = document.createRange()
+    let total = 0
+    let shown = 0
+    for (
+      let index = 0, node = walker.nextNode();
+      node && index < MAX_PAINTED_TEXT_NODES;
+      index++, node = walker.nextNode()
+    ) {
+      if (!node.nodeValue.trim()) continue
+      range.selectNodeContents(node)
+      const clip = clipRectOf(node.parentElement ?? element)
+      for (const line of range.getClientRects()) {
+        total += line.width * line.height
+        shown += visibleArea(intersect(line, clip))
+      }
+    }
+    return total > 0 && shown / total >= MIN_PAINTED_SHARE
+  }
 
   return {
     CLIPPING,
     canvasWidth,
     clipAround,
+    clipsThrough,
     containingBlockOf,
     hasPaintedText,
     intersect,
     isClippedOut,
     paintBoxOf,
     paintedTextLength,
+    placeOf,
     visibleArea
   }
 }

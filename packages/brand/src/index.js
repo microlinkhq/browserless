@@ -22,7 +22,7 @@ const { recordRunningTransitions, finishForcedTransitions } = require('./page/tr
 const { pageScript } = require('./page/script')
 const { measureScreen, candidateBoxes, probeCandidates } = require('./page/screen')
 const { decode } = require('./pixels/image')
-const { samplePaint, awaitsReveal } = require('./pixels/sample')
+const { samplePaint, awaitsReveal, awaitsMotion } = require('./pixels/sample')
 const { planWindows, readFills, applyFills } = require('./pixels/fills')
 const { mergeRevealed } = require('./derive/merge-revealed')
 const protocol = require('./session')
@@ -36,6 +36,8 @@ const DOMAINS_DEADLINE_SHARE = 0.75
 const FILLS_DEADLINE_SHARE = 0.85
 const FINISH_DEADLINE_SHARE = 0.9
 const LATE_REVEAL_MS = 600
+const MOTION_POLL_MS = 100
+const MAX_MOTION_WAIT_MS = 2500
 const PAUSE_STEP_MS = 50
 const MAX_SCREENS = 20
 const MAX_STATE_WINDOWS = 3
@@ -66,6 +68,7 @@ const clearCandidates = ({ candidatesKey, documentKey }) => {
   delete globalThis[candidatesKey]
   delete globalThis[`${candidatesKey}:transitions`]
   delete globalThis[`${candidatesKey}:layers`]
+  delete globalThis[`${candidatesKey}:shown`]
   delete globalThis[documentKey]
 }
 const listCandidates = candidatesKey => globalThis[candidatesKey] ?? []
@@ -150,10 +153,10 @@ const run = async (
   await step(readDocument(findScrollingLayers))
   const raw = (await step(readDocument(collect))) ?? EMPTY_RAW
   let incomplete = false
-  const sampled = ({ screens = [], late = [] }) =>
+  const sampled = ({ screens = [], late = [], lateScrollY = 0 }) =>
     raw.document
-      ? samplePaint({ layers: raw.layers, document: raw.document, screens, late })
-      : { paint: [], revealedRoots: [] }
+      ? samplePaint({ layers: raw.layers, document: raw.document, screens, late, lateScrollY })
+      : { paint: [], revealedRoots: [], unmaskedRoots: [] }
   const deriveFrom = ({
     paint = sampled({}).paint,
     revealed = null,
@@ -238,6 +241,8 @@ const run = async (
   }
 
   const scrollTo = (fn, extra) => step(readDocument(fn, extra))
+  const masked = raw.layers.flatMap((layer, index) => (layer.masked ? [index] : []))
+  const measure = extra => scrollTo(measureScreen, { ...extra, masked })
 
   const indicesOf = screen => (screen ? screen.rects.map(([index]) => index) : [])
   const captureScreens = async () => {
@@ -248,7 +253,7 @@ const run = async (
         break
       }
       const previous = screens.at(-1)
-      const screen = await scrollTo(measureScreen, {
+      const screen = await measure({
         top: index * viewport.height,
         track: indicesOf(previous)
       })
@@ -263,7 +268,7 @@ const run = async (
     }
     const last = screens.at(-1)
     if (last && !last.after) {
-      last.after = (await scrollTo(measureScreen, { top: null, track: indicesOf(last) })).tracked
+      last.after = (await measure({ top: null, track: indicesOf(last) })).tracked
     }
     return screens
   }
@@ -283,20 +288,37 @@ const run = async (
     if (awaitsReveal({ layers: raw.layers, screens })) {
       await pause(screensEndedAt + LATE_REVEAL_MS - Date.now())
     }
-    const { tracked: late } = await step(
-      untilShare(
-        () => scrollTo(measureScreen, { top: null, track: dormant }),
-        FINISH_DEADLINE_SHARE,
-        {
-          tracked: []
-        }
+    const readLate = () =>
+      step(
+        untilShare(() => measure({ top: null, track: dormant }), FINISH_DEADLINE_SHARE, {
+          tracked: [],
+          before: 0,
+          motion: []
+        })
       )
-    )
-    const { paint, revealedRoots } = sampled({ screens, late })
+    const polls = [await readLate()]
+    const motionEndsAt = Date.now() + MAX_MOTION_WAIT_MS
+    while (
+      awaitsMotion({ layers: raw.layers, screens, polls }) &&
+      Date.now() < motionEndsAt &&
+      !pastShare(FILLS_DEADLINE_SHARE)
+    ) {
+      await pause(MOTION_POLL_MS)
+      polls.push(await readLate())
+    }
+    const late = polls.flatMap(({ tracked }) => tracked)
+    const lateScrollY = polls.at(-1).before
+    const { paint, revealedRoots, unmaskedRoots } = sampled({ screens, late, lateScrollY })
     const revealed = revealedRoots.length
       ? await step(
         untilShare(
-          () => readDocument(collect, { scope: 'revealed', revealed: revealedRoots, roots }),
+          () =>
+            readDocument(collect, {
+              scope: 'revealed',
+              revealed: revealedRoots,
+              unmasked: unmaskedRoots,
+              roots
+            }),
           FINISH_DEADLINE_SHARE,
           null
         )
