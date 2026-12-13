@@ -97,6 +97,7 @@ module.exports = (
     paintBoxOf,
     paintedTextLength,
     placeOf,
+    moverOf,
     visibleArea
   } = createClip({ documentKey, unmasked: unmaskedRoots }, paint)
   const alphaOf = hex => (hex.length === 9 ? parseInt(hex.slice(7), 16) / 255 : 1)
@@ -435,7 +436,9 @@ module.exports = (
       isSkipped(element) ||
       (isRevealedScope && readAlready.has(element)) ||
       escapesUnmaskedRoot(element)
-    ) { return }
+    ) {
+      return
+    }
     if (isOverflowClipper(element)) {
       for (const escaped of escapedFrom(element)) yield * walkSubtree(escaped)
       return
@@ -506,14 +509,30 @@ module.exports = (
     bottom: box.bottom + window.scrollY
   })
 
-  const maskedTraits = (element, rect, { share, box, offset }) => ({
-    masked: true,
-    kind: `${MASKED_KIND}:${kindOf(element, rect, isFloating(element))}`,
-    floating: isFloating(element),
-    tiled: false,
-    rest: offset,
-    ...(share > 0 ? { peek: documentBox(box) } : {})
-  })
+  const DISPLACEMENT_STEP = 10
+  const displacementOf = (offset, size) =>
+    size > 0 ? Math.round((offset / size) * DISPLACEMENT_STEP) / DISPLACEMENT_STEP : 0
+
+  const maskedKindOf = (element, rect, [left, top]) =>
+    [
+      MASKED_KIND,
+      kindOf(element, rect, isFloating(element)),
+      displacementOf(left, rect.width),
+      displacementOf(top, rect.height)
+    ].join(':')
+
+  const maskedTraits = (element, rect, { share, box, offset }) => {
+    const mover = moverOf(element)
+    return {
+      masked: true,
+      kind: maskedKindOf(element, rect, offset),
+      floating: isFloating(element),
+      tiled: false,
+      movedOut: mover !== null,
+      movesAlone: mover !== null && (mover === element || mover.childElementCount <= 1),
+      ...(share > 0 ? { peek: documentBox(box) } : {})
+    }
+  }
 
   const paintedBoxOf = (element, rect) => {
     const style = window.getComputedStyle(element)

@@ -80,10 +80,17 @@ const LINES = shown =>
     )
     .join('')}</h2>`
 
-test('a heading has painted text only when the masks around its lines show most of them', async t => {
+test('a heading keeps its text when only masks inside it hide its lines, not when a clip around it does', async t => {
   const painted = []
-  for (const shown of [0, 1, 2, 4]) {
-    const { run } = await openDocument(t, LINES(shown))
+  for (const body of [
+    LINES(0),
+    LINES(4),
+    `<div style="overflow:hidden;height:0">${LINES(4)}</div>`,
+    `<div style="overflow:hidden;height:200px"><div style="transform:translateY(110%)">${LINES(
+      4
+    )}</div></div>`
+  ]) {
+    const { run } = await openDocument(t, body)
     painted.push(
       await run(
         (options, { createPaint, createClip }) =>
@@ -92,7 +99,39 @@ test('a heading has painted text only when the masks around its lines show most 
       )
     )
   }
-  t.deepEqual(painted, [false, false, true, true])
+  t.deepEqual(painted, [true, true, false, false])
+})
+
+test('a box is moved out by the translated box nearest to it inside its clip, unless that box only loops or sits still', async t => {
+  const { run } = await openDocument(
+    t,
+    `<style>@keyframes slide { to { transform: translateX(-50%) } }</style>
+    <div style="overflow:hidden;height:100px">
+      <div id="line" style="height:100px;transform:translateY(110%)">Line</div>
+    </div>
+    <div style="overflow:hidden;width:300px"><div id="track" style="display:flex;width:900px;transform:translateX(-300px)">
+      <div id="slide" style="flex:0 0 300px;height:100px">Slide</div><div style="flex:0 0 300px">Other</div></div></div>
+    <div style="overflow:hidden;width:300px"><div style="display:flex;width:900px;transform:translateX(0)">
+      <div id="still" style="flex:0 0 300px;height:100px">Still</div></div></div>
+    <div style="overflow:hidden;width:300px"><div style="display:flex;width:900px;animation:slide 2s linear infinite">
+      <div id="looped" style="flex:0 0 300px;height:100px">Looped</div></div></div>`
+  )
+  const movers = await run(
+    (options, { createPaint, createClip }) => {
+      const { moverOf, isMovedByLoop } = createClip(options, createPaint())
+      return ['line', 'slide', 'still', 'looped'].map(id => {
+        const element = document.getElementById(id)
+        return [moverOf(element)?.id ?? null, isMovedByLoop(element)]
+      })
+    },
+    { documentKey: 'probe' }
+  )
+  t.deepEqual(movers, [
+    ['line', false],
+    ['track', false],
+    [null, false],
+    [null, true]
+  ])
 })
 
 test('only what is laid out and clipped inside an element clips through it', async t => {

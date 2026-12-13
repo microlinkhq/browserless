@@ -14,7 +14,7 @@ const settleScroll = async top => {
 }
 
 const measureScreen = async (
-  { candidatesKey, documentKey, top, track = [], masked = [] },
+  { candidatesKey, documentKey, top, track = [], masked = [], alone = [] },
   { createPaint, createClip, settleScroll }
 ) => {
   const paint = createPaint()
@@ -27,44 +27,62 @@ const measureScreen = async (
     isBoxless,
     pageAnimations
   } = paint
+  const SHARE_EPSILON = 0.01
+  const AREA_EPSILON = 1
+  const ANIMATION_END_MARGIN_MS = 1
+  const LOOPING_GROUP = -1
   const layers = globalThis[`${candidatesKey}:layers`] ?? []
   const maskedIndices = new Set(masked)
-  const HIDDEN_BOX = [0, 0, 0, 0, 0]
+  const movingAlone = new Set(alone)
+  const clippers = (globalThis[`${candidatesKey}:clippers`] ??= { ids: new WeakMap(), count: 0 })
+  const clipperIdOf = clipper => {
+    if (!clipper) return 0
+    if (!clippers.ids.has(clipper)) clippers.ids.set(clipper, ++clippers.count)
+    return clippers.ids.get(clipper)
+  }
+  const isInViewport = rect =>
+    rect.bottom > 0 &&
+    rect.top < window.innerHeight &&
+    rect.right > 0 &&
+    rect.left < window.innerWidth
+  const isNearViewport = rect =>
+    rect.bottom > -window.innerHeight && rect.top < 2 * window.innerHeight
   const placesNow = () => {
     let clip = null
     const places = new Map()
+    const clipNow = () => (clip ??= createClip({ documentKey }, paint))
     const placeAt = (element, rect) => {
       if (!places.has(element)) {
-        clip ??= createClip({ documentKey }, paint)
-        places.set(element, clip.placeOf(element, window.getComputedStyle(element), rect))
+        places.set(element, clipNow().placeOf(element, window.getComputedStyle(element), rect))
       }
       return places.get(element)
     }
     const shownBox = (index, element, rect) => {
       if (!maskedIndices.has(index)) return [rect.left, rect.top, rect.right, rect.bottom, 1]
       const { box, share } = placeAt(element, rect)
-      return share > 0 ? [box.left, box.top, box.right, box.bottom, share] : HIDDEN_BOX
+      return share > 0 ? [box.left, box.top, box.right, box.bottom, share] : [0, 0, 0, 0, 0]
     }
-    const motion = () =>
-      masked.flatMap(index => {
-        const element = layers[index]
-        if (!element?.isConnected) return []
-        return [[index, ...placeAt(element, element.getBoundingClientRect()).offset]]
-      })
-    return { shownBox, motion }
+    const groupOf = element =>
+      clipNow().isMovedByLoop(element) ? LOOPING_GROUP : clipperIdOf(clipNow().clipperOf(element))
+    const isClippedInView = element =>
+      isInViewport(clipNow().clipAround(element, window.getComputedStyle(element)))
+    return { shownBox, groupOf, isClippedInView }
   }
-  const beforeScroll = placesNow()
-  const trackedBox = beforeScroll.shownBox
   const trackedOpacity = opacityChain()
+  const beforeScroll = placesNow()
   const tracked = track.flatMap(index => {
     const element = layers[index]
     if (!element?.isConnected) return []
     const rect = element.getBoundingClientRect()
-    const [left, boxTop, right, bottom, share] = trackedBox(index, element, rect)
-    return [[index, left, boxTop, right, bottom, shownOpacity(trackedOpacity, element), share]]
+    const isMasked = maskedIndices.has(index)
+    if (isMasked && !movingAlone.has(index) && !isInViewport(rect)) return []
+    const [left, boxTop, right, bottom, share] = beforeScroll.shownBox(index, element, rect)
+    const opacity = shownOpacity(trackedOpacity, element)
+    const entry = [index, left, boxTop, right, bottom, opacity, share]
+    return [isMasked ? [...entry, beforeScroll.groupOf(element)] : entry]
   })
   const before = window.scrollY
-  if (top === null) return { before, tracked, motion: beforeScroll.motion() }
+  if (top === null) return { before, tracked }
   await settleScroll(top)
   const width = window.innerWidth
   const height = window.innerHeight
@@ -100,19 +118,120 @@ const measureScreen = async (
     shownOpacity(opacityOf, element),
     shownOpacity(endOpacityOf, element)
   ]
+  const isSeekable = animation =>
+    animation.playState === 'running' &&
+    animation.timeline === document.timeline &&
+    animation.playbackRate > 0 &&
+    animation.effect?.target instanceof window.Element &&
+    Number.isFinite(animation.effect.getComputedTiming().activeDuration)
+  const isClipping = style =>
+    [style.overflowX, style.overflowY].some(overflow => overflow !== 'visible') ||
+    style.clipPath !== 'none'
+  const measureTargets = (clip, targets) =>
+    new Map(
+      targets.map(target => {
+        const style = window.getComputedStyle(target)
+        const rect = target.getBoundingClientRect()
+        return [
+          target,
+          { share: clip.placeOf(target, style, rect).share, area: rect.width * rect.height }
+        ]
+      })
+    )
+  const seekToEnd = animations => {
+    const saved = animations.map(animation => animation.currentTime)
+    for (const animation of animations) {
+      const { delay, activeDuration } = animation.effect.getComputedTiming()
+      animation.currentTime = delay + activeDuration - ANIMATION_END_MARGIN_MS
+    }
+    return () =>
+      animations.forEach((animation, position) => {
+        animation.currentTime = saved[position]
+      })
+  }
+  const enteringTargets = (targets, before, after, clipperOf) => {
+    const shareChange = target => after.get(target).share - before.get(target).share
+    const leaving = new Set(
+      targets
+        .filter(target => shareChange(target) < -SHARE_EPSILON)
+        .map(clipperOf)
+        .filter(Boolean)
+    )
+    const grows = target =>
+      isClipping(window.getComputedStyle(target)) &&
+      after.get(target).area - before.get(target).area > AREA_EPSILON
+    return targets.filter(
+      target =>
+        !leaving.has(clipperOf(target)) && (shareChange(target) > SHARE_EPSILON || grows(target))
+    )
+  }
+  const endPlacesOf = candidates => {
+    if (!candidates.length) return new Map()
+    const animations = pageAnimations().filter(isSeekable)
+    if (!animations.length) return new Map()
+    const targets = [...new Set(animations.map(animation => animation.effect.target))]
+    const startClip = createClip({ documentKey }, paint)
+    const clipperOfTarget = new Map(targets.map(target => [target, startClip.clipperOf(target)]))
+    const before = measureTargets(startClip, targets)
+    const restore = seekToEnd(animations)
+    let after
+    let ends
+    try {
+      const endClip = createClip({ documentKey }, paint)
+      after = measureTargets(endClip, targets)
+      ends = candidates.map(([index, element]) => [
+        index,
+        element,
+        endClip.placeOf(element, window.getComputedStyle(element), element.getBoundingClientRect())
+      ])
+    } finally {
+      restore()
+    }
+    const entering = enteringTargets(targets, before, after, target => clipperOfTarget.get(target))
+    const isEntering = element =>
+      entering.some(target => target === element || target.contains(element))
+    return new Map(
+      ends.filter(([, element]) => isEntering(element)).map(([index, , place]) => [index, place])
+    )
+  }
   const afterScroll = placesNow()
-  const shownBox = afterScroll.shownBox
   const rects = []
   const unsettled = []
+  const maskedInView = []
+  const maskedOutOfView = []
   layers.forEach((element, index) => {
     if (!element.isConnected) return
     const rect = element.getBoundingClientRect()
     if (rect.width <= 0 || rect.height <= 0) return
-    if (rect.bottom <= 0 || rect.top >= height || rect.right <= 0 || rect.left >= width) return
-    const [left, boxTop, right, bottom, share] = shownBox(index, element, rect)
+    const isMasked = maskedIndices.has(index)
+    if (!isInViewport(rect)) {
+      if (isMasked && isNearViewport(rect) && afterScroll.isClippedInView(element)) {
+        maskedOutOfView.push([index, element])
+      }
+      return
+    }
+    const [left, boxTop, right, bottom, share] = afterScroll.shownBox(index, element, rect)
     rects.push([index, left, boxTop, right, bottom, ...livePaint(element), share])
+    if (isMasked) maskedInView.push([index, element, rects.at(-1)])
     if (isAnimated(element) === 0) unsettled.push(index)
   })
+  const ends = endPlacesOf([
+    ...maskedInView.map(([index, element]) => [index, element]),
+    ...maskedOutOfView
+  ])
+  const endOf = (index, share) => {
+    const end = ends.get(index)
+    return end && end.share > share
+      ? [end.box.left, end.box.top, end.box.right, end.box.bottom, end.share]
+      : null
+  }
+  for (const [index, , entry] of maskedInView) {
+    const end = endOf(index, entry[8])
+    if (end) entry.push(...end)
+  }
+  for (const [index, element] of maskedOutOfView) {
+    rects.push([index, 0, 0, 0, 0, ...livePaint(element), 0, ...(endOf(index, 0) ?? [])])
+  }
   return {
     before,
     tracked,
@@ -120,8 +239,7 @@ const measureScreen = async (
     width,
     height,
     rects,
-    unsettled,
-    motion: afterScroll.motion()
+    unsettled
   }
 }
 

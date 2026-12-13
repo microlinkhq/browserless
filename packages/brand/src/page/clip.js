@@ -91,6 +91,40 @@ module.exports = (
     return false
   }
 
+  const clipperOf = element => {
+    let node = clippingParentOf(element, window.getComputedStyle(element))
+    while (node && node !== document.documentElement) {
+      const style = window.getComputedStyle(node)
+      if (ownClip(node, style, node.getBoundingClientRect())) return node
+      node = clippingParentOf(node, style)
+    }
+    return null
+  }
+
+  const isIdentity = value => value === 'none' || new window.DOMMatrixReadOnly(value).isIdentity
+
+  const isTranslated = ({ transform, translate }) =>
+    !isIdentity(transform) || (translate !== 'none' && !/^(?:0px\s*)+$/.test(`${translate} `))
+
+  const isLooping = node =>
+    node.getAnimations().some(animation => animation.effect?.getTiming().iterations === Infinity)
+
+  const isMovedByLoop = element => {
+    const clipper = clipperOf(element)
+    for (let node = element; node && node !== clipper; node = parentOf(node)) {
+      if (isLooping(node)) return true
+    }
+    return false
+  }
+
+  const moverOf = element => {
+    const clipper = clipperOf(element)
+    for (let node = element; node && node !== clipper; node = parentOf(node)) {
+      if (isTranslated(window.getComputedStyle(node)) && !isLooping(node)) return node
+    }
+    return null
+  }
+
   const scrollingLayers = globalThis[`${documentKey}:scrolling-layers`]
 
   const isScrollingLayer = (element, style) =>
@@ -248,6 +282,7 @@ module.exports = (
   }
 
   const hasPaintedText = element => {
+    const clip = clipRectOf(element)
     const walker = document.createTreeWalker(element, window.NodeFilter.SHOW_TEXT)
     const range = document.createRange()
     let total = 0
@@ -259,7 +294,6 @@ module.exports = (
     ) {
       if (!node.nodeValue.trim()) continue
       range.selectNodeContents(node)
-      const clip = clipRectOf(node.parentElement ?? element)
       for (const line of range.getClientRects()) {
         total += line.width * line.height
         shown += visibleArea(intersect(line, clip))
@@ -272,11 +306,14 @@ module.exports = (
     CLIPPING,
     canvasWidth,
     clipAround,
+    clipperOf,
     clipsThrough,
     containingBlockOf,
     hasPaintedText,
     intersect,
     isClippedOut,
+    isMovedByLoop,
+    moverOf,
     paintBoxOf,
     paintedTextLength,
     placeOf,

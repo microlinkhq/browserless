@@ -709,50 +709,108 @@ test('a masked box takes its kind from masked boxes only, never from a faded one
   t.is(shareOf(paint, '#E11D48'), 0)
 })
 
-const REST = [0, 100, 0]
+const LOOPING_GROUP = -1
 
-const movingLayer = extra => layer('#0EA5E9', 0, 100, { ...MASKED, rest: REST, ...extra })
+const hiddenRect = (index, share, end = []) => [index, 0, 0, 0, 0, '#0EA5E9', 1, 1, share, ...end]
+const trackedRect = (index, share, group = 1) => [index, 0, 0, 0, 0, 1, share, group]
 
-const observedAt = places =>
-  places.map(place => ({ rects: [], motion: place ? [[0, ...place]] : [] }))
+const lastScreenWith = ({ rects = [], after = [] }) => [
+  { scrollY: 0, width: WIDTH, height: HEIGHT, rects: [], after: [] },
+  { scrollY: 300, width: WIDTH, height: HEIGHT, rects, after }
+]
+const pollsOf = (...reads) => reads.map(tracked => ({ tracked }))
+const ALONE = [0, 1].map(() => ({ ...MASKED, movedOut: true, movesAlone: true }))
 
-test('the late read keeps waiting while a masked box that stood still before the scroll is moving', t => {
-  const screens = observedAt([REST, [0, 60, 0.4]])
-  t.true(awaitsMotion({ layers: [movingLayer()], screens }))
-  t.true(awaitsMotion({ layers: [movingLayer()], screens, polls: observedAt([[0, 20, 0.8]]) }))
-  t.false(
+test('the late read keeps waiting while a hidden masked box shows more of itself, and stops once it lands', t => {
+  const screens = lastScreenWith({ rects: [hiddenRect(0, 0)], after: [trackedRect(0, 0.1)] })
+  t.true(awaitsMotion({ layers: ALONE, screens, polls: pollsOf([trackedRect(0, 0.1)]) }))
+  t.true(
     awaitsMotion({
-      layers: [movingLayer()],
+      layers: ALONE,
       screens,
-      polls: observedAt([
-        [0, 0, 1],
-        [0, 0, 1]
-      ])
-    })
-  )
-})
-
-test('the late read does not wait for a masked box that never moves, or one moving before the scroll began', t => {
-  t.false(awaitsMotion({ layers: [movingLayer()], screens: observedAt([REST, REST, REST]) }))
-  t.false(
-    awaitsMotion({
-      layers: [movingLayer()],
-      screens: observedAt([
-        [0, 90, 0],
-        [0, 80, 0],
-        [0, 70, 0]
-      ])
+      polls: pollsOf([trackedRect(0, 0.1)], [trackedRect(0, 0.6)])
     })
   )
   t.false(
     awaitsMotion({
-      layers: [layer('#0EA5E9', 0, 100, { dormant: true, root: true, kind: 'DIV:10' })],
-      screens: observedAt([REST, [0, 60, 0]])
+      screens,
+      polls: pollsOf([trackedRect(0, 0.1)], [trackedRect(0, 1)], [trackedRect(0, 1)])
     })
   )
 })
 
-test('the late check does not wait for a masked box, which waits for motion instead', t => {
+test('the first late read is compared with the screen read, not with the read taken just before it', t => {
+  const screens = lastScreenWith({ rects: [hiddenRect(0, 0.2)], after: [trackedRect(0, 0.2)] })
+  t.false(awaitsMotion({ layers: ALONE, screens, polls: pollsOf([trackedRect(0, 0.2)]) }))
+  const moving = lastScreenWith({ rects: [hiddenRect(0, 0)], after: [trackedRect(0, 0.2)] })
+  t.true(awaitsMotion({ layers: ALONE, screens: moving, polls: pollsOf([trackedRect(0, 0.2)]) }))
+})
+
+test('the late read follows a box an earlier screen left mid-move', t => {
+  const screens = [
+    {
+      scrollY: 0,
+      width: WIDTH,
+      height: HEIGHT,
+      rects: [hiddenRect(0, 0)],
+      after: [trackedRect(0, 0.1)]
+    },
+    { scrollY: 300, width: WIDTH, height: HEIGHT, rects: [], after: [] }
+  ]
+  t.true(awaitsMotion({ layers: ALONE, screens, polls: pollsOf([trackedRect(0, 0.4)]) }))
+})
+
+test('the late read does not wait for a box a shared track moves, such as a ticker slide', t => {
+  const screens = lastScreenWith({ rects: [hiddenRect(0, 0)], after: [trackedRect(0, 0.1)] })
+  const shared = [{ ...MASKED, movedOut: true, movesAlone: false }]
+  t.false(awaitsMotion({ layers: shared, screens, polls: pollsOf([trackedRect(0, 0.3)]) }))
+  t.true(awaitsMotion({ layers: ALONE, screens, polls: pollsOf([trackedRect(0, 0.3)]) }))
+})
+
+test('the late read does not wait for a box already landed by the end of its animation', t => {
+  const screens = lastScreenWith({
+    rects: [hiddenRect(0, 0, [0, 0, WIDTH, 100, 1])],
+    after: [trackedRect(0, 0.1)]
+  })
+  t.false(awaitsMotion({ layers: ALONE, screens, polls: pollsOf([trackedRect(0, 0.3)]) }))
+})
+
+test('the late read does not wait for a box under a clip where something else moved out, or one a looping animation moves', t => {
+  const carousel = lastScreenWith({
+    rects: [hiddenRect(0, 0), hiddenRect(1, 1)],
+    after: [trackedRect(0, 0), trackedRect(1, 1)]
+  })
+  t.false(
+    awaitsMotion({
+      layers: ALONE,
+      screens: carousel,
+      polls: pollsOf([trackedRect(0, 0.5), trackedRect(1, 0.5)])
+    })
+  )
+  const looping = lastScreenWith({ rects: [hiddenRect(0, 0)], after: [] })
+  t.false(
+    awaitsMotion({
+      layers: ALONE,
+      screens: looping,
+      polls: pollsOf([trackedRect(0, 0.4, LOOPING_GROUP)])
+    })
+  )
+})
+
+test('a masked box counts once the end of its running animation shows most of it, painted where it ends', t => {
+  const page = { ...DOCUMENT, height: 200 }
+  const layers = [layer('#0EA5E9', 0, 100, { ...MASKED, left: 300, right: 400 })]
+  const image = solidImage(WIDTH, HEIGHT, '#FFFFFF')
+  const { paint, unmaskedRoots } = sampleScreens({
+    layers,
+    document: page,
+    screens: [maskedScreen({ scrollY: 0, image, rects: [hiddenRect(0, 0, [0, 0, WIDTH, 100, 1])] })]
+  })
+  t.deepEqual(unmaskedRoots, [0])
+  t.is(shareOf(paint, '#0EA5E9'), 0.5)
+})
+
+test('the late check waits for a masked block moved out of its clip, not for one a clip merely collapses', t => {
   const screensWith = hidden =>
     [0, 100, 300].map(scrollY => ({
       scrollY,
@@ -760,6 +818,7 @@ test('the late check does not wait for a masked box, which waits for motion inst
       height: HEIGHT,
       rects: scrollY === 300 ? [hidden] : []
     }))
+  const screens = screensWith(hiddenRect(0, 0))
   const faded = { dormant: true, root: true, kind: 'DIV:10' }
   t.true(
     awaitsReveal({
@@ -767,10 +826,14 @@ test('the late check does not wait for a masked box, which waits for motion inst
       screens: screensWith([0, 0, 0, WIDTH, HEIGHT, '#0EA5E9', 0, 0])
     })
   )
+  t.true(
+    awaitsReveal({ layers: [layer('#0EA5E9', 300, 600, { ...MASKED, movedOut: true })], screens })
+  )
+  t.false(awaitsReveal({ layers: [layer('#0EA5E9', 300, 600, MASKED)], screens }))
   t.false(
     awaitsReveal({
-      layers: [layer('#0EA5E9', 300, 600, { ...MASKED, rest: REST })],
-      screens: screensWith([0, 0, 0, 0, 0, '#0EA5E9', 1, 1, 0])
+      layers: [layer('#0EA5E9', 300, 600, { ...MASKED, movedOut: true, floating: true })],
+      screens
     })
   )
 })

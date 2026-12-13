@@ -4157,22 +4157,13 @@ for (const raised of [true, false]) {
   test(`lines ${
     raised
       ? 'raised out of their masks on scroll count'
-      : 'that stay inside their masks do not count'
+      : 'that stay inside their masks paint no text, though their heading keeps its style'
   }`, async t => {
     const { page } = await openPage(t)
     await page.goto(await servePage(t, maskedLinesPage({ raised })))
     const { colors, typography } = await createBrand.extract(page)
-    if (raised) {
-      t.is(colors.text, MOVED_COLOR)
-      t.is(typography.scale.h2?.size, 64, JSON.stringify(typography.scale))
-      t.true(
-        typography.fonts.some(({ family }) => family === 'Georgia'),
-        JSON.stringify(typography.fonts)
-      )
-    } else {
-      t.is(colors.text, '#111111')
-      t.not(typography.scale.h2?.size, 64)
-    }
+    t.is(typography.scale.h2?.size, 64, JSON.stringify(typography.scale))
+    t.is(colors.text, raised ? MOVED_COLOR : '#111111')
   })
 }
 
@@ -4429,4 +4420,210 @@ test('text a fixed chat panel has scrolled above the top of the page does not co
   )
   const { colors } = await extract(t, url)
   t.is(colors.text, '#111111')
+})
+
+const TWEEN_SCRIPT = `<script>
+  const tween = (element, { delay = 0, duration = 800 }) => {
+    const startsAt = performance.now() + delay
+    const place = progress => { element.style.transform = 'translateY(' + 100 * (1 - progress) + '%)' }
+    const frame = now => {
+      const progress = Math.min(1, Math.max(0, (now - startsAt) / duration))
+      place(1 - Math.pow(1 - progress, 3))
+      if (progress < 1) requestAnimationFrame(frame)
+    }
+    requestAnimationFrame(frame)
+  }
+</script>`
+
+const risingBandPage = ({
+  reveal,
+  after = ''
+}) => `<!doctype html><body style="margin:0;background:#FFFFFF;font:16px Helvetica,sans-serif;color:#111111">
+  ${TWEEN_SCRIPT}
+  <p>${LOREM.repeat(3)}</p><div style="height:100vh"></div>
+  <section class="reveal"><div style="overflow:hidden"><div class="band" style="height:60vh;background:${MOVED_FILL};transform:translateY(100%);transition:transform 800ms 300ms">
+    <a href="#" style="display:inline-block;margin:40px;padding:12px 24px;background:${MOVED_COLOR};color:#FFFFFF;border-radius:8px">Start now</a></div></div></section>
+  ${after}
+  ${onScrolledInto('.reveal', reveal)}
+</body>`
+
+const DELAYED_REVEALS = {
+  'a transition delay': "section => { section.querySelector('.band').style.transform = 'none' }",
+  'a script tween that waits':
+    "section => { const band = section.querySelector('.band'); band.style.transition = 'none'; tween(band, { delay: 500 }) }"
+}
+
+for (const [delay, reveal] of Object.entries(DELAYED_REVEALS)) {
+  test(`a band that rises after ${delay} at the end of the page counts`, async t => {
+    const { page } = await openPage(t)
+    await page.goto(await servePage(t, risingBandPage({ reveal })))
+    const { colors } = await createBrand.extract(page)
+    t.true(
+      colors.palette.some(({ hex }) => hex === MOVED_FILL),
+      JSON.stringify(colors.palette)
+    )
+  })
+}
+
+test('a band a script tween leaves mid-move when the next screen is taken counts', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      risingBandPage({
+        reveal:
+          "section => { const band = section.querySelector('.band'); band.style.transition = 'none'; tween(band, { duration: 1200 }) }",
+        after: `<div style="height:200vh"><p>${LOREM.repeat(4)}</p></div>`
+      })
+    )
+  )
+  const { colors } = await createBrand.extract(page)
+  t.true(
+    colors.palette.some(({ hex }) => hex === MOVED_FILL),
+    JSON.stringify(colors.palette)
+  )
+})
+
+test('a reveal that drops back once it leaves the viewport counts', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      risingBandPage({
+        reveal: "section => { section.querySelector('.band').style.transform = 'none' }",
+        after: `<div style="height:200vh"><p>${LOREM.repeat(4)}</p></div>
+        <script>new IntersectionObserver(([entry]) => { if (!entry.isIntersecting) entry.target.querySelector('.band').style.transform = 'translateY(100%)' }).observe(document.querySelector('.reveal'))</script>`
+      })
+    )
+  )
+  const { colors } = await createBrand.extract(page)
+  t.true(
+    colors.palette.some(({ hex }) => hex === MOVED_FILL),
+    JSON.stringify(colors.palette)
+  )
+})
+
+test('a fixed nav that slides down once the page loads counts', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      html(
+        `<nav style="position:fixed;top:0;left:0;right:0;height:72px;background:#1E3A8A;transform:translateY(-100%);transition:transform 800ms 300ms">
+          <a href="#" style="display:inline-block;margin:16px;padding:12px 24px;background:#F59E0B;color:#FFFFFF;border-radius:8px">Sign up</a></nav>
+        <div style="height:150vh"></div>
+        <script>addEventListener('load', () => requestAnimationFrame(() => { document.querySelector('nav').style.transform = 'none' }))</script>`
+      )
+    )
+  )
+  const { colors } = await createBrand.extract(page)
+  t.true(
+    colors.palette.some(({ hex }) => hex === '#1E3A8A'),
+    JSON.stringify(colors.palette)
+  )
+})
+
+test('an autoplay carousel is read as its screen showed it, not as its timer moved it later', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      `<!doctype html><body style="margin:0;background:#FFFFFF;font:16px Helvetica,sans-serif;color:#111111">
+      <div style="overflow:hidden;height:300px"><div class="track" style="display:flex;height:100%;transition:transform 300ms">
+        ${['#2563EB', '#C0392B', '#16A34A']
+          .map(fill => `<div style="flex:0 0 100%;background:${fill}"></div>`)
+          .join('')}</div></div>
+      ${`<p>${LOREM.repeat(6)}</p>`.repeat(12)}
+      <script>let slide = 0; setInterval(() => { slide = (slide + 1) % 3; document.querySelector('.track').style.transform = 'translateX(' + (-100 * slide) + '%)' }, 500)</script>
+      </body>`
+    )
+  )
+  const { colors } = await createBrand.extract(page)
+  const usageOf = hex => colors.palette.find(palette => palette.hex === hex)?.usage ?? 0
+  t.true(usageOf('#2563EB') > 0, JSON.stringify(colors.palette))
+  t.is(usageOf('#C0392B'), 0, JSON.stringify(colors.palette))
+})
+
+test('a headline whose lines rise after a preloader keeps its heading', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      `<!doctype html><body style="margin:0;background:#FFFFFF;font:16px Helvetica,sans-serif;color:#111111">
+      ${TWEEN_SCRIPT}
+      <h1 style="font:700 72px Georgia,serif;margin:0">${['Brand design', 'line by line']
+        .map(
+          line =>
+            `<span style="display:block;overflow:hidden"><span class="line" style="display:block;transform:translateY(100%)">${line}</span></span>`
+        )
+        .join('')}</h1>
+      <p>${LOREM.repeat(4)}</p>
+      <script>setTimeout(() => document.querySelectorAll('.line').forEach((line, index) => tween(line, { delay: index * 120 })), 2000)</script>
+      </body>`
+    )
+  )
+  const { typography } = await createBrand.extract(page)
+  t.is(typography.scale.h1?.size, 72, JSON.stringify(typography.scale))
+})
+
+test('collapsed answers below the last screen of a long page of rising cards do not count', async t => {
+  const { page } = await openPage(t)
+  const cards = Array.from(
+    { length: 24 },
+    () =>
+      '<div style="overflow:hidden;margin:20px 0"><div class="card" style="height:80vh;background:#1E3A8A;transform:translateY(110%);transition:transform 300ms"></div></div>'
+  ).join('')
+  const answers = Array.from(
+    { length: 6 },
+    () =>
+      `<div style="overflow:hidden;max-height:0"><div style="height:80vh;background:#FEF3C7"><p>${LOREM}</p></div></div>`
+  ).join('')
+  await page.goto(
+    await servePage(
+      t,
+      `<!doctype html><body style="margin:0;background:#FFFFFF;font:16px Helvetica,sans-serif;color:#111111">
+      <p>${LOREM.repeat(3)}</p>${cards}${answers}
+      <script>const observer = new IntersectionObserver(entries => entries.forEach(entry => { if (entry.isIntersecting) entry.target.querySelector('.card').style.transform = 'none' })); document.querySelectorAll('.card').forEach(card => observer.observe(card.parentElement))</script>
+      </body>`
+    )
+  )
+  const { colors } = await createBrand.extract(page)
+  t.true(
+    colors.palette.some(({ hex }) => hex === '#1E3A8A'),
+    JSON.stringify(colors.palette)
+  )
+  t.false(
+    colors.palette.some(({ hex }) => hex === '#FEF3C7'),
+    JSON.stringify(colors.palette)
+  )
+})
+
+const tickerPage = ({
+  ticker
+}) => `<!doctype html><body style="margin:0;background:#FFFFFF;font:16px Helvetica,sans-serif;color:#111111">
+  <p>${LOREM.repeat(3)}</p><div style="height:100vh"></div>
+  <div style="overflow:hidden"><div class="track" style="display:flex;width:400vw">
+    ${Array.from(
+      { length: 8 },
+      () => '<div style="flex:0 0 50vw;height:80px;background:#F59E0B"></div>'
+    ).join('')}</div></div>
+  <div style="height:50vh"></div>
+  ${
+    ticker
+      ? "<script>const track = document.querySelector('.track'); new IntersectionObserver(([entry], observer) => { if (!entry.isIntersecting) return; observer.disconnect(); let x = 0; let last = performance.now(); const frame = now => { x -= (now - last) * 0.5; last = now; track.style.transform = 'translateX(' + (x % 1280) + 'px)'; requestAnimationFrame(frame) }; requestAnimationFrame(frame) }).observe(track)</script>"
+      : ''
+  }
+</body>`
+
+test('a ticker that starts looping once scrolled into view adds no wait', async t => {
+  const timeOf = async ticker => {
+    const { page } = await openPage(t)
+    await page.goto(await servePage(t, tickerPage({ ticker })))
+    const startedAt = Date.now()
+    await createBrand.extract(page)
+    return Date.now() - startedAt
+  }
+  const still = await timeOf(false)
+  const looping = await timeOf(true)
+  t.true(looping - still < 1000, `${looping}ms against ${still}ms`)
 })

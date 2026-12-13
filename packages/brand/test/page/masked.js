@@ -54,3 +54,35 @@ test('only the outermost box a clip hides is a masked root, its masked content i
     ]
   )
 })
+
+test('a masked kind tells boxes waiting to rise apart from collapsed boxes and slides beside their frame', async t => {
+  const layers = await layersOf(
+    t,
+    `<div style="width:600px;overflow:hidden;height:100px"><div style="width:600px;height:100px;transform:translateY(110%);background:#2563EB"></div></div>
+    <div style="width:600px;overflow:hidden;height:300px"><div style="width:600px;height:300px;transform:translateY(110%);background:#1D4ED8"></div></div>
+    <div style="width:600px;overflow:hidden;max-height:0"><div style="width:600px;height:100px;background:#FEF3C7"></div></div>
+    <div style="width:600px;overflow:hidden"><div style="display:flex;width:1200px"><div style="flex:0 0 600px;height:100px;background:#FFFFFF"></div><div style="flex:0 0 600px;height:100px;background:#DC2626"></div></div></div>`
+  )
+  const kindOf = hex => layers.find(layer => layer.hex === hex)?.kind
+  t.is(kindOf('#2563EB'), kindOf('#1D4ED8'))
+  t.not(kindOf('#2563EB'), kindOf('#FEF3C7'))
+  t.not(kindOf('#2563EB'), kindOf('#DC2626'))
+  t.not(kindOf('#FEF3C7'), kindOf('#DC2626'))
+})
+
+test('a masked box is moved out alone when it or a wrapper of its own is translated, not when a shared track is', async t => {
+  const layers = await layersOf(
+    t,
+    `<div style="width:600px;overflow:hidden;height:100px"><div style="width:600px;height:100px;transform:translateY(110%);background:#2563EB"></div></div>
+    <div style="width:600px;overflow:hidden"><div style="display:flex;width:1800px;transform:translateX(-600px)">
+      <div style="flex:0 0 600px;height:100px;background:#16A34A"></div><div style="flex:0 0 600px;height:100px;background:#FFFFFF"></div><div style="flex:0 0 600px;height:100px;background:#DC2626"></div></div></div>
+    <div style="width:600px;overflow:hidden;max-height:0"><div style="width:600px;height:100px;background:#FEF3C7"></div></div>`
+  )
+  const traitsOf = hex => {
+    const { movedOut, movesAlone } = layers.find(layer => layer.hex === hex)
+    return [movedOut, movesAlone]
+  }
+  t.deepEqual(traitsOf('#2563EB'), [true, true])
+  t.deepEqual(traitsOf('#16A34A'), [true, false])
+  t.deepEqual(traitsOf('#FEF3C7'), [false, false])
+})

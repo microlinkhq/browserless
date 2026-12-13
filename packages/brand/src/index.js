@@ -69,6 +69,7 @@ const clearCandidates = ({ candidatesKey, documentKey }) => {
   delete globalThis[`${candidatesKey}:transitions`]
   delete globalThis[`${candidatesKey}:layers`]
   delete globalThis[`${candidatesKey}:shown`]
+  delete globalThis[`${candidatesKey}:clippers`]
   delete globalThis[documentKey]
 }
 const listCandidates = candidatesKey => globalThis[candidatesKey] ?? []
@@ -242,7 +243,8 @@ const run = async (
 
   const scrollTo = (fn, extra) => step(readDocument(fn, extra))
   const masked = raw.layers.flatMap((layer, index) => (layer.masked ? [index] : []))
-  const measure = extra => scrollTo(measureScreen, { ...extra, masked })
+  const alone = raw.layers.flatMap((layer, index) => (layer.movesAlone ? [index] : []))
+  const measure = extra => scrollTo(measureScreen, { ...extra, masked, alone })
 
   const indicesOf = screen => (screen ? screen.rects.map(([index]) => index) : [])
   const captureScreens = async () => {
@@ -292,8 +294,7 @@ const run = async (
       step(
         untilShare(() => measure({ top: null, track: dormant }), FINISH_DEADLINE_SHARE, {
           tracked: [],
-          before: 0,
-          motion: []
+          before: 0
         })
       )
     const polls = [await readLate()]

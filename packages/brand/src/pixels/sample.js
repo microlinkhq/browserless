@@ -14,6 +14,8 @@ const MIN_SHOWN_WEIGHT = 0.05
 const MIN_JUDGED_POINTS = 3
 const MIN_REVEALED_OPACITY = 0.05
 const MIN_UNMASKED_SHARE = 0.5
+const MASKED_TRACKED_LENGTH = 7
+const END_SHARE = 13
 const SETTLED_ALPHA_TOLERANCE = 0.02
 
 const createGrid = ({ width, height }) => {
@@ -146,14 +148,25 @@ const observeReveals = (layers, screens, late, lateScrollY = 0) => {
     bottom: bottom + scrollY
   })
   for (const screen of screens) {
-    for (const [index, left, top, right, bottom, , opacity, endOpacity, share] of screen.rects) {
+    for (const [
+      index,
+      left,
+      top,
+      right,
+      bottom,
+      ,
+      opacity,
+      endOpacity,
+      share,
+      ...end
+    ] of screen.rects) {
       judged.add(index)
-      observe(
-        index,
-        Math.max(opacity, endOpacity),
-        share,
-        boxAt(screen.scrollY, left, top, right, bottom)
-      )
+      const shown = Math.max(opacity, endOpacity)
+      observe(index, shown, share, boxAt(screen.scrollY, left, top, right, bottom))
+      if (end.length) {
+        const [endLeft, endTop, endRight, endBottom, endShare] = end
+        observe(index, shown, endShare, boxAt(screen.scrollY, endLeft, endTop, endRight, endBottom))
+      }
     }
     for (const [index, left, top, right, bottom, opacity, share] of screen.after ?? []) {
       observe(index, opacity, share, boxAt(screen.scrollY, left, top, right, bottom))
@@ -342,7 +355,9 @@ const MIN_REVEAL_BLOCK_HEIGHT = 40
 
 const viewportTopsOf = (screens, index) =>
   screens.flatMap(({ rects }) =>
-    rects.filter(([seen]) => seen === index).map(([, , top]) => Math.round(top))
+    rects
+      .filter(([seen, left, top, right, bottom]) => seen === index && right > left && bottom > top)
+      .map(([, , top]) => Math.round(top))
   )
 
 const isPinned = (screens, index) => {
@@ -358,7 +373,7 @@ const awaitsReveal = ({ layers = [], screens = [] }) => {
   const reached = new Set(screens.flatMap(({ rects }) => rects.map(([index]) => index)))
   const isScrolledTo = (layer, index) =>
     layer.dormant &&
-    !layer.masked &&
+    (!layer.masked || layer.movedOut === true) &&
     reached.has(index) &&
     layer.bottom > firstScreenBottom &&
     !isPinned(screens, index)
@@ -374,20 +389,66 @@ const awaitsReveal = ({ layers = [], screens = [] }) => {
   )
 }
 
-const isSamePlace = (a, b) => a.every((value, position) => value === b[position])
+const MIN_SHARE_GAIN = 0.01
 
-const placesIn = observations =>
-  observations.map(({ motion = [] }) => new Map(motion.map(([index, ...place]) => [index, place])))
+const maskedSharesIn = tracked =>
+  new Map(
+    tracked
+      .filter(entry => entry.length > MASKED_TRACKED_LENGTH)
+      .map(([index, , , , , , share, group]) => [index, { share, group }])
+  )
+
+const screenSharesIn = (rects, groups) =>
+  new Map(
+    rects
+      .filter(([index]) => groups.has(index))
+      .map(([index, , , , , , , , share]) => [index, { share, group: groups.get(index) }])
+  )
+
+const LOOPING_GROUP = -1
+
+const loopingGroups = observations => {
+  const lastShares = new Map()
+  const looping = new Set([LOOPING_GROUP])
+  for (const shares of observations) {
+    for (const [index, { share, group }] of shares) {
+      if (lastShares.has(index) && share < lastShares.get(index) - MIN_SHARE_GAIN) { looping.add(group) }
+      lastShares.set(index, share)
+    }
+  }
+  return looping
+}
+
+const lastSeenIn = (observations, index) =>
+  observations.findLast(shares => shares.has(index))?.get(index)
 
 const awaitsMotion = ({ layers = [], screens = [], polls = [] }) => {
-  const observed = placesIn([...screens, ...polls])
-  return layers.some((layer, index) => {
-    if (!layer.masked) return false
-    const places = [layer.rest, ...observed.map(places => places.get(index))].filter(Boolean)
+  if (!screens.length || !polls.length) return false
+  const reads = polls.map(({ tracked }) => maskedSharesIn(tracked))
+  const groups = new Map(
+    reads.flatMap(shares => [...shares].map(([index, { group }]) => [index, group]))
+  )
+  const lastScreen = screens.length - 1
+  const screenReads = screens.flatMap(({ rects = [], after = [] }, position) => [
+    screenSharesIn(rects, groups),
+    ...(position === lastScreen ? [] : [maskedSharesIn(after)])
+  ])
+  const looping = loopingGroups([...screenReads, ...reads])
+  const landed = new Set(
+    screens.flatMap(({ rects = [] }) =>
+      rects.filter(entry => entry[END_SHARE] >= MIN_UNMASKED_SHARE).map(([index]) => index)
+    )
+  )
+  const previousOf = index =>
+    reads.length > 1 ? reads.at(-2).get(index) : lastSeenIn(screenReads, index)
+  return [...reads.at(-1)].some(([index, { share, group }]) => {
+    const before = previousOf(index)
     return (
-      places.length > 2 &&
-      isSamePlace(places[0], places[1]) &&
-      !isSamePlace(places.at(-1), places.at(-2))
+      Boolean(before) &&
+      layers[index]?.movesAlone === true &&
+      !landed.has(index) &&
+      !looping.has(group) &&
+      share - before.share > MIN_SHARE_GAIN
     )
   })
 }
