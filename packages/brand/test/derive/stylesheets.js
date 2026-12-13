@@ -225,6 +225,7 @@ test('a stylesheet imported for print only is not read, nor what it imports', t 
     imported('quoted.css', 500),
     imported('layered.css', 550),
     imported('quoted-paren.css', 560),
+    imported('single-paren.css', 565),
     imported('escaped-paren.css', 570),
     imported('shown.css', 600),
     imported('both.css', 700),
@@ -235,6 +236,7 @@ test('a stylesheet imported for print only is not read, nor what it imports', t 
         @import 'quoted.css' only print;
         @import url(layered.css) layer(base) supports(selector(:has(a))) print;
         @import "quoted-paren.css" supports(font-family: "a)") print;
+        @import "single-paren.css" supports(font-family: 'a)') print;
         @import "escaped-paren.css" supports(font-family: a\\)) print;
         @import url(shown.css) screen;
         @import "both.css" print, screen;

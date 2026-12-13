@@ -743,7 +743,8 @@ test('a held color animation keeps the animations above it on top', async t => {
       <div style="animation:lift 100s linear paused;animation-composition:add"><p id="nested">text</p></div>
     </div>
     <p id="adding" style="color:rgb(0, 0, 0);animation:low 100s linear paused, plus 100s linear paused;animation-composition:replace, add">text</p>
-    <p id="added" style="color:rgb(0, 0, 0);animation:low 100s linear paused, plus 1ms linear forwards;animation-composition:replace, add">text</p>`,
+    <p id="added" style="color:rgb(0, 0, 0);animation:low 100s linear paused, plus 1ms linear forwards;animation-composition:replace, add">text</p>
+    <p id="accumulated" style="color:rgb(0, 0, 0);animation:low 100s linear paused, plus 100s linear paused;animation-composition:replace, accumulate">text</p>`,
     `<style>
       @keyframes low { from { color: rgb(0, 50, 0) } to { color: rgb(100, 0, 0) } }
       @keyframes high { to { color: rgb(0, 0, 200) } }
@@ -768,6 +769,7 @@ test('a held color animation keeps the animations above it on top', async t => {
       nested: of('nested'),
       adding: of('adding'),
       added: of('added'),
+      accumulated: of('accumulated'),
       times: document.getAnimations().map(animation => animation.currentTime)
     }
   })
@@ -777,7 +779,8 @@ test('a held color animation keeps the animations above it on top', async t => {
     nested: 'rgb(100, 0, 100)',
     adding: 'rgb(100, 0, 100)',
     added: 'rgb(100, 0, 100)',
-    times: [0, 1, 0, 0, 0, 0, 0, 0, 1]
+    accumulated: 'rgb(100, 0, 100)',
+    times: [0, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0]
   })
 })
 
