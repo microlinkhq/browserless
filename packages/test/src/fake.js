@@ -139,7 +139,11 @@ const createGoto = ({
       )
       .finally(() => clearTimeout(timer))
   }
-  goto.timeouts = { action: () => action, goto: () => action }
+  goto.timeouts = {
+    action: () => action,
+    postNavigationStep: () => action,
+    goto: () => action
+  }
   goto.waitUntilAuto = async (page, opts = {}) => {
     goto.waits.push(opts)
     if (waitUntilAutoDelay) await delay(waitUntilAutoDelay)

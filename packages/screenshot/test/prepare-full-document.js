@@ -81,7 +81,7 @@ test('prepareFullDocument returns to the top after consent', async t => {
   }
   const goto = {
     timeouts: {
-      action: () => 222,
+      postNavigationStep: () => 222,
       goto: () => 1000
     },
     waitForConsent: async (waited, opts) => {
@@ -133,7 +133,7 @@ const consentWindow = async scenario => {
     mainFrame: () => ({ isolatedRealm: () => ({ evaluate }) })
   }
   const goto = {
-    timeouts: { action: () => 1000, goto: () => 1000 },
+    timeouts: { postNavigationStep: () => 1000, goto: () => 1000 },
     waitForConsent: async (_page, opts) => {
       detectFor = opts.detectFor
     }

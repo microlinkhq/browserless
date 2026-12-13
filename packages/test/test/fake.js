@@ -2,7 +2,7 @@
 
 const { default: test } = require('ava')
 
-const { createPage } = require('../src/fake')
+const { createGoto, createPage } = require('../src/fake')
 
 test('an unknown page function override is rejected when the page is created', t => {
   t.throws(() => createPage({ pageFunctions: { notAPageFunction: () => {} } }), {
@@ -27,4 +27,11 @@ test('an override replaces the default answer of a page function', async t => {
   const page = createPage({ pageFunctions: { readViewport: () => 'overridden' } })
   t.is(await page.evaluate('readViewport'), 'overridden')
   t.deepEqual(page.evaluated, ['readViewport'])
+})
+
+test('a fake goto answers every step budget it exposes with the configured action budget', t => {
+  const { timeouts } = createGoto({ action: 1234 })
+  t.is(timeouts.action(), 1234)
+  t.is(timeouts.postNavigationStep(), 1234)
+  t.is(timeouts.goto(), 1234)
 })
