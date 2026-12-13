@@ -231,12 +231,12 @@ test('a stylesheet is read with the media its owner element sets, and an ownerle
   t.deepEqual(
     sheets.map(({ text, media, imported }) => [text, media, imported]),
     [
-      ['a', 'print', false],
       ['b', '', false],
       ['c', '', false],
       ['d', '', false],
       ['e', '', true],
-      ['f', '', false]
+      ['f', '', false],
+      ['a', 'print', false]
     ]
   )
 })
@@ -258,4 +258,24 @@ test('the stylesheets kept under the budget do not depend on the order Chrome re
     )
     t.deepEqual(kept(reordered), expected)
   }
+})
+
+test('a print-only stylesheet is read only with the budget the screen stylesheets leave', t => {
+  const header = (styleSheetId, startLine, extra) => ({
+    styleSheetId,
+    sourceURL: 'https://example.com/site.css',
+    startLine,
+    startColumn: 0,
+    length: MAX_STYLESHEET_BYTES * 0.6,
+    ...extra
+  })
+  const kept = withinBudget([
+    header('printed', 0, { media: 'print' }),
+    header('screen', 1, { media: 'screen' }),
+    header('unset', 2)
+  ])
+  t.deepEqual(
+    kept.map(({ styleSheetId }) => styleSheetId),
+    ['screen']
+  )
 })

@@ -1,5 +1,7 @@
 'use strict'
 
+const { isPrintOnlyMedia } = require('./derive/stylesheets')
+
 const MAX_STYLESHEETS = 300
 const MAX_STYLESHEET_BYTES = 2 * 1024 * 1024
 
@@ -46,16 +48,24 @@ const compareSheets = (a, b) => {
   return 0
 }
 
-const withinBudget = headers => {
+const budgeted = ordered => {
   const kept = []
   let remaining = MAX_STYLESHEET_BYTES
-  for (const header of [...headers].sort(compareSheets).slice(0, MAX_STYLESHEETS)) {
+  for (const header of ordered.slice(0, MAX_STYLESHEETS)) {
     const length = header.length ?? 0
     if (length > remaining) continue
     kept.push(header)
     remaining -= length
   }
   return kept
+}
+
+const isPrintOnlySheet = ({ media = '' }) => isPrintOnlyMedia(media)
+
+const withinBudget = headers => {
+  const sorted = [...headers].sort(compareSheets)
+  const printOnly = sorted.filter(isPrintOnlySheet)
+  return budgeted([...sorted.filter(header => !isPrintOnlySheet(header)), ...printOnly])
 }
 
 const attributeOf = (attributes, name) => {
@@ -73,14 +83,23 @@ const ownerMediaOf = (session, backendNodeId) =>
       .catch(() => '')
     : ''
 
+const MAX_DESCRIBED_SHEETS = 2 * MAX_STYLESHEETS
+
+const withOwnerMedia = async (session, headers) => {
+  const sorted = [...headers].sort(compareSheets)
+  const media = await Promise.all(
+    sorted.slice(0, MAX_DESCRIBED_SHEETS).map(({ ownerNode }) => ownerMediaOf(session, ownerNode))
+  )
+  return sorted.map((header, index) => ({ ...header, media: media[index] ?? '' }))
+}
+
 const readStylesheets = async (session, headers) => {
+  const kept = withinBudget(await withOwnerMedia(session, headers))
   const sheets = await Promise.all(
-    withinBudget(headers).map(({ styleSheetId, sourceURL, ownerNode, isConstructed }) =>
-      Promise.all([
-        session.send('CSS.getStyleSheetText', { styleSheetId }),
-        ownerMediaOf(session, ownerNode)
-      ])
-        .then(([{ text }, media]) => ({
+    kept.map(({ styleSheetId, sourceURL, ownerNode, isConstructed, media }) =>
+      session
+        .send('CSS.getStyleSheetText', { styleSheetId })
+        .then(({ text }) => ({
           text: text.slice(0, MAX_STYLESHEET_BYTES),
           url: sourceURL,
           media,

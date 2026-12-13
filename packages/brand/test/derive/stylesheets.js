@@ -249,6 +249,30 @@ test('a stylesheet imported for print only is not read, nor what it imports', t 
   t.deepEqual(breakpoints, [600, 700, 800, 900, 950, 1000])
 })
 
+test('a stylesheet imported for print and for screen is read, and so is what it imports', t => {
+  const base = 'https://example.com/css/'
+  const imported = (file, px, text = WIDTH_SHEET(px)) => ({
+    text,
+    url: base + file,
+    imported: true
+  })
+  const { breakpoints } = analyzeStylesheets([
+    imported('shared.css', 600, `@import url(deep.css); ${WIDTH_SHEET(600)}`),
+    imported('deep.css', 650),
+    imported('printed.css', 700, `@import url(shared.css); ${WIDTH_SHEET(700)}`),
+    imported('orphan.css', 750, `@import url(orphan-print.css) print; ${WIDTH_SHEET(750)}`),
+    imported('orphan-print.css', 760, `@import url(orphan-deep.css); ${WIDTH_SHEET(760)}`),
+    imported('orphan-deep.css', 770),
+    imported('from-print.css', 780),
+    { text: '@import url(from-print.css);', url: base + 'print.css', media: 'print' },
+    {
+      text: `@import url(printed.css) print; @import url(shared.css) screen; ${WIDTH_SHEET(800)}`,
+      url: base + 'site.css'
+    }
+  ])
+  t.deepEqual(breakpoints, [600, 650, 750, 800])
+})
+
 test('hostile stylesheets parse in linear time', t => {
   const hostile = [
     ['@media ', 40000],

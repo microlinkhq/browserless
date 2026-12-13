@@ -257,16 +257,31 @@ const analyzeSheet = ({ text, url, media = '', imported = false }) => {
 }
 
 const printedIn = sheets => {
-  const urls = new Set()
-  const isPrinted = sheet => sheet.isPrintOnly || (sheet.imported && urls.has(sheet.url))
-  for (let size = -1; size !== urls.size;) {
-    size = urls.size
-    for (const sheet of sheets) {
-      const printed = isPrinted(sheet)
-      for (const { url, isPrintOnly } of sheet.imports) if (printed || isPrintOnly) urls.add(url)
+  const printed = new Set()
+  const shown = new Set()
+  const importedAt = new Map()
+  for (const sheet of sheets.filter(sheet => sheet.imported)) {
+    importedAt.set(sheet.url, [...(importedAt.get(sheet.url) ?? []), sheet])
+  }
+  const reachFrom = (sheet, inPrint) => {
+    const pending = [[sheet, inPrint]]
+    while (pending.length) {
+      const [importer, importerInPrint] = pending.pop()
+      for (const { url, isPrintOnly } of importer.imports) {
+        const reached = importerInPrint || isPrintOnly ? printed : shown
+        if (reached.has(url)) continue
+        reached.add(url)
+        for (const child of importedAt.get(url) ?? []) pending.push([child, reached === printed])
+      }
     }
   }
-  return isPrinted
+  for (const sheet of sheets.filter(sheet => !sheet.imported)) reachFrom(sheet, sheet.isPrintOnly)
+  const isReached = ({ url }) => printed.has(url) || shown.has(url)
+  for (const sheet of sheets) {
+    if (sheet.imported && !isReached(sheet)) reachFrom(sheet, false)
+  }
+  return sheet =>
+    sheet.isPrintOnly || (sheet.imported && printed.has(sheet.url) && !shown.has(sheet.url))
 }
 
 const mergeCounts = (target, counts) => {
@@ -303,6 +318,7 @@ const parseMotion = texts => analyzeStylesheets(asSheets(texts)).motion
 
 module.exports = {
   analyzeStylesheets,
+  isPrintOnlyMedia,
   parseBreakpoints,
   parseFontFaces,
   parseMotion
