@@ -63,62 +63,16 @@ const measureScreen = async (
       const { box, share } = placeAt(element, rect)
       return share > 0 ? [box.left, box.top, box.right, box.bottom, share] : [0, 0, 0, 0, 0]
     }
-    const groupOf = element =>
-      clipNow().isMovedByLoop(element) ? LOOPING_GROUP : clipperIdOf(clipNow().clipperOf(element))
+    const groupOf = (element, leaving) => {
+      const clipper = clipNow().clipperOf(element)
+      return clipNow().isMovedByLoop(element) || leaving.has(clipper)
+        ? LOOPING_GROUP
+        : clipperIdOf(clipper)
+    }
     const isClippedInView = element =>
       isInViewport(clipNow().clipAround(element, window.getComputedStyle(element)))
     return { shownBox, groupOf, isClippedInView }
   }
-  const trackedOpacity = opacityChain()
-  const beforeScroll = placesNow()
-  const tracked = track.flatMap(index => {
-    const element = layers[index]
-    if (!element?.isConnected) return []
-    const rect = element.getBoundingClientRect()
-    const isMasked = maskedIndices.has(index)
-    if (isMasked && !movingAlone.has(index) && !isInViewport(rect)) return []
-    const [left, boxTop, right, bottom, share] = beforeScroll.shownBox(index, element, rect)
-    const opacity = shownOpacity(trackedOpacity, element)
-    const entry = [index, left, boxTop, right, bottom, opacity, share]
-    return [isMasked ? [...entry, beforeScroll.groupOf(element)] : entry]
-  })
-  const before = window.scrollY
-  if (top === null) return { before, tracked }
-  await settleScroll(top)
-  const width = window.innerWidth
-  const height = window.innerHeight
-  const animatedTargets = new Set(
-    pageAnimations()
-      .filter(animation => animation.playState === 'running')
-      .map(animation => animation.effect?.target)
-      .filter(Boolean)
-  )
-  const isAnimated = opacityChain(element => (animatedTargets.has(element) ? 0 : 1))
-  const opacityOf = opacityChain()
-  const isOpacityAnimation = animation =>
-    ['running', 'pending'].includes(animation.playState) &&
-    (animation instanceof window.CSSTransition
-      ? animation.transitionProperty === 'opacity'
-      : animation.effect?.getKeyframes().some(frame => 'opacity' in frame))
-  const endsAt = animation => {
-    const frames = animation.effect.getKeyframes().filter(frame => 'opacity' in frame)
-    return frames.length ? parseFloat(frames.at(-1).opacity) : null
-  }
-  const endOpacityOf = opacityChain((element, style) => {
-    if (isBoxless(style)) return 1
-    if (isClippedAway(element, style)) return 0
-    const ending = element
-      .getAnimations()
-      .filter(isOpacityAnimation)
-      .map(endsAt)
-      .filter(opacity => opacity !== null)
-    return (ending.length ? ending.at(-1) : parseFloat(style.opacity)) * filterOpacity(style.filter)
-  })
-  const livePaint = element => [
-    toHex(window.getComputedStyle(element).backgroundColor),
-    shownOpacity(opacityOf, element),
-    shownOpacity(endOpacityOf, element)
-  ]
   const endsSoon = animation => {
     const { delay, activeDuration } = animation.effect.getComputedTiming()
     return delay + activeDuration - (animation.currentTime ?? 0) <= MAX_SEEK_AHEAD_MS
@@ -157,26 +111,13 @@ const measureScreen = async (
         animation.currentTime = saved[position]
       })
   }
-  const enteringTargets = (targets, before, after, clipperOf) => {
-    const shareChange = target => after.get(target).share - before.get(target).share
-    const leaving = new Set(
-      targets
-        .filter(target => shareChange(target) < -SHARE_EPSILON)
-        .map(clipperOf)
-        .filter(Boolean)
-    )
-    const grows = target =>
-      isClipping(window.getComputedStyle(target)) &&
-      after.get(target).area - before.get(target).area > AREA_EPSILON
-    return targets.filter(
-      target =>
-        !leaving.has(clipperOf(target)) && (shareChange(target) > SHARE_EPSILON || grows(target))
-    )
-  }
-  const endPlacesOf = candidates => {
-    if (!candidates.length) return new Map()
+  const grows = (target, before, after) =>
+    isClipping(window.getComputedStyle(target)) &&
+    after.get(target).area - before.get(target).area > AREA_EPSILON
+  const NOTHING_SEEKED = { ends: new Map(), leaving: new Set() }
+  const seekEnds = candidates => {
     const animations = pageAnimations().filter(isSeekable)
-    if (!animations.length) return new Map()
+    if (!animations.length) return NOTHING_SEEKED
     const targets = [...new Set(animations.map(animation => animation.effect.target))]
     const startClip = createClip({ documentKey }, paint)
     const clipperOfTarget = new Map(targets.map(target => [target, startClip.clipperOf(target)]))
@@ -203,13 +144,78 @@ const measureScreen = async (
     } finally {
       restore()
     }
-    const entering = enteringTargets(targets, before, after, target => clipperOfTarget.get(target))
+    const shareChange = target => after.get(target).share - before.get(target).share
+    const leaving = new Set(
+      targets
+        .filter(target => shareChange(target) < -SHARE_EPSILON)
+        .map(target => clipperOfTarget.get(target))
+        .filter(Boolean)
+    )
+    const entering = targets.filter(
+      target =>
+        !leaving.has(clipperOfTarget.get(target)) &&
+        (shareChange(target) > SHARE_EPSILON || grows(target, before, after))
+    )
     const isEntering = element =>
       entering.some(target => target === element || target.contains(element))
-    return new Map(
-      ends.filter(([, element]) => isEntering(element)).map(([index, , place]) => [index, place])
-    )
+    return {
+      ends: new Map(
+        ends.filter(([, element]) => isEntering(element)).map(([index, , place]) => [index, place])
+      ),
+      leaving
+    }
   }
+  const trackedOpacity = opacityChain()
+  const beforeScroll = placesNow()
+  const { leaving } = track.some(index => maskedIndices.has(index)) ? seekEnds([]) : NOTHING_SEEKED
+  const tracked = track.flatMap(index => {
+    const element = layers[index]
+    if (!element?.isConnected) return []
+    const rect = element.getBoundingClientRect()
+    const isMasked = maskedIndices.has(index)
+    if (isMasked && !movingAlone.has(index) && !isInViewport(rect)) return []
+    const [left, boxTop, right, bottom, share] = beforeScroll.shownBox(index, element, rect)
+    const opacity = shownOpacity(trackedOpacity, element)
+    const entry = [index, left, boxTop, right, bottom, opacity, share]
+    return [isMasked ? [...entry, beforeScroll.groupOf(element, leaving)] : entry]
+  })
+  const before = window.scrollY
+  if (top === null) return { before, tracked }
+  await settleScroll(top)
+  const width = window.innerWidth
+  const height = window.innerHeight
+  const animatedTargets = new Set(
+    pageAnimations()
+      .filter(animation => animation.playState === 'running')
+      .map(animation => animation.effect?.target)
+      .filter(Boolean)
+  )
+  const isAnimated = opacityChain(element => (animatedTargets.has(element) ? 0 : 1))
+  const opacityOf = opacityChain()
+  const isOpacityAnimation = animation =>
+    ['running', 'pending'].includes(animation.playState) &&
+    (animation instanceof window.CSSTransition
+      ? animation.transitionProperty === 'opacity'
+      : animation.effect?.getKeyframes().some(frame => 'opacity' in frame))
+  const endsAt = animation => {
+    const frames = animation.effect.getKeyframes().filter(frame => 'opacity' in frame)
+    return frames.length ? parseFloat(frames.at(-1).opacity) : null
+  }
+  const endOpacityOf = opacityChain((element, style) => {
+    if (isBoxless(style)) return 1
+    if (isClippedAway(element, style)) return 0
+    const ending = element
+      .getAnimations()
+      .filter(isOpacityAnimation)
+      .map(endsAt)
+      .filter(opacity => opacity !== null)
+    return (ending.length ? ending.at(-1) : parseFloat(style.opacity)) * filterOpacity(style.filter)
+  })
+  const livePaint = element => [
+    toHex(window.getComputedStyle(element).backgroundColor),
+    shownOpacity(opacityOf, element),
+    shownOpacity(endOpacityOf, element)
+  ]
   const afterScroll = placesNow()
   const rects = []
   const unsettled = []
@@ -231,10 +237,11 @@ const measureScreen = async (
     if (isMasked) maskedInView.push([index, element, rects.at(-1)])
     if (isAnimated(element) === 0) unsettled.push(index)
   })
-  const ends = endPlacesOf([
+  const endCandidates = [
     ...maskedInView.map(([index, element]) => [index, element]),
     ...maskedOutOfView
-  ])
+  ]
+  const { ends } = endCandidates.length ? seekEnds(endCandidates) : NOTHING_SEEKED
   const endOf = (index, share) => {
     const end = ends.get(index)
     return end && end.share > share

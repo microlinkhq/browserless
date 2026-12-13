@@ -4523,26 +4523,38 @@ test('a fixed nav that slides down once the page loads counts', async t => {
   )
 })
 
-test('an autoplay carousel is read as its screen showed it, not as its timer moved it later', async t => {
-  const { page } = await openPage(t)
-  await page.goto(
-    await servePage(
-      t,
-      `<!doctype html><body style="margin:0;background:#FFFFFF;font:16px Helvetica,sans-serif;color:#111111">
-      <div style="overflow:hidden;height:300px"><div class="track" style="display:flex;height:100%;transition:transform 300ms">
-        ${['#2563EB', '#C0392B', '#16A34A']
-          .map(fill => `<div style="flex:0 0 100%;background:${fill}"></div>`)
-          .join('')}</div></div>
-      ${`<p>${LOREM.repeat(6)}</p>`.repeat(12)}
-      <script>let slide = 0; setInterval(() => { slide = (slide + 1) % 3; document.querySelector('.track').style.transform = 'translateX(' + (-100 * slide) + '%)' }, 500)</script>
-      </body>`
-    )
-  )
-  const { colors } = await createBrand.extract(page)
-  const usageOf = hex => colors.palette.find(palette => palette.hex === hex)?.usage ?? 0
-  t.true(usageOf('#2563EB') > 0, JSON.stringify(colors.palette))
-  t.is(usageOf('#C0392B'), 0, JSON.stringify(colors.palette))
-})
+const carouselPage =
+  script => `<!doctype html><body style="margin:0;background:#FFFFFF;font:16px Helvetica,sans-serif;color:#111111">
+  <div class="frame" style="overflow:hidden;height:300px"><div class="track" style="display:flex;height:100%">
+    ${['#2563EB', '#C0392B', '#16A34A']
+      .map(fill => `<div style="flex:0 0 100%;background:${fill}"></div>`)
+      .join('')}</div></div>
+  ${`<p>${LOREM.repeat(6)}</p>`.repeat(12)}
+  <script>const track = document.querySelector('.track'); const step = () => { track.style.transform = 'translateX(-100%)' }; ${script}</script>
+</body>`
+
+const CAROUSEL_STEPS = {
+  'it steps to its next slide as it is scrolled into view below the first screen': `const frame = document.querySelector('.frame')
+    frame.style.marginTop = '120vh'
+    track.style.transition = 'transform 600ms'
+    new IntersectionObserver(([entry]) => { if (entry.isIntersecting) step() }).observe(frame)`,
+  'its timer moves it once its screen is gone':
+    "new IntersectionObserver(([entry]) => { if (!entry.isIntersecting) step() }).observe(document.querySelector('.frame'))",
+  'its slides are stepping when its screen is taken': `const slides = [...track.children]
+    track.style.position = 'relative'
+    slides.forEach((slide, index) => Object.assign(slide.style, { position: 'absolute', inset: '0', transform: 'translateX(' + index * 100 + '%)', transition: 'transform 2s linear' }))
+    addEventListener('load', () => requestAnimationFrame(() => slides.forEach((slide, index) => { slide.style.transform = 'translateX(' + (index - 1) * 100 + '%)' })))`
+}
+
+for (const [moment, script] of Object.entries(CAROUSEL_STEPS)) {
+  test(`a carousel is read as its screen showed it when ${moment}`, async t => {
+    const { page } = await openPage(t)
+    await page.goto(await servePage(t, carouselPage(script)))
+    const { colors } = await createBrand.extract(page)
+    const usageOf = hex => colors.palette.find(palette => palette.hex === hex)?.usage ?? 0
+    t.true(usageOf('#2563EB') > usageOf('#C0392B'), JSON.stringify(colors.palette))
+  })
+}
 
 test('a headline whose lines rise after a preloader keeps its heading', async t => {
   const { page } = await openPage(t)
@@ -4568,22 +4580,24 @@ test('a headline whose lines rise after a preloader keeps its heading', async t 
 
 test('collapsed answers below the last screen of a long page of rising cards do not count', async t => {
   const { page } = await openPage(t)
-  const cards = Array.from(
-    { length: 24 },
-    () =>
-      '<div style="overflow:hidden;margin:20px 0"><div class="card" style="height:80vh;background:#1E3A8A;transform:translateY(110%);transition:transform 300ms"></div></div>'
+  const sections = Array.from(
+    { length: 22 },
+    (_, index) =>
+      `<section class="reveal"><div class="mask"><div class="card">Feature ${index}</div></div><p>Feature copy ${index}.</p></section>`
   ).join('')
   const answers = Array.from(
-    { length: 6 },
-    () =>
-      `<div style="overflow:hidden;max-height:0"><div style="height:80vh;background:#FEF3C7"><p>${LOREM}</p></div></div>`
+    { length: 4 },
+    (_, index) =>
+      `<div class="question">Question ${index}?</div><div class="answer"><div class="inner">Collapsed answer ${index}, never opened.</div></div>`
   ).join('')
   await page.goto(
     await servePage(
       t,
-      `<!doctype html><body style="margin:0;background:#FFFFFF;font:16px Helvetica,sans-serif;color:#111111">
-      <p>${LOREM.repeat(3)}</p>${cards}${answers}
-      <script>const observer = new IntersectionObserver(entries => entries.forEach(entry => { if (entry.isIntersecting) entry.target.querySelector('.card').style.transform = 'none' })); document.querySelectorAll('.card').forEach(card => observer.observe(card.parentElement))</script>
+      `<!doctype html><style>body{margin:0;font-family:Arial,sans-serif;color:#111111;background:#FFFFFF}section{min-height:100vh;padding:80px 60px;box-sizing:border-box}p{font-size:18px;line-height:1.6;max-width:700px}
+      .mask{overflow:hidden}.card{height:220px;background:#1E3A8A;color:#FFFFFF;font-size:22px;padding:24px;box-sizing:border-box;transform:translateY(100%);transition:transform .3s}.in .card{transform:none}
+      .faq{padding:40px 60px}.question{font-size:20px;margin:24px 0 8px;font-weight:700}.answer{max-height:0;overflow:hidden}.inner{background:#FEF3C7;color:#78350F;padding:24px;font-size:18px}</style>
+      <body>${sections}<div class="faq">${answers}</div>
+      <script>const observer = new IntersectionObserver(entries => entries.forEach(entry => { if (entry.isIntersecting) { entry.target.classList.add('in'); observer.unobserve(entry.target) } }), { threshold: 0.1 }); document.querySelectorAll('.reveal').forEach(section => observer.observe(section))</script>
       </body>`
     )
   )

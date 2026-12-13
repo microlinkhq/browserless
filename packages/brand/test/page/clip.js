@@ -113,7 +113,7 @@ test('a box is moved out by the translated box nearest to it inside its clip, un
       <div id="slide" style="flex:0 0 300px;height:100px">Slide</div><div style="flex:0 0 300px">Other</div></div></div>
     <div style="overflow:hidden;width:300px"><div style="display:flex;width:900px;transform:translateX(0)">
       <div id="still" style="flex:0 0 300px;height:100px">Still</div></div></div>
-    <div style="overflow:hidden;width:300px"><div style="display:flex;width:900px;animation:slide 2s linear infinite">
+    <div style="overflow:hidden;width:300px"><div style="display:flex;width:900px;animation:slide 2s linear -1s infinite">
       <div id="looped" style="flex:0 0 300px;height:100px">Looped</div></div></div>`
   )
   const movers = await run(
