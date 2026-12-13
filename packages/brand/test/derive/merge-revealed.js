@@ -1,0 +1,97 @@
+'use strict'
+
+const { default: test } = require('ava')
+
+const { mergeRevealed } = require('../../src/derive/merge-revealed')
+
+const BODY = { family: 'Inter', size: 16, weight: 400, lineHeight: 24, letterSpacing: 0 }
+const CONTROL = {
+  background: '#2563EB',
+  color: '#FFFFFF',
+  radius: 8,
+  padding: [12, 24, 12, 24],
+  size: 16,
+  weight: 600,
+  border: null
+}
+
+test('without revealed content the page reads as collected', t => {
+  const raw = { texts: [['#111111', 10]] }
+  t.is(mergeRevealed(raw, null), raw)
+})
+
+test('tallies from revealed sections add to the page, by key, most used first', t => {
+  const merged = mergeRevealed(
+    { texts: [['#111111', 10]], textStyles: [[BODY, 100]] },
+    {
+      texts: [
+        ['#DB2777', 40],
+        ['#111111', 5]
+      ],
+      textStyles: [
+        [{ ...BODY }, 50],
+        [{ ...BODY, size: 18 }, 20]
+      ]
+    }
+  )
+  t.deepEqual(merged.texts, [
+    ['#DB2777', 40],
+    ['#111111', 15]
+  ])
+  t.deepEqual(merged.textStyles, [
+    [BODY, 150],
+    [{ ...BODY, size: 18 }, 20]
+  ])
+})
+
+test('controls from revealed sections are counted with the page ones and never become state candidates', t => {
+  const merged = mergeRevealed(
+    { controls: [{ ...CONTROL, count: 1, top: 900, candidate: 0 }] },
+    {
+      controls: [
+        { ...CONTROL, count: 2, top: 2000, candidate: null },
+        { ...CONTROL, background: '#DB2777', count: 4, top: 3000, candidate: null }
+      ]
+    }
+  )
+  t.deepEqual(merged.controls, [
+    { ...CONTROL, background: '#DB2777', count: 4, top: 3000, candidate: null },
+    { ...CONTROL, count: 3, top: 900, candidate: 0 }
+  ])
+})
+
+test('what the page shows first wins, revealed sections fill what it lacks', t => {
+  const merged = mergeRevealed(
+    { headings: { H1: { ...BODY, size: 48 } }, link: null, nav: { height: 64 } },
+    {
+      headings: { H1: { ...BODY, size: 32 }, H2: { ...BODY, size: 24 } },
+      link: { color: '#DB2777' },
+      nav: { height: 80 }
+    }
+  )
+  t.deepEqual(merged.headings, { H1: { ...BODY, size: 48 }, H2: { ...BODY, size: 24 } })
+  t.deepEqual(merged.link, { color: '#DB2777' })
+  t.deepEqual(merged.nav, { height: 64 })
+})
+
+test('tallies with the same weight come out in the same order whichever side they come from', t => {
+  const page = { texts: [['#222222', 10]] }
+  const revealed = { texts: [['#111111', 10]] }
+  t.deepEqual(mergeRevealed(page, revealed).texts, [
+    ['#111111', 10],
+    ['#222222', 10]
+  ])
+  t.deepEqual(mergeRevealed(revealed, page).texts, [
+    ['#111111', 10],
+    ['#222222', 10]
+  ])
+})
+
+test('tally keys with the same weight keep plain string order', t => {
+  const page = { texts: [['a b', 1]] }
+  const revealed = { texts: [['a', 1]] }
+  t.deepEqual(mergeRevealed(page, revealed).texts, [
+    ['a', 1],
+    ['a b', 1]
+  ])
+})

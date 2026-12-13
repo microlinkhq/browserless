@@ -35,6 +35,7 @@
   - [.page(\[name\])](#pagename)
 - [Extended](#extended)
   - [ai](#ai)
+  - [brand](#brand)
   - [function](#function)
   - [lighthouse](#lighthouse)
   - [screencast](#screencast)
@@ -923,6 +924,42 @@ Each method is `(url, options)`. Input text is `options.text` when provided, oth
 
 `extract` requires `schema`. `translate` requires `sourceLanguage` and `targetLanguage`.
 
+### brand
+
+The [`@browserless/brand`](https://npm.im/@browserless/brand) package reads the design of any website: the color roles, the type scale and its fonts, spacing, radius, shadows, breakpoints, motion, and the buttons, links and inputs with their hover and focus states. It is what an agent needs to rebuild a page in the same style.
+
+```js
+const createBrand = require('@browserless/brand')
+const createBrowser = require('browserless')
+
+const browser = createBrowser()
+const browserless = await browser.createContext()
+const brand = createBrand({ goto: browserless.goto })
+
+const page = await browserless.page()
+const design = await brand(page)('https://stripe.com')
+
+console.log(design.colors.primary) // '#533AFD'
+console.log(design.typography.scale.body) // { font: 'sohne-var', size: 16, weight: 300, lineHeight: 22.4, letterSpacing: 0 }
+```
+
+The page loads like a screenshot does, with its stylesheets and fonts. Every value comes from what the page paints, not from its source:
+
+- `colors.primary` is the saturated color with the most evidence of use (call-to-action fills, links, painted area, a declared `--brand` / `--primary` variable), and the browser's default link blue never counts. A page with no saturated brand color gets its logo's color when `logoColors` is given, then a repeated control fill that stands out from the background (black on notion.so), otherwise null.
+- `colors.background`, `surface`, `inverse` and the `palette` come from sampling what is painted across the page, translucent layers composited, and are checked against screenshots of it: what the DOM declares but the screen never shows does not count.
+- `colors.text` is the text paint covering the most characters, never the computed color of `<body>`.
+- `typography.scale.body` is the style covering the most characters, not the first `<p>`.
+- `layout.breakpoints` and `layout.motion` are read from the stylesheet text through the DevTools protocol, so cross-origin stylesheets count.
+- Hover and focus states are forced with `CSS.forcePseudoState`, without moving a mouse.
+
+A value the page does not show is `null`, never guessed. Pass `groups` to skip what you don't need:
+
+```js
+const design = await brand(page)(url, { groups: { components: false } })
+```
+
+`brand.extract(page)` reads a page you already loaded, for example after a screenshot of the same page. The extraction runs under a deadline, 10 seconds by default (`extractTimeout` when loading a URL, `timeout` in `brand.extract`), and leaves the page's DOM untouched. It scrolls the page one screen at a time to check what is actually painted, and scrolls it back when it is done.
+
 ### function
 
 The [`@browserless/function`](https://npm.im/@browserless/function) package provides a secure sandbox to run arbitrary JavaScript code with runtime access to a browser page:
@@ -1079,6 +1116,7 @@ See [Page.startScreencast](https://chromedevtools.github.io/devtools-protocol/to
 | [browserless](https://github.com/microlinkhq/browserless/tree/master/packages/browserless)            | [![npm](https://img.shields.io/npm/v/browserless.svg?style=flat-square)](https://www.npmjs.com/package/browserless)                         |
 | [@browserless/ai](https://github.com/microlinkhq/browserless/tree/master/packages/ai)                 | [![npm](https://img.shields.io/npm/v/@browserless/ai.svg?style=flat-square)](https://www.npmjs.com/package/@browserless/ai)                 |
 | [@browserless/benchmark](https://github.com/microlinkhq/browserless/tree/master/packages/benchmark)   | [![npm](https://img.shields.io/npm/v/@browserless/benchmark.svg?style=flat-square)](https://www.npmjs.com/package/@browserless/benchmark)   |
+| [@browserless/brand](https://github.com/microlinkhq/browserless/tree/master/packages/brand)           | [![npm](https://img.shields.io/npm/v/@browserless/brand.svg?style=flat-square)](https://www.npmjs.com/package/@browserless/brand)           |
 | [@browserless/capture](https://github.com/microlinkhq/browserless/tree/master/packages/capture)       | [![npm](https://img.shields.io/npm/v/@browserless/capture.svg?style=flat-square)](https://www.npmjs.com/package/@browserless/capture)       |
 | [@browserless/cli](https://github.com/microlinkhq/browserless/tree/master/packages/cli)               | [![npm](https://img.shields.io/npm/v/@browserless/cli.svg?style=flat-square)](https://www.npmjs.com/package/@browserless/cli)               |
 | [@browserless/devices](https://github.com/microlinkhq/browserless/tree/master/packages/devices)       | [![npm](https://img.shields.io/npm/v/@browserless/devices.svg?style=flat-square)](https://www.npmjs.com/package/@browserless/devices)       |
