@@ -440,7 +440,7 @@ module.exports = function createPaint () {
     return window.CSS.percent(reversed ? SEEK_INSIDE_PERCENT : span - SEEK_INSIDE_PERCENT)
   }
 
-  const holdAtLastKeyframe = animation => {
+  const holdAtLastKeyframe = (animation, holds) => {
     const keyframe = Object.assign({}, ...lastKeyframesOf(animation), { offset: null })
     const { target, pseudoElement, composite } = animation.effect
     const hold = target.animate([keyframe, keyframe], {
@@ -449,11 +449,11 @@ module.exports = function createPaint () {
       pseudoElement,
       composite
     })
+    holds.push(hold)
     hold.pause()
-    return hold
   }
 
-  const holdAsShown = animation => {
+  const holdAsShown = (animation, holds) => {
     const { target, pseudoElement, composite } = animation.effect
     const hold = target.animate(animation.effect.getKeyframes(), {
       ...animation.effect.getTiming(),
@@ -463,9 +463,9 @@ module.exports = function createPaint () {
       rangeStart: animation.rangeStart,
       rangeEnd: animation.rangeEnd
     })
+    holds.push(hold)
     hold.pause()
     hold.currentTime = animation.currentTime
-    return hold
   }
 
   const forThisTask = compute => {
@@ -585,13 +585,14 @@ module.exports = function createPaint () {
     try {
       for (const animation of animations) {
         if (layers.isAbove(animation)) {
-          holds.push(isFinished(animation) ? holdAsShown(animation) : holdAtLastKeyframe(animation))
+          const hold = isFinished(animation) ? holdAsShown : holdAtLastKeyframe
+          hold(animation, holds)
         } else if (isFinished(animation)) {
           continue
         } else if (addsAtEnd(animation)) {
           seeked.push(animation)
         } else {
-          holds.push(holdAtLastKeyframe(animation))
+          holdAtLastKeyframe(animation, holds)
           layers.start(animation)
         }
       }

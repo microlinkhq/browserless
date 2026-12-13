@@ -981,6 +981,62 @@ test('a read that throws midway cancels the holds it made and puts back what it 
   t.deepEqual(read, { message: 'read failed', same: true, left: 2 })
 })
 
+test('a hold that fails while it is set up is cancelled with the others', async t => {
+  const { page, run } = await openDocument(
+    t,
+    `<div style="color:#000000;animation:low 100s linear paused, flip 1ms linear forwards"><p id="above">text</p></div>
+    <p id="running" style="color:#000000;animation:low 100s linear paused">text</p>`,
+    `<style>
+      @keyframes flip { from { color: #00FF00 } to { color: #0000FF } }
+      @keyframes low { from { color: #000000 } to { color: #FF0000 } }
+    </style>`
+  )
+  await page.evaluate(() =>
+    Promise.all(
+      document
+        .getAnimations()
+        .filter(({ effect }) => effect.getComputedTiming().duration === 1)
+        .map(({ finished }) => finished)
+    )
+  )
+  const read = await run((_, { createPaint }) => {
+    const { settledStyle } = createPaint()
+    const before = document.getAnimations().length
+    const descriptor = Object.getOwnPropertyDescriptor(window.Animation.prototype, 'currentTime')
+    Object.defineProperty(window.Animation.prototype, 'currentTime', {
+      configurable: true,
+      get () {
+        return descriptor.get.call(this)
+      },
+      set (value) {
+        if (!(this instanceof window.CSSAnimation)) throw new Error('setup failed')
+        descriptor.set.call(this, value)
+      }
+    })
+    let message = null
+    try {
+      settledStyle(document.getElementById('above'))
+    } catch (error) {
+      message = error.message
+    }
+    Object.defineProperty(window.Animation.prototype, 'currentTime', descriptor)
+    const pause = window.Animation.prototype.pause
+    window.Animation.prototype.pause = function () {
+      if (!(this instanceof window.CSSAnimation)) throw new Error('pause failed')
+      return pause.call(this)
+    }
+    let paused = null
+    try {
+      settledStyle(document.getElementById('running'))
+    } catch (error) {
+      paused = error.message
+    }
+    window.Animation.prototype.pause = pause
+    return { message, paused, before, left: document.getAnimations().length }
+  })
+  t.deepEqual(read, { message: 'setup failed', paused: 'pause failed', before: 3, left: 3 })
+})
+
 test('a color animation that already finished is read without being replayed', async t => {
   const { page, run } = await openDocument(
     t,
