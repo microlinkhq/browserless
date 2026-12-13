@@ -233,8 +233,8 @@ const analyzeSheet = ({ text, url, media = '', imported = false }) => {
   scanCss(text, {
     skipBlock: isPrintOnlyRule,
     onStatement: statement => {
-      const imported = importOf(statement, url)
-      if (imported?.url) sheet.imports.push(imported)
+      const rule = importOf(statement, url)
+      if (rule?.url) sheet.imports.push(rule)
     },
     onPrelude: prelude => {
       if (isMediaPrelude(prelude)) sheet.preludes.push(prelude)
@@ -242,7 +242,9 @@ const analyzeSheet = ({ text, url, media = '', imported = false }) => {
     onRule: ({ preludes: stack, block }) => {
       if (stack.at(-1)?.toLowerCase() === '@font-face') {
         const room = MAX_STYLESHEET_FACES - sheet.fontFaces.length
-        if (room > 0) { sheet.fontFaces.push(...toFontFaces(splitDeclarations(block), url).slice(0, room)) }
+        if (room > 0) {
+          sheet.fontFaces.push(...toFontFaces(splitDeclarations(block), url).slice(0, room))
+        }
       } else if (TRANSITION.test(block)) {
         countMotion(splitDeclarations(block), sheet.durations, sheet.easings)
       }
@@ -251,7 +253,7 @@ const analyzeSheet = ({ text, url, media = '', imported = false }) => {
   return sheet
 }
 
-const printOnlyImports = sheets => {
+const printedIn = sheets => {
   const urls = new Set()
   const isPrinted = sheet => sheet.isPrintOnly || (sheet.imported && urls.has(sheet.url))
   for (let size = -1; size !== urls.size;) {
@@ -270,7 +272,7 @@ const mergeCounts = (target, counts) => {
 
 const analyzeStylesheets = sheets => {
   const analyzed = sheets.map(analyzeSheet)
-  const isPrinted = printOnlyImports(analyzed)
+  const isPrinted = printedIn(analyzed)
   const preludes = new Set()
   const fontFaces = []
   const durations = new Map()

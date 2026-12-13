@@ -209,6 +209,7 @@ test('a stylesheet is read with the media its owner element sets, and an ownerle
   const session = {
     send: async (method, params) => {
       if (method === 'CSS.getStyleSheetText') return { text: params.styleSheetId }
+      t.is(params.depth, 0)
       if (params.backendNodeId === 4) throw new Error('No node with given id found')
       return { node: { attributes: owners[params.backendNodeId] } }
     }

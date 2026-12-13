@@ -97,7 +97,7 @@ const findScrollingLayers = async ({ documentKey }) => {
 const forgetScrollingLayers = ({ documentKey, home }) => {
   delete globalThis[`${documentKey}:scrolling-layers`]
   delete globalThis[`${documentKey}:scrolling-probe`]
-  if (home) window.scrollTo({ ...home, behavior: 'instant' })
+  window.scrollTo({ ...home, behavior: 'instant' })
 }
 
 module.exports = { findScrollingLayers, forgetScrollingLayers }

@@ -68,7 +68,7 @@ const attributeOf = (attributes, name) => {
 const ownerMediaOf = (session, backendNodeId) =>
   backendNodeId
     ? session
-      .send('DOM.describeNode', { backendNodeId })
+      .send('DOM.describeNode', { backendNodeId, depth: 0 })
       .then(({ node }) => attributeOf(node.attributes ?? [], 'media'))
       .catch(() => '')
     : ''

@@ -543,10 +543,14 @@ module.exports = function createPaint () {
     )
 
   const readAtColorEnd = (animations, style, ends) => {
-    const seeked = animations.filter(addsAtEnd)
+    const seeked = []
+    const holds = []
+    for (const animation of animations) {
+      if (addsAtEnd(animation)) seeked.push(animation)
+      else holds.push(holdAtLastKeyframe(animation))
+    }
     const resumeAt = seeked.map(animation => animation.currentTime)
     for (const animation of seeked) animation.currentTime = lastKeyframeTime(animation)
-    const holds = animations.filter(animation => !addsAtEnd(animation)).map(holdAtLastKeyframe)
     for (const property of COLOR_DEPENDENT_PROPERTIES) {
       if (!(property in ends)) ends[property] = style[property]
     }
