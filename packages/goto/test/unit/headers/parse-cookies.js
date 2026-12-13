@@ -38,10 +38,18 @@ test('works fine with subdomains', t => {
   t.true(cookies.every(cookie => cookie.domain === 'this.is.an.example.com'))
 })
 
-test('rejects a cookie string that tough-cookie cannot parse', t => {
-  t.throws(() => parseCookies('https://example.com', 'foo=bar;'), {
-    message: 'Cookie failed to parse'
-  })
+test('accepts a trailing `;` in the cookie header', t => {
+  const cookies = parseCookies('https://example.com', 'foo=bar;')
+
+  t.is(cookies.length, 1)
+  t.is(cookies[0].name, 'foo')
+  t.is(cookies[0].value, 'bar')
+})
+
+test('accepts doubled `;` delimiters', t => {
+  const cookies = parseCookies('https://example.com', 'foo=bar;;hello=world;')
+
+  t.deepEqual(cookies.map(cookie => cookie.name), ['foo', 'hello'])
 })
 
 test('preserves default cookie path resolution', t => {
@@ -86,5 +94,5 @@ const countCookieJars = cookieHeaders => {
 }
 
 test('a well formed cookie header is parsed without a cookie jar, a malformed one uses tough-cookie', t => {
-  t.deepEqual(countCookieJars(['foo=bar;hello=world;one=more', 'foo=bar;']), [0, 1])
+  t.deepEqual(countCookieJars(['foo=bar;hello=world;one=more', 'foo=bar;']), [0, 0])
 })

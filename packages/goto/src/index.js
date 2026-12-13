@@ -235,16 +235,18 @@ const parseCookies = (url, str) => {
   }
 
   const path = getDefaultPath(parsedURL.pathname)
-  const chunks = str.split(';')
+  // A trailing or doubled ';' is legal in a Cookie header, so empty segments are
+  // dropped instead of falling back to tough-cookie, which throws on them (#1091).
+  const chunks = str.split(';').filter(chunk => chunk.trim().length > 0)
   const cookies = new Array(chunks.length)
   let index = 0
 
+  if (chunks.length === 0) {
+    return parseCookiesWithJar(url, str)
+  }
+
   for (const chunk of chunks) {
     const cookieStr = chunk.trim()
-
-    if (cookieStr.length === 0) {
-      return parseCookiesWithJar(url, str)
-    }
 
     const separatorIndex = cookieStr.indexOf('=')
 
