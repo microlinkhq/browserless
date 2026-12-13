@@ -13,6 +13,7 @@ const { getBrowserContext } = require('@browserless/test/create')({
   timeout: 120000,
   pipe: TRANSPORT === 'pipe'
 })
+const { monitorEventLoopDelay } = require('perf_hooks')
 const { default: test } = require('ava')
 
 const createBrand = require('..')
@@ -508,7 +509,7 @@ test('skipping every group but colors reads no stylesheet and forces no state', 
   t.true(forcing(calls).length > 0)
 })
 
-const STALL_MARGIN_MS = 3000
+const MAX_EVENT_LOOP_STALL_MS = 500
 
 test('a huge box-shadow is dropped without stalling the process', async t => {
   const layers = Array.from(
@@ -519,10 +520,13 @@ test('a huge box-shadow is dropped without stalling the process', async t => {
     t,
     html(`<div style="width:200px;height:200px;box-shadow:${layers}">card</div>`)
   )
-  const deadline = 10000
-  const started = Date.now()
-  const { layout } = await extract(t, url, { timeout: deadline })
-  t.true(Date.now() - started < deadline + STALL_MARGIN_MS)
+  const loopDelay = monitorEventLoopDelay({ resolution: 10 })
+  loopDelay.enable()
+  const { layout } = await extract(t, url)
+  loopDelay.disable()
+  const stallMs = loopDelay.max / 1e6
+  t.log(`longest event loop stall ${stallMs.toFixed(0)}ms`)
+  t.true(stallMs < MAX_EVENT_LOOP_STALL_MS)
   t.false(layout.shadows.some(shadow => shadow.length > 2000))
 })
 
