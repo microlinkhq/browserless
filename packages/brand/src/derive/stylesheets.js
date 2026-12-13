@@ -1,7 +1,7 @@
 'use strict'
 
 const { MAX_STYLESHEET_FACES } = require('../limits')
-const { scanCss, splitDeclarations, splitTopLevel } = require('./css')
+const { scanCss, skipString, splitDeclarations, splitTopLevel } = require('./css')
 
 const ROOT_FONT_SIZE = 16
 const MAX_MOTION = 3
@@ -91,8 +91,11 @@ const SUPPORTS_CONDITION = /^\s*supports\b/i
 const closingParen = text => {
   let depth = 0
   for (let index = 0; index < text.length; index++) {
-    if (text[index] === '(') depth++
-    else if (text[index] === ')' && --depth === 0) return index
+    const char = text[index]
+    if (char === '\\') index++
+    else if (char === '"' || char === "'") index = skipString(text, index) - 1
+    else if (char === '(') depth++
+    else if (char === ')' && --depth === 0) return index
   }
   return text.length
 }

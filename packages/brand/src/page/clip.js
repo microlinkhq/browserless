@@ -66,10 +66,11 @@ module.exports = (
     return null
   }
 
+  const isPositionedOut = style =>
+    !isBoxless(style) && (style.position === 'fixed' || style.position === 'absolute')
+
   const clipAround = (element, style) => {
-    if (style.position !== 'fixed' && style.position !== 'absolute') {
-      return clipRectOf(parentOf(element))
-    }
+    if (!isPositionedOut(style)) return clipRectOf(parentOf(element))
     const containingBlock = containingBlockOf(element, style.position)
     return containingBlock === null && style.position === 'fixed'
       ? viewportRect()
@@ -227,6 +228,7 @@ module.exports = (
     hasPaintedText,
     intersect,
     isClippedOut,
+    isPositionedOut,
     paintBoxOf,
     paintedTextLength,
     visibleArea

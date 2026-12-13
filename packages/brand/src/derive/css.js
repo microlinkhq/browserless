@@ -125,9 +125,10 @@ const scanCss = (
       statementStart = index + 1
     } else if (token === '{') {
       emitBlock(statementStart)
-      const prelude = text.slice(statementStart, index).trim().slice(0, MAX_PRELUDE_LENGTH)
+      const wholePrelude = text.slice(statementStart, index).trim()
+      const prelude = wholePrelude.slice(0, MAX_PRELUDE_LENGTH)
       preludes.push(prelude)
-      if (!isSkipping() && skipBlock(prelude)) skippedFrom = preludes.length
+      if (!isSkipping() && skipBlock(wholePrelude)) skippedFrom = preludes.length
       if (!isSkipping()) onPrelude(prelude)
       segmentStart = statementStart = index + 1
     } else {
@@ -163,4 +164,4 @@ const splitTopLevel = value => {
   return parts
 }
 
-module.exports = { scanCss, splitDeclarations, splitTopLevel, stripComments }
+module.exports = { scanCss, skipString, splitDeclarations, splitTopLevel, stripComments }

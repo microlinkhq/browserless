@@ -3487,6 +3487,29 @@ test('a display: contents element clips, fades and contains nothing, since it ha
   }
 })
 
+test('a positioned display: contents wrapper is not positioned out of the boxes clipping it', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      html(`<div style="overflow:hidden;width:100px;height:200px">
+        <div style="display:contents;position:fixed;clip-path:inset(50%)">
+          <p style="margin:0 0 0 200px;width:400px;color:#9A2B2B">${LOREM}</p>
+        </div>
+      </div>
+      <div style="overflow:hidden;width:0;height:0">
+        <div style="display:contents;position:absolute">
+          <p style="width:400px;color:#2B9A2B">${LOREM}</p>
+        </div>
+      </div>`)
+    )
+  )
+  const raw = await collectRaw(page)
+  const texts = raw.texts.map(([hex]) => hex)
+  t.false(texts.includes('#9A2B2B'), JSON.stringify(raw.texts))
+  t.false(texts.includes('#2B9A2B'), JSON.stringify(raw.texts))
+})
+
 test('faded floating boxes laid side by side at the top of a shadow tree are tiles', async t => {
   const box = left =>
     `<div style="position:absolute;top:1200px;left:${left}px;width:300px;height:300px;background:#2ECC71;opacity:0"></div>`

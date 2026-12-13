@@ -170,6 +170,14 @@ test('a width nested inside a print-only query is not a breakpoint, and the quer
   t.deepEqual(parseBreakpoints([css]), [700, 800, 870, 900])
 })
 
+test('a query cut short for length is still judged on its whole list', t => {
+  const text = `@media print${' '.repeat(
+    1000
+  )}, screen { a { transition: color 200ms linear } @media (min-width: 640px) { a { color: red } } }`
+  const { motion } = analyzeStylesheets([{ text, url: 'https://example.com/' }])
+  t.deepEqual(motion, { durations: [200], easings: ['linear'] })
+})
+
 test('font faces and transitions inside a print-only query count for nothing', t => {
   const text = `
     @media print {
@@ -216,6 +224,8 @@ test('a stylesheet imported for print only is not read, nor what it imports', t 
     imported('printed.css', 400, `@import url(nested.css); ${WIDTH_SHEET(450)}`),
     imported('quoted.css', 500),
     imported('layered.css', 550),
+    imported('quoted-paren.css', 560),
+    imported('escaped-paren.css', 570),
     imported('shown.css', 600),
     imported('both.css', 700),
     { text: WIDTH_SHEET(800), url: base + 'printed.css' },
@@ -224,6 +234,8 @@ test('a stylesheet imported for print only is not read, nor what it imports', t 
         @import url("printed.css") print;
         @import 'quoted.css' only print;
         @import url(layered.css) layer(base) supports(selector(:has(a))) print;
+        @import "quoted-paren.css" supports(font-family: "a)") print;
+        @import "escaped-paren.css" supports(font-family: a\\)) print;
         @import url(shown.css) screen;
         @import "both.css" print, screen;
         "stray.css" print;
