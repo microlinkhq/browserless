@@ -378,7 +378,7 @@ const awaitsReveal = ({ layers = [], screens = [] }) => {
   const reached = new Set(screens.flatMap(({ rects }) => rects.map(([index]) => index)))
   const isScrolledTo = (layer, index) =>
     layer.dormant &&
-    (!layer.masked || layer.soleInClip === true) &&
+    (!layer.masked || layer.soleInClip === true || layer.wiped === true) &&
     reached.has(index) &&
     layer.bottom > firstScreenBottom &&
     !isPinned(screens, index)

@@ -2861,6 +2861,13 @@ const REVEALS = {
       const sections = [...document.querySelectorAll('.panel')]
       window.addEventListener('scroll', () => sections.forEach(section => section.getBoundingClientRect().top < window.innerHeight && section.classList.add('in')))
     </script>`,
+  'a clip-path a timer wipes in after they scroll into view': `<style>.panel { clip-path: inset(0 0 100% 0); transition: clip-path 400ms } .panel.in { clip-path: inset(0) }</style>${REVEAL_SECTIONS}
+    <script>
+      const observer = new IntersectionObserver(entries => entries.forEach(({ isIntersecting, target }) => {
+        if (isIntersecting) setTimeout(() => target.classList.add('in'), 300)
+      }))
+      document.querySelectorAll('.panel').forEach(section => observer.observe(section))
+    </script>`,
   'a script animating opacity frame by frame': `<style>.panel { opacity: 0 }</style>${REVEAL_SECTIONS}
     <script>
       const observer = new IntersectionObserver(entries => entries.forEach(({ isIntersecting, target }) => {
@@ -2877,6 +2884,20 @@ const REVEALS = {
       document.querySelectorAll('.panel').forEach(section => observer.observe(section))
     </script>`
 }
+
+test('sections whose clip-path never opens count for nothing', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      `<!doctype html><body style="margin:0"><div style="height:900px"></div><style>.panel { clip-path: inset(0 0 100% 0) }</style>${REVEAL_SECTIONS}</body>`
+    )
+  )
+  const { colors } = await createBrand.extract(page)
+  const hexes = colors.palette.map(({ hex }) => hex)
+  t.false(hexes.includes('#7C3AED'), JSON.stringify(colors.palette))
+  t.false(hexes.includes('#059669'), JSON.stringify(colors.palette))
+})
 
 for (const [name, reveal] of Object.entries(REVEALS)) {
   test(`sections revealed on scroll by ${name} are read once revealed`, async t => {

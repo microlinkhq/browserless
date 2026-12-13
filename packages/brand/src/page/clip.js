@@ -236,7 +236,7 @@ module.exports = (
 
   const placeOf = (element, style, rect) => {
     const clip = clipAround(element, style)
-    const box = intersect(rect, clip)
+    const box = intersect(paintBoxOf(style, rect), clip)
     const area = rect.width * rect.height
     const share = area > 0 ? visibleArea(box) / area : 0
     return {

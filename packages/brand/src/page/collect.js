@@ -424,7 +424,7 @@ module.exports = (
       }
       if (isWipedAway(node)) {
         clippers.push(node)
-        if (!isRevealedScope) recordCollapsed(node)
+        if (!isRevealedScope) recordWiped(node)
         return window.NodeFilter.FILTER_REJECT
       }
       if (isSkipped(node)) {
@@ -582,6 +582,7 @@ module.exports = (
       tiled: false,
       movesAlone,
       soleInClip: movesAlone && isSoleInClip(element),
+      wiped: isWipedAway(element),
       ...(share > 0 ? { peek: documentBox(box) } : {})
     }
   }
@@ -674,6 +675,12 @@ module.exports = (
         recordMasked(child, rect, placeOf(child, window.getComputedStyle(child), rect))
       }
     }
+  }
+
+  const recordWiped = node => {
+    const rect = node.getBoundingClientRect()
+    recordMasked(node, rect, placeOf(node, window.getComputedStyle(node), rect))
+    recordCollapsed(node)
   }
 
   const headingAround = root => root.parentElement?.closest('h1, h2, h3, h4') ?? null

@@ -93,12 +93,17 @@ test('a masked box waits alone only when it is translated by itself, fits its cl
   t.deepEqual(traitsOf('#FEF3C7'), [false, false])
 })
 
-test('content under a wrapper whose own clip path shows nothing is masked, not faded', async t => {
+test('a box whose own clip path shows nothing is masked with its content, not faded', async t => {
   const layers = await layersOf(
     t,
-    '<div style="clip-path:inset(0 100% 0 0)"><div style="height:200px;background:#0EA5E9">Band</div></div>'
+    `<div style="clip-path:inset(0 100% 0 0)"><div style="height:200px;background:#0EA5E9">Band</div></div>
+    <div style="clip-path:inset(0 0 100% 0);height:200px;background:#7C3AED">Panel</div>`
   )
-  const band = layers.find(layer => layer.hex === '#0EA5E9')
-  t.true(band?.masked, JSON.stringify(layers))
-  t.true(band.root)
+  const layerOf = hex => layers.find(layer => layer.hex === hex)
+  t.true(layerOf('#0EA5E9')?.masked, JSON.stringify(layers))
+  t.true(layerOf('#7C3AED')?.masked, JSON.stringify(layers))
+  t.true(layerOf('#7C3AED').root)
+  t.true(layerOf('#7C3AED').wiped)
+  t.false(layerOf('#0EA5E9').wiped)
+  t.is(layers.filter(layer => layer.masked && layer.root).length, 2)
 })

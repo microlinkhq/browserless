@@ -833,6 +833,9 @@ test('the late check waits for a masked block moved out alone as the only conten
     })
   )
   t.false(awaitsReveal({ layers: [layer('#0EA5E9', 300, 600, MASKED)], screens }))
+  t.true(
+    awaitsReveal({ layers: [layer('#0EA5E9', 300, 600, { ...MASKED, wiped: true })], screens })
+  )
   t.false(
     awaitsReveal({
       layers: [layer('#0EA5E9', 300, 600, { ...MASKED, movesAlone: true, soleInClip: false })],

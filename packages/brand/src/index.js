@@ -243,7 +243,9 @@ const run = async (
 
   const scrollTo = (fn, extra) => step(readDocument(fn, extra))
   const masked = raw.layers.flatMap((layer, index) => (layer.masked ? [index] : []))
-  const alone = raw.layers.flatMap((layer, index) => (layer.movesAlone ? [index] : []))
+  const alone = raw.layers.flatMap((layer, index) =>
+    layer.movesAlone || layer.wiped ? [index] : []
+  )
   const measure = extra => scrollTo(measureScreen, { ...extra, masked, alone })
 
   const indicesOf = screen => (screen ? screen.rects.map(([index]) => index) : [])
