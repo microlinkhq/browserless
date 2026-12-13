@@ -4176,20 +4176,20 @@ for (const raised of [true, false]) {
   })
 }
 
-const pinnedPanelsPage = `<!doctype html><body style="margin:0;background:#FFFFFF;font:16px Helvetica,sans-serif;color:#111111">
+const PANEL = `<div style="flex:0 0 100vw;background:${MOVED_FILL};color:${MOVED_COLOR}"><h2 style="font:700 56px Georgia,serif">Next panel</h2><p>${LOREM.repeat(
+  8
+)}</p>
+  <a href="#" style="display:inline-block;padding:12px 24px;background:${MOVED_COLOR};color:#FFFFFF;border-radius:8px">Book a demo</a></div>`
+
+const PLAIN_PANEL = `<div style="flex:0 0 100vw;background:#FFFFFF"><p>${LOREM}</p></div>`
+
+const pinnedPanelsPage =
+  panels => `<!doctype html><body style="margin:0;background:#FFFFFF;font:16px Helvetica,sans-serif;color:#111111">
   <p>${LOREM}</p><div style="height:100vh"></div>
-  <section class="pinned" style="height:300vh;position:relative">
+  <section class="pinned" style="height:${panels * 100}vh;position:relative">
     <div style="position:sticky;top:0;height:100vh;overflow:hidden">
-      <div class="track" style="display:flex;width:300vw;height:100%">
-        <div style="flex:0 0 100vw;background:#FFFFFF"><p>${LOREM}</p></div>
-        <div style="flex:0 0 100vw;background:${MOVED_FILL};color:${MOVED_COLOR}"><h2 style="font:700 56px Georgia,serif">Second panel</h2><p>${LOREM.repeat(
-  8
-)}</p>
-          <a href="#" style="display:inline-block;padding:12px 24px;background:${MOVED_COLOR};color:#FFFFFF;border-radius:8px">Book a demo</a></div>
-        <div style="flex:0 0 100vw;background:${MOVED_FILL};color:${MOVED_COLOR}"><p>${LOREM.repeat(
-  8
-)}</p>
-          <a href="#" style="display:inline-block;padding:12px 24px;background:${MOVED_COLOR};color:#FFFFFF;border-radius:8px">Book a demo</a></div>
+      <div class="track" style="display:flex;width:${panels * 100}vw;height:100%">
+        ${PLAIN_PANEL}${PANEL.repeat(panels - 2)}${PLAIN_PANEL}
       </div>
     </div>
   </section>
@@ -4199,25 +4199,27 @@ const pinnedPanelsPage = `<!doctype html><body style="margin:0;background:#FFFFF
     const track = document.querySelector('.track')
     const move = () => {
       const progress = Math.min(1, Math.max(0, (window.scrollY - section.offsetTop) / (section.offsetHeight - window.innerHeight)))
-      track.style.transform = 'translateX(' + (-progress * 200) + 'vw)'
+      track.style.transform = 'translateX(' + (-progress * ${(panels - 1) * 100}) + 'vw)'
     }
     window.addEventListener('scroll', move, { passive: true })
     move()
   </script>
 </body>`
 
-test('panels a pinned section slides in sideways while the page scrolls count', async t => {
-  const { page } = await openPage(t)
-  await page.goto(await servePage(t, pinnedPanelsPage))
-  const { colors, components, typography } = await createBrand.extract(page)
-  t.true(
-    colors.palette.some(({ hex }) => hex === MOVED_FILL),
-    JSON.stringify(colors.palette)
-  )
-  t.is(colors.primary, MOVED_COLOR)
-  t.is(components.button.primary?.background, MOVED_COLOR, JSON.stringify(components.button))
-  t.is(typography.scale.h2?.size, 56)
-})
+for (const panels of [3, 5]) {
+  test(`panels a pinned section slides in sideways while the page scrolls count (${panels} panels)`, async t => {
+    const { page } = await openPage(t)
+    await page.goto(await servePage(t, pinnedPanelsPage(panels)))
+    const { colors, components, typography } = await createBrand.extract(page)
+    t.true(
+      colors.palette.some(({ hex }) => hex === MOVED_FILL),
+      JSON.stringify(colors.palette)
+    )
+    t.is(colors.primary, MOVED_COLOR)
+    t.is(components.button.primary?.background, MOVED_COLOR, JSON.stringify(components.button))
+    t.is(typography.scale.h2?.size, 56)
+  })
+}
 
 const grownClipPage = ({
   grown
@@ -4296,7 +4298,8 @@ test('a header that slides down once the page is scrolled counts', async t => {
 
 const ESCAPED_PATHS = {
   'through a collapsed box': inner => `<div style="width:0;overflow:hidden">${inner}</div>`,
-  directly: inner => inner
+  directly: inner => inner,
+  'through an empty box': inner => `<div>${inner}</div>`
 }
 
 for (const [path, wrap] of Object.entries(ESCAPED_PATHS)) {
