@@ -3,6 +3,10 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [15.1.1](https://github.com/microlinkhq/browserless/compare/v15.1.0...v15.1.1) (2026-12-13)
+
+**Note:** Version bump only for package @browserless/screencast
+
 ## [15.1.0](https://github.com/microlinkhq/browserless/compare/v15.0.17...v15.1.0) (2026-12-13)
 
 **Note:** Version bump only for package @browserless/screencast
