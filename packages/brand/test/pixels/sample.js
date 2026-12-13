@@ -756,7 +756,7 @@ test('a masked box takes its kind from masked boxes only, never from a faded one
 const LOOPING_GROUP = -1
 
 const hiddenRect = (index, share, end = []) => [index, 0, 0, 0, 0, '#0EA5E9', 1, 1, share, ...end]
-const trackedRect = (index, share, group = 1, travel = 0) => [
+const trackedRect = (index, share, group = 1, travel = 0, x = 0) => [
   index,
   0,
   0,
@@ -765,14 +765,34 @@ const trackedRect = (index, share, group = 1, travel = 0) => [
   1,
   share,
   group,
-  travel
+  travel,
+  x,
+  0
 ]
 
-const lastScreenWith = ({ rects = [], travels = [], after = [] }) => [
-  { scrollY: 0, width: WIDTH, height: HEIGHT, rects: [], after: [] },
-  { scrollY: 300, width: WIDTH, height: HEIGHT, rects, travels, after }
+const lastScreenWith = ({ rects = [], motions = [], after = [] }) => [
+  {
+    scrollY: 0,
+    width: WIDTH,
+    height: HEIGHT,
+    rects: [],
+    after: [],
+    frameAt: -2000,
+    afterAt: -1500
+  },
+  {
+    scrollY: 300,
+    width: WIDTH,
+    height: HEIGHT,
+    rects,
+    motions,
+    after,
+    frameAt: -1000,
+    afterAt: -500
+  }
 ]
-const pollsOf = (...reads) => reads.map(tracked => ({ tracked }))
+const pollsOf = (...reads) =>
+  reads.map((tracked, position) => ({ tracked, at: position * 100, trackedAt: position * 100 }))
 const ALONE = [0, 1].map(() => ({ ...MASKED, movesAlone: true }))
 
 test('the late read keeps waiting while a hidden masked box shows more of itself, and stops once it lands', t => {
@@ -921,7 +941,7 @@ test('a masked box partly shown and never revealed counts where it peeks, and it
 })
 
 test('the late read follows a box still outside its clip while it closes in, and stops once it holds still', t => {
-  const screens = lastScreenWith({ rects: [hiddenRect(0, 0)], travels: [[0, 900]] })
+  const screens = lastScreenWith({ rects: [hiddenRect(0, 0)], motions: [[0, 900, 0, 0]] })
   t.true(awaitsMotion({ layers: ALONE, screens, polls: pollsOf([trackedRect(0, 0, 1, 400)]) }))
   t.false(awaitsMotion({ layers: ALONE, screens, polls: pollsOf([trackedRect(0, 0, 1, 900)]) }))
   t.false(
@@ -963,19 +983,39 @@ test('the late check waits for a box that moves by itself and is parked away fro
   t.false(parked(false))
 })
 
-const timedPolls = (...reads) => reads.map(([at, tracked]) => ({ at, tracked }))
-const movedRect = (index, left, travel = 0) => [index, left, 0, left + 100, 100, 1, 1, 1, travel]
+const timedPolls = (...reads) => reads.map(([at, tracked]) => ({ at, trackedAt: at, tracked }))
+const movedRect = (index, left, travel = 0, group = 1) => [
+  index,
+  left,
+  0,
+  left + 100,
+  100,
+  1,
+  1,
+  group,
+  travel,
+  left,
+  0
+]
 
 test('the late read stops following a box that will not show in full before the follow ends', t => {
-  const screens = lastScreenWith({ rects: [hiddenRect(0, 0)], travels: [[0, 900]] })
-  const fast = timedPolls([0, [trackedRect(0, 0, 1, 800)]], [100, [trackedRect(0, 0, 1, 500)]])
-  const slow = timedPolls([0, [trackedRect(0, 0, 1, 800)]], [100, [trackedRect(0, 0, 1, 796)]])
+  const screens = lastScreenWith({ rects: [hiddenRect(0, 0)], motions: [[0, 900, 0, 0]] })
+  const fast = timedPolls(
+    [0, [trackedRect(0, 0, 1, 1100, 0)]],
+    [100, [trackedRect(0, 0, 1, 800, 300)]],
+    [200, [trackedRect(0, 0, 1, 500, 600)]]
+  )
+  const slow = timedPolls(
+    [0, [trackedRect(0, 0, 1, 808, 0)]],
+    [100, [trackedRect(0, 0, 1, 800, 8)]],
+    [200, [trackedRect(0, 0, 1, 796, 12)]]
+  )
   t.true(awaitsMotion({ layers: ALONE, screens, polls: fast, deadline: 2500 }))
   t.false(awaitsMotion({ layers: ALONE, screens, polls: slow, deadline: 2500 }))
   t.true(awaitsMotion({ layers: ALONE, screens, polls: slow, deadline: Infinity }))
 })
 
-test('the late read follows a box settling inside its clip while it slows down, not one moving at a steady pace', t => {
+test('the late read follows a box settling inside its clip while it slows down, not one moving at a steady pace or holding still', t => {
   const screens = lastScreenWith({ rects: [hiddenRect(0, 0)] })
   const settling = timedPolls(
     [0, [movedRect(0, 0)]],
@@ -985,10 +1025,94 @@ test('the late read follows a box settling inside its clip while it slows down, 
   const steady = timedPolls(
     [0, [movedRect(0, 0)]],
     [100, [movedRect(0, 30)]],
-    [200, [movedRect(0, 60)]]
+    [200, [movedRect(0, 60)]],
+    [300, [movedRect(0, 90)]]
   )
   const still = timedPolls([0, [movedRect(0, 0)]], [100, [movedRect(0, 1)]])
   t.true(awaitsMotion({ layers: ALONE, screens, polls: settling }))
   t.false(awaitsMotion({ layers: ALONE, screens, polls: steady }))
   t.false(awaitsMotion({ layers: ALONE, screens, polls: still }))
+})
+
+test('the late read follows nothing under a clip where a box moves at a steady pace, as a ticker strip does', t => {
+  const screens = lastScreenWith({ rects: [hiddenRect(0, 0), hiddenRect(1, 0)] })
+  const pollsIn = group =>
+    timedPolls(
+      [0, [movedRect(0, 0), trackedRect(1, 0, group, 800)]],
+      [100, [movedRect(0, 30), trackedRect(1, 0, group, 500)]],
+      [200, [movedRect(0, 60), trackedRect(1, 0, group, 300)]],
+      [300, [movedRect(0, 90), trackedRect(1, 0, group, 100)]]
+    )
+  t.false(awaitsMotion({ layers: ALONE, screens, polls: pollsIn(1) }))
+  t.true(awaitsMotion({ layers: ALONE, screens, polls: pollsIn(2) }))
+})
+
+test('the late read follows a box speeding up as an eased reveal starts', t => {
+  const screens = lastScreenWith({ rects: [hiddenRect(0, 0)] })
+  const polls = timedPolls(
+    [0, [trackedRect(0, 0, 1, 900, 0)]],
+    [100, [trackedRect(0, 0, 1, 880, 20)]],
+    [200, [trackedRect(0, 0, 1, 800, 100)]]
+  )
+  t.true(awaitsMotion({ layers: ALONE, screens, polls, deadline: 2500 }))
+})
+
+test('the late read keeps following a reveal whose speed over two reads matches once by chance', t => {
+  const screens = lastScreenWith({ rects: [hiddenRect(0, 0)] })
+  const polls = timedPolls(
+    [0, [trackedRect(0, 0, 1, 900, 0)]],
+    [100, [trackedRect(0, 0, 1, 700, 200)]],
+    [200, [trackedRect(0, 0, 1, 400, 500)]],
+    [300, [trackedRect(0, 0, 1, 90, 810)]]
+  )
+  t.true(awaitsMotion({ layers: ALONE, screens, polls, deadline: 2500 }))
+})
+
+test('the late read keeps following a box that crawls but speeds up, as a slow-starting ease does', t => {
+  const screens = lastScreenWith({ rects: [hiddenRect(0, 0)] })
+  const polls = timedPolls(
+    [0, [trackedRect(0, 0, 1, 900, 0)]],
+    [100, [trackedRect(0, 0, 1, 898, 2)]],
+    [200, [trackedRect(0, 0, 1, 890, 10)]]
+  )
+  t.true(awaitsMotion({ layers: ALONE, screens, polls, deadline: 2500 }))
+})
+
+test('two reads of the same frame count as one, so a crawl read twice in one frame still stops the late read', t => {
+  const screens = [
+    {
+      scrollY: 0,
+      width: WIDTH,
+      height: HEIGHT,
+      rects: [],
+      after: [],
+      frameAt: -2000,
+      afterAt: -1500
+    },
+    {
+      scrollY: 300,
+      width: WIDTH,
+      height: HEIGHT,
+      rects: [hiddenRect(0, 0)],
+      motions: [[0, 300, 300, 0]],
+      after: [trackedRect(0, 0, 1, 297, 297)],
+      frameAt: 0,
+      afterAt: 50
+    }
+  ]
+  const polls = timedPolls(
+    [50, [trackedRect(0, 0, 1, 297, 297)]],
+    [150, [trackedRect(0, 0, 1, 291, 291)]]
+  )
+  t.false(awaitsMotion({ layers: ALONE, screens, polls, deadline: 2500 }))
+})
+
+test('the late read drops a box fully shown and moving at an even pace after two reads of its speed', t => {
+  const screens = lastScreenWith({ rects: [hiddenRect(0, 0)] })
+  const polls = timedPolls(
+    [0, [movedRect(0, 0)]],
+    [100, [movedRect(0, 30)]],
+    [200, [movedRect(0, 59)]]
+  )
+  t.false(awaitsMotion({ layers: ALONE, screens, polls }))
 })

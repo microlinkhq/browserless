@@ -261,7 +261,7 @@ const run = async (
         top: index * viewport.height,
         track: indicesOf(previous)
       })
-      if (previous) previous.after = screen.tracked
+      if (previous) Object.assign(previous, { after: screen.tracked, afterAt: screen.trackedAt })
       if (previous && (screen.before !== previous.scrollY || screen.scrollY <= previous.scrollY)) {
         break
       }
@@ -272,7 +272,8 @@ const run = async (
     }
     const last = screens.at(-1)
     if (last && !last.after) {
-      last.after = (await measure({ top: null, track: indicesOf(last) })).tracked
+      const { tracked, trackedAt } = await measure({ top: null, track: indicesOf(last) })
+      Object.assign(last, { after: tracked, afterAt: trackedAt })
     }
     return screens
   }

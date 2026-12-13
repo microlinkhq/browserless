@@ -69,19 +69,20 @@ const measureScreen = async (
         ? LOOPING_GROUP
         : clipperIdOf(clipper)
     }
-    const travelOf = (element, rect) => {
+    const motionOf = (element, rect) => {
       const clip = clipNow().clipAround(element, window.getComputedStyle(element))
-      return Math.max(
+      const travel = Math.max(
         0,
         clip.left - rect.left,
         rect.right - clip.right,
         clip.top - rect.top,
         rect.bottom - clip.bottom
       )
+      return [travel, rect.left + window.scrollX, rect.top + window.scrollY]
     }
     const isClippedInView = element =>
       isInViewport(clipNow().clipAround(element, window.getComputedStyle(element)))
-    return { shownBox, groupOf, travelOf, isClippedInView }
+    return { shownBox, groupOf, motionOf, isClippedInView }
   }
   const endsSoon = animation => {
     const { delay, activeDuration } = animation.effect.getComputedTiming()
@@ -189,12 +190,17 @@ const measureScreen = async (
     const entry = [index, left, boxTop, right, bottom, opacity, share]
     return [
       isMasked
-        ? [...entry, beforeScroll.groupOf(element, leaving), beforeScroll.travelOf(element, rect)]
+        ? [
+            ...entry,
+            beforeScroll.groupOf(element, leaving),
+            ...beforeScroll.motionOf(element, rect)
+          ]
         : entry
     ]
   })
   const before = window.scrollY
-  if (top === null) return { before, tracked }
+  const trackedAt = document.timeline.currentTime
+  if (top === null) return { before, tracked, trackedAt }
   await settleScroll(top)
   const width = window.innerWidth
   const height = window.innerHeight
@@ -235,7 +241,7 @@ const measureScreen = async (
   const unsettled = []
   const maskedInView = []
   const maskedOutOfView = []
-  const travels = []
+  const motions = []
   layers.forEach((element, index) => {
     if (!element.isConnected) return
     const rect = element.getBoundingClientRect()
@@ -244,7 +250,7 @@ const measureScreen = async (
     if (!isInViewport(rect)) {
       if (isMasked && isNearViewport(rect) && afterScroll.isClippedInView(element)) {
         maskedOutOfView.push([index, element])
-        travels.push([index, afterScroll.travelOf(element, rect)])
+        motions.push([index, ...afterScroll.motionOf(element, rect)])
       }
       return
     }
@@ -252,7 +258,7 @@ const measureScreen = async (
     rects.push([index, left, boxTop, right, bottom, ...livePaint(element), share])
     if (isMasked) {
       maskedInView.push([index, element, rects.at(-1)])
-      travels.push([index, afterScroll.travelOf(element, rect)])
+      motions.push([index, ...afterScroll.motionOf(element, rect)])
     }
     if (isAnimated(element) === 0) unsettled.push(index)
   })
@@ -277,11 +283,13 @@ const measureScreen = async (
   return {
     before,
     tracked,
+    trackedAt,
+    frameAt: document.timeline.currentTime,
     scrollY: window.scrollY,
     width,
     height,
     rects,
-    travels,
+    motions,
     unsettled
   }
 }

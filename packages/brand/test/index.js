@@ -4842,13 +4842,16 @@ for (const [name, { hex, content, script }] of Object.entries(SCRIPT_REVEALS)) {
   })
 }
 
-const itemTickerPage =
-  moving => `<!doctype html><body style="margin:0;background:#FFFFFF;font:16px Helvetica,sans-serif;color:#111111">
+const itemTickerPage = ({
+  moving,
+  speed = 0.04,
+  width = 260
+}) => `<!doctype html><body style="margin:0;background:#FFFFFF;font:16px Helvetica,sans-serif;color:#111111">
   <p>${LOREM.repeat(3)}</p><div style="height:100vh"></div>
   <div class="ticker" style="overflow:hidden;position:relative;height:40px">${Array.from(
     { length: 8 },
     (_, index) =>
-      `<div class="item" style="position:absolute;left:0;top:0;width:260px;height:40px;background:#F59E0B;transform:translateX(${
+      `<div class="item" style="position:absolute;left:0;top:0;width:${width}px;height:40px;background:#F59E0B;transform:translateX(${
         index * 400
       }px)">Breaking news ${index}</div>`
   ).join('')}</div><div style="height:100vh"></div>
@@ -4860,7 +4863,7 @@ const itemTickerPage =
     let offset = 0
     let last = performance.now()
     const frame = now => {
-      offset = (offset + (now - last) * 0.04) % span
+      offset = (offset + (now - last) * ${speed}) % span
       last = now
       items.forEach((item, index) => { item.style.transform = 'translateX(' + (((index * 400 - offset) % span + span) % span - 400) + 'px)' })
       requestAnimationFrame(frame)
@@ -4871,11 +4874,19 @@ const itemTickerPage =
   }
 </body>`
 
-test('a ticker whose items each move and wrap on their own adds no wait', async t => {
-  const still = await extractionTime(t, itemTickerPage(false))
-  const moving = await extractionTime(t, itemTickerPage(true))
-  t.true(moving - still < 400, `${moving}ms against ${still}ms`)
-})
+const ITEM_TICKERS = {
+  'a crawl': { speed: 0.04 },
+  'a brisk pace': { speed: 0.15, width: 360 },
+  'a fast pace': { speed: 0.3, width: 360 }
+}
+
+for (const [pace, ticker] of Object.entries(ITEM_TICKERS)) {
+  test(`a ticker whose items each move and wrap on their own at ${pace} adds no wait`, async t => {
+    const still = await extractionTime(t, itemTickerPage({ ...ticker, moving: false }))
+    const moving = await extractionTime(t, itemTickerPage({ ...ticker, moving: true }))
+    t.true(moving - still < 400, `${moving}ms against ${still}ms`)
+  })
+}
 
 const servicesPage =
   sliding => `<!doctype html><style>body{margin:0;font-family:Arial,sans-serif;color:#111111;background:#FFFFFF}section{min-height:100vh;padding:80px 60px;box-sizing:border-box}
