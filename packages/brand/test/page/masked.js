@@ -107,3 +107,27 @@ test('a box whose own clip path shows nothing is masked with its content, not fa
   t.false(layerOf('#0EA5E9').wiped)
   t.is(layers.filter(layer => layer.masked && layer.root).length, 2)
 })
+
+test('a line whose glyphs overflow its tight line box, or an image scaled up in its mask, still moves alone', async t => {
+  const layers = await layersOf(
+    t,
+    `<div style="overflow:hidden;font:700 72px/1 Georgia"><div style="transform:translateY(100%);background:#0F766E;color:#FFFFFF">Display gyp</div></div>
+    <div style="overflow:hidden;width:600px;height:300px"><div style="width:600px;height:300px;background:#EA580C;transform:translateY(100%) scale(1.3)"></div></div>`
+  )
+  const traitsOf = hex => {
+    const { movesAlone, soleInClip } = layers.find(layer => layer.hex === hex)
+    return [movesAlone, soleInClip]
+  }
+  t.deepEqual(traitsOf('#0F766E'), [true, true])
+  t.deepEqual(traitsOf('#EA580C'), [true, true])
+})
+
+test('a box translated far out of its clip is parked, one waiting right against it is not', async t => {
+  const layers = await layersOf(
+    t,
+    '<div style="overflow:hidden;display:flex;gap:20px"><div style="flex:1;height:200px;background:#7C3AED;transform:translateX(-120vw)"></div><div style="flex:1;height:200px;background:#2563EB;transform:translateY(100%)"></div></div>'
+  )
+  const parkedOf = hex => layers.find(layer => layer.hex === hex).parked
+  t.true(parkedOf('#7C3AED'))
+  t.false(parkedOf('#2563EB'))
+})

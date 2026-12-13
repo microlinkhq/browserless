@@ -541,16 +541,24 @@ module.exports = (
       displacementOf(top, rect.height)
     ].join(':')
 
-  const CLIP_FIT_TOLERANCE = 1
+  const OVERFLOW_ALLOWANCE = 0.5
   const spanOf = (start, end) => (Number.isFinite(end - start) ? end - start : Infinity)
+
+  const isParkedAwayFrom = (clip, rect) =>
+    Math.max(
+      clip.left - rect.right,
+      rect.left - clip.right,
+      clip.top - rect.bottom,
+      rect.top - clip.bottom
+    ) > 0
 
   const fitsClip = (element, rect) => {
     const clip = clipAround(element, window.getComputedStyle(element))
+    const fits = (length, overflow, span) =>
+      Math.max(length, overflow) <= span * (1 + OVERFLOW_ALLOWANCE)
     return (
-      Math.max(rect.width, element.scrollWidth) <=
-        spanOf(clip.left, clip.right) + CLIP_FIT_TOLERANCE &&
-      Math.max(rect.height, element.scrollHeight) <=
-        spanOf(clip.top, clip.bottom) + CLIP_FIT_TOLERANCE
+      fits(rect.width, element.scrollWidth, spanOf(clip.left, clip.right)) &&
+      fits(rect.height, element.scrollHeight, spanOf(clip.top, clip.bottom))
     )
   }
 
@@ -582,6 +590,8 @@ module.exports = (
       tiled: false,
       movesAlone,
       soleInClip: movesAlone && isSoleInClip(element),
+      parked:
+        movesAlone && isParkedAwayFrom(clipAround(element, window.getComputedStyle(element)), rect),
       wiped: isWipedAway(element),
       ...(share > 0 ? { peek: documentBox(box) } : {})
     }

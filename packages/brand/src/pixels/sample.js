@@ -378,7 +378,7 @@ const awaitsReveal = ({ layers = [], screens = [] }) => {
   const reached = new Set(screens.flatMap(({ rects }) => rects.map(([index]) => index)))
   const isScrolledTo = (layer, index) =>
     layer.dormant &&
-    (!layer.masked || layer.soleInClip === true || layer.wiped === true) &&
+    (!layer.masked || layer.soleInClip === true || layer.wiped === true || layer.parked === true) &&
     reached.has(index) &&
     layer.bottom > firstScreenBottom &&
     !isPinned(screens, index)
@@ -400,17 +400,23 @@ const maskedSharesIn = tracked =>
   new Map(
     tracked
       .filter(entry => entry.length > MASKED_TRACKED_LENGTH)
-      .map(([index, , , , , , share, group]) => [index, { share, group }])
+      .map(([index, , , , , , share, group, gap]) => [index, { share, group, gap }])
   )
 
-const screenSharesIn = (rects, groups) =>
-  new Map(
+const screenSharesIn = (rects, gaps, groups) => {
+  const gapOf = new Map(gaps)
+  return new Map(
     rects
       .filter(([index]) => groups.has(index))
-      .map(([index, , , , , , , , share]) => [index, { share, group: groups.get(index) }])
+      .map(([index, , , , , , , , share]) => [
+        index,
+        { share, group: groups.get(index), gap: gapOf.get(index) }
+      ])
   )
+}
 
 const LOOPING_GROUP = -1
+const MIN_GAP_CLOSE = 1
 
 const loopingGroups = observations => {
   const lastShares = new Map()
@@ -436,8 +442,8 @@ const awaitsMotion = ({ layers = [], screens = [], polls = [] }) => {
     reads.flatMap(shares => [...shares].map(([index, { group }]) => [index, group]))
   )
   const lastScreen = screens.length - 1
-  const screenReads = screens.flatMap(({ rects = [], after = [] }, position) => [
-    screenSharesIn(rects, groups),
+  const screenReads = screens.flatMap(({ rects = [], gaps = [], after = [] }, position) => [
+    screenSharesIn(rects, gaps, groups),
     ...(position === lastScreen ? [] : [maskedSharesIn(after)])
   ])
   const looping = loopingGroups([...screenReads, ...reads])
@@ -448,14 +454,18 @@ const awaitsMotion = ({ layers = [], screens = [], polls = [] }) => {
   )
   const previousOf = index =>
     reads.length > 1 ? reads.at(-2).get(index) : lastSeenIn(screenReads, index)
-  return [...reads.at(-1)].some(([index, { share, group }]) => {
+  const isFollowed = layer => layer?.movesAlone === true || layer?.wiped === true
+  const isComing = (now, before) =>
+    now.share - before.share > MIN_SHARE_GAIN ||
+    (now.share === 0 && before.share === 0 && before.gap - now.gap > MIN_GAP_CLOSE)
+  return [...reads.at(-1)].some(([index, now]) => {
     const before = previousOf(index)
     return (
       Boolean(before) &&
-      layers[index]?.movesAlone === true &&
+      isFollowed(layers[index]) &&
       !landed.has(index) &&
-      !looping.has(group) &&
-      share - before.share > MIN_SHARE_GAIN
+      !looping.has(now.group) &&
+      isComing(now, before)
     )
   })
 }

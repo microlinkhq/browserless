@@ -31,7 +31,7 @@ const measureScreen = async (
   const AREA_EPSILON = 1
   const ANIMATION_END_MARGIN_MS = 1
   const LOOPING_GROUP = -1
-  const MAX_SEEK_AHEAD_MS = 2500
+  const MAX_SEEK_AHEAD_MS = 5000
   const layers = globalThis[`${candidatesKey}:layers`] ?? []
   const maskedIndices = new Set(masked)
   const movingAlone = new Set(alone)
@@ -69,9 +69,19 @@ const measureScreen = async (
         ? LOOPING_GROUP
         : clipperIdOf(clipper)
     }
+    const gapOf = (element, rect) => {
+      const clip = clipNow().clipAround(element, window.getComputedStyle(element))
+      return Math.max(
+        0,
+        clip.left - rect.right,
+        rect.left - clip.right,
+        clip.top - rect.bottom,
+        rect.top - clip.bottom
+      )
+    }
     const isClippedInView = element =>
       isInViewport(clipNow().clipAround(element, window.getComputedStyle(element)))
-    return { shownBox, groupOf, isClippedInView }
+    return { shownBox, groupOf, gapOf, isClippedInView }
   }
   const endsSoon = animation => {
     const { delay, activeDuration } = animation.effect.getComputedTiming()
@@ -177,7 +187,11 @@ const measureScreen = async (
     const [left, boxTop, right, bottom, share] = beforeScroll.shownBox(index, element, rect)
     const opacity = shownOpacity(trackedOpacity, element)
     const entry = [index, left, boxTop, right, bottom, opacity, share]
-    return [isMasked ? [...entry, beforeScroll.groupOf(element, leaving)] : entry]
+    return [
+      isMasked
+        ? [...entry, beforeScroll.groupOf(element, leaving), beforeScroll.gapOf(element, rect)]
+        : entry
+    ]
   })
   const before = window.scrollY
   if (top === null) return { before, tracked }
@@ -221,6 +235,7 @@ const measureScreen = async (
   const unsettled = []
   const maskedInView = []
   const maskedOutOfView = []
+  const gaps = []
   layers.forEach((element, index) => {
     if (!element.isConnected) return
     const rect = element.getBoundingClientRect()
@@ -229,12 +244,16 @@ const measureScreen = async (
     if (!isInViewport(rect)) {
       if (isMasked && isNearViewport(rect) && afterScroll.isClippedInView(element)) {
         maskedOutOfView.push([index, element])
+        gaps.push([index, afterScroll.gapOf(element, rect)])
       }
       return
     }
     const [left, boxTop, right, bottom, share] = afterScroll.shownBox(index, element, rect)
     rects.push([index, left, boxTop, right, bottom, ...livePaint(element), share])
-    if (isMasked) maskedInView.push([index, element, rects.at(-1)])
+    if (isMasked) {
+      maskedInView.push([index, element, rects.at(-1)])
+      gaps.push([index, afterScroll.gapOf(element, rect)])
+    }
     if (isAnimated(element) === 0) unsettled.push(index)
   })
   const endCandidates = [
@@ -262,6 +281,7 @@ const measureScreen = async (
     width,
     height,
     rects,
+    gaps,
     unsettled
   }
 }

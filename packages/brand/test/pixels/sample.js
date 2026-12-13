@@ -712,11 +712,11 @@ test('a masked box takes its kind from masked boxes only, never from a faded one
 const LOOPING_GROUP = -1
 
 const hiddenRect = (index, share, end = []) => [index, 0, 0, 0, 0, '#0EA5E9', 1, 1, share, ...end]
-const trackedRect = (index, share, group = 1) => [index, 0, 0, 0, 0, 1, share, group]
+const trackedRect = (index, share, group = 1, gap = 0) => [index, 0, 0, 0, 0, 1, share, group, gap]
 
-const lastScreenWith = ({ rects = [], after = [] }) => [
+const lastScreenWith = ({ rects = [], gaps = [], after = [] }) => [
   { scrollY: 0, width: WIDTH, height: HEIGHT, rects: [], after: [] },
-  { scrollY: 300, width: WIDTH, height: HEIGHT, rects, after }
+  { scrollY: 300, width: WIDTH, height: HEIGHT, rects, gaps, after }
 ]
 const pollsOf = (...reads) => reads.map(tracked => ({ tracked }))
 const ALONE = [0, 1].map(() => ({ ...MASKED, movesAlone: true }))
@@ -864,4 +864,47 @@ test('a masked box partly shown and never revealed counts where it peeks, and it
   t.is(shareOf(paint, '#0EA5E9'), 0.02)
   t.deepEqual(revealedRoots, [0])
   t.deepEqual(unmaskedRoots, [])
+})
+
+test('the late read follows a box still outside its clip while it closes in, and stops once it holds still', t => {
+  const screens = lastScreenWith({ rects: [hiddenRect(0, 0)], gaps: [[0, 900]] })
+  t.true(awaitsMotion({ layers: ALONE, screens, polls: pollsOf([trackedRect(0, 0, 1, 400)]) }))
+  t.false(awaitsMotion({ layers: ALONE, screens, polls: pollsOf([trackedRect(0, 0, 1, 900)]) }))
+  t.false(
+    awaitsMotion({
+      layers: ALONE,
+      screens,
+      polls: pollsOf([trackedRect(0, 0, 1, 400)], [trackedRect(0, 0, 1, 400)])
+    })
+  )
+  t.false(
+    awaitsMotion({
+      layers: [{ ...MASKED, movesAlone: false }],
+      screens,
+      polls: pollsOf([trackedRect(0, 0, 1, 400)])
+    })
+  )
+})
+
+test('the late read follows a box wiped in by its own clip path while it shows more of itself', t => {
+  const screens = lastScreenWith({ rects: [hiddenRect(0, 0)] })
+  const polls = pollsOf([trackedRect(0, 0.3)])
+  t.true(awaitsMotion({ layers: [{ ...MASKED, wiped: true }], screens, polls }))
+  t.false(awaitsMotion({ layers: [MASKED], screens, polls }))
+})
+
+test('the late check waits for a box that moves by itself and is parked away from its clip', t => {
+  const screens = [0, 100, 300].map(scrollY => ({
+    scrollY,
+    width: WIDTH,
+    height: HEIGHT,
+    rects: scrollY === 300 ? [hiddenRect(0, 0)] : []
+  }))
+  const parked = parked =>
+    awaitsReveal({
+      layers: [layer('#0EA5E9', 300, 600, { ...MASKED, movesAlone: true, parked })],
+      screens
+    })
+  t.true(parked(true))
+  t.false(parked(false))
 })

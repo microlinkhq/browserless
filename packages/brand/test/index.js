@@ -4753,3 +4753,91 @@ for (const [name, content] of Object.entries(STILL_CONTENT)) {
     t.true(still - plain < 450, `${still}ms against ${plain}ms`)
   })
 }
+
+const STYLE_TWEEN_SCRIPT = `<script>
+  const tweenStyle = (element, styleAt, { delay = 0, duration = 800 } = {}) => {
+    const startsAt = performance.now() + delay
+    const frame = now => {
+      const progress = Math.min(1, Math.max(0, (now - startsAt) / duration))
+      Object.assign(element.style, styleAt(1 - Math.pow(1 - progress, 3)))
+      if (progress < 1) requestAnimationFrame(frame)
+    }
+    requestAnimationFrame(frame)
+  }
+</script>`
+
+const lastScreenPage = (
+  content,
+  script = ''
+) => `<!doctype html><body style="margin:0;background:#FFFFFF;font:16px Helvetica,sans-serif;color:#111111">
+  ${STYLE_TWEEN_SCRIPT}<p>${LOREM.repeat(3)}</p><div style="height:100vh"></div>
+  <section class="reveal" style="padding:40px">${content}</section>
+  ${script ? onScrolledInto('.reveal', script) : ''}
+</body>`
+
+const usageIn = async (t, body, hex) => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, body))
+  const { colors } = await createBrand.extract(page)
+  return colors.palette.find(palette => palette.hex === hex)?.usage ?? 0
+}
+
+const SCRIPT_REVEALS = {
+  'split lines set solid, with glyphs taller than their line box': {
+    hex: '#0F766E',
+    content: hidden =>
+      Array.from(
+        { length: 3 },
+        () =>
+          `<div style="overflow:hidden;font:700 72px/1 Georgia,serif"><div class="line" style="background:#0F766E;color:#FFFFFF;${
+            hidden ? 'transform:translateY(100%)' : ''
+          }">Gyp display</div></div>`
+      ).join(''),
+    script:
+      "section => section.querySelectorAll('.line').forEach((line, index) => tweenStyle(line, progress => ({ transform: 'translateY(' + 100 * (1 - progress) + '%)' }), { delay: 200 + index * 100 }))"
+  },
+  'a band a script wipes in through its clip path after a delay': {
+    hex: '#2563EB',
+    content: hidden =>
+      `<div class="band" style="height:50vh;background:#2563EB;${
+        hidden ? 'clip-path:inset(0 100% 0 0)' : ''
+      }"></div>`,
+    script:
+      "section => tweenStyle(section.querySelector('.band'), progress => ({ clipPath: 'inset(0 ' + 100 * (1 - progress) + '% 0 0)' }), { delay: 400, duration: 1000 })"
+  },
+  'cards a script slides in from off the canvas after a delay': {
+    hex: '#7C3AED',
+    content: hidden =>
+      `<div style="overflow:hidden;display:flex;gap:20px">${Array.from(
+        { length: 3 },
+        () =>
+          `<div class="card" style="flex:1;height:240px;background:#7C3AED;${
+            hidden ? 'transform:translateX(-120vw)' : ''
+          }"></div>`
+      ).join('')}</div>`,
+    script:
+      "section => section.querySelectorAll('.card').forEach((card, index) => tweenStyle(card, progress => ({ transform: 'translateX(' + -120 * (1 - progress) + 'vw)' }), { delay: 400 + index * 200, duration: 900 }))"
+  },
+  'sixteen tiles a long CSS stagger raises': {
+    hex: '#0D9488',
+    content: hidden =>
+      `<div style="display:grid;grid-template-columns:repeat(8,1fr);gap:16px">${Array.from(
+        { length: 16 },
+        (_, index) =>
+          `<div style="overflow:hidden"><div class="tile" style="height:120px;background:#0D9488;transition:transform 800ms ${
+            index * 200
+          }ms;${hidden ? 'transform:translateY(100%)' : ''}"></div></div>`
+      ).join('')}</div>`,
+    script:
+      "section => section.querySelectorAll('.tile').forEach(tile => { tile.style.transform = 'none' })"
+  }
+}
+
+for (const [name, { hex, content, script }] of Object.entries(SCRIPT_REVEALS)) {
+  test(`${name} on the last screen count as much as the same content at rest`, async t => {
+    const atRest = await usageIn(t, lastScreenPage(content(false)), hex)
+    const revealed = await usageIn(t, lastScreenPage(content(true), script), hex)
+    t.true(atRest > 0)
+    t.true(revealed >= atRest * 0.7, `${revealed} against ${atRest} at rest`)
+  })
+}
