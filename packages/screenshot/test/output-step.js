@@ -52,7 +52,7 @@ const retryBudget = async opts => {
     }
   })
   const goto = createGoto()
-  goto.timeouts = { action: () => ACTION_BUDGET, goto: () => SCROLL_BUDGET }
+  goto.timeouts = { postNavigationStep: () => ACTION_BUDGET, goto: () => SCROLL_BUDGET }
   await createScreenshot({ goto })(page)('https://example.com', { codeScheme: false, ...opts })
   return goto.waits.at(-1).timeout
 }

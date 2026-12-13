@@ -424,7 +424,7 @@ const createPrepare = goto => {
       ...opts
     }
   ) => {
-    const stepTimeout = goto.timeouts.action(opts.timeout)
+    const stepTimeout = goto.timeouts.postNavigationStep(opts.timeout)
     const duration = timeSpan()
 
     if (waitUntil !== 'auto') {
@@ -498,7 +498,7 @@ const createCapture = goto => {
   const prepareCapture = createPrepare(goto)
 
   const OUTPUT_BUDGETS = {
-    action: timeout => goto.timeouts.action(timeout),
+    action: timeout => goto.timeouts.postNavigationStep(timeout),
     scroll: timeout => resolveScrollTimeout(goto, timeout)
   }
 

@@ -394,7 +394,9 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
   const timeouts = {
     base: (milliseconds = globalTimeout) => Math.round(milliseconds * (2 / 3)),
     action: (milliseconds = globalTimeout) => Math.round(milliseconds * (1 / 11)),
-    goto: (milliseconds = globalTimeout) => Math.round(milliseconds * (7 / 8))
+    goto: (milliseconds = globalTimeout) => Math.round(milliseconds * (7 / 8)),
+    navigationStep: milliseconds => timeouts.action(timeouts.base(milliseconds)),
+    postNavigationStep: milliseconds => timeouts.action(milliseconds)
   }
 
   const goto = async (
@@ -430,7 +432,7 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
     }
   ) => {
     const baseTimeout = timeouts.base(timeout || globalTimeout)
-    const actionTimeout = timeouts.action(baseTimeout)
+    const actionTimeout = timeouts.navigationStep(timeout || globalTimeout)
     const gotoTimeout = timeouts.goto(baseTimeout)
 
     const isWaitUntilAuto = waitUntil === 'auto'

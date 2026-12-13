@@ -273,7 +273,7 @@ const prepareFullDocument = async (page, { goto, timeout, scrolled = false } = {
 
   const locked = await pReflect(evaluateIsolated(page, isScrollLocked, OVERFLOW_MIN_PX))
   await goto.waitForConsent(page, {
-    timeout: goto.timeouts.action(timeout),
+    timeout: goto.timeouts.postNavigationStep(timeout),
     detectFor: locked.value === true ? LOCKED_CONSENT_DETECTION_MS : 0
   })
   await pReflect(evaluateIsolated(page, scrollToTop))
