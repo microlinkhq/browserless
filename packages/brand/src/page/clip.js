@@ -2,7 +2,7 @@
 
 module.exports = (
   { documentKey },
-  { ownTextNodes, ownTextLength, lengthIn, lengthTokens, parentOf }
+  { ownTextNodes, ownTextLength, lengthIn, lengthTokens, parentOf, isBoxless }
 ) => {
   const MIN_PAINTED_SHARE = 0.5
 
@@ -60,7 +60,8 @@ module.exports = (
       node && node !== document.documentElement;
       node = parentOf(node)
     ) {
-      if (contains(window.getComputedStyle(node))) return node
+      const style = window.getComputedStyle(node)
+      if (!isBoxless(style) && contains(style)) return node
     }
     return null
   }
@@ -148,6 +149,7 @@ module.exports = (
   const clipsOverflow = overflow => CLIPPING.has(overflow) || SCROLLING.has(overflow)
 
   const ownClip = (element, style, box) => {
+    if (isBoxless(style)) return null
     if (CLIPPING_CONTAIN.test(style.contain) || style.clipPath !== 'none') return box
     if (isViewportScroller(element)) return null
     const clipsX = clipsOverflow(style.overflowX)

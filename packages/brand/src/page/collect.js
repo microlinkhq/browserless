@@ -69,6 +69,7 @@ module.exports = (
     textPaint,
     textStyleOf,
     isClippedAway: isPaintClippedAway,
+    isBoxless,
     paintedOpacity,
     opacityChain,
     parentOf,
@@ -350,6 +351,7 @@ module.exports = (
 
   const isOverflowClipper = node => {
     const style = window.getComputedStyle(node)
+    if (isBoxless(style)) return false
     if (!CLIPPING.has(style.overflowX) && !CLIPPING.has(style.overflowY)) return false
     const rect = node.getBoundingClientRect()
     return (
@@ -636,8 +638,8 @@ module.exports = (
           color: labelColor(element, style),
           radius: radiusOf(style, rect),
           padding: controlPadding ?? box(style),
-          size: px(style.fontSize),
-          weight: Number(style.fontWeight) || NORMAL_FONT_WEIGHT,
+          size: px(textual.fontSize),
+          weight: Number(textual.fontWeight) || NORMAL_FONT_WEIGHT,
           border: border(style)
         }
         const key = JSON.stringify(control)

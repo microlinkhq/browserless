@@ -135,3 +135,22 @@ test('a layer animating inside a shadow tree is unsettled on its screen', async 
   const { unsettled } = await run(measureScreen, { candidatesKey: KEY, top: 0 })
   t.deepEqual(unsettled, [0])
 })
+
+test('a layer under a display: contents wrapper is not faded by the opacity or filter the wrapper cannot paint', async t => {
+  const { run } = await openDocument(
+    t,
+    `<div style="display:contents;opacity:0.2;filter:opacity(0.5)">${box(
+      'left:10px;top:10px;width:100px;height:40px'
+    )}</div>
+    <div style="opacity:0.2">${box('left:10px;top:60px;width:100px;height:40px')}</div>`
+  )
+  await track(run, '.layer')
+  const { rects } = await run(measureScreen, { candidatesKey: KEY, top: 0 })
+  t.deepEqual(
+    rects.map(([index, , , , , , opacity, endOpacity]) => [index, opacity, endOpacity]),
+    [
+      [0, 1, 1],
+      [1, 0.2, 0.2]
+    ]
+  )
+})

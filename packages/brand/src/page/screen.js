@@ -14,8 +14,15 @@ const settleScroll = async top => {
 }
 
 const measureScreen = async ({ candidatesKey, top, track = [] }, { createPaint, settleScroll }) => {
-  const { toHex, filterOpacity, opacityChain, shownOpacity, isClippedAway, pageAnimations } =
-    createPaint()
+  const {
+    toHex,
+    filterOpacity,
+    opacityChain,
+    shownOpacity,
+    isClippedAway,
+    isBoxless,
+    pageAnimations
+  } = createPaint()
   const layers = globalThis[`${candidatesKey}:layers`] ?? []
   const trackedOpacity = opacityChain()
   const tracked = track.flatMap(index => {
@@ -49,6 +56,7 @@ const measureScreen = async ({ candidatesKey, top, track = [] }, { createPaint, 
     return frames.length ? parseFloat(frames.at(-1).opacity) : null
   }
   const endOpacityOf = opacityChain((element, style) => {
+    if (isBoxless(style)) return 1
     if (isClippedAway(element, style)) return 0
     const ending = element
       .getAnimations()

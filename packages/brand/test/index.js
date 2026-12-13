@@ -3426,6 +3426,47 @@ test('slotted text is counted in the color and font of the slot it renders in', 
   t.false(families.includes('serif'))
 })
 
+test('a control whose label is slotted is recorded in the font of the slot', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      html(`<div id="host" role="button" style="display:inline-block;padding:12px 24px;background:#533AFD;color:#FFFFFF;font-size:16px;font-weight:400">Get started</div>
+      <script>document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML = '<slot style="font-size:20px;font-weight:700"></slot>'</script>`)
+    )
+  )
+  const raw = await collectRaw(page)
+  const control = raw.controls.find(({ background }) => background === '#533AFD')
+  t.like(control, { size: 20, weight: 700 })
+})
+
+test('a display: contents element clips, fades and contains nothing, since it has no box', async t => {
+  const { page } = await openPage(t)
+  const text = color => `<p style="color:${color}">${LOREM}</p>`
+  await page.goto(
+    await servePage(
+      t,
+      html(`<p id="slotted" style="color:#222222">${LOREM}</p>
+      <div style="display:contents;overflow:hidden;width:0;height:0">${text('#1C8A1C')}</div>
+      <div style="display:contents;opacity:0">${text('#1C1C8A')}</div>
+      <div style="display:contents;clip-path:inset(50%)">${text('#8A8A1C')}</div>
+      <div style="position:relative;height:200px">
+        <div style="overflow:hidden;width:0;height:0">
+          <div style="display:contents;position:relative">
+            <p style="position:absolute;top:0;left:0;width:600px;margin:0;color:#1C8A8A">${LOREM}</p>
+          </div>
+        </div>
+      </div>
+      <script>document.getElementById('slotted').attachShadow({ mode: 'open' }).innerHTML = '<slot style="overflow:hidden;color:#8A1C1C"></slot>'</script>`)
+    )
+  )
+  const raw = await collectRaw(page)
+  const texts = raw.texts.map(([hex]) => hex)
+  for (const hex of ['#8A1C1C', '#1C8A1C', '#1C1C8A', '#8A8A1C', '#1C8A8A']) {
+    t.true(texts.includes(hex), `${hex} in ${JSON.stringify(raw.texts)}`)
+  }
+})
+
 test('faded floating boxes laid side by side at the top of a shadow tree are tiles', async t => {
   const box = left =>
     `<div style="position:absolute;top:1200px;left:${left}px;width:300px;height:300px;background:#2ECC71;opacity:0"></div>`

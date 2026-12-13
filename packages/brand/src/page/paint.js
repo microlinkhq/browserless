@@ -579,14 +579,20 @@ module.exports = function createPaint () {
     style.filter !== 'none' ||
     (style.maskImage ?? 'none') !== 'none'
 
+  const isBoxless = style => style.display === 'contents'
+
   const isClippedAway = (element, style) => {
-    if (!hasPaintRemover(style)) return false
+    if (isBoxless(style) || !hasPaintRemover(style)) return false
     const rect = element.getBoundingClientRect()
     return removesPaint(style, rect.width, rect.height)
   }
 
-  const paintedOpacity = (element, style) =>
-    isClippedAway(element, style) ? 0 : parseFloat(style.opacity) * filterOpacity(style.filter)
+  const paintedOpacity = (element, style) => {
+    if (isBoxless(style)) return 1
+    return isClippedAway(element, style)
+      ? 0
+      : parseFloat(style.opacity) * filterOpacity(style.filter)
+  }
 
   const opacityChain = (ownOpacity = paintedOpacity) => {
     const cache = new Map()
@@ -622,6 +628,7 @@ module.exports = function createPaint () {
     animationsUnder,
     textPaint,
     textStyleOf,
+    isBoxless,
     isClippedAway,
     paintedOpacity,
     opacityChain,
