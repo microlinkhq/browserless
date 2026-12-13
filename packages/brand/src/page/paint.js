@@ -392,21 +392,8 @@ module.exports = function createPaint () {
 
   const isFinished = animation => animation.playState === 'finished'
 
-  const STARTS_REVERSED = new Set(['reverse', 'alternate-reverse'])
-  const ALTERNATES = new Set(['alternate', 'alternate-reverse'])
-
-  const endsReversed = ({ direction, iterations }) => {
-    const flipped = ALTERNATES.has(direction) && (Math.ceil(iterations) - 1) % 2 === 1
-    return STARTS_REVERSED.has(direction) !== flipped
-  }
-
-  const endOffsetOf = animation =>
-    isFinished(animation) && endsReversed(animation.effect.getComputedTiming()) ? 0 : 1
-
-  const lastKeyframesOf = animation => {
-    const offset = endOffsetOf(animation)
-    return animation.effect.getKeyframes().filter(keyframe => keyframe.computedOffset === offset)
-  }
+  const lastKeyframesOf = animation =>
+    animation.effect.getKeyframes().filter(keyframe => keyframe.computedOffset === 1)
 
   const addsAtEnd = animation =>
     ADDING_COMPOSITES.has(animation.effect.composite) ||
@@ -425,11 +412,11 @@ module.exports = function createPaint () {
     const ends = {}
     for (const animation of animationsOf(element, pseudo)) {
       if (animation.currentTime === null || !animation.effect) continue
+      const isShownAsIs = isFinished(animation) || addsAtEnd(animation)
       const keyframe = Object.assign({}, ...lastKeyframesOf(animation))
-      const adds = addsAtEnd(animation)
       for (const property of SETTLED_PROPERTIES) {
         if (!(property in keyframe)) continue
-        if (adds) delete ends[property]
+        if (isShownAsIs) delete ends[property]
         else ends[property] = keyframe[property]
       }
     }
@@ -460,6 +447,18 @@ module.exports = function createPaint () {
       composite
     })
     hold.pause()
+    return hold
+  }
+
+  const holdAsShown = animation => {
+    const { target, pseudoElement, composite } = animation.effect
+    const hold = target.animate(animation.effect.getKeyframes(), {
+      ...animation.effect.getTiming(),
+      pseudoElement,
+      composite
+    })
+    hold.pause()
+    hold.currentTime = animation.currentTime
     return hold
   }
 
@@ -578,7 +577,7 @@ module.exports = function createPaint () {
     const layers = heldLayers()
     for (const animation of animations) {
       if (layers.isAbove(animation)) {
-        holds.push(holdAtLastKeyframe(animation))
+        holds.push(isFinished(animation) ? holdAsShown(animation) : holdAtLastKeyframe(animation))
       } else if (isFinished(animation)) {
         continue
       } else if (addsAtEnd(animation)) {

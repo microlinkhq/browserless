@@ -266,13 +266,16 @@ test('a stylesheet imported for print and for screen is read, and so is what it 
     imported('orphan-print.css', 760, `@import url(orphan-deep.css); ${WIDTH_SHEET(760)}`),
     imported('orphan-deep.css', 770),
     imported('from-print.css', 780),
+    imported('a-deep.css', 790),
+    imported('b-print.css', 795, `@import url(a-deep.css); ${WIDTH_SHEET(795)}`),
+    imported('z-orphan.css', 799, `@import url(b-print.css) print; ${WIDTH_SHEET(799)}`),
     { text: '@import url(from-print.css);', url: base + 'print.css', media: 'print' },
     {
       text: `@import url(printed.css) print; @import url(shared.css) screen; ${WIDTH_SHEET(800)}`,
       url: base + 'site.css'
     }
   ])
-  t.deepEqual(breakpoints, [600, 650, 750, 800])
+  t.deepEqual(breakpoints, [600, 650, 750, 799, 800])
 })
 
 test('hostile stylesheets parse in linear time', t => {

@@ -276,11 +276,9 @@ const printedIn = sheets => {
       }
     }
   }
-  for (const sheet of sheets.filter(sheet => !sheet.imported)) reachFrom(sheet, sheet.isPrintOnly)
-  const isReached = ({ url }) => printed.has(url) || shown.has(url)
-  for (const sheet of sheets) {
-    if (sheet.imported && !isReached(sheet)) reachFrom(sheet, false)
-  }
+  const importedUrls = new Set(sheets.flatMap(sheet => sheet.imports.map(({ url }) => url)))
+  const isRoot = sheet => !sheet.imported || !importedUrls.has(sheet.url)
+  for (const sheet of sheets.filter(isRoot)) reachFrom(sheet, sheet.isPrintOnly)
   return sheet =>
     sheet.isPrintOnly || (sheet.imported && printed.has(sheet.url) && !shown.has(sheet.url))
 }
