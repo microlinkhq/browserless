@@ -841,6 +841,35 @@ test('a finished color animation with nothing held under it is read as it shows,
   })
 })
 
+test('a finished animation is read at the keyframe its fill shows, whichever way it ran', async t => {
+  const { page, run } = await openDocument(
+    t,
+    `<p id="reversed" style="color:#000000;animation:flip 1ms linear reverse forwards">text</p>
+    <p id="alternated" style="color:#000000;animation:flip 1ms linear 2 alternate forwards">text</p>
+    <p id="forward" style="color:#000000;animation:flip 1ms linear 3 alternate forwards">text</p>
+    <p id="flipped" style="color:#000000;animation:flip 1ms linear 2 alternate-reverse forwards">text</p>
+    <div style="color:#000000;animation:low 100s linear paused, flip 1ms linear reverse forwards"><p id="above">text</p></div>`,
+    `<style>
+      @keyframes flip { from { color: #00FF00 } to { color: #0000FF } }
+      @keyframes low { from { color: #000000 } to { color: #FF0000 } }
+    </style>`
+  )
+  await page.evaluate(() =>
+    Promise.all(
+      document
+        .getAnimations()
+        .filter(({ effect }) => effect.getComputedTiming().duration === 1)
+        .map(({ finished }) => finished)
+    )
+  )
+  const read = await run((_, { createPaint }) => {
+    const { settledStyle, toHex } = createPaint()
+    const of = id => toHex(settledStyle(document.getElementById(id)).color)
+    return ['reversed', 'alternated', 'forward', 'flipped', 'above'].map(of)
+  })
+  t.deepEqual(read, ['#00FF00', '#00FF00', '#0000FF', '#0000FF', '#00FF00'])
+})
+
 test('a color animation that already finished is read without being replayed', async t => {
   const { page, run } = await openDocument(
     t,

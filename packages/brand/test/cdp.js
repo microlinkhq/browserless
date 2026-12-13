@@ -279,3 +279,23 @@ test('a print-only stylesheet is read only with the budget the screen stylesheet
     ['screen']
   )
 })
+
+test('a stylesheet past the ones whose owner media is read is never read as a screen sheet', async t => {
+  const session = {
+    send: async (method, params) =>
+      method === 'CSS.getStyleSheetText'
+        ? { text: params.styleSheetId }
+        : { node: { attributes: ['media', 'print'] } }
+  }
+  const headers = Array.from({ length: 2 * MAX_STYLESHEETS + 1 }, (_, index) => ({
+    styleSheetId: `sheet-${index}`,
+    sourceURL: 'https://example.com/site.css',
+    startLine: index,
+    startColumn: 0,
+    length: 1,
+    ownerNode: index + 1
+  }))
+  const sheets = await readStylesheets(session, headers)
+  t.is(sheets.length, MAX_STYLESHEETS)
+  t.true(sheets.every(({ media }) => media === 'print'))
+})

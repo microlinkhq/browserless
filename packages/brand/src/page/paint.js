@@ -390,8 +390,23 @@ module.exports = function createPaint () {
 
   const ADDING_COMPOSITES = new Set(['add', 'accumulate'])
 
-  const lastKeyframesOf = animation =>
-    animation.effect.getKeyframes().filter(keyframe => keyframe.computedOffset === 1)
+  const isFinished = animation => animation.playState === 'finished'
+
+  const STARTS_REVERSED = new Set(['reverse', 'alternate-reverse'])
+  const ALTERNATES = new Set(['alternate', 'alternate-reverse'])
+
+  const endsReversed = ({ direction, iterations }) => {
+    const flipped = ALTERNATES.has(direction) && (Math.ceil(iterations) - 1) % 2 === 1
+    return STARTS_REVERSED.has(direction) !== flipped
+  }
+
+  const endOffsetOf = animation =>
+    isFinished(animation) && endsReversed(animation.effect.getComputedTiming()) ? 0 : 1
+
+  const lastKeyframesOf = animation => {
+    const offset = endOffsetOf(animation)
+    return animation.effect.getKeyframes().filter(keyframe => keyframe.computedOffset === offset)
+  }
 
   const addsAtEnd = animation =>
     ADDING_COMPOSITES.has(animation.effect.composite) ||
@@ -545,8 +560,6 @@ module.exports = function createPaint () {
         ? inheritsFrom(element, effect.target)
         : effect.target === element && effect.pseudoElement === pseudo
     )
-
-  const isFinished = animation => animation.playState === 'finished'
 
   const heldLayers = () => {
     const held = new Map()

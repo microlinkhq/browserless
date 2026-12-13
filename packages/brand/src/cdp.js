@@ -86,11 +86,11 @@ const ownerMediaOf = (session, backendNodeId) =>
 const MAX_DESCRIBED_SHEETS = 2 * MAX_STYLESHEETS
 
 const withOwnerMedia = async (session, headers) => {
-  const sorted = [...headers].sort(compareSheets)
+  const described = [...headers].sort(compareSheets).slice(0, MAX_DESCRIBED_SHEETS)
   const media = await Promise.all(
-    sorted.slice(0, MAX_DESCRIBED_SHEETS).map(({ ownerNode }) => ownerMediaOf(session, ownerNode))
+    described.map(({ ownerNode }) => ownerMediaOf(session, ownerNode))
   )
-  return sorted.map((header, index) => ({ ...header, media: media[index] ?? '' }))
+  return described.map((header, index) => ({ ...header, media: media[index] }))
 }
 
 const readStylesheets = async (session, headers) => {
