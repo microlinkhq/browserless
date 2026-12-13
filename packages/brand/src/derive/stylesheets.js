@@ -74,11 +74,59 @@ const screenQueries = prelude =>
 
 const isMediaPrelude = prelude => MEDIA_RULE.test(prelude) && screenQueries(prelude).length > 0
 
+const isPrintOnlyMedia = media => {
+  const queries = splitTopLevel(media.replace(MEDIA_RULE, ''))
+    .map(query => query.trim())
+    .filter(Boolean)
+  return queries.length > 0 && queries.every(query => PRINT_QUERY.test(query))
+}
+
+const isPrintOnlyRule = prelude => MEDIA_RULE.test(prelude) && isPrintOnlyMedia(prelude)
+
+const IMPORT_RULE = /^@import\s*/i
+const IMPORT_TARGET = /^(?:url\(\s*(?:"([^"]*)"|'([^']*)'|([^)"'\s]*))\s*\)|"([^"]*)"|'([^']*)')/i
+const LAYER_CONDITION = /^\s*layer\b/i
+const SUPPORTS_CONDITION = /^\s*supports\b/i
+
+const closingParen = text => {
+  let depth = 0
+  for (let index = 0; index < text.length; index++) {
+    if (text[index] === '(') depth++
+    else if (text[index] === ')' && --depth === 0) return index
+  }
+  return text.length
+}
+
+const skipCondition = (text, condition) => {
+  const match = text.match(condition)
+  if (!match) return text
+  const rest = text.slice(match[0].length)
+  return rest.startsWith('(') ? rest.slice(closingParen(rest) + 1) : rest
+}
+
 const resolveUrl = (url, base) => {
   try {
     return new URL(url, base).href
   } catch {
     return null
+  }
+}
+
+const importOf = (statement, base) => {
+  if (!IMPORT_RULE.test(statement)) return null
+  const rest = statement.replace(IMPORT_RULE, '')
+  const target = rest.match(IMPORT_TARGET)
+  if (!target) return null
+  const media = skipCondition(
+    skipCondition(rest.slice(target[0].length), LAYER_CONDITION),
+    SUPPORTS_CONDITION
+  )
+  return {
+    url: resolveUrl(
+      target.slice(1).find(part => part !== undefined),
+      base
+    ),
+    isPrintOnly: isPrintOnlyMedia(media)
   }
 }
 
@@ -171,25 +219,67 @@ const countMotion = (declarations, durations, easings) => {
   }
 }
 
+const analyzeSheet = ({ text, url, media = '', imported = false }) => {
+  const sheet = {
+    url,
+    imported,
+    isPrintOnly: isPrintOnlyMedia(media),
+    imports: [],
+    preludes: [],
+    fontFaces: [],
+    durations: new Map(),
+    easings: new Map()
+  }
+  scanCss(text, {
+    skipBlock: isPrintOnlyRule,
+    onStatement: statement => {
+      const imported = importOf(statement, url)
+      if (imported?.url) sheet.imports.push(imported)
+    },
+    onPrelude: prelude => {
+      if (isMediaPrelude(prelude)) sheet.preludes.push(prelude)
+    },
+    onRule: ({ preludes: stack, block }) => {
+      if (stack.at(-1)?.toLowerCase() === '@font-face') {
+        const room = MAX_STYLESHEET_FACES - sheet.fontFaces.length
+        if (room > 0) { sheet.fontFaces.push(...toFontFaces(splitDeclarations(block), url).slice(0, room)) }
+      } else if (TRANSITION.test(block)) {
+        countMotion(splitDeclarations(block), sheet.durations, sheet.easings)
+      }
+    }
+  })
+  return sheet
+}
+
+const printOnlyImports = sheets => {
+  const urls = new Set()
+  const isPrinted = sheet => sheet.isPrintOnly || (sheet.imported && urls.has(sheet.url))
+  for (let size = -1; size !== urls.size;) {
+    size = urls.size
+    for (const sheet of sheets) {
+      const printed = isPrinted(sheet)
+      for (const { url, isPrintOnly } of sheet.imports) if (printed || isPrintOnly) urls.add(url)
+    }
+  }
+  return isPrinted
+}
+
+const mergeCounts = (target, counts) => {
+  for (const [key, count] of counts) target.set(key, (target.get(key) || 0) + count)
+}
+
 const analyzeStylesheets = sheets => {
+  const analyzed = sheets.map(analyzeSheet)
+  const isPrinted = printOnlyImports(analyzed)
   const preludes = new Set()
   const fontFaces = []
   const durations = new Map()
   const easings = new Map()
-  for (const { text, url } of sheets) {
-    scanCss(text, {
-      onPrelude: prelude => {
-        if (isMediaPrelude(prelude)) preludes.add(prelude)
-      },
-      onRule: ({ preludes: stack, block }) => {
-        if (stack.at(-1)?.toLowerCase() === '@font-face') {
-          const room = MAX_STYLESHEET_FACES - fontFaces.length
-          if (room > 0) fontFaces.push(...toFontFaces(splitDeclarations(block), url).slice(0, room))
-        } else if (TRANSITION.test(block)) {
-          countMotion(splitDeclarations(block), durations, easings)
-        }
-      }
-    })
+  for (const sheet of analyzed.filter(sheet => !isPrinted(sheet))) {
+    for (const prelude of sheet.preludes) preludes.add(prelude)
+    fontFaces.push(...sheet.fontFaces.slice(0, MAX_STYLESHEET_FACES - fontFaces.length))
+    mergeCounts(durations, sheet.durations)
+    mergeCounts(easings, sheet.easings)
   }
   return {
     breakpoints: toBreakpoints(preludes),

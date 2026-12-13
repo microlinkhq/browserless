@@ -200,6 +200,46 @@ test('a stylesheet whose text outgrows its reported length is cut to the budget'
   t.is(sheets[0].text.length, MAX_STYLESHEET_BYTES)
 })
 
+test('a stylesheet is read with the media its owner element sets, and an ownerless one is marked imported', async t => {
+  const owners = {
+    1: ['rel', 'stylesheet', 'href', 'media.css', 'media', 'print'],
+    2: ['data-media', 'print'],
+    3: ['title', 'media']
+  }
+  const session = {
+    send: async (method, params) => {
+      if (method === 'CSS.getStyleSheetText') return { text: params.styleSheetId }
+      if (params.backendNodeId === 4) throw new Error('No node with given id found')
+      return { node: { attributes: owners[params.backendNodeId] } }
+    }
+  }
+  const header = (styleSheetId, extra) => ({
+    styleSheetId,
+    length: 1,
+    sourceURL: styleSheetId,
+    ...extra
+  })
+  const sheets = await readStylesheets(session, [
+    header('a', { ownerNode: 1 }),
+    header('b', { ownerNode: 2 }),
+    header('c', { ownerNode: 3 }),
+    header('d', { ownerNode: 4 }),
+    header('e', {}),
+    header('f', { isConstructed: true })
+  ])
+  t.deepEqual(
+    sheets.map(({ text, media, imported }) => [text, media, imported]),
+    [
+      ['a', 'print', false],
+      ['b', '', false],
+      ['c', '', false],
+      ['d', '', false],
+      ['e', '', true],
+      ['f', '', false]
+    ]
+  )
+})
+
 test('the stylesheets kept under the budget do not depend on the order Chrome reports them in', t => {
   const headers = Array.from({ length: 12 }, (_, index) => ({
     styleSheetId: `sheet-${index}`,

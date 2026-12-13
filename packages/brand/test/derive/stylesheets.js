@@ -2,7 +2,12 @@
 
 const { default: test } = require('ava')
 
-const { parseBreakpoints, parseFontFaces, parseMotion } = require('../../src/derive/stylesheets')
+const {
+  analyzeStylesheets,
+  parseBreakpoints,
+  parseFontFaces,
+  parseMotion
+} = require('../../src/derive/stylesheets')
 const { assertLinear } = require('../_linear')
 
 test('breakpoints read px, em and range syntax, deduplicated and ascending', t => {
@@ -150,6 +155,79 @@ test('print-only media queries are not breakpoints', t => {
   const css =
     '@media print and (max-width: 600px) { a { color: red } } @media screen and (min-width: 768px) { a { color: red } }'
   t.deepEqual(parseBreakpoints([css]), [768])
+})
+
+test('a width nested inside a print-only query is not a breakpoint, and the queries after it are', t => {
+  const css = `
+    @media print { @media (min-width: 600px) { a { color: red } } }
+    @media only print { @supports (display: grid) { @media (min-width: 650px) { a { color: red } } } }
+    @media print { a { color: red } }
+    @media (min-width: 700px) { @media print { @media (min-width: 750px) { a { color: red } } } }
+    @media print, screen { @media (min-width: 800px) { a { color: red } } }
+    @media (min-width: 900px) { a { color: red } }`
+  t.deepEqual(parseBreakpoints([css]), [700, 800, 900])
+})
+
+test('font faces and transitions inside a print-only query count for nothing', t => {
+  const text = `
+    @media print {
+      @font-face { font-family: Printed; src: url(printed.woff2) format('woff2') }
+      a { transition: color 900ms ease-in }
+    }
+    @font-face { font-family: Shown; src: url(shown.woff2) format('woff2') }
+    a { transition: color 200ms linear }`
+  const { fontFaces, motion } = analyzeStylesheets([{ text, url: 'https://example.com/site.css' }])
+  t.deepEqual(
+    fontFaces.map(face => face.family),
+    ['Shown']
+  )
+  t.deepEqual(motion, { durations: [200], easings: ['linear'] })
+})
+
+const WIDTH_SHEET = px => `@media (min-width: ${px}px) { a { color: red } }`
+
+test('a stylesheet loaded for print only is not read', t => {
+  const sheet = (px, media) => ({ text: WIDTH_SHEET(px), url: 'https://example.com/', media })
+  const { breakpoints } = analyzeStylesheets([
+    sheet(500, 'print'),
+    sheet(550, 'only print'),
+    sheet(600, ' PRINT '),
+    sheet(700, 'print, screen'),
+    sheet(800, 'not print'),
+    sheet(900, ''),
+    sheet(1000, 'screen and (min-width: 10px)'),
+    { text: WIDTH_SHEET(1100), url: 'https://example.com/' }
+  ])
+  t.deepEqual(breakpoints, [700, 800, 900, 1000, 1100])
+})
+
+test('a stylesheet imported for print only is not read, nor what it imports', t => {
+  const base = 'https://example.com/css/'
+  const imported = (file, px, text = WIDTH_SHEET(px)) => ({
+    text,
+    url: base + file,
+    imported: true
+  })
+  const { breakpoints } = analyzeStylesheets([
+    imported('nested.css', 300),
+    imported('printed.css', 400, `@import url(nested.css); ${WIDTH_SHEET(450)}`),
+    imported('quoted.css', 500),
+    imported('layered.css', 550),
+    imported('shown.css', 600),
+    imported('both.css', 700),
+    { text: WIDTH_SHEET(800), url: base + 'printed.css' },
+    {
+      text: `@charset "utf-8";
+        @import url("printed.css") print;
+        @import 'quoted.css' only print;
+        @import url(layered.css) layer(base) supports(selector(:has(a))) print;
+        @import url(shown.css) screen;
+        @import "both.css" print, screen;
+        ${WIDTH_SHEET(900)}`,
+      url: base + 'site.css'
+    }
+  ])
+  t.deepEqual(breakpoints, [600, 700, 800, 900])
 })
 
 test('hostile stylesheets parse in linear time', t => {

@@ -58,12 +58,34 @@ const withinBudget = headers => {
   return kept
 }
 
+const attributeOf = (attributes, name) => {
+  for (let index = 0; index < attributes.length; index += 2) {
+    if (attributes[index] === name) return attributes[index + 1]
+  }
+  return ''
+}
+
+const ownerMediaOf = (session, backendNodeId) =>
+  backendNodeId
+    ? session
+      .send('DOM.describeNode', { backendNodeId })
+      .then(({ node }) => attributeOf(node.attributes ?? [], 'media'))
+      .catch(() => '')
+    : ''
+
 const readStylesheets = async (session, headers) => {
   const sheets = await Promise.all(
-    withinBudget(headers).map(({ styleSheetId, sourceURL }) =>
-      session
-        .send('CSS.getStyleSheetText', { styleSheetId })
-        .then(({ text }) => ({ text: text.slice(0, MAX_STYLESHEET_BYTES), url: sourceURL }))
+    withinBudget(headers).map(({ styleSheetId, sourceURL, ownerNode, isConstructed }) =>
+      Promise.all([
+        session.send('CSS.getStyleSheetText', { styleSheetId }),
+        ownerMediaOf(session, ownerNode)
+      ])
+        .then(([{ text }, media]) => ({
+          text: text.slice(0, MAX_STYLESHEET_BYTES),
+          url: sourceURL,
+          media,
+          imported: !ownerNode && !isConstructed
+        }))
         .catch(() => null)
     )
   )

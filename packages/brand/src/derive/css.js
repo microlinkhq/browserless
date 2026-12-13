@@ -86,17 +86,23 @@ const splitDeclarations = block => {
   return declarations
 }
 
-const scanCss = (source, { onRule = noop, onPrelude = noop } = {}) => {
+const scanCss = (
+  source,
+  { onRule = noop, onPrelude = noop, onStatement = noop, skipBlock = () => false } = {}
+) => {
   const text = stripComments(source)
   const preludes = []
   const tokens = new RegExp(BLOCK_TOKEN)
   let segmentStart = 0
   let statementStart = 0
   let depth = 0
+  let skippedFrom = 0
   let match
 
+  const isSkipping = () => skippedFrom > 0
+
   const emitBlock = end => {
-    if (text.slice(segmentStart, end).trim()) {
+    if (!isSkipping() && text.slice(segmentStart, end).trim()) {
       onRule({ preludes, block: text.slice(segmentStart, end) })
     }
   }
@@ -115,15 +121,18 @@ const scanCss = (source, { onRule = noop, onPrelude = noop } = {}) => {
     } else if (depth > 0) {
       continue
     } else if (token === ';') {
+      if (preludes.length === 0) onStatement(text.slice(statementStart, index).trim())
       statementStart = index + 1
     } else if (token === '{') {
       emitBlock(statementStart)
       const prelude = text.slice(statementStart, index).trim().slice(0, MAX_PRELUDE_LENGTH)
       preludes.push(prelude)
-      onPrelude(prelude)
+      if (!isSkipping() && skipBlock(prelude)) skippedFrom = preludes.length
+      if (!isSkipping()) onPrelude(prelude)
       segmentStart = statementStart = index + 1
     } else {
       emitBlock(index)
+      if (preludes.length === skippedFrom) skippedFrom = 0
       preludes.pop()
       segmentStart = statementStart = index + 1
     }

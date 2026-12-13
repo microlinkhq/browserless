@@ -2414,6 +2414,31 @@ for (const skipped of ['colors', 'components']) {
   })
 }
 
+test('stylesheets and queries for print only add no breakpoint', async t => {
+  const css = body => ({ headers: { 'content-type': 'text/css' }, body })
+  const width = px => `@media (min-width: ${px}px) { p { color: #111111 } }`
+  const url = await serveRoutes(t, {
+    '/': {
+      headers: { 'content-type': 'text/html' },
+      body: html('<p>shown</p>').replace(
+        '</head>',
+        `<link rel="stylesheet" media="print" href="/linked.css">
+        <link rel="stylesheet" href="/shown.css">
+        <style media="only print">${width(500)}</style>
+        <style>@import url(/imported.css) print; @media print { ${width(550)} } ${width(
+          900
+        )}</style>
+        </head>`
+      )
+    },
+    '/linked.css': css(width(600)),
+    '/imported.css': css(width(700)),
+    '/shown.css': css(width(800))
+  })
+  const { layout } = await extract(t, url)
+  t.deepEqual(layout.breakpoints, [800, 900])
+})
+
 test('a frame inside the page navigating does not stop the extraction', async t => {
   const { page } = await openPage(t)
   const url = await serveRoutes(t, {
