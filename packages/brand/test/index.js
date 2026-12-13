@@ -4719,6 +4719,9 @@ const belowTheFold =
   )}</p><div style="height:100vh"></div>${content}<div style="height:50vh"></div></body>`
 
 const STILL_CONTENT = {
+  'a clip that holds thousands of rows': `<div style="overflow:hidden;height:400px">${'<div style="height:40px;background:#E0E7FF;border-bottom:1px solid #FFFFFF"></div>'.repeat(
+    3000
+  )}</div>`,
   'a carousel whose track holds loop clones': `<div style="overflow:hidden"><div style="display:flex;transform:translate3d(-100%,0,0)">${[
     '#DC2626',
     '#2563EB',
@@ -4873,6 +4876,25 @@ const SCRIPT_REVEALS = {
     script:
       "section => section.querySelectorAll('.mask').forEach((mask, index) => { tweenStyle(mask.querySelector('.out'), progress => ({ transform: 'translateY(' + -100 * progress + '%)' }), { delay: index * 100, duration: 900 }); tweenStyle(mask.querySelector('.in'), progress => ({ transform: 'translateY(' + 100 * (1 - progress) + '%)' }), { delay: index * 100, duration: 900 }) })"
   },
+  'a three-per-view carousel a script steps by one slide': {
+    hex: '#7C3AED',
+    content: hidden =>
+      `<div style="overflow:hidden;position:relative;width:880px;height:220px">${[
+        '#B91C1C',
+        '#0F766E',
+        '#B45309',
+        '#7C3AED'
+      ]
+        .map(
+          (color, index) =>
+            `<div class="slide" style="position:absolute;top:0;left:0;width:280px;height:220px;background:${color};transform:translateX(${
+              (index - (hidden ? 0 : 1)) * 300
+            }px)"></div>`
+        )
+        .join('')}</div>`,
+    script:
+      "section => section.querySelectorAll('.slide').forEach((slide, index) => tweenStyle(slide, progress => ({ transform: 'translateX(' + (index - progress) * 300 + 'px)' }), { duration: 900 }))"
+  },
   'sixteen tiles a long CSS stagger raises': {
     hex: '#0D9488',
     content: hidden =>
@@ -4901,15 +4923,18 @@ const itemTickerPage = ({
   moving,
   speed = 0.04,
   width = 260,
-  item = 'background:#F59E0B'
+  item = 'background:#F59E0B',
+  wrapped = false
 }) => `<!doctype html><body style="margin:0;background:#FFFFFF;font:16px Helvetica,sans-serif;color:#111111">
   <p>${LOREM.repeat(3)}</p><div style="height:100vh"></div>
   <div class="ticker" style="overflow:hidden;position:relative;height:40px">${Array.from(
     { length: 8 },
     (_, index) =>
+      (wrapped ? '<div class="slot">' : '') +
       `<div class="item" style="position:absolute;left:0;top:0;width:${width}px;height:40px;${item};transform:translateX(${
         index * 400
-      }px)">Breaking news ${index}</div>`
+      }px)">Breaking news ${index}</div>` +
+      (wrapped ? '</div>' : '')
   ).join('')}</div><div style="height:100vh"></div>
   ${
     moving
@@ -4930,10 +4955,17 @@ const itemTickerPage = ({
   }
 </body>`
 
+const LOOP_FOLLOW_BUDGET_MS = 1400
+
 const ITEM_TICKERS = {
   'a crawl': { speed: 0.04 },
   'a brisk pace': { speed: 0.15, width: 360 },
   'a fast pace': { speed: 0.3, width: 360 },
+  'a brisk pace, with each item wrapped one level deeper': {
+    speed: 0.15,
+    width: 360,
+    wrapped: true
+  },
   'a brisk pace, with text alone for items': {
     speed: 0.15,
     width: 360,
@@ -4942,10 +4974,10 @@ const ITEM_TICKERS = {
 }
 
 for (const [pace, ticker] of Object.entries(ITEM_TICKERS)) {
-  test(`a ticker whose items each move and wrap on their own at ${pace} adds no wait`, async t => {
+  test(`a ticker whose items each move and wrap on their own at ${pace} is followed for one second at most`, async t => {
     const still = await extractionTime(t, itemTickerPage({ ...ticker, moving: false }))
     const moving = await extractionTime(t, itemTickerPage({ ...ticker, moving: true }))
-    t.true(moving - still < 400, `${moving}ms against ${still}ms`)
+    t.true(moving - still < LOOP_FOLLOW_BUDGET_MS, `${moving}ms against ${still}ms`)
   })
 }
 

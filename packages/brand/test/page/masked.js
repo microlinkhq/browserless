@@ -150,3 +150,22 @@ test('an item waiting beside a strip whose items already show moved is not parke
   )
   t.false(layers.find(layer => layer.hex === '#DC2626').parked)
 })
+
+test('an item each wrapped in its own box beside items that already show moved is not parked, as a ticker card in a list item is not', async t => {
+  const layers = await layersOf(
+    t,
+    `<div style="overflow:hidden;width:600px"><ul style="display:flex;margin:0;padding:0;list-style:none">${[
+      '#F59E0B',
+      '#F59E0B',
+      '#DC2626'
+    ]
+      .map(
+        (fill, index) =>
+          `<li style="flex:0 0 260px"><div style="height:40px;background:${fill};transform:translateX(${
+            index === 2 ? 200 : -20
+          }px)"></div></li>`
+      )
+      .join('')}</ul></div>`
+  )
+  t.false(layers.find(layer => layer.hex === '#DC2626').parked)
+})

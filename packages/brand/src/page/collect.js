@@ -98,6 +98,7 @@ module.exports = (
     paintedTextLength,
     placeOf,
     moverOf,
+    peersOf,
     clipperOf,
     visibleArea
   } = createClip({ documentKey, unmasked: unmaskedRoots }, paint)
@@ -543,7 +544,6 @@ module.exports = (
 
   const OVERFLOW_ALLOWANCE = 0.5
   const SHOWN_SIBLING_SHARE = 0.5
-  const MAX_SIBLINGS_READ = 50
   const spanOf = (start, end) => (Number.isFinite(end - start) ? end - start : Infinity)
 
   const isParkedAwayFrom = (clip, rect) =>
@@ -593,8 +593,8 @@ module.exports = (
 
   const showsMovedSibling = element => {
     const mover = moverOf(element)
-    const siblings = [...(mover?.parentElement?.children ?? [])].slice(0, MAX_SIBLINGS_READ)
-    return siblings.some(sibling => sibling !== mover && isShownMover(sibling))
+    const clipper = mover && clipperOf(mover)
+    return Boolean(clipper) && peersOf(mover, clipper).some(isShownMover)
   }
 
   const isParked = (element, rect) =>

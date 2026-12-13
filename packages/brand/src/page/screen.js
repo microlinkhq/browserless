@@ -32,7 +32,6 @@ const measureScreen = async (
   const ANIMATION_END_MARGIN_MS = 1
   const LOOPING_GROUP = -1
   const MAX_SEEK_AHEAD_MS = 5000
-  const MAX_PEERS_PER_MOVER = 50
   const layers = globalThis[`${candidatesKey}:layers`] ?? []
   const maskedIndices = new Set(masked)
   const movingAlone = new Set(alone)
@@ -91,12 +90,11 @@ const measureScreen = async (
     const siblingsOf = element => {
       const mover = clipNow().moverOf(element) ?? element
       const clipper = clipNow().clipperOf(mover)
-      const parent = mover.parentElement
-      if (!clipper || !parent || parent === clipper.parentElement) return []
-      return [...parent.children]
-        .filter(sibling => sibling !== mover)
-        .slice(0, MAX_PEERS_PER_MOVER)
-        .map(sibling => [sibling, clipper])
+      return clipper
+        ? clipNow()
+          .peersOf(mover, clipper)
+          .map(peer => [peer, clipper])
+        : []
     }
     const peerOf = (sibling, clipper) => {
       const rect = sibling.getBoundingClientRect()
@@ -224,7 +222,9 @@ const measureScreen = async (
     for (const index of track) {
       const element = layers[index]
       if (!maskedIndices.has(index) || !element?.isConnected) continue
-      for (const [sibling, clipper] of beforeScroll.siblingsOf(element)) { siblings.set(sibling, clipper) }
+      for (const [sibling, clipper] of beforeScroll.siblingsOf(element)) {
+        siblings.set(sibling, clipper)
+      }
     }
     return [...siblings].map(([sibling, clipper]) => beforeScroll.peerOf(sibling, clipper))
   }
