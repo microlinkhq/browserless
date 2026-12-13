@@ -719,7 +719,7 @@ const lastScreenWith = ({ rects = [], after = [] }) => [
   { scrollY: 300, width: WIDTH, height: HEIGHT, rects, after }
 ]
 const pollsOf = (...reads) => reads.map(tracked => ({ tracked }))
-const ALONE = [0, 1].map(() => ({ ...MASKED, movedOut: true, movesAlone: true }))
+const ALONE = [0, 1].map(() => ({ ...MASKED, movesAlone: true }))
 
 test('the late read keeps waiting while a hidden masked box shows more of itself, and stops once it lands', t => {
   const screens = lastScreenWith({ rects: [hiddenRect(0, 0)], after: [trackedRect(0, 0.1)] })
@@ -762,7 +762,7 @@ test('the late read follows a box an earlier screen left mid-move', t => {
 
 test('the late read does not wait for a box a shared track moves, such as a ticker slide', t => {
   const screens = lastScreenWith({ rects: [hiddenRect(0, 0)], after: [trackedRect(0, 0.1)] })
-  const shared = [{ ...MASKED, movedOut: true, movesAlone: false }]
+  const shared = [{ ...MASKED, movesAlone: false }]
   t.false(awaitsMotion({ layers: shared, screens, polls: pollsOf([trackedRect(0, 0.3)]) }))
   t.true(awaitsMotion({ layers: ALONE, screens, polls: pollsOf([trackedRect(0, 0.3)]) }))
 })
@@ -810,7 +810,7 @@ test('a masked box counts once the end of its running animation shows most of it
   t.is(shareOf(paint, '#0EA5E9'), 0.5)
 })
 
-test('the late check waits for a masked block moved out of its clip, not for one a clip merely collapses', t => {
+test('the late check waits for a masked block moved out alone as the only content of its clip, not for a collapsed or shared one', t => {
   const screensWith = hidden =>
     [0, 100, 300].map(scrollY => ({
       scrollY,
@@ -827,12 +827,28 @@ test('the late check waits for a masked block moved out of its clip, not for one
     })
   )
   t.true(
-    awaitsReveal({ layers: [layer('#0EA5E9', 300, 600, { ...MASKED, movedOut: true })], screens })
+    awaitsReveal({
+      layers: [layer('#0EA5E9', 300, 600, { ...MASKED, movesAlone: true, soleInClip: true })],
+      screens
+    })
   )
   t.false(awaitsReveal({ layers: [layer('#0EA5E9', 300, 600, MASKED)], screens }))
   t.false(
     awaitsReveal({
-      layers: [layer('#0EA5E9', 300, 600, { ...MASKED, movedOut: true, floating: true })],
+      layers: [layer('#0EA5E9', 300, 600, { ...MASKED, movesAlone: true, soleInClip: false })],
+      screens
+    })
+  )
+  t.false(
+    awaitsReveal({
+      layers: [
+        layer('#0EA5E9', 300, 600, {
+          ...MASKED,
+          movesAlone: true,
+          soleInClip: true,
+          floating: true
+        })
+      ],
       screens
     })
   )

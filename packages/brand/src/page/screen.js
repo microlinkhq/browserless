@@ -31,6 +31,7 @@ const measureScreen = async (
   const AREA_EPSILON = 1
   const ANIMATION_END_MARGIN_MS = 1
   const LOOPING_GROUP = -1
+  const MAX_SEEK_AHEAD_MS = 2500
   const layers = globalThis[`${candidatesKey}:layers`] ?? []
   const maskedIndices = new Set(masked)
   const movingAlone = new Set(alone)
@@ -118,12 +119,16 @@ const measureScreen = async (
     shownOpacity(opacityOf, element),
     shownOpacity(endOpacityOf, element)
   ]
+  const endsSoon = animation => {
+    const { delay, activeDuration } = animation.effect.getComputedTiming()
+    return delay + activeDuration - (animation.currentTime ?? 0) <= MAX_SEEK_AHEAD_MS
+  }
   const isSeekable = animation =>
     animation.playState === 'running' &&
     animation.timeline === document.timeline &&
     animation.playbackRate > 0 &&
     animation.effect?.target instanceof window.Element &&
-    Number.isFinite(animation.effect.getComputedTiming().activeDuration)
+    endsSoon(animation)
   const isClipping = style =>
     [style.overflowX, style.overflowY].some(overflow => overflow !== 'visible') ||
     style.clipPath !== 'none'
@@ -134,7 +139,10 @@ const measureScreen = async (
         const rect = target.getBoundingClientRect()
         return [
           target,
-          { share: clip.placeOf(target, style, rect).share, area: rect.width * rect.height }
+          {
+            share: clip.placeOf(target, style, rect).share,
+            area: clip.visibleArea(clip.paintBoxOf(style, rect))
+          }
         ]
       })
     )
@@ -179,10 +187,18 @@ const measureScreen = async (
     try {
       const endClip = createClip({ documentKey }, paint)
       after = measureTargets(endClip, targets)
+      const endOpacity = opacityChain()
       ends = candidates.map(([index, element]) => [
         index,
         element,
-        endClip.placeOf(element, window.getComputedStyle(element), element.getBoundingClientRect())
+        {
+          ...endClip.placeOf(
+            element,
+            window.getComputedStyle(element),
+            element.getBoundingClientRect()
+          ),
+          opacity: shownOpacity(endOpacity, element)
+        }
       ])
     } finally {
       restore()
@@ -222,7 +238,7 @@ const measureScreen = async (
   const endOf = (index, share) => {
     const end = ends.get(index)
     return end && end.share > share
-      ? [end.box.left, end.box.top, end.box.right, end.box.bottom, end.share]
+      ? [end.box.left, end.box.top, end.box.right, end.box.bottom, end.share, end.opacity]
       : null
   }
   for (const [index, , entry] of maskedInView) {

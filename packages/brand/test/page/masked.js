@@ -70,19 +70,35 @@ test('a masked kind tells boxes waiting to rise apart from collapsed boxes and s
   t.not(kindOf('#FEF3C7'), kindOf('#DC2626'))
 })
 
-test('a masked box is moved out alone when it or a wrapper of its own is translated, not when a shared track is', async t => {
+test('a masked box waits alone only when it is translated by itself, fits its clip and is all its clip holds', async t => {
   const layers = await layersOf(
     t,
     `<div style="width:600px;overflow:hidden;height:100px"><div style="width:600px;height:100px;transform:translateY(110%);background:#2563EB"></div></div>
     <div style="width:600px;overflow:hidden"><div style="display:flex;width:1800px;transform:translateX(-600px)">
       <div style="flex:0 0 600px;height:100px;background:#16A34A"></div><div style="flex:0 0 600px;height:100px;background:#FFFFFF"></div><div style="flex:0 0 600px;height:100px;background:#DC2626"></div></div></div>
+    <div style="width:600px;overflow:hidden"><div style="display:flex;background:#9333EA;transform:translateX(-95%)">
+      <div style="flex:0 0 600px;height:100px"></div><div style="flex:0 0 600px;height:100px"></div></div></div>
+    <div style="width:600px;overflow:hidden;display:grid"><div style="grid-area:1/1;height:200px;background:#CBD5E1"></div>
+      <div style="grid-area:1/1;align-self:end;height:80px;background:#0F172A;transform:translateY(100%)"></div></div>
     <div style="width:600px;overflow:hidden;max-height:0"><div style="width:600px;height:100px;background:#FEF3C7"></div></div>`
   )
   const traitsOf = hex => {
-    const { movedOut, movesAlone } = layers.find(layer => layer.hex === hex)
-    return [movedOut, movesAlone]
+    const { movesAlone, soleInClip } = layers.find(layer => layer.hex === hex)
+    return [movesAlone, soleInClip]
   }
   t.deepEqual(traitsOf('#2563EB'), [true, true])
-  t.deepEqual(traitsOf('#16A34A'), [true, false])
+  t.deepEqual(traitsOf('#16A34A'), [false, false])
+  t.deepEqual(traitsOf('#9333EA'), [false, false])
+  t.deepEqual(traitsOf('#0F172A'), [true, false])
   t.deepEqual(traitsOf('#FEF3C7'), [false, false])
+})
+
+test('content under a wrapper whose own clip path shows nothing is masked, not faded', async t => {
+  const layers = await layersOf(
+    t,
+    '<div style="clip-path:inset(0 100% 0 0)"><div style="height:200px;background:#0EA5E9">Band</div></div>'
+  )
+  const band = layers.find(layer => layer.hex === '#0EA5E9')
+  t.true(band?.masked, JSON.stringify(layers))
+  t.true(band.root)
 })

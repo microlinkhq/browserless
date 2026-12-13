@@ -164,8 +164,13 @@ const observeReveals = (layers, screens, late, lateScrollY = 0) => {
       const shown = Math.max(opacity, endOpacity)
       observe(index, shown, share, boxAt(screen.scrollY, left, top, right, bottom))
       if (end.length) {
-        const [endLeft, endTop, endRight, endBottom, endShare] = end
-        observe(index, shown, endShare, boxAt(screen.scrollY, endLeft, endTop, endRight, endBottom))
+        const [endLeft, endTop, endRight, endBottom, endShare, endOpacity = shown] = end
+        observe(
+          index,
+          Math.max(shown, endOpacity),
+          endShare,
+          boxAt(screen.scrollY, endLeft, endTop, endRight, endBottom)
+        )
       }
     }
     for (const [index, left, top, right, bottom, opacity, share] of screen.after ?? []) {
@@ -373,7 +378,7 @@ const awaitsReveal = ({ layers = [], screens = [] }) => {
   const reached = new Set(screens.flatMap(({ rects }) => rects.map(([index]) => index)))
   const isScrolledTo = (layer, index) =>
     layer.dormant &&
-    (!layer.masked || layer.movedOut === true) &&
+    (!layer.masked || layer.soleInClip === true) &&
     reached.has(index) &&
     layer.bottom > firstScreenBottom &&
     !isPinned(screens, index)
@@ -412,7 +417,9 @@ const loopingGroups = observations => {
   const looping = new Set([LOOPING_GROUP])
   for (const shares of observations) {
     for (const [index, { share, group }] of shares) {
-      if (lastShares.has(index) && share < lastShares.get(index) - MIN_SHARE_GAIN) { looping.add(group) }
+      if (lastShares.has(index) && share < lastShares.get(index) - MIN_SHARE_GAIN) {
+        looping.add(group)
+      }
       lastShares.set(index, share)
     }
   }

@@ -98,6 +98,7 @@ module.exports = (
     paintedTextLength,
     placeOf,
     moverOf,
+    clipperOf,
     visibleArea
   } = createClip({ documentKey, unmasked: unmaskedRoots }, paint)
   const alphaOf = hex => (hex.length === 9 ? parseInt(hex.slice(7), 16) / 255 : 1)
@@ -113,7 +114,9 @@ module.exports = (
   const isEntranceAnimated = style => style.animationName !== 'none'
 
   const ownOpacity = (element, style) =>
-    revealedRoots.has(element) || isEntranceAnimated(style) ? 1 : paintedOpacity(element, style)
+    revealedRoots.has(element) || isEntranceAnimated(style) || isWipedAway(element)
+      ? 1
+      : paintedOpacity(element, style)
 
   const effectiveOpacity = opacityChain(ownOpacity)
 
@@ -395,6 +398,18 @@ module.exports = (
 
   const isClippedAway = node => isPaintClippedAway(node, window.getComputedStyle(node))
 
+  const isWipedAway = node => {
+    const style = window.getComputedStyle(node)
+    return (
+      style.clipPath !== 'none' &&
+      style.filter === 'none' &&
+      (style.maskImage ?? 'none') === 'none' &&
+      !SKIP_TAGS.has(node.tagName) &&
+      !hasNoBox(node) &&
+      isClippedAway(node)
+    )
+  }
+
   const isSkipped = node =>
     SKIP_TAGS.has(node.tagName) ||
     node.parentElement?.namespaceURI === 'http://www.w3.org/2000/svg' ||
@@ -405,6 +420,11 @@ module.exports = (
     const clippers = []
     const acceptNode = node => {
       if (isRevealedScope && isReadElsewhere(node)) {
+        return window.NodeFilter.FILTER_REJECT
+      }
+      if (isWipedAway(node)) {
+        clippers.push(node)
+        if (!isRevealedScope) recordCollapsed(node)
         return window.NodeFilter.FILTER_REJECT
       }
       if (isSkipped(node)) {
@@ -521,15 +541,47 @@ module.exports = (
       displacementOf(top, rect.height)
     ].join(':')
 
-  const maskedTraits = (element, rect, { share, box, offset }) => {
+  const CLIP_FIT_TOLERANCE = 1
+  const spanOf = (start, end) => (Number.isFinite(end - start) ? end - start : Infinity)
+
+  const fitsClip = (element, rect) => {
+    const clip = clipAround(element, window.getComputedStyle(element))
+    return (
+      Math.max(rect.width, element.scrollWidth) <=
+        spanOf(clip.left, clip.right) + CLIP_FIT_TOLERANCE &&
+      Math.max(rect.height, element.scrollHeight) <=
+        spanOf(clip.top, clip.bottom) + CLIP_FIT_TOLERANCE
+    )
+  }
+
+  const isSoleInClip = element => {
+    const clipper = clipperOf(element)
+    if (!clipper) return false
+    for (let node = parentOf(element); node; node = parentOf(node)) {
+      if (node.childElementCount !== 1) return false
+      if (node === clipper) return true
+    }
+    return false
+  }
+
+  const movesAloneIn = (element, rect) => {
     const mover = moverOf(element)
+    return (
+      mover !== null &&
+      (mover === element || mover.childElementCount <= 1) &&
+      fitsClip(element, rect)
+    )
+  }
+
+  const maskedTraits = (element, rect, { share, box, offset }) => {
+    const movesAlone = movesAloneIn(element, rect)
     return {
       masked: true,
       kind: maskedKindOf(element, rect, offset),
       floating: isFloating(element),
       tiled: false,
-      movedOut: mover !== null,
-      movesAlone: mover !== null && (mover === element || mover.childElementCount <= 1),
+      movesAlone,
+      soleInClip: movesAlone && isSoleInClip(element),
       ...(share > 0 ? { peek: documentBox(box) } : {})
     }
   }

@@ -4627,3 +4627,94 @@ test('a ticker that starts looping once scrolled into view adds no wait', async 
   const looping = await timeOf(true)
   t.true(looping - still < 1000, `${looping}ms against ${still}ms`)
 })
+
+test('a band wiped in by a clip path on scroll counts', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      `<!doctype html><body style="margin:0;background:#FFFFFF;font:16px Helvetica,sans-serif;color:#111111">
+      <p>${LOREM.repeat(3)}</p><div style="height:100vh"></div>
+      <section class="reveal"><div class="wipe" style="clip-path:inset(0 100% 0 0);transition:clip-path 1s 300ms"><div style="height:40vh;background:${MOVED_FILL}"></div></div></section>
+      ${onScrolledInto(
+        '.reveal',
+        "section => { section.querySelector('.wipe').style.clipPath = 'inset(0)' }"
+      )}
+      </body>`
+    )
+  )
+  const { colors } = await createBrand.extract(page)
+  t.true(
+    colors.palette.some(({ hex }) => hex === MOVED_FILL),
+    JSON.stringify(colors.palette)
+  )
+})
+
+test('a popup set to slide in long after the page loads does not count', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      html(
+        `<div class="popup" style="position:fixed;right:20px;bottom:20px;width:360px;height:240px;background:#DB2777;transform:translateY(150%);transition:transform 600ms 30s"></div>
+        <div style="height:150vh"></div>
+        <script>addEventListener('load', () => requestAnimationFrame(() => { document.querySelector('.popup').style.transform = 'none' }))</script>`
+      )
+    )
+  )
+  const { colors } = await createBrand.extract(page)
+  t.false(
+    colors.palette.some(({ hex }) => hex === '#DB2777'),
+    JSON.stringify(colors.palette)
+  )
+})
+
+const extractionTime = async (t, body) => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, body))
+  const startedAt = Date.now()
+  await createBrand.extract(page)
+  return Date.now() - startedAt
+}
+
+const belowTheFold =
+  content => `<!doctype html><body style="margin:0;background:#FFFFFF;font:16px Helvetica,sans-serif;color:#111111">
+  <p>${LOREM.repeat(
+    3
+  )}</p><div style="height:100vh"></div>${content}<div style="height:50vh"></div></body>`
+
+const STILL_CONTENT = {
+  'a carousel whose track holds loop clones': `<div style="overflow:hidden"><div style="display:flex;transform:translate3d(-100%,0,0)">${[
+    '#DC2626',
+    '#2563EB',
+    '#DC2626',
+    '#2563EB'
+  ]
+    .map(fill => `<div style="flex:0 0 100%;height:320px;background:${fill}"></div>`)
+    .join('')}</div></div>`,
+  'tab panels stacked in one grid cell': `<div style="overflow:hidden;display:grid">${[
+    '#FFFFFF',
+    '#DC2626',
+    '#2563EB'
+  ]
+    .map(
+      (fill, index) =>
+        `<div style="grid-area:1/1;height:300px;background:${fill};transform:translateX(${
+          index ? 100 : 0
+        }%)"><p>${LOREM}</p></div>`
+    )
+    .join('')}</div>`,
+  'captions waiting for hover over grid cards': `<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:20px">${Array.from(
+    { length: 6 },
+    () =>
+      '<div style="overflow:hidden;height:300px;display:grid"><div style="grid-area:1/1;background:#CBD5E1"></div><div style="grid-area:1/1;align-self:end;height:120px;background:#0F172A;transform:translateY(100%)"></div></div>'
+  ).join('')}</div>`
+}
+
+for (const [name, content] of Object.entries(STILL_CONTENT)) {
+  test(`no wait is added for ${name}`, async t => {
+    const plain = await extractionTime(t, belowTheFold(''))
+    const still = await extractionTime(t, belowTheFold(content))
+    t.true(still - plain < 450, `${still}ms against ${plain}ms`)
+  })
+}
