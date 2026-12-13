@@ -14,7 +14,7 @@ const settleScroll = async top => {
 }
 
 const measureScreen = async (
-  { candidatesKey, documentKey, top, track = [], masked = [], alone = [] },
+  { candidatesKey, documentKey, top, track = [], masked = [], settled = false },
   { createPaint, createClip, settleScroll }
 ) => {
   const paint = createPaint()
@@ -30,22 +30,9 @@ const measureScreen = async (
   const SHARE_EPSILON = 0.01
   const AREA_EPSILON = 1
   const ANIMATION_END_MARGIN_MS = 1
-  const LOOPING_GROUP = -1
   const MAX_SEEK_AHEAD_MS = 5000
   const layers = globalThis[`${candidatesKey}:layers`] ?? []
   const maskedIndices = new Set(masked)
-  const movingAlone = new Set(alone)
-  const clippers = (globalThis[`${candidatesKey}:clippers`] ??= { ids: new WeakMap(), count: 0 })
-  const peers = (globalThis[`${candidatesKey}:peers`] ??= { ids: new WeakMap(), count: 0 })
-  const peerIdOf = element => {
-    if (!peers.ids.has(element)) peers.ids.set(element, ++peers.count)
-    return peers.ids.get(element)
-  }
-  const clipperIdOf = clipper => {
-    if (!clipper) return 0
-    if (!clippers.ids.has(clipper)) clippers.ids.set(clipper, ++clippers.count)
-    return clippers.ids.get(clipper)
-  }
   const isInViewport = rect =>
     rect.bottom > 0 &&
     rect.top < window.innerHeight &&
@@ -68,40 +55,9 @@ const measureScreen = async (
       const { box, share } = placeAt(element, rect)
       return share > 0 ? [box.left, box.top, box.right, box.bottom, share] : [0, 0, 0, 0, 0]
     }
-    const groupOf = (element, leaving) => {
-      const clipper = clipNow().clipperOf(element)
-      return clipNow().isMovedByLoop(element) || leaving.has(clipper)
-        ? LOOPING_GROUP
-        : clipperIdOf(clipper)
-    }
-    const motionOf = (element, rect) => {
-      const clip = clipNow().clipAround(element, window.getComputedStyle(element))
-      const travel = Math.max(
-        0,
-        clip.left - rect.left,
-        rect.right - clip.right,
-        clip.top - rect.top,
-        rect.bottom - clip.bottom
-      )
-      return [travel, rect.left + window.scrollX, rect.top + window.scrollY]
-    }
     const isClippedInView = element =>
       isInViewport(clipNow().clipAround(element, window.getComputedStyle(element)))
-    const siblingsOf = element => {
-      const mover = clipNow().moverOf(element) ?? element
-      const clipper = clipNow().clipperOf(mover)
-      return clipper
-        ? clipNow()
-          .peersOf(mover, clipper)
-          .map(peer => [peer, clipper])
-        : []
-    }
-    const peerOf = (sibling, clipper) => {
-      const rect = sibling.getBoundingClientRect()
-      const { share } = placeAt(sibling, rect)
-      return [peerIdOf(sibling), share, clipperIdOf(clipper), ...motionOf(sibling, rect).slice(1)]
-    }
-    return { shownBox, groupOf, motionOf, isClippedInView, siblingsOf, peerOf }
+    return { shownBox, isClippedInView }
   }
   const endsSoon = animation => {
     const { delay, activeDuration } = animation.effect.getComputedTiming()
@@ -197,41 +153,19 @@ const measureScreen = async (
   }
   const trackedOpacity = opacityChain()
   const beforeScroll = placesNow()
-  const { leaving } = track.some(index => maskedIndices.has(index)) ? seekEnds([]) : NOTHING_SEEKED
   const tracked = track.flatMap(index => {
     const element = layers[index]
     if (!element?.isConnected) return []
     const rect = element.getBoundingClientRect()
     const isMasked = maskedIndices.has(index)
-    if (isMasked && !movingAlone.has(index) && !isInViewport(rect)) return []
+    if (isMasked && !isInViewport(rect)) return []
     const [left, boxTop, right, bottom, share] = beforeScroll.shownBox(index, element, rect)
     const opacity = shownOpacity(trackedOpacity, element)
-    const entry = [index, left, boxTop, right, bottom, opacity, share]
-    return [
-      isMasked
-        ? [
-            ...entry,
-            beforeScroll.groupOf(element, leaving),
-            ...beforeScroll.motionOf(element, rect)
-          ]
-        : entry
-    ]
+    return [[index, left, boxTop, right, bottom, opacity, share]]
   })
-  const peersOfTracked = () => {
-    const siblings = new Map()
-    for (const index of track) {
-      const element = layers[index]
-      if (!maskedIndices.has(index) || !element?.isConnected) continue
-      for (const [sibling, clipper] of beforeScroll.siblingsOf(element)) {
-        siblings.set(sibling, clipper)
-      }
-    }
-    return [...siblings].map(([sibling, clipper]) => beforeScroll.peerOf(sibling, clipper))
-  }
   const before = window.scrollY
-  const trackedAt = document.timeline.currentTime
-  if (top === null) return { before, tracked, trackedAt, peers: peersOfTracked() }
-  await settleScroll(top)
+  if (top === null) return { before, tracked }
+  if (!settled) await settleScroll(top)
   const width = window.innerWidth
   const height = window.innerHeight
   const animatedTargets = new Set(
@@ -271,7 +205,6 @@ const measureScreen = async (
   const unsettled = []
   const maskedInView = []
   const maskedOutOfView = []
-  const motions = []
   layers.forEach((element, index) => {
     if (!element.isConnected) return
     const rect = element.getBoundingClientRect()
@@ -280,16 +213,12 @@ const measureScreen = async (
     if (!isInViewport(rect)) {
       if (isMasked && isNearViewport(rect) && afterScroll.isClippedInView(element)) {
         maskedOutOfView.push([index, element])
-        motions.push([index, ...afterScroll.motionOf(element, rect)])
       }
       return
     }
     const [left, boxTop, right, bottom, share] = afterScroll.shownBox(index, element, rect)
     rects.push([index, left, boxTop, right, bottom, ...livePaint(element), share])
-    if (isMasked) {
-      maskedInView.push([index, element, rects.at(-1)])
-      motions.push([index, ...afterScroll.motionOf(element, rect)])
-    }
+    if (isMasked) maskedInView.push([index, element, rects.at(-1)])
     if (isAnimated(element) === 0) unsettled.push(index)
   })
   const endCandidates = [
@@ -313,13 +242,10 @@ const measureScreen = async (
   return {
     before,
     tracked,
-    trackedAt,
-    frameAt: document.timeline.currentTime,
     scrollY: window.scrollY,
     width,
     height,
     rects,
-    motions,
     unsettled
   }
 }
@@ -417,4 +343,10 @@ const probeCandidates = async ({ candidatesKey, top }, { createPaint, settleScro
   return { scrollY: window.scrollY, points: (globalThis[candidatesKey] ?? []).map(pointsOf) }
 }
 
-module.exports = { settleScroll, measureScreen, candidateBoxes, probeCandidates }
+const settleAt = async ({ top }, { settleScroll }) => {
+  const before = window.scrollY
+  await settleScroll(top)
+  return before
+}
+
+module.exports = { settleScroll, settleAt, measureScreen, candidateBoxes, probeCandidates }

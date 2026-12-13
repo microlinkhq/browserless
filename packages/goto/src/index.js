@@ -749,3 +749,4 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
 
 module.exports.parseCookies = parseCookies
 module.exports.inject = inject
+module.exports.timeweb = require('./timeweb')

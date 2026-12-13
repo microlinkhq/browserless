@@ -9,7 +9,7 @@ const { even, openEncoder } = require('../recorder')
 const { DEFAULT, DEFAULT_QUALITY, NOOP } = require('../constants')
 const captureScreenshot = require('../capture-screenshot')
 const { isFrameGone } = require('@browserless/errors')
-const { TIMEWEB } = require('./timeweb')
+const { TIMEWEB } = require('@browserless/goto').timeweb
 
 const FRAME_TIMEOUT = 5000
 const CHILD_FRAME_TIMEOUT = 1000

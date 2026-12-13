@@ -6,7 +6,6 @@ module.exports = (
 ) => {
   const MIN_PAINTED_SHARE = 0.5
   const MAX_PAINTED_TEXT_NODES = 50
-  const PEERS_PER_SIDE = 25
   const UNBOUNDED = { left: -Infinity, top: -Infinity, right: Infinity, bottom: Infinity }
 
   const CLIPPING = new Set(['hidden', 'clip'])
@@ -100,68 +99,6 @@ module.exports = (
       node = clippingParentOf(node, style)
     }
     return null
-  }
-
-  const isIdentity = value => value === 'none' || new window.DOMMatrixReadOnly(value).isIdentity
-
-  const isTranslated = ({ transform, translate }) =>
-    !isIdentity(transform) || (translate !== 'none' && !/^(?:0px\s*)+$/.test(`${translate} `))
-
-  const isLooping = node =>
-    node.getAnimations().some(animation => animation.effect?.getTiming().iterations === Infinity)
-
-  const isMovedByLoop = element => {
-    const clipper = clipperOf(element)
-    for (let node = element; node && node !== clipper; node = parentOf(node)) {
-      if (isLooping(node)) return true
-    }
-    return false
-  }
-
-  const moverOf = element => {
-    const clipper = clipperOf(element)
-    for (let node = element; node && node !== clipper; node = parentOf(node)) {
-      if (isTranslated(window.getComputedStyle(node)) && !isLooping(node)) return node
-    }
-    return null
-  }
-
-  const unitOf = (mover, clipper) => {
-    const path = []
-    let unit = mover
-    while (
-      unit.parentElement &&
-      unit.parentElement !== clipper &&
-      unit.parentElement.childElementCount === 1
-    ) {
-      path.unshift(0)
-      unit = unit.parentElement
-    }
-    return { unit, path }
-  }
-
-  const followPath = (node, path) => {
-    for (const position of path) node = node?.children[position]
-    return node
-  }
-
-  const nearbyOf = unit => {
-    const nearby = []
-    for (const step of ['previousElementSibling', 'nextElementSibling']) {
-      let sibling = unit[step]
-      for (let count = 0; sibling && count < PEERS_PER_SIDE; count++) {
-        nearby.push(sibling)
-        sibling = sibling[step]
-      }
-    }
-    return nearby
-  }
-
-  const peersOf = (mover, clipper) => {
-    if (mover === clipper) return []
-    const { unit, path } = unitOf(mover, clipper)
-    if (unit.parentElement === clipper.parentElement) return []
-    return nearbyOf(unit).flatMap(sibling => followPath(sibling, path) ?? [])
   }
 
   const scrollingLayers = globalThis[`${documentKey}:scrolling-layers`]
@@ -351,11 +288,8 @@ module.exports = (
     hasPaintedText,
     intersect,
     isClippedOut,
-    isMovedByLoop,
-    moverOf,
     paintBoxOf,
     paintedTextLength,
-    peersOf,
     placeOf,
     visibleArea
   }

@@ -102,38 +102,6 @@ test('a heading keeps its text when only masks inside it hide its lines, not whe
   t.deepEqual(painted, [true, true, false, false])
 })
 
-test('a box is moved out by the translated box nearest to it inside its clip, unless that box only loops or sits still', async t => {
-  const { run } = await openDocument(
-    t,
-    `<style>@keyframes slide { to { transform: translateX(-50%) } }</style>
-    <div style="overflow:hidden;height:100px">
-      <div id="line" style="height:100px;transform:translateY(110%)">Line</div>
-    </div>
-    <div style="overflow:hidden;width:300px"><div id="track" style="display:flex;width:900px;transform:translateX(-300px)">
-      <div id="slide" style="flex:0 0 300px;height:100px">Slide</div><div style="flex:0 0 300px">Other</div></div></div>
-    <div style="overflow:hidden;width:300px"><div style="display:flex;width:900px;transform:translateX(0)">
-      <div id="still" style="flex:0 0 300px;height:100px">Still</div></div></div>
-    <div style="overflow:hidden;width:300px"><div style="display:flex;width:900px;animation:slide 2s linear -1s infinite">
-      <div id="looped" style="flex:0 0 300px;height:100px">Looped</div></div></div>`
-  )
-  const movers = await run(
-    (options, { createPaint, createClip }) => {
-      const { moverOf, isMovedByLoop } = createClip(options, createPaint())
-      return ['line', 'slide', 'still', 'looped'].map(id => {
-        const element = document.getElementById(id)
-        return [moverOf(element)?.id ?? null, isMovedByLoop(element)]
-      })
-    },
-    { documentKey: 'probe' }
-  )
-  t.deepEqual(movers, [
-    ['line', false],
-    ['track', false],
-    [null, false],
-    [null, true]
-  ])
-})
-
 test('only what is laid out and clipped inside an element clips through it', async t => {
   const { run } = await openDocument(
     t,

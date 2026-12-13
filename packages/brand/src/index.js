@@ -20,12 +20,13 @@ const { findScrollingLayers, forgetScrollingLayers } = require('./page/scrolling
 const readCandidateStates = require('./page/read-states')
 const { recordRunningTransitions, finishForcedTransitions } = require('./page/transitions')
 const { pageScript } = require('./page/script')
-const { measureScreen, candidateBoxes, probeCandidates } = require('./page/screen')
+const { measureScreen, candidateBoxes, probeCandidates, settleAt } = require('./page/screen')
 const { decode } = require('./pixels/image')
-const { samplePaint, awaitsReveal, awaitsMotion } = require('./pixels/sample')
+const { samplePaint, awaitsReveal } = require('./pixels/sample')
 const { planWindows, readFills, applyFills } = require('./pixels/fills')
 const { mergeRevealed } = require('./derive/merge-revealed')
 const protocol = require('./session')
+const { installClock, createClock } = require('./clock')
 
 const CANDIDATES_KEY = '__browserlessBrandCandidates'
 const DEFAULT_TIMEOUT = 10000
@@ -36,8 +37,6 @@ const DOMAINS_DEADLINE_SHARE = 0.75
 const FILLS_DEADLINE_SHARE = 0.85
 const FINISH_DEADLINE_SHARE = 0.9
 const LATE_REVEAL_MS = 600
-const MOTION_POLL_MS = 100
-const MAX_MOTION_WAIT_MS = 2500
 const PAUSE_STEP_MS = 50
 const MAX_SCREENS = 20
 const MAX_STATE_WINDOWS = 3
@@ -69,8 +68,6 @@ const clearCandidates = ({ candidatesKey, documentKey }) => {
   delete globalThis[`${candidatesKey}:transitions`]
   delete globalThis[`${candidatesKey}:layers`]
   delete globalThis[`${candidatesKey}:shown`]
-  delete globalThis[`${candidatesKey}:clippers`]
-  delete globalThis[`${candidatesKey}:peers`]
   delete globalThis[documentKey]
 }
 const listCandidates = candidatesKey => globalThis[candidatesKey] ?? []
@@ -244,12 +241,17 @@ const run = async (
 
   const scrollTo = (fn, extra) => step(readDocument(fn, extra))
   const masked = raw.layers.flatMap((layer, index) => (layer.masked ? [index] : []))
-  const alone = raw.layers.flatMap((layer, index) =>
-    layer.movesAlone || layer.wiped ? [index] : []
-  )
-  const measure = extra => scrollTo(measureScreen, { ...extra, masked, alone })
+  const measure = extra => scrollTo(measureScreen, { ...extra, masked })
+  const clock = createClock(page)
 
   const indicesOf = screen => (screen ? screen.rects.map(([index]) => index) : [])
+  const measureAfterJump = async (top, previous) => {
+    const { tracked } = previous ? await measure({ top: null, track: indicesOf(previous) }) : {}
+    const before = await scrollTo(settleAt, { top })
+    await step(clock.advance())
+    const screen = await measure({ top, settled: true })
+    return { ...screen, before, tracked }
+  }
   const captureScreens = async () => {
     const screens = []
     for (let index = 0; index < MAX_SCREENS && raw.document; index++) {
@@ -258,11 +260,11 @@ const run = async (
         break
       }
       const previous = screens.at(-1)
-      const screen = await measure({
-        top: index * viewport.height,
-        track: indicesOf(previous)
-      })
-      if (previous) Object.assign(previous, { after: screen.tracked, afterAt: screen.trackedAt })
+      const top = index * viewport.height
+      const screen = clock.isPresent()
+        ? await measureAfterJump(top, previous)
+        : await measure({ top, track: indicesOf(previous) })
+      if (previous) previous.after = screen.tracked
       if (previous && (screen.before !== previous.scrollY || screen.scrollY <= previous.scrollY)) {
         break
       }
@@ -273,8 +275,7 @@ const run = async (
     }
     const last = screens.at(-1)
     if (last && !last.after) {
-      const { tracked, trackedAt } = await measure({ top: null, track: indicesOf(last) })
-      Object.assign(last, { after: tracked, afterAt: trackedAt })
+      last.after = (await measure({ top: null, track: indicesOf(last) })).tracked
     }
     return screens
   }
@@ -291,29 +292,16 @@ const run = async (
   }
   const finish = async ({ screens, ...parts }) => {
     if (!screens.length) return deriveFrom(parts)
-    if (awaitsReveal({ layers: raw.layers, screens })) {
+    if (clock.isPresent()) await step(clock.advance())
+    else if (awaitsReveal({ layers: raw.layers, screens })) {
       await pause(screensEndedAt + LATE_REVEAL_MS - Date.now())
     }
-    const readLate = () =>
-      step(
-        untilShare(() => measure({ top: null, track: dormant }), FINISH_DEADLINE_SHARE, {
-          tracked: [],
-          before: 0
-        })
-      )
-    const readLateAt = async () => ({ ...(await readLate()), at: Date.now() })
-    const polls = [await readLateAt()]
-    const motionEndsAt = Date.now() + MAX_MOTION_WAIT_MS
-    while (
-      awaitsMotion({ layers: raw.layers, screens, polls, deadline: motionEndsAt }) &&
-      Date.now() < motionEndsAt &&
-      !pastShare(FILLS_DEADLINE_SHARE)
-    ) {
-      await pause(MOTION_POLL_MS)
-      polls.push(await readLateAt())
-    }
-    const late = polls.flatMap(({ tracked }) => tracked)
-    const lateScrollY = polls.at(-1).before
+    const { tracked: late, before: lateScrollY } = await step(
+      untilShare(() => measure({ top: null, track: dormant }), FINISH_DEADLINE_SHARE, {
+        tracked: [],
+        before: 0
+      })
+    )
     const { paint, revealedRoots, unmaskedRoots } = sampled({ screens, late, lateScrollY })
     const revealed = revealedRoots.length
       ? await step(
@@ -471,8 +459,13 @@ module.exports = ({ goto, ...gotoOpts } = {}) => {
   const brand =
     page =>
       async (url, { groups, logoColors, extractTimeout, ...opts } = {}) => {
-        await capture.prepare(page, url, prepareOpts(opts), {})
-        return extract(page, { groups, logoColors, timeout: extractTimeout })
+        const uninstallClock = await installClock(page)
+        try {
+          await capture.prepare(page, url, prepareOpts(opts), {})
+          return await extract(page, { groups, logoColors, timeout: extractTimeout })
+        } finally {
+          await uninstallClock().catch(noop)
+        }
       }
 
   brand.extract = extract
@@ -480,5 +473,6 @@ module.exports = ({ goto, ...gotoOpts } = {}) => {
 }
 
 module.exports.extract = extract
+module.exports.installClock = installClock
 module.exports.derive = derive
 module.exports.MAX_SESSION_BYTES = MAX_SESSION_BYTES

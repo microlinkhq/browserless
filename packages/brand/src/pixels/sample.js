@@ -14,9 +14,7 @@ const MIN_SHOWN_WEIGHT = 0.05
 const MIN_JUDGED_POINTS = 3
 const MIN_REVEALED_OPACITY = 0.05
 const MIN_UNMASKED_SHARE = 0.5
-const MASKED_TRACKED_LENGTH = 7
 const SHARE_NOISE = 0.01
-const END_SHARE = 13
 const SETTLED_ALPHA_TOLERANCE = 0.02
 
 const createGrid = ({ width, height }) => {
@@ -402,7 +400,7 @@ const awaitsReveal = ({ layers = [], screens = [] }) => {
   const reached = new Set(screens.flatMap(({ rects }) => rects.map(([index]) => index)))
   const isScrolledTo = (layer, index) =>
     layer.dormant &&
-    (!layer.masked || layer.soleInClip === true || layer.wiped === true || layer.parked === true) &&
+    !layer.masked &&
     reached.has(index) &&
     layer.bottom > firstScreenBottom &&
     !isPinned(screens, index)
@@ -418,170 +416,4 @@ const awaitsReveal = ({ layers = [], screens = [] }) => {
   )
 }
 
-const MIN_SHARE_GAIN = 0.01
-
-const maskedSharesIn = (tracked, frameAt) =>
-  new Map(
-    tracked
-      .filter(entry => entry.length > MASKED_TRACKED_LENGTH)
-      .map(([index, , , , , , share, group, travel, x, y]) => [
-        index,
-        { share, group, travel, x, y, frameAt }
-      ])
-  )
-
-const screenSharesIn = ({ rects = [], motions = [], frameAt }, groups) => {
-  const motionOf = new Map(motions.map(([index, ...motion]) => [index, motion]))
-  return new Map(
-    rects
-      .filter(([index]) => groups.has(index))
-      .map(([index, , , , , , , , share]) => {
-        const [travel, x, y] = motionOf.get(index) ?? []
-        return [index, { share, group: groups.get(index), travel, x, y, frameAt }]
-      })
-  )
-}
-
-const LOOPING_GROUP = -1
-const MIN_TRAVEL = 1
-const MIN_MOTION_SPEED = 0.02
-const SAME_VELOCITY_TOLERANCE = 0.1
-const LOOP_FOLLOW_MS = 1000
-const SETTLING_SLOWDOWN = 0.9
-
-const loopingGroups = observations => {
-  const lastShares = new Map()
-  const looping = new Set([LOOPING_GROUP])
-  for (const shares of observations) {
-    for (const [index, { share, group }] of shares) {
-      if (lastShares.has(index) && share < lastShares.get(index) - MIN_SHARE_GAIN) {
-        looping.add(group)
-      }
-      lastShares.set(index, share)
-    }
-  }
-  return looping
-}
-
-const lastSeenIn = (observations, index) =>
-  observations.findLast(shares => shares.has(index))?.get(index)
-
-const speedBetween = (before, now) => {
-  const elapsed = now.frameAt - before.frameAt
-  return elapsed > 0 ? Math.hypot(now.x - before.x, now.y - before.y) / elapsed : NaN
-}
-
-const samplesOf = observations => {
-  const samples = new Map()
-  for (const shares of observations) {
-    for (const [index, record] of shares) {
-      if (!Number.isFinite(record.x) || !Number.isFinite(record.frameAt)) continue
-      if (!samples.has(index)) samples.set(index, [])
-      const records = samples.get(index)
-      if (records.at(-1)?.frameAt !== record.frameAt) records.push(record)
-    }
-  }
-  return samples
-}
-
-const speedsOf = records =>
-  records.slice(1).map((record, position) => speedBetween(records[position], record))
-
-const velocityOf = (before, now) => {
-  const elapsed = now.frameAt - before.frameAt
-  return elapsed > 0 ? [(now.x - before.x) / elapsed, (now.y - before.y) / elapsed] : null
-}
-
-const leavingPeers = polls => {
-  const motions = []
-  polls.forEach(({ peers = [], trackedAt }, position) => {
-    if (position === 0) return
-    const before = new Map((polls[position - 1].peers ?? []).map(([id, ...peer]) => [id, peer]))
-    const beforeAt = polls[position - 1].trackedAt
-    for (const [id, share, group, x, y] of peers) {
-      const [beforeShare, , beforeX, beforeY] = before.get(id) ?? []
-      const velocity = velocityOf(
-        { x: beforeX, y: beforeY, frameAt: beforeAt },
-        { x, y, frameAt: trackedAt }
-      )
-      if (!velocity || !(Math.hypot(...velocity) > MIN_MOTION_SPEED)) continue
-      if (share < beforeShare - MIN_SHARE_GAIN) motions.push({ group, velocity })
-    }
-  })
-  return motions
-}
-
-const movesWith = (velocity, other) =>
-  Math.hypot(velocity[0] - other[0], velocity[1] - other[1]) <=
-  Math.hypot(...other) * SAME_VELOCITY_TOLERANCE
-
-const movesWithALeavingPeer = (motions, group, velocity) =>
-  motions.some(peer => peer.group === group && movesWith(velocity, peer.velocity))
-
-const awaitsMotion = ({ layers = [], screens = [], polls = [], deadline = Infinity }) => {
-  if (!screens.length || !polls.length) return false
-  const reads = polls.map(({ tracked, trackedAt }) => maskedSharesIn(tracked, trackedAt))
-  const groups = new Map(
-    reads.flatMap(shares => [...shares].map(([index, { group }]) => [index, group]))
-  )
-  const lastScreen = screens.length - 1
-  const screenReads = screens.flatMap((screen, position) => [
-    screenSharesIn(screen, groups),
-    ...(position === lastScreen ? [] : [maskedSharesIn(screen.after ?? [], screen.afterAt)])
-  ])
-  const samples = samplesOf([
-    ...screens.flatMap(screen => [
-      screenSharesIn(screen, groups),
-      maskedSharesIn(screen.after ?? [], screen.afterAt)
-    ]),
-    ...reads
-  ])
-  const looping = loopingGroups([...screenReads, ...reads])
-  const motions = leavingPeers(polls)
-  const followedLoopLong = polls.at(-1).at - polls[0].at >= LOOP_FOLLOW_MS
-  const isInLoop = (index, group) => {
-    const records = samples.get(index) ?? []
-    const velocity = records.length > 1 ? velocityOf(records.at(-2), records.at(-1)) : null
-    return velocity !== null && movesWithALeavingPeer(motions, group, velocity)
-  }
-  const landed = new Set(
-    screens.flatMap(({ rects = [] }) =>
-      rects.filter(entry => entry[END_SHARE] >= MIN_UNMASKED_SHARE).map(([index]) => index)
-    )
-  )
-  const isFollowed = layer => layer?.movesAlone === true || layer?.wiped === true
-  const remaining = deadline - polls.at(-1).at
-  const last = reads.length - 1
-  const isSpeedingUp = index => {
-    const [previous, latest] = speedsOf((samples.get(index) ?? []).slice(-3))
-    return !(latest <= previous)
-  }
-  const isComing = (index, now, before) => {
-    const pace = now.frameAt - before.frameAt
-    const arrivesInTime = (left, progress) =>
-      !(pace > 0) || isSpeedingUp(index) || (left * pace) / progress <= remaining
-    const travelled = before.travel - now.travel
-    if (travelled > MIN_TRAVEL) return arrivesInTime(now.travel, travelled)
-    const shown = now.share - before.share
-    return shown > MIN_SHARE_GAIN && arrivesInTime(1 - now.share, shown)
-  }
-  const isSettling = index => {
-    const [previous, latest] = speedsOf((samples.get(index) ?? []).slice(-3))
-    return latest > MIN_MOTION_SPEED && !(latest >= previous * SETTLING_SLOWDOWN)
-  }
-  const previousOf = index =>
-    last > 0 ? reads[last - 1].get(index) : lastSeenIn(screenReads, index)
-  return [...reads[last]].some(([index, now]) => {
-    const before = previousOf(index)
-    return (
-      Boolean(before) &&
-      isFollowed(layers[index]) &&
-      !landed.has(index) &&
-      !looping.has(now.group) &&
-      !(followedLoopLong && isInLoop(index, now.group)) &&
-      (isComing(index, now, before) || (now.share >= 1 - SHARE_NOISE && isSettling(index)))
-    )
-  })
-}
-
-module.exports = { samplePaint, awaitsReveal, awaitsMotion }
+module.exports = { samplePaint, awaitsReveal }

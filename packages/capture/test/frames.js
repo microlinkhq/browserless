@@ -8,7 +8,6 @@ const { getBrowserContext, runServer } = require('@browserless/test')
 const { default: test } = require('ava')
 
 const createFramesCapture = require('../src/frames')
-const { TIMEWEB, patchTimeweb } = require('../src/frames/timeweb')
 const { createFrameMuxer } = require('../src/recorder')
 const { writeHeader, writeClusterHeader } = require('../src/recorder/ebml')
 
@@ -1373,11 +1372,6 @@ test('a page that never stops navigating rejects', async t => {
   )
   t.is(page.virtualTimes.length, 11)
   t.deepEqual(page.events.at(-1), ['remove', 'timeweb-script'])
-})
-
-test('a timeweb patch that no longer matches exactly once throws', t => {
-  t.throws(() => patchTimeweb(''), { message: /`helpers` matches 0 times/ })
-  t.throws(() => patchTimeweb(TIMEWEB), { message: /matches [0-9]+ times instead of once/ })
 })
 
 test('a child frame that is gone does not fail the capture', async t => {

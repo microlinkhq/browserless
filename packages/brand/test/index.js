@@ -24,6 +24,7 @@ const openPage = async t => {
   const browserless = await getBrowserContext(t)
   const page = await browserless.page()
   t.teardown(() => page.isClosed() || page.close())
+  await createBrand.installClock(page)
   return { page, brand: createBrand({ goto: browserless.goto }) }
 }
 

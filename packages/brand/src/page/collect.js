@@ -97,9 +97,6 @@ module.exports = (
     paintBoxOf,
     paintedTextLength,
     placeOf,
-    moverOf,
-    peersOf,
-    clipperOf,
     visibleArea
   } = createClip({ documentKey, unmasked: unmaskedRoots }, paint)
   const alphaOf = hex => (hex.length === 9 ? parseInt(hex.slice(7), 16) / 255 : 1)
@@ -542,79 +539,13 @@ module.exports = (
       displacementOf(top, rect.height)
     ].join(':')
 
-  const OVERFLOW_ALLOWANCE = 0.5
-  const SHOWN_SIBLING_SHARE = 0.5
-  const spanOf = (start, end) => (Number.isFinite(end - start) ? end - start : Infinity)
-
-  const isParkedAwayFrom = (clip, rect) =>
-    Math.max(
-      clip.left - rect.right,
-      rect.left - clip.right,
-      clip.top - rect.bottom,
-      rect.top - clip.bottom
-    ) > 0
-
-  const fitsClip = (element, rect) => {
-    const clip = clipAround(element, window.getComputedStyle(element))
-    const fits = (length, overflow, span) =>
-      Math.max(length, overflow) <= span * (1 + OVERFLOW_ALLOWANCE)
-    return (
-      fits(rect.width, element.scrollWidth, spanOf(clip.left, clip.right)) &&
-      fits(rect.height, element.scrollHeight, spanOf(clip.top, clip.bottom))
-    )
-  }
-
-  const isSoleInClip = element => {
-    const clipper = clipperOf(element)
-    if (!clipper) return false
-    for (let node = parentOf(element); node; node = parentOf(node)) {
-      if (node.childElementCount !== 1) return false
-      if (node === clipper) return true
-    }
-    return false
-  }
-
-  const movesAloneIn = (element, rect) => {
-    const mover = moverOf(element)
-    return (
-      mover !== null &&
-      (mover === element || mover.childElementCount <= 1) &&
-      fitsClip(element, rect)
-    )
-  }
-
-  const isShownMover = node => {
-    const rect = node.getBoundingClientRect()
-    return (
-      moverOf(node) === node &&
-      placeOf(node, window.getComputedStyle(node), rect).share >= SHOWN_SIBLING_SHARE
-    )
-  }
-
-  const showsMovedSibling = element => {
-    const mover = moverOf(element)
-    const clipper = mover && clipperOf(mover)
-    return Boolean(clipper) && peersOf(mover, clipper).some(isShownMover)
-  }
-
-  const isParked = (element, rect) =>
-    isParkedAwayFrom(clipAround(element, window.getComputedStyle(element)), rect) &&
-    !showsMovedSibling(element)
-
-  const maskedTraits = (element, rect, { share, box, offset }) => {
-    const movesAlone = movesAloneIn(element, rect)
-    return {
-      masked: true,
-      kind: maskedKindOf(element, rect, offset),
-      floating: isFloating(element),
-      tiled: false,
-      movesAlone,
-      soleInClip: movesAlone && isSoleInClip(element),
-      parked: movesAlone && isParked(element, rect),
-      wiped: isWipedAway(element),
-      ...(share > 0 ? { peek: documentBox(box) } : {})
-    }
-  }
+  const maskedTraits = (element, rect, { share, box, offset }) => ({
+    masked: true,
+    kind: maskedKindOf(element, rect, offset),
+    floating: isFloating(element),
+    tiled: false,
+    ...(share > 0 ? { peek: documentBox(box) } : {})
+  })
 
   const paintedBoxOf = (element, rect) => {
     const style = window.getComputedStyle(element)
