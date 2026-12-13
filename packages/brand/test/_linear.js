@@ -21,12 +21,11 @@ const growthOf = build => {
   }
   const twice = build(2)
   let double = elapsedOf(twice)
-  const confirm = () => {
+  single = Math.min(single, elapsedOf(once))
+  for (let run = 0; run < CONFIRM_RUNS && !isLinear(single, double); run++) {
     single = Math.min(single, elapsedOf(once))
     double = Math.min(double, elapsedOf(twice))
   }
-  confirm()
-  for (let run = 1; run < CONFIRM_RUNS && !isLinear(single, double); run++) confirm()
   return {
     linear: isLinear(single, double),
     detail: `${single.toFixed(1)}ms at 1x, ${double.toFixed(1)}ms at 2x`

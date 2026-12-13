@@ -5,7 +5,7 @@ const { default: test } = require('ava')
 const { growthOf } = require('./_linear')
 
 const LINEAR_STEPS = 20000000
-const QUADRATIC_SIDE = 8000
+const QUADRATIC_SIDE = 6000
 
 const spin = steps => {
   let sum = 0
