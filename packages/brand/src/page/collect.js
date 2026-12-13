@@ -542,6 +542,8 @@ module.exports = (
     ].join(':')
 
   const OVERFLOW_ALLOWANCE = 0.5
+  const SHOWN_SIBLING_SHARE = 0.5
+  const MAX_SIBLINGS_READ = 50
   const spanOf = (start, end) => (Number.isFinite(end - start) ? end - start : Infinity)
 
   const isParkedAwayFrom = (clip, rect) =>
@@ -581,6 +583,24 @@ module.exports = (
     )
   }
 
+  const isShownMover = node => {
+    const rect = node.getBoundingClientRect()
+    return (
+      moverOf(node) === node &&
+      placeOf(node, window.getComputedStyle(node), rect).share >= SHOWN_SIBLING_SHARE
+    )
+  }
+
+  const showsMovedSibling = element => {
+    const mover = moverOf(element)
+    const siblings = [...(mover?.parentElement?.children ?? [])].slice(0, MAX_SIBLINGS_READ)
+    return siblings.some(sibling => sibling !== mover && isShownMover(sibling))
+  }
+
+  const isParked = (element, rect) =>
+    isParkedAwayFrom(clipAround(element, window.getComputedStyle(element)), rect) &&
+    !showsMovedSibling(element)
+
   const maskedTraits = (element, rect, { share, box, offset }) => {
     const movesAlone = movesAloneIn(element, rect)
     return {
@@ -590,8 +610,7 @@ module.exports = (
       tiled: false,
       movesAlone,
       soleInClip: movesAlone && isSoleInClip(element),
-      parked:
-        movesAlone && isParkedAwayFrom(clipAround(element, window.getComputedStyle(element)), rect),
+      parked: movesAlone && isParked(element, rect),
       wiped: isWipedAway(element),
       ...(share > 0 ? { peek: documentBox(box) } : {})
     }

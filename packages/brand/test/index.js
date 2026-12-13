@@ -4838,6 +4838,101 @@ for (const [name, { hex, content, script }] of Object.entries(SCRIPT_REVEALS)) {
     const atRest = await usageIn(t, lastScreenPage(content(false)), hex)
     const revealed = await usageIn(t, lastScreenPage(content(true), script), hex)
     t.true(atRest > 0)
-    t.true(revealed >= atRest * 0.7, `${revealed} against ${atRest} at rest`)
+    t.true(revealed >= atRest * 0.9, `${revealed} against ${atRest} at rest`)
   })
 }
+
+const itemTickerPage =
+  moving => `<!doctype html><body style="margin:0;background:#FFFFFF;font:16px Helvetica,sans-serif;color:#111111">
+  <p>${LOREM.repeat(3)}</p><div style="height:100vh"></div>
+  <div class="ticker" style="overflow:hidden;position:relative;height:40px">${Array.from(
+    { length: 8 },
+    (_, index) =>
+      `<div class="item" style="position:absolute;left:0;top:0;width:260px;height:40px;background:#F59E0B;transform:translateX(${
+        index * 400
+      }px)">Breaking news ${index}</div>`
+  ).join('')}</div><div style="height:100vh"></div>
+  ${
+    moving
+      ? `<script>
+    const items = [...document.querySelectorAll('.item')]
+    const span = items.length * 400
+    let offset = 0
+    let last = performance.now()
+    const frame = now => {
+      offset = (offset + (now - last) * 0.04) % span
+      last = now
+      items.forEach((item, index) => { item.style.transform = 'translateX(' + (((index * 400 - offset) % span + span) % span - 400) + 'px)' })
+      requestAnimationFrame(frame)
+    }
+    requestAnimationFrame(frame)
+  </script>`
+      : ''
+  }
+</body>`
+
+test('a ticker whose items each move and wrap on their own adds no wait', async t => {
+  const still = await extractionTime(t, itemTickerPage(false))
+  const moving = await extractionTime(t, itemTickerPage(true))
+  t.true(moving - still < 400, `${moving}ms against ${still}ms`)
+})
+
+const servicesPage =
+  sliding => `<!doctype html><style>body{margin:0;font-family:Arial,sans-serif;color:#111111;background:#FFFFFF}section{min-height:100vh;padding:80px 60px;box-sizing:border-box}
+  .clip{overflow:hidden}.row{display:flex;gap:24px}.card{width:300px;height:260px;background:#7C3AED;color:#FFFFFF;padding:20px;box-sizing:border-box${
+    sliding ? ';transform:translateX(-120vw)' : ''
+  }}</style>
+  <body>${STYLE_TWEEN_SCRIPT}<section><p>${LOREM.repeat(3)}</p></section><section></section>
+  <section class="clip reveal"><h2>Our services</h2><div class="row">${[1, 2, 3]
+    .map(index => `<div class="card">Card ${index}</div>`)
+    .join('')}</div></section>
+  ${
+    sliding
+      ? onScrolledInto(
+        '.reveal',
+        "section => section.querySelectorAll('.card').forEach((card, index) => tweenStyle(card, progress => ({ transform: 'translateX(' + -120 * (1 - progress) + 'vw)' }), { delay: index * 150, duration: 900 }))"
+      )
+      : ''
+  }
+</body>`
+
+test('cards a script slides in one after another are painted where they land, not where they first showed in full', async t => {
+  const atRest = await usageIn(t, servicesPage(false), '#7C3AED')
+  const revealed = await usageIn(t, servicesPage(true), '#7C3AED')
+  t.true(revealed >= atRest * 0.95, `${revealed} against ${atRest} at rest`)
+})
+
+const scrubbedLinesPage =
+  easing => `<!doctype html><style>body{margin:0;font-family:Arial,sans-serif;color:#111111;background:#FFFFFF}section{min-height:100vh;padding:80px 60px;box-sizing:border-box}
+  .mask{overflow:hidden}.line{font-size:64px;line-height:1.1;color:#FFFFFF;background:#0F766E;width:max-content;font-weight:700${
+    easing ? ';transform:translateY(100%)' : ''
+  }}</style>
+  <body><section><p>${LOREM.repeat(3)}</p></section><section></section><section></section>
+  <section class="scrubbed">${['one', 'two']
+    .map(word => `<div class="mask"><div class="line">Scrubbed heading ${word}</div></div>`)
+    .join('')}</section><section></section>
+  ${
+    easing
+      ? `<script>
+    const lines = [...document.querySelectorAll('.line')]
+    let current = 100
+    const target = () => {
+      const { top } = document.querySelector('.scrubbed').getBoundingClientRect()
+      return 100 * (1 - Math.min(1, Math.max(0, (innerHeight - top) / (innerHeight * 0.8))))
+    }
+    const frame = () => {
+      current += (target() - current) * ${easing}
+      lines.forEach(line => { line.style.transform = 'translateY(' + current + '%)' })
+      requestAnimationFrame(frame)
+    }
+    requestAnimationFrame(frame)
+  </script>`
+      : ''
+  }
+</body>`
+
+test('lines a script eases in behind the scroll count as much as the same lines at rest', async t => {
+  const atRest = await usageIn(t, scrubbedLinesPage(0), '#0F766E')
+  const eased = await usageIn(t, scrubbedLinesPage(0.1), '#0F766E')
+  t.true(eased >= atRest * 0.9, `${eased} against ${atRest} at rest`)
+})

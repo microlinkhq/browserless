@@ -299,15 +299,16 @@ const run = async (
           before: 0
         })
       )
-    const polls = [await readLate()]
+    const readLateAt = async () => ({ ...(await readLate()), at: Date.now() })
+    const polls = [await readLateAt()]
     const motionEndsAt = Date.now() + MAX_MOTION_WAIT_MS
     while (
-      awaitsMotion({ layers: raw.layers, screens, polls }) &&
+      awaitsMotion({ layers: raw.layers, screens, polls, deadline: motionEndsAt }) &&
       Date.now() < motionEndsAt &&
       !pastShare(FILLS_DEADLINE_SHARE)
     ) {
       await pause(MOTION_POLL_MS)
-      polls.push(await readLate())
+      polls.push(await readLateAt())
     }
     const late = polls.flatMap(({ tracked }) => tracked)
     const lateScrollY = polls.at(-1).before

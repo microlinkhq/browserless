@@ -15,6 +15,7 @@ const MIN_JUDGED_POINTS = 3
 const MIN_REVEALED_OPACITY = 0.05
 const MIN_UNMASKED_SHARE = 0.5
 const MASKED_TRACKED_LENGTH = 7
+const SHARE_NOISE = 0.01
 const END_SHARE = 13
 const SETTLED_ALPHA_TOLERANCE = 0.02
 
@@ -137,8 +138,9 @@ const observeReveals = (layers, screens, late, lateScrollY = 0) => {
   const observe = (index, opacity, share, box) => {
     if (layers[index].masked && share < MIN_UNMASKED_SHARE) return
     opacities[index] = Math.max(opacities[index], opacity)
-    if (!layers[index].masked || share < (seenShares.get(index) ?? 0)) return
-    seenShares.set(index, share)
+    const bestShare = seenShares.get(index) ?? 0
+    if (!layers[index].masked || share < bestShare - SHARE_NOISE) return
+    seenShares.set(index, Math.max(bestShare, share))
     seenBoxes.set(index, box)
   }
   const boxAt = (scrollY, left, top, right, bottom) => ({
@@ -225,6 +227,25 @@ const revealedByKind = (layers, { judged, revealed }, screens) => {
 const settledAlphaOf = (layer, opacity) =>
   layer.hex ? Math.max(layer.alpha, alphaOfHex(layer.hex) * Math.min(1, opacity)) : layer.alpha
 
+const BOX_EDGES = 4
+const MOVED_TOLERANCE_PX = 2
+
+const maskedMovedBetween = (layers, rects, after) => {
+  const afterBoxes = new Map(after.map(([index, ...box]) => [index, box]))
+  return rects
+    .filter(([index, ...box]) => {
+      if (!layers[index].masked) return false
+      const afterBox = afterBoxes.get(index)
+      return (
+        afterBox !== undefined &&
+        box
+          .slice(0, BOX_EDGES)
+          .some((edge, side) => Math.abs(edge - afterBox[side]) > MOVED_TOLERANCE_PX)
+      )
+    })
+    .map(([index]) => index)
+}
+
 const judgeScreens = (layers, page, screens, late, lateScrollY) => {
   const grid = createGrid(page)
   const canvasRgb = toRgb(page.canvas)
@@ -270,7 +291,10 @@ const judgeScreens = (layers, page, screens, late, lateScrollY) => {
           })
         }))
     const afterAt = createIndex(placedBoxes(screen.after), rowSpan(grid, page.height))
-    const unsettled = new Set(screen.unsettled)
+    const unsettled = new Set([
+      ...(screen.unsettled ?? []),
+      ...maskedMovedBetween(layers, screen.rects, screen.after)
+    ])
     const stackAt = createIndex(
       placedBoxes(screen.rects, (index, [hex, alpha]) => ({
         layer: layers[index],
@@ -400,23 +424,28 @@ const maskedSharesIn = tracked =>
   new Map(
     tracked
       .filter(entry => entry.length > MASKED_TRACKED_LENGTH)
-      .map(([index, , , , , , share, group, gap]) => [index, { share, group, gap }])
+      .map(([index, left, top, , , , share, group, travel]) => [
+        index,
+        { share, group, travel, left, top }
+      ])
   )
 
-const screenSharesIn = (rects, gaps, groups) => {
-  const gapOf = new Map(gaps)
+const screenSharesIn = (rects, travels, groups) => {
+  const travelOf = new Map(travels)
   return new Map(
     rects
       .filter(([index]) => groups.has(index))
       .map(([index, , , , , , , , share]) => [
         index,
-        { share, group: groups.get(index), gap: gapOf.get(index) }
+        { share, group: groups.get(index), travel: travelOf.get(index) }
       ])
   )
 }
 
 const LOOPING_GROUP = -1
-const MIN_GAP_CLOSE = 1
+const MIN_TRAVEL = 1
+const MIN_SETTLING_SPEED = 0.02
+const SETTLING_SLOWDOWN = 0.9
 
 const loopingGroups = observations => {
   const lastShares = new Map()
@@ -435,15 +464,15 @@ const loopingGroups = observations => {
 const lastSeenIn = (observations, index) =>
   observations.findLast(shares => shares.has(index))?.get(index)
 
-const awaitsMotion = ({ layers = [], screens = [], polls = [] }) => {
+const awaitsMotion = ({ layers = [], screens = [], polls = [], deadline = Infinity }) => {
   if (!screens.length || !polls.length) return false
   const reads = polls.map(({ tracked }) => maskedSharesIn(tracked))
   const groups = new Map(
     reads.flatMap(shares => [...shares].map(([index, { group }]) => [index, group]))
   )
   const lastScreen = screens.length - 1
-  const screenReads = screens.flatMap(({ rects = [], gaps = [], after = [] }, position) => [
-    screenSharesIn(rects, gaps, groups),
+  const screenReads = screens.flatMap(({ rects = [], travels = [], after = [] }, position) => [
+    screenSharesIn(rects, travels, groups),
     ...(position === lastScreen ? [] : [maskedSharesIn(after)])
   ])
   const looping = loopingGroups([...screenReads, ...reads])
@@ -452,20 +481,43 @@ const awaitsMotion = ({ layers = [], screens = [], polls = [] }) => {
       rects.filter(entry => entry[END_SHARE] >= MIN_UNMASKED_SHARE).map(([index]) => index)
     )
   )
-  const previousOf = index =>
-    reads.length > 1 ? reads.at(-2).get(index) : lastSeenIn(screenReads, index)
   const isFollowed = layer => layer?.movesAlone === true || layer?.wiped === true
-  const isComing = (now, before) =>
-    now.share - before.share > MIN_SHARE_GAIN ||
-    (now.share === 0 && before.share === 0 && before.gap - now.gap > MIN_GAP_CLOSE)
-  return [...reads.at(-1)].some(([index, now]) => {
-    const before = previousOf(index)
+  const remaining = deadline - polls.at(-1).at
+  const isComing = (now, before, elapsed) => {
+    const arrivesInTime = (left, progress) =>
+      !(elapsed > 0) || (left * elapsed) / progress <= remaining
+    const travelled = before.travel - now.travel
+    if (travelled > MIN_TRAVEL) return arrivesInTime(now.travel, travelled)
+    const shown = now.share - before.share
+    return shown > MIN_SHARE_GAIN && arrivesInTime(1 - now.share, shown)
+  }
+  const previousAt = (position, index) =>
+    position > 0 ? reads[position - 1].get(index) : lastSeenIn(screenReads, index)
+  const elapsedAt = position => (position > 0 ? polls[position].at - polls[position - 1].at : NaN)
+  const speedAt = (position, index) => {
+    const now = reads[position]?.get(index)
+    const before = reads[position - 1]?.get(index)
+    if (!now || !before || !(elapsedAt(position) > 0)) return NaN
+    return Math.hypot(now.left - before.left, now.top - before.top) / elapsedAt(position)
+  }
+  const isSettling = (position, index) => {
+    const speed = speedAt(position, index)
+    const previousSpeed = speedAt(position - 1, index)
+    return (
+      speed > MIN_SETTLING_SPEED &&
+      (Number.isNaN(previousSpeed) || speed < previousSpeed * SETTLING_SLOWDOWN)
+    )
+  }
+  const last = reads.length - 1
+  return [...reads[last]].some(([index, now]) => {
+    const before = previousAt(last, index)
     return (
       Boolean(before) &&
       isFollowed(layers[index]) &&
       !landed.has(index) &&
       !looping.has(now.group) &&
-      isComing(now, before)
+      (isComing(now, before, elapsedAt(last)) ||
+        (now.share >= 1 - SHARE_NOISE && isSettling(last, index)))
     )
   })
 }

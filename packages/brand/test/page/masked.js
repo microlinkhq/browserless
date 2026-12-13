@@ -131,3 +131,22 @@ test('a box translated far out of its clip is parked, one waiting right against 
   t.true(parkedOf('#7C3AED'))
   t.false(parkedOf('#2563EB'))
 })
+
+test('an item waiting beside a strip whose items already show moved is not parked, as a ticker item is not', async t => {
+  const layers = await layersOf(
+    t,
+    `<div style="overflow:hidden;width:600px"><div style="display:flex">${[
+      '#F59E0B',
+      '#F59E0B',
+      '#DC2626'
+    ]
+      .map(
+        (fill, index) =>
+          `<div style="flex:0 0 260px;height:40px;background:${fill};transform:translateX(${
+            index === 2 ? 200 : -20
+          }px)"></div>`
+      )
+      .join('')}</div></div>`
+  )
+  t.false(layers.find(layer => layer.hex === '#DC2626').parked)
+})
