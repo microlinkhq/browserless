@@ -5,6 +5,7 @@ const { default: test } = require('ava')
 const createGoto = require('../../src')
 
 const TIMEOUT = 30000
+const POST_NAVIGATION_STEPS = 2
 
 test('a navigation step gets 1/11 of the 2/3 of the timeout goto keeps for itself', t => {
   const { timeouts } = createGoto({ timeout: TIMEOUT })
@@ -12,14 +13,14 @@ test('a navigation step gets 1/11 of the 2/3 of the timeout goto keeps for itsel
   t.is(timeouts.navigationStep(), 1818)
 })
 
-test('a post-navigation step gets 1/11 of the whole timeout, from the third goto leaves', t => {
+test('a post-navigation step gets 1/11 of the whole timeout', t => {
   const { timeouts } = createGoto({ timeout: TIMEOUT })
   t.is(timeouts.postNavigationStep(TIMEOUT), 2727)
   t.is(timeouts.postNavigationStep(), 2727)
 })
 
-test('a post-navigation step fits in the time goto leaves after its own budget', t => {
+test('two post-navigation steps fit in the time goto leaves after its own budget', t => {
   const { timeouts } = createGoto({ timeout: TIMEOUT })
   const leftAfterGoto = TIMEOUT - timeouts.base(TIMEOUT)
-  t.true(2 * timeouts.postNavigationStep(TIMEOUT) < leftAfterGoto)
+  t.true(POST_NAVIGATION_STEPS * timeouts.postNavigationStep(TIMEOUT) < leftAfterGoto)
 })
