@@ -725,6 +725,29 @@ test('font stacks and font faces are capped before they leave the page', async t
   t.true(raw.fonts.length <= 200)
 })
 
+test('the scroll is restored until the page rests only when the extraction waits for its cleanup', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  const realm = page.mainFrame().isolatedRealm()
+  const evaluateInRealm = realm.evaluate.bind(realm)
+  const waits = []
+  let hangsProbe = false
+  realm.evaluate = (fn, ...args) => {
+    if (fn.name === 'forgetScrollingLayers') waits.push(args[0].waitsForRest)
+    const isProbe = typeof fn === 'string' && fn.includes('scrolling-probe')
+    if (hangsProbe && isProbe) return new Promise(() => {})
+    return evaluateInRealm(fn, ...args)
+  }
+  t.teardown(() => {
+    realm.evaluate = evaluateInRealm
+  })
+  await createBrand.extract(page)
+  hangsProbe = true
+  await t.throwsAsync(createBrand.extract(page, { timeout: 1000 }), { code: 'EBRWSRTIMEOUT' })
+  await new Promise(resolve => setTimeout(resolve, 500))
+  t.deepEqual(waits, [true, false])
+})
+
 test('an extraction that fails still cleans up before it rejects', async t => {
   const { page } = await openPage(t)
   await page.goto(await servePage(t, html(HOVER_PAGE)))

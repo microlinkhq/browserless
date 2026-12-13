@@ -29,7 +29,7 @@ const protocol = require('./session')
 
 const CANDIDATES_KEY = '__browserlessBrandCandidates'
 const DEFAULT_TIMEOUT = 10000
-const CLEANUP_TIMEOUT = 500
+const CLEANUP_TIMEOUT = 1200
 const TEARDOWN_TIMEOUT = 2000
 const SCREENS_DEADLINE_SHARE = 0.35
 const DOMAINS_DEADLINE_SHARE = 0.75
@@ -138,7 +138,13 @@ const run = async (
   await step(evaluate(markDocument))
   await step(evaluate(renderDeferred))
   const home = await step(evaluate(() => ({ top: window.scrollY, left: window.scrollX })))
-  cleanups.push(() => realm(page).evaluate(forgetScrollingLayers, { ...options, home }))
+  cleanups.push(() =>
+    realm(page).evaluate(forgetScrollingLayers, {
+      ...options,
+      home,
+      waitsForRest: !isAbandoned()
+    })
+  )
   await step(readDocument(findScrollingLayers))
   const raw = (await step(readDocument(collect))) ?? EMPTY_RAW
   let incomplete = false

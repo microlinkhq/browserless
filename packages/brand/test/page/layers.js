@@ -209,3 +209,65 @@ test('a deferred section with no selector of its own adds no rule', async t => {
   await page.evaluate(`(${renderDeferred})({ documentKey: '${KEY}' })`)
   t.false(await page.evaluate(key => `${key}:render-deferred` in globalThis, KEY))
 })
+
+const GLIDE_MS = 300
+
+test('forgetting the probe waits out a scroll the page is still animating, then scrolls home', async t => {
+  const { page } = await openDocument(
+    t,
+    `<div style="height:5000px"></div>
+    <script>
+      window.glide = to => {
+        const from = window.scrollY
+        const start = performance.now()
+        ;(function step (now) {
+          const progress = Math.min(1, (now - start) / ${GLIDE_MS})
+          window.scrollTo(0, from + (to - from) * progress)
+          if (progress < 1) requestAnimationFrame(step)
+        })(start)
+      }
+    </script>`
+  )
+  await page.evaluate(() => window.glide(1000))
+  await page.waitForFunction(() => window.scrollY > 0)
+  await page.evaluate(
+    `(${forgetScrollingLayers})({ documentKey: '${KEY}', home: { top: 0, left: 0 }, waitsForRest: true })`
+  )
+  await new Promise(resolve => setTimeout(resolve, GLIDE_MS))
+  t.is(await page.evaluate(() => window.scrollY), 0)
+})
+
+test('forgetting the probe scrolls home again when the page answers that scroll with one of its own', async t => {
+  const { page } = await openDocument(
+    t,
+    `<div style="height:5000px"></div>
+    <script>
+      window.glide = to => {
+        const from = window.scrollY
+        const start = performance.now()
+        ;(function step (now) {
+          const progress = Math.min(1, (now - start) / ${GLIDE_MS})
+          window.scrollTo(0, from + (to - from) * progress)
+          if (progress < 1) requestAnimationFrame(step)
+        })(start)
+      }
+    </script>`
+  )
+  await page.evaluate(async () => {
+    window.scrollTo(0, 1000)
+    await new Promise(resolve =>
+      window.requestAnimationFrame(() => window.requestAnimationFrame(resolve))
+    )
+    let answered = false
+    window.addEventListener('scroll', () => {
+      if (answered) return
+      answered = true
+      window.glide(400)
+    })
+  })
+  await page.evaluate(
+    `(${forgetScrollingLayers})({ documentKey: '${KEY}', home: { top: 0, left: 0 }, waitsForRest: true })`
+  )
+  await new Promise(resolve => setTimeout(resolve, GLIDE_MS))
+  t.is(await page.evaluate(() => window.scrollY), 0)
+})

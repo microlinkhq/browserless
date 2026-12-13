@@ -94,10 +94,24 @@ const findScrollingLayers = async ({ documentKey }) => {
   )
 }
 
-const forgetScrollingLayers = ({ documentKey, home }) => {
+const forgetScrollingLayers = async ({ documentKey, home, waitsForRest }) => {
+  const RESTORE_CHECK_MS = 50
+  const MAX_RESTORE_MS = 1000
   delete globalThis[`${documentKey}:scrolling-layers`]
   delete globalThis[`${documentKey}:scrolling-probe`]
-  window.scrollTo({ ...home, behavior: 'instant' })
+  const position = () => `${window.scrollX},${window.scrollY}`
+  const goHome = () => {
+    window.scrollTo({ ...home, behavior: 'instant' })
+    return position()
+  }
+  let target = goHome()
+  if (!waitsForRest) return
+  const giveUpAt = Date.now() + MAX_RESTORE_MS
+  while (Date.now() < giveUpAt) {
+    await new Promise(resolve => setTimeout(resolve, RESTORE_CHECK_MS))
+    if (position() === target) return
+    target = goHome()
+  }
 }
 
 module.exports = { findScrollingLayers, forgetScrollingLayers }
