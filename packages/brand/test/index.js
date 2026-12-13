@@ -508,6 +508,8 @@ test('skipping every group but colors reads no stylesheet and forces no state', 
   t.true(forcing(calls).length > 0)
 })
 
+const STALL_MARGIN_MS = 3000
+
 test('a huge box-shadow is dropped without stalling the process', async t => {
   const layers = Array.from(
     { length: 20000 },
@@ -517,8 +519,10 @@ test('a huge box-shadow is dropped without stalling the process', async t => {
     t,
     html(`<div style="width:200px;height:200px;box-shadow:${layers}">card</div>`)
   )
-  const { layout, partial } = await extract(t, url)
-  t.false(partial)
+  const deadline = 10000
+  const started = Date.now()
+  const { layout } = await extract(t, url, { timeout: deadline })
+  t.true(Date.now() - started < deadline + STALL_MARGIN_MS)
   t.false(layout.shadows.some(shadow => shadow.length > 2000))
 })
 

@@ -2,22 +2,30 @@
 
 const GROWTH_LIMIT = 3
 const NOISE_FLOOR_MS = 25
-const RUNS = 2
+const QUADRATIC_GROWTH = 4
 
-const elapsedOf = run =>
-  Math.min(
-    ...Array.from({ length: RUNS }, () => {
-      const started = process.hrtime.bigint()
-      run()
-      return Number(process.hrtime.bigint() - started) / 1e6
-    })
-  )
+const elapsedOf = run => {
+  const started = process.hrtime.bigint()
+  run()
+  return Number(process.hrtime.bigint() - started) / 1e6
+}
+
+const isLinear = (single, double) => double <= NOISE_FLOOR_MS || double <= single * GROWTH_LIMIT
 
 const growthOf = build => {
-  const single = elapsedOf(build(1))
-  const double = elapsedOf(build(2))
+  const once = build(1)
+  let single = elapsedOf(once)
+  if (single * QUADRATIC_GROWTH <= NOISE_FLOOR_MS) {
+    return { linear: true, detail: `${single.toFixed(1)}ms at 1x` }
+  }
+  const twice = build(2)
+  let double = elapsedOf(twice)
+  if (!isLinear(single, double)) {
+    single = Math.min(single, elapsedOf(once))
+    double = Math.min(double, elapsedOf(twice))
+  }
   return {
-    linear: double <= NOISE_FLOOR_MS || double <= single * GROWTH_LIMIT,
+    linear: isLinear(single, double),
     detail: `${single.toFixed(1)}ms at 1x, ${double.toFixed(1)}ms at 2x`
   }
 }
