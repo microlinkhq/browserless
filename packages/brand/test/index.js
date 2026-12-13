@@ -3890,8 +3890,10 @@ test('the motion probe leaves an easing layer at rest where it found it, and mar
         const content = document.getElementById('content')
         document.body.style.height = content.offsetHeight + 'px'
         window.shown = 0
-        ;(function ease () {
-          window.shown += (window.scrollY - window.shown) * 0.15
+        let last = performance.now()
+        ;(function ease (now = last) {
+          window.shown += (window.scrollY - window.shown) * (1 - 0.85 ** ((now - last) / 16.7))
+          last = now
           content.style.transform = 'translateY(' + -window.shown + 'px)'
           requestAnimationFrame(ease)
         })()
