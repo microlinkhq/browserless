@@ -734,6 +734,70 @@ test('a color animation that adds to the color under it is read at its last keyf
   })
 })
 
+test('a held color animation keeps the animations above it on top', async t => {
+  const { page, run } = await openDocument(
+    t,
+    `<div style="color:rgb(0, 0, 0);animation:low 100s linear paused, high 1ms linear forwards"><p id="filled">text</p></div>
+    <div style="color:rgb(0, 0, 0);animation:low 100s linear paused, high 1ms linear"><p id="unfilled">text</p></div>
+    <div style="color:rgb(0, 0, 0);animation:low 100s linear paused">
+      <div style="animation:lift 100s linear paused;animation-composition:add"><p id="nested">text</p></div>
+    </div>
+    <p id="adding" style="color:rgb(0, 0, 0);animation:low 100s linear paused, plus 100s linear paused;animation-composition:replace, add">text</p>
+    <p id="added" style="color:rgb(0, 0, 0);animation:low 100s linear paused, plus 1ms linear forwards;animation-composition:replace, add">text</p>`,
+    `<style>
+      @keyframes low { from { color: rgb(0, 50, 0) } to { color: rgb(100, 0, 0) } }
+      @keyframes high { to { color: rgb(0, 0, 200) } }
+      @keyframes plus { from { color: rgb(0, 0, 0) } to { color: rgb(0, 0, 100) } }
+      @keyframes lift { from { color: rgb(0, 20, 0) } to { color: rgb(0, 0, 100) } }
+    </style>`
+  )
+  await page.evaluate(() =>
+    Promise.all(
+      document
+        .getAnimations()
+        .filter(({ effect }) => effect.getComputedTiming().duration === 1)
+        .map(animation => animation.finished)
+    )
+  )
+  const read = await run((_, { createPaint }) => {
+    const { settledStyle } = createPaint()
+    const of = id => settledStyle(document.getElementById(id)).color
+    return {
+      filled: of('filled'),
+      unfilled: of('unfilled'),
+      nested: of('nested'),
+      adding: of('adding'),
+      added: of('added'),
+      times: document.getAnimations().map(animation => animation.currentTime)
+    }
+  })
+  t.deepEqual(read, {
+    filled: 'rgb(0, 0, 200)',
+    unfilled: 'rgb(100, 0, 0)',
+    nested: 'rgb(100, 0, 100)',
+    adding: 'rgb(100, 0, 100)',
+    added: 'rgb(100, 0, 100)',
+    times: [0, 1, 0, 0, 0, 0, 0, 0, 1]
+  })
+})
+
+test('a hold on an element leaves the additive animation of its pseudo-element where it adds', async t => {
+  const { run } = await openDocument(
+    t,
+    '<p id="host" style="color:rgb(0, 0, 0);animation:low 100s linear paused">text</p>',
+    `<style>
+      #host::before { content: 'x'; animation: lift 100s linear paused; animation-composition: add }
+      @keyframes low { from { color: rgb(0, 50, 0) } to { color: rgb(100, 0, 0) } }
+      @keyframes lift { from { color: rgb(0, 20, 0) } to { color: rgb(0, 0, 100) } }
+    </style>`
+  )
+  const read = await run((_, { createPaint }) => {
+    const { settledStyle } = createPaint()
+    return settledStyle(document.getElementById('host'), '::before').color
+  })
+  t.is(read, 'rgb(100, 0, 100)')
+})
+
 test('a color animation that already finished is read without being replayed', async t => {
   const { page, run } = await openDocument(
     t,
@@ -749,8 +813,12 @@ test('a color animation that already finished is read without being replayed', a
       window.requestAnimationFrame(() => window.requestAnimationFrame(resolve))
     )
     window.finishes = 0
-    for (const animation of animations) { animation.addEventListener('finish', () => window.finishes++) }
-    for (const element of elements) { element.addEventListener('animationend', () => window.finishes++) }
+    for (const animation of animations) {
+      animation.addEventListener('finish', () => window.finishes++)
+    }
+    for (const element of elements) {
+      element.addEventListener('animationend', () => window.finishes++)
+    }
   })
   const read = await run((_, { createPaint }) => {
     const { settledStyle, textPaint, toHex } = createPaint()

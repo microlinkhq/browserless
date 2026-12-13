@@ -397,18 +397,6 @@ module.exports = function createPaint () {
     ADDING_COMPOSITES.has(animation.effect.composite) ||
     lastKeyframesOf(animation).some(keyframe => ADDING_COMPOSITES.has(keyframe.composite))
 
-  const animationEnds = (element, pseudo) => {
-    const ends = {}
-    for (const animation of animationsOf(element, pseudo)) {
-      if (animation.currentTime === null || !animation.effect || addsAtEnd(animation)) continue
-      const keyframe = Object.assign({}, ...lastKeyframesOf(animation))
-      for (const property of SETTLED_PROPERTIES) {
-        if (property in keyframe) ends[property] = keyframe[property]
-      }
-    }
-    return ends
-  }
-
   const COLOR_DEPENDENT_PROPERTIES = [
     'color',
     'backgroundColor',
@@ -417,6 +405,21 @@ module.exports = function createPaint () {
     'webkitTextFillColor',
     'boxShadow'
   ]
+
+  const animationEnds = (element, pseudo) => {
+    const ends = {}
+    for (const animation of animationsOf(element, pseudo)) {
+      if (animation.currentTime === null || !animation.effect) continue
+      const keyframe = Object.assign({}, ...lastKeyframesOf(animation))
+      const adds = addsAtEnd(animation)
+      for (const property of SETTLED_PROPERTIES) {
+        if (!(property in keyframe)) continue
+        if (adds) delete ends[property]
+        else ends[property] = keyframe[property]
+      }
+    }
+    return ends
+  }
 
   const SEEK_INSIDE_MS = 1
   const SEEK_INSIDE_PERCENT = 0.01
@@ -434,8 +437,13 @@ module.exports = function createPaint () {
 
   const holdAtLastKeyframe = animation => {
     const keyframe = Object.assign({}, ...lastKeyframesOf(animation), { offset: null })
-    const { target, pseudoElement } = animation.effect
-    const hold = target.animate([keyframe, keyframe], { duration: 1, fill: 'both', pseudoElement })
+    const { target, pseudoElement, composite } = animation.effect
+    const hold = target.animate([keyframe, keyframe], {
+      duration: 1,
+      fill: 'both',
+      pseudoElement,
+      composite
+    })
     hold.pause()
     return hold
   }
@@ -519,12 +527,8 @@ module.exports = function createPaint () {
     return known.get(effect.target)
   }
 
-  const SHOWN_STATES = new Set(['running', 'paused'])
-
   const isHoldable = animation =>
-    SHOWN_STATES.has(animation.playState) &&
-    animation.currentTime !== null &&
-    !holdStartsTransitions(animation)
+    animation.currentTime !== null && !holdStartsTransitions(animation)
 
   const colorAnimations = () => pageColorAnimations().filter(isHoldable)
 
@@ -542,12 +546,28 @@ module.exports = function createPaint () {
         : effect.target === element && effect.pseudoElement === pseudo
     )
 
+  const heldLayers = () => {
+    const held = new Map()
+    return {
+      isAbove: ({ effect }) => held.get(effect.target)?.has(effect.pseudoElement) ?? false,
+      start: ({ effect }) => {
+        if (!held.has(effect.target)) held.set(effect.target, new Set())
+        held.get(effect.target).add(effect.pseudoElement)
+      }
+    }
+  }
+
   const readAtColorEnd = (animations, style, ends) => {
     const seeked = []
     const holds = []
+    const layers = heldLayers()
     for (const animation of animations) {
-      if (addsAtEnd(animation)) seeked.push(animation)
-      else holds.push(holdAtLastKeyframe(animation))
+      if (layers.isAbove(animation) || !addsAtEnd(animation)) {
+        holds.push(holdAtLastKeyframe(animation))
+        layers.start(animation)
+      } else if (animation.playState !== 'finished') {
+        seeked.push(animation)
+      }
     }
     const resumeAt = seeked.map(animation => animation.currentTime)
     for (const animation of seeked) animation.currentTime = lastKeyframeTime(animation)
