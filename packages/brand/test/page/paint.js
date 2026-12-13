@@ -798,6 +798,46 @@ test('a hold on an element leaves the additive animation of its pseudo-element w
   t.is(read, 'rgb(100, 0, 100)')
 })
 
+test('a finished color animation with nothing held under it is read as it shows, without a hold', async t => {
+  const { page, run } = await openDocument(
+    t,
+    `<div style="color:#FF0000;animation:shift 1ms linear forwards"><p id="inside">text</p></div>
+    <div style="color:#FF0000;animation:shift 1ms linear forwards, low 100s linear paused"><p id="under">text</p></div>`,
+    `<style>
+      @keyframes shift { to { color: #0000FF } }
+      @keyframes low { from { color: #000000 } to { color: #00FF00 } }
+    </style>`
+  )
+  await page.evaluate(() =>
+    Promise.all(
+      document
+        .getAnimations()
+        .filter(({ effect }) => effect.getComputedTiming().duration === 1)
+        .map(({ finished }) => finished)
+    )
+  )
+  const read = await run((_, { createPaint }) => {
+    const { settledStyle } = createPaint()
+    let holds = 0
+    const animate = window.Element.prototype.animate
+    window.Element.prototype.animate = function (...args) {
+      holds++
+      return animate.apply(this, args)
+    }
+    const read = id => {
+      holds = 0
+      return { color: settledStyle(document.getElementById(id)).color, holds }
+    }
+    const result = { inside: read('inside'), under: read('under') }
+    window.Element.prototype.animate = animate
+    return result
+  })
+  t.deepEqual(read, {
+    inside: { color: 'rgb(0, 0, 255)', holds: 0 },
+    under: { color: 'rgb(0, 255, 0)', holds: 1 }
+  })
+})
+
 test('a color animation that already finished is read without being replayed', async t => {
   const { page, run } = await openDocument(
     t,

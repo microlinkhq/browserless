@@ -546,6 +546,8 @@ module.exports = function createPaint () {
         : effect.target === element && effect.pseudoElement === pseudo
     )
 
+  const isFinished = animation => animation.playState === 'finished'
+
   const heldLayers = () => {
     const held = new Map()
     return {
@@ -562,11 +564,15 @@ module.exports = function createPaint () {
     const holds = []
     const layers = heldLayers()
     for (const animation of animations) {
-      if (layers.isAbove(animation) || !addsAtEnd(animation)) {
+      if (layers.isAbove(animation)) {
+        holds.push(holdAtLastKeyframe(animation))
+      } else if (isFinished(animation)) {
+        continue
+      } else if (addsAtEnd(animation)) {
+        seeked.push(animation)
+      } else {
         holds.push(holdAtLastKeyframe(animation))
         layers.start(animation)
-      } else if (animation.playState !== 'finished') {
-        seeked.push(animation)
       }
     }
     const resumeAt = seeked.map(animation => animation.currentTime)

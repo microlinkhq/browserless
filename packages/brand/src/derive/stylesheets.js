@@ -261,7 +261,8 @@ const printedIn = sheets => {
   const shown = new Set()
   const importedAt = new Map()
   for (const sheet of sheets.filter(sheet => sheet.imported)) {
-    importedAt.set(sheet.url, [...(importedAt.get(sheet.url) ?? []), sheet])
+    if (!importedAt.has(sheet.url)) importedAt.set(sheet.url, [])
+    importedAt.get(sheet.url).push(sheet)
   }
   const reachFrom = (sheet, inPrint) => {
     const pending = [[sheet, inPrint]]
