@@ -211,7 +211,29 @@ type: `string`<br/>
 default: `launch`<br/>
 values: `'launch'` | `'connect'`
 
-Specifies if the browser instance should be spawned using [puppeteer.launch](https://github.com/puppeteer/puppeteer/blob/v5.5.0/docs/api.md#puppeteerlaunchoptions) or [puppeteer.connect](https://github.com/puppeteer/puppeteer/blob/v5.5.0/docs/api.md#puppeteerconnectoptions).
+Use [Puppeteer launch](https://pptr.dev/api/puppeteer.puppeteernode.launch) to start Chromium, or [Puppeteer connect](https://pptr.dev/api/puppeteer.puppeteer.connect) to attach to a Chromium you already run. In connect mode, pass its full browser-level WebSocket URL as `browserWSEndpoint`:
+
+```js
+const createBrowser = require('browserless')
+
+const browser = createBrowser({
+  mode: 'connect',
+  browserWSEndpoint: process.env.BROWSER_WS_ENDPOINT
+})
+
+;(async () => {
+  const context = await browser.createContext()
+  try {
+    const png = await context.screenshot('data:text/html,<h1>Remote Chrome</h1>')
+    console.log(png.length)
+  } finally {
+    await context.destroyContext()
+    await browser.close() // disconnects; the external browser keeps running
+  }
+})()
+```
+
+The context is isolated, so existing tabs are left untouched. A `proxyServer` with credentials needs `mode: 'launch'`, since a connected browser cannot reach the local proxy forwarder.
 
 ##### timeout
 
@@ -297,7 +319,7 @@ This method is an implementation detail, normally you don't need to call it.
 
 ### .close()
 
-Closes the internal browser.
+Closes a browser started in launch mode. In connect mode, it only disconnects and leaves the external browser running, so call `destroyContext()` on each context you created first.
 
 A call whose function has not returned yet rejects with an `AbortError` instead of retrying. An error that would not have been retried reaches the caller unchanged.
 
