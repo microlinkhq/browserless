@@ -3,6 +3,7 @@
 const GROWTH_LIMIT = 3
 const NOISE_FLOOR_MS = 25
 const QUADRATIC_GROWTH = 4
+const CONFIRM_RUNS = 3
 
 const elapsedOf = run => {
   const started = process.hrtime.bigint()
@@ -20,7 +21,7 @@ const growthOf = build => {
   }
   const twice = build(2)
   let double = elapsedOf(twice)
-  if (!isLinear(single, double)) {
+  for (let run = 0; run < CONFIRM_RUNS && !isLinear(single, double); run++) {
     single = Math.min(single, elapsedOf(once))
     double = Math.min(double, elapsedOf(twice))
   }

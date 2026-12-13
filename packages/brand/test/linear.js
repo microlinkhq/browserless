@@ -24,3 +24,23 @@ test('work that grows with the square of the input fails the growth check', t =>
 test('work too fast to time passes the growth check', t => {
   t.true(growthOf(scale => () => spin(1000 * scale ** 4)).linear)
 })
+
+const NOISE_STEPS = LINEAR_STEPS * 10
+
+test('a pause that hits only the first run is measured again before it fails the check', t => {
+  const pausedOnce = scale => {
+    let paused = scale === 1
+    return () => {
+      spin(LINEAR_STEPS * scale)
+      if (!paused) {
+        paused = true
+        spin(NOISE_STEPS)
+      }
+    }
+  }
+  t.true(growthOf(pausedOnce).linear)
+})
+
+test('a pause on every run of the larger input still fails the check', t => {
+  t.false(growthOf(scale => () => spin(LINEAR_STEPS * scale + (scale - 1) * NOISE_STEPS)).linear)
+})
