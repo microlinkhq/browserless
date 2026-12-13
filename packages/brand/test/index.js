@@ -4858,6 +4858,21 @@ const SCRIPT_REVEALS = {
     script:
       "section => tweenStyle(section.querySelector('.panel'), progress => ({ transform: 'translateX(' + 120 * (1 - progress) + 'vw)' }), { delay: 200, duration: 1500 })"
   },
+  'lines a script rolls in as the lines before them roll out': {
+    hex: '#1D4ED8',
+    content: hidden =>
+      Array.from(
+        { length: 3 },
+        () =>
+          `<div class="mask" style="overflow:hidden;position:relative;width:max-content;font:700 56px/1.1 Helvetica,sans-serif;color:#FFFFFF"><div class="out" style="padding:0 8px;background:#B91C1C;${
+            hidden ? '' : 'transform:translateY(-100%)'
+          }">We design products</div><div class="in" style="position:absolute;left:0;top:0;padding:0 8px;background:#1D4ED8;${
+            hidden ? 'transform:translateY(100%)' : ''
+          }">We design products</div></div>`
+      ).join(''),
+    script:
+      "section => section.querySelectorAll('.mask').forEach((mask, index) => { tweenStyle(mask.querySelector('.out'), progress => ({ transform: 'translateY(' + -100 * progress + '%)' }), { delay: index * 100, duration: 900 }); tweenStyle(mask.querySelector('.in'), progress => ({ transform: 'translateY(' + 100 * (1 - progress) + '%)' }), { delay: index * 100, duration: 900 }) })"
+  },
   'sixteen tiles a long CSS stagger raises': {
     hex: '#0D9488',
     content: hidden =>
@@ -4885,13 +4900,14 @@ for (const [name, { hex, content, script }] of Object.entries(SCRIPT_REVEALS)) {
 const itemTickerPage = ({
   moving,
   speed = 0.04,
-  width = 260
+  width = 260,
+  item = 'background:#F59E0B'
 }) => `<!doctype html><body style="margin:0;background:#FFFFFF;font:16px Helvetica,sans-serif;color:#111111">
   <p>${LOREM.repeat(3)}</p><div style="height:100vh"></div>
   <div class="ticker" style="overflow:hidden;position:relative;height:40px">${Array.from(
     { length: 8 },
     (_, index) =>
-      `<div class="item" style="position:absolute;left:0;top:0;width:${width}px;height:40px;background:#F59E0B;transform:translateX(${
+      `<div class="item" style="position:absolute;left:0;top:0;width:${width}px;height:40px;${item};transform:translateX(${
         index * 400
       }px)">Breaking news ${index}</div>`
   ).join('')}</div><div style="height:100vh"></div>
@@ -4917,7 +4933,12 @@ const itemTickerPage = ({
 const ITEM_TICKERS = {
   'a crawl': { speed: 0.04 },
   'a brisk pace': { speed: 0.15, width: 360 },
-  'a fast pace': { speed: 0.3, width: 360 }
+  'a fast pace': { speed: 0.3, width: 360 },
+  'a brisk pace, with text alone for items': {
+    speed: 0.15,
+    width: 360,
+    item: 'font:800 32px Helvetica,sans-serif;color:#4F46E5;white-space:nowrap'
+  }
 }
 
 for (const [pace, ticker] of Object.entries(ITEM_TICKERS)) {

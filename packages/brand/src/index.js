@@ -70,6 +70,7 @@ const clearCandidates = ({ candidatesKey, documentKey }) => {
   delete globalThis[`${candidatesKey}:layers`]
   delete globalThis[`${candidatesKey}:shown`]
   delete globalThis[`${candidatesKey}:clippers`]
+  delete globalThis[`${candidatesKey}:peers`]
   delete globalThis[documentKey]
 }
 const listCandidates = candidatesKey => globalThis[candidatesKey] ?? []

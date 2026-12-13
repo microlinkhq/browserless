@@ -32,11 +32,16 @@ const measureScreen = async (
   const ANIMATION_END_MARGIN_MS = 1
   const LOOPING_GROUP = -1
   const MAX_SEEK_AHEAD_MS = 5000
-  const MAX_PEERS_PER_CLIP = 50
+  const MAX_PEERS_PER_MOVER = 50
   const layers = globalThis[`${candidatesKey}:layers`] ?? []
   const maskedIndices = new Set(masked)
   const movingAlone = new Set(alone)
   const clippers = (globalThis[`${candidatesKey}:clippers`] ??= { ids: new WeakMap(), count: 0 })
+  const peers = (globalThis[`${candidatesKey}:peers`] ??= { ids: new WeakMap(), count: 0 })
+  const peerIdOf = element => {
+    if (!peers.ids.has(element)) peers.ids.set(element, ++peers.count)
+    return peers.ids.get(element)
+  }
   const clipperIdOf = clipper => {
     if (!clipper) return 0
     if (!clippers.ids.has(clipper)) clippers.ids.set(clipper, ++clippers.count)
@@ -83,20 +88,22 @@ const measureScreen = async (
     }
     const isClippedInView = element =>
       isInViewport(clipNow().clipAround(element, window.getComputedStyle(element)))
-    const peersOf = (clipper, excluded) => {
-      const peers = []
-      for (const [index, element] of layers.entries()) {
-        if (peers.length >= MAX_PEERS_PER_CLIP) break
-        if (excluded.has(index) || !element?.isConnected || !clipper.contains(element)) continue
-        const rect = element.getBoundingClientRect()
-        if (clipNow().clipperOf(element) !== clipper) continue
-        const { share } = placeAt(element, rect)
-        peers.push([index, share, clipperIdOf(clipper), ...motionOf(element, rect).slice(1)])
-      }
-      return peers
+    const siblingsOf = element => {
+      const mover = clipNow().moverOf(element) ?? element
+      const clipper = clipNow().clipperOf(mover)
+      const parent = mover.parentElement
+      if (!clipper || !parent || parent === clipper.parentElement) return []
+      return [...parent.children]
+        .filter(sibling => sibling !== mover)
+        .slice(0, MAX_PEERS_PER_MOVER)
+        .map(sibling => [sibling, clipper])
     }
-    const clipperOf = element => clipNow().clipperOf(element)
-    return { shownBox, groupOf, motionOf, isClippedInView, peersOf, clipperOf }
+    const peerOf = (sibling, clipper) => {
+      const rect = sibling.getBoundingClientRect()
+      const { share } = placeAt(sibling, rect)
+      return [peerIdOf(sibling), share, clipperIdOf(clipper), ...motionOf(sibling, rect).slice(1)]
+    }
+    return { shownBox, groupOf, motionOf, isClippedInView, siblingsOf, peerOf }
   }
   const endsSoon = animation => {
     const { delay, activeDuration } = animation.effect.getComputedTiming()
@@ -213,16 +220,13 @@ const measureScreen = async (
     ]
   })
   const peersOfTracked = () => {
-    const excluded = new Set(track)
-    const clips = new Set(
-      track.flatMap(index => {
-        const element = layers[index]
-        if (!maskedIndices.has(index) || !element?.isConnected) return []
-        const clipper = beforeScroll.clipperOf(element)
-        return clipper ? [clipper] : []
-      })
-    )
-    return [...clips].flatMap(clipper => beforeScroll.peersOf(clipper, excluded))
+    const siblings = new Map()
+    for (const index of track) {
+      const element = layers[index]
+      if (!maskedIndices.has(index) || !element?.isConnected) continue
+      for (const [sibling, clipper] of beforeScroll.siblingsOf(element)) { siblings.set(sibling, clipper) }
+    }
+    return [...siblings].map(([sibling, clipper]) => beforeScroll.peerOf(sibling, clipper))
   }
   const before = window.scrollY
   const trackedAt = document.timeline.currentTime

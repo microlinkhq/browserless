@@ -1037,12 +1037,26 @@ test('the late read follows a box settling inside its clip while it slows down, 
 const peerPolls = (...reads) =>
   reads.map(([at, tracked, peers]) => ({ at, trackedAt: at, tracked, peers }))
 
-test('the late read follows nothing moving in step with a box leaving the same clip, as a ticker strip does', t => {
+test('the late read follows nothing moving in step with one box leaving the same clip and another shown in full, as a ticker strip does', t => {
   const screens = lastScreenWith({ rects: [hiddenRect(0, 0)] })
   const pollsIn = group =>
     peerPolls(
-      [0, [trackedRect(0, 0.1, 1, 300, 900)], [[5, 0.9, group, 20, 0]]],
-      [100, [trackedRect(0, 0.15, 1, 285, 885)], [[5, 0.85, group, 5, 0]]]
+      [
+        0,
+        [trackedRect(0, 0.1, 1, 300, 900)],
+        [
+          [5, 0.9, group, 20, 0],
+          [6, 1, group, 400, 0]
+        ]
+      ],
+      [
+        100,
+        [trackedRect(0, 0.15, 1, 285, 885)],
+        [
+          [5, 0.85, group, 5, 0],
+          [6, 1, group, 385, 0]
+        ]
+      ]
     )
   t.false(awaitsMotion({ layers: ALONE, screens, polls: pollsIn(1), deadline: 2500 }))
   t.true(awaitsMotion({ layers: ALONE, screens, polls: pollsIn(2), deadline: 2500 }))
@@ -1051,8 +1065,22 @@ test('the late read follows nothing moving in step with a box leaving the same c
 test('the late read keeps following a reveal that shares its clip with a ticker but moves at its own pace', t => {
   const screens = lastScreenWith({ rects: [hiddenRect(0, 0)] })
   const polls = peerPolls(
-    [0, [trackedRect(0, 0.1, 1, 600, 900)], [[5, 0.9, 1, 20, 0]]],
-    [100, [trackedRect(0, 0.3, 1, 400, 700)], [[5, 0.85, 1, 5, 0]]]
+    [
+      0,
+      [trackedRect(0, 0.1, 1, 600, 900)],
+      [
+        [5, 0.9, 1, 20, 0],
+        [6, 1, 1, 400, 0]
+      ]
+    ],
+    [
+      100,
+      [trackedRect(0, 0.3, 1, 400, 700)],
+      [
+        [5, 0.85, 1, 5, 0],
+        [6, 1, 1, 385, 0]
+      ]
+    ]
   )
   t.true(awaitsMotion({ layers: ALONE, screens, polls, deadline: 2500 }))
 })
@@ -1145,4 +1173,19 @@ test('the late read keeps following a reveal moving in step with a box shown in 
     [100, [trackedRect(0, 0.15, 1, 285, 885)], [[5, 1, 1, 5, 0]]]
   )
   t.true(awaitsMotion({ layers: ALONE, screens, polls, deadline: 2500 }))
+})
+
+test('the late read keeps following a box that takes the place of one leaving the same clip, as a text roll or a stepping slide does', t => {
+  const screens = lastScreenWith({ rects: [hiddenRect(0, 0)] })
+  const swap = peerPolls(
+    [0, [trackedRect(0, 0.1, 1, 300, 900)], [[5, 0.9, 1, 20, 0]]],
+    [100, [trackedRect(0, 0.15, 1, 285, 885)], [[5, 0.85, 1, 5, 0]]]
+  )
+  const shownThenLeaving = peerPolls(
+    [0, [trackedRect(0, 0.1, 1, 300, 900)], [[5, 1, 1, 30, 0]]],
+    [100, [trackedRect(0, 0.15, 1, 285, 885)], [[5, 1, 1, 15, 0]]],
+    [200, [trackedRect(0, 0.2, 1, 270, 870)], [[5, 0.9, 1, 0, 0]]]
+  )
+  t.true(awaitsMotion({ layers: ALONE, screens, polls: swap, deadline: 2500 }))
+  t.true(awaitsMotion({ layers: ALONE, screens, polls: shownThenLeaving, deadline: 2500 }))
 })

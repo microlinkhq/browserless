@@ -491,30 +491,38 @@ const velocityOf = (before, now) => {
   return elapsed > 0 ? [(now.x - before.x) / elapsed, (now.y - before.y) / elapsed] : null
 }
 
-const leavingVelocities = polls => {
-  const leaving = []
+const peerMotions = polls => {
+  const motions = []
   polls.forEach(({ peers = [], trackedAt }, position) => {
     if (position === 0) return
-    const before = new Map(
-      (polls[position - 1].peers ?? []).map(([index, ...peer]) => [index, peer])
-    )
+    const before = new Map((polls[position - 1].peers ?? []).map(([id, ...peer]) => [id, peer]))
     const beforeAt = polls[position - 1].trackedAt
-    for (const [index, share, group, x, y] of peers) {
-      const [beforeShare, , beforeX, beforeY] = before.get(index) ?? []
-      if (!(share < beforeShare - MIN_SHARE_GAIN)) continue
+    for (const [id, share, group, x, y] of peers) {
+      const [beforeShare, , beforeX, beforeY] = before.get(id) ?? []
       const velocity = velocityOf(
         { x: beforeX, y: beforeY, frameAt: beforeAt },
         { x, y, frameAt: trackedAt }
       )
-      if (velocity && Math.hypot(...velocity) > MIN_MOTION_SPEED) leaving.push({ group, velocity })
+      if (!velocity || !(Math.hypot(...velocity) > MIN_MOTION_SPEED)) continue
+      const leaving = share < beforeShare - MIN_SHARE_GAIN
+      const shown = share >= 1 - SHARE_NOISE && beforeShare >= 1 - SHARE_NOISE
+      if (leaving || shown) motions.push({ id, group, velocity, leaving })
     }
   })
-  return leaving
+  return motions
 }
 
 const movesWith = (velocity, other) =>
   Math.hypot(velocity[0] - other[0], velocity[1] - other[1]) <=
   Math.hypot(...other) * SAME_VELOCITY_TOLERANCE
+
+const movesWithALoop = (motions, group, velocity) => {
+  const inStep = motions.filter(peer => peer.group === group && movesWith(velocity, peer.velocity))
+  const idsWhere = isLeaving =>
+    new Set(inStep.filter(({ leaving }) => leaving === isLeaving).map(({ id }) => id))
+  const shown = idsWhere(false)
+  return [...idsWhere(true)].some(id => [...shown].some(other => other !== id))
+}
 
 const awaitsMotion = ({ layers = [], screens = [], polls = [], deadline = Infinity }) => {
   if (!screens.length || !polls.length) return false
@@ -535,14 +543,11 @@ const awaitsMotion = ({ layers = [], screens = [], polls = [], deadline = Infini
     ...reads
   ])
   const looping = loopingGroups([...screenReads, ...reads])
-  const leaving = leavingVelocities(polls)
+  const motions = peerMotions(polls)
   const isInLoop = (index, group) => {
     const records = samples.get(index) ?? []
     const velocity = records.length > 1 ? velocityOf(records.at(-2), records.at(-1)) : null
-    return (
-      velocity !== null &&
-      leaving.some(peer => peer.group === group && movesWith(velocity, peer.velocity))
-    )
+    return velocity !== null && movesWithALoop(motions, group, velocity)
   }
   const landed = new Set(
     screens.flatMap(({ rects = [] }) =>
