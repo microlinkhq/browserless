@@ -2067,6 +2067,33 @@ test('a page that navigates between two reads of the same extraction fails it wi
   t.is(error.code, 'EBRWSRCONTEXTCONNRESET')
 })
 
+const TALL_PAGE = '<div style="height:6000px"></div>'
+
+test('a page that navigates during an extraction is not scrolled to where the old document was', async t => {
+  const { page } = await openPage(t)
+  const other = await servePage(t, html(`<p>Other</p>${TALL_PAGE}`))
+  await page.goto(await servePage(t, html(`${HOVER_PAGE}${TALL_PAGE}`)))
+  await page.evaluate(() => window.scrollTo(0, 1234))
+  sessionHooks.set(page, session => {
+    const send = session.send
+    session.send = async (method, params) => {
+      if (method === 'DOM.pushNodesByBackendIdsToFrontend') {
+        await Promise.all([
+          page.waitForNavigation(),
+          page.evaluate(target => {
+            window.location.href = target
+          }, other)
+        ])
+      }
+      return send(method, params)
+    }
+    return session
+  })
+  await t.throwsAsync(createBrand.extract(page), { code: 'EBRWSRCONTEXTCONNRESET' })
+  await new Promise(resolve => setTimeout(resolve, 300))
+  t.is(await page.evaluate(() => window.scrollY), 0)
+})
+
 const hoverOf = async (t, page, body) => {
   await page.goto(await servePage(t, html(body)))
   const { components } = await createBrand.extract(page)
@@ -2372,13 +2399,14 @@ test('a page with so many inserted rules that CSS.enable outlasts the deadline r
   t.is(colors.primary, '#533AFD')
 })
 
-test('a page that navigates between marking the document and the first read fails the extraction', async t => {
+test('a page that navigates between marking the document and the first read fails the extraction, and the new document keeps its scroll', async t => {
   const { page } = await openPage(t)
   const other = await servePage(
     t,
-    html('<a class="button" href="/y" style="background:#E11D48">Other</a>')
+    html(`<a class="button" href="/y" style="background:#E11D48">Other</a>${TALL_PAGE}`)
   )
-  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  await page.goto(await servePage(t, html(`${HOVER_PAGE}${TALL_PAGE}`)))
+  await page.evaluate(() => window.scrollTo(0, 1234))
   const isolated = page.mainFrame().isolatedRealm()
   const evaluate = isolated.evaluate
   let navigated = false
@@ -2399,6 +2427,8 @@ test('a page that navigates between marking the document and the first read fail
   })
   const error = await t.throwsAsync(createBrand.extract(page))
   t.is(error.code, 'EBRWSRCONTEXTCONNRESET')
+  await new Promise(resolve => setTimeout(resolve, 300))
+  t.is(await page.evaluate(() => window.scrollY), 0)
 })
 
 test('a late page read that never answers still returns what the screens showed, marked partial', async t => {

@@ -413,7 +413,10 @@ module.exports = function createPaint () {
     for (const animation of animationsOf(element, pseudo)) {
       if (animation.currentTime === null || !animation.effect) continue
       const isShownAsIs = isFinished(animation) || addsAtEnd(animation)
-      const keyframe = Object.assign({}, ...lastKeyframesOf(animation))
+      const keyframe = Object.assign(
+        {},
+        ...(isShownAsIs ? animation.effect.getKeyframes() : lastKeyframesOf(animation))
+      )
       for (const property of SETTLED_PROPERTIES) {
         if (!(property in keyframe)) continue
         if (isShownAsIs) delete ends[property]

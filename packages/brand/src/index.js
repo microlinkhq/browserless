@@ -118,8 +118,9 @@ const run = async (
     realm(page).evaluate(inMarkedDocument(fn, { ...options, ...extra }))
   const readDocument = async (fn, extra) => {
     const value = await evaluateMarked(fn, extra)
-    if (value === DOCUMENT_REPLACED) throw contextDisconnected()
-    return value
+    if (value !== DOCUMENT_REPLACED) return value
+    replaced = true
+    throw contextDisconnected()
   }
   let replaced = false
   const step = async promise => {
@@ -139,11 +140,13 @@ const run = async (
   await step(evaluate(renderDeferred))
   const home = await step(evaluate(() => ({ top: window.scrollY, left: window.scrollX })))
   cleanups.push(() =>
-    realm(page).evaluate(forgetScrollingLayers, {
-      ...options,
-      home,
-      waitsForRest: !isAbandoned()
-    })
+    replaced
+      ? undefined
+      : realm(page).evaluate(forgetScrollingLayers, {
+        ...options,
+        home,
+        waitsForRest: !isAbandoned()
+      })
   )
   await step(readDocument(findScrollingLayers))
   const raw = (await step(readDocument(collect))) ?? EMPTY_RAW

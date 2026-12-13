@@ -850,6 +850,7 @@ test('a finished animation is read as its fill shows it, whichever way and howev
     <p id="flipped" style="color:#000000;animation:flip 1ms linear 2 alternate-reverse forwards">text</p>
     <p id="halfway" style="color:#000000;animation:flip 1ms linear 2.5 alternate forwards">text</p>
     <p id="started" style="color:#000000">text</p>
+    <p id="partial" style="color:#000000;animation:low 100s linear paused">text</p>
     <div style="color:#000000;animation:low 100s linear paused, flip 1ms linear reverse forwards"><p id="above">text</p></div>
     <div style="color:#000000;animation:low 100s linear paused, flip 1ms linear 2.5 alternate forwards"><p id="aboveHalfway">text</p></div>`,
     `<style>
@@ -865,6 +866,9 @@ test('a finished animation is read as its fill shows it, whichever way and howev
       direction: 'alternate',
       fill: 'forwards'
     })
+    document
+      .getElementById('partial')
+      .animate([{ color: '#00FF00' }, {}], { duration: 1, direction: 'reverse', fill: 'forwards' })
     return Promise.all(
       document
         .getAnimations()
@@ -881,6 +885,7 @@ test('a finished animation is read as its fill shows it, whichever way and howev
       'flipped',
       'halfway',
       'started',
+      'partial',
       'above',
       'aboveHalfway'
     ]
@@ -895,6 +900,7 @@ test('a finished animation is read as its fill shows it, whichever way and howev
     flipped: '#0000FF',
     halfway: '#008080',
     started: '#0000FF',
+    partial: '#00FF00',
     above: '#00FF00',
     aboveHalfway: '#008080'
   })
