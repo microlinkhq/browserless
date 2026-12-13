@@ -2146,9 +2146,16 @@ test('a pseudo-element painted under a control that forms no stacking context do
   t.is(primary.background, '#533AFD')
 })
 
-test('a page that rewrites itself with document.open between two reads fails the extraction with EBRWSRCONTEXTCONNRESET', async t => {
+test('a page that rewrites itself with document.open between two reads fails the extraction with EBRWSRCONTEXTCONNRESET, and keeps none of its globals', async t => {
   const { page } = await openPage(t)
-  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  await page.goto(
+    await servePage(
+      t,
+      html(
+        `${HOVER_PAGE}<div style="position:fixed;inset:0;overflow:hidden"><div style="height:3000px">${LOREM}</div></div>${TALL_PAGE}`
+      )
+    )
+  )
   sessionHooks.set(page, session => {
     const send = session.send
     session.send = async (method, params) => {
@@ -2166,6 +2173,11 @@ test('a page that rewrites itself with document.open between two reads fails the
   })
   const error = await t.throwsAsync(createBrand.extract(page))
   t.is(error.code, 'EBRWSRCONTEXTCONNRESET')
+  const leftovers = await page
+    .mainFrame()
+    .isolatedRealm()
+    .evaluate(() => Object.keys(globalThis).filter(key => key.includes(':scrolling-')))
+  t.deepEqual(leftovers, [])
 })
 
 test('an opaque pseudo-element in normal stacking order is the hover fill of a control without a stacking context', async t => {
@@ -2397,6 +2409,45 @@ test('a page with so many inserted rules that CSS.enable outlasts the deadline r
   t.log(`settled after ${Date.now() - started}ms`)
   t.true(partial)
   t.is(colors.primary, '#533AFD')
+})
+
+test('a page that navigates while a read is running is not scrolled to where the old document was', async t => {
+  const { page } = await openPage(t)
+  const other = await servePage(t, html(`<p>Other</p>${TALL_PAGE}`))
+  await page.goto(
+    await servePage(
+      t,
+      html(
+        `<div style="position:fixed;inset:0;overflow:hidden"><div style="height:3000px">${LOREM}</div></div>${TALL_PAGE}`
+      )
+    )
+  )
+  await page.evaluate(() => window.scrollTo(0, 1234))
+  const isolated = page.mainFrame().isolatedRealm()
+  const evaluate = isolated.evaluate
+  const homes = []
+  let navigated = false
+  isolated.evaluate = function (script, ...rest) {
+    if (script.name === 'forgetScrollingLayers') homes.push(rest[0].home)
+    if (navigated || typeof script !== 'string' || !script.includes('scrolling-probe')) {
+      return evaluate.call(this, script, ...rest)
+    }
+    navigated = true
+    const reading = evaluate.call(
+      this,
+      `new Promise(resolve => setTimeout(resolve, 500)).then(() => ${script})`,
+      ...rest
+    )
+    page.evaluate(target => {
+      window.location.href = target
+    }, other)
+    return reading
+  }
+  t.teardown(() => {
+    isolated.evaluate = evaluate
+  })
+  await t.throwsAsync(createBrand.extract(page), { code: 'EBRWSRCONTEXTCONNRESET' })
+  t.deepEqual(homes, [null])
 })
 
 test('a page that navigates between marking the document and the first read fails the extraction, and the new document keeps its scroll', async t => {

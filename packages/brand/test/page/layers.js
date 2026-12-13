@@ -271,3 +271,44 @@ test('forgetting the probe scrolls home again when the page answers that scroll 
   await new Promise(resolve => setTimeout(resolve, GLIDE_MS))
   t.is(await page.evaluate(() => window.scrollY), 0)
 })
+
+test('forgetting the probe leaves the scroll alone once its time is up, even when a blocked page wakes it late', async t => {
+  const { page } = await openDocument(
+    t,
+    `<div style="height:5000px"></div>
+    <script>
+      window.scrollTo(0, 1000)
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        window.addEventListener('scroll', () => {
+          const blockedUntil = Date.now() + 1100
+          while (Date.now() < blockedUntil) {}
+          window.scrollTo(0, 500)
+        }, { once: true })
+      }))
+    </script>`
+  )
+  await page.waitForFunction(() => window.scrollY === 1000)
+  await new Promise(resolve => setTimeout(resolve, 100))
+  await page.evaluate(
+    `(${forgetScrollingLayers})({ documentKey: '${KEY}', home: { top: 0, left: 0 }, waitsForRest: true })`
+  )
+  t.is(await page.evaluate(() => window.scrollY), 500)
+})
+
+test('forgetting the probe of a replaced document deletes its globals and leaves the scroll at once', async t => {
+  const { page } = await openDocument(
+    t,
+    `<div style="height:5000px"></div>
+    <script>
+      ;(function drift () {
+        window.scrollBy(0, 1)
+        requestAnimationFrame(drift)
+      })()
+    </script>`
+  )
+  const started = Date.now()
+  await page.evaluate(
+    `(${forgetScrollingLayers})({ documentKey: '${KEY}', home: null, waitsForRest: true })`
+  )
+  t.true(Date.now() - started < 500, `took ${Date.now() - started}ms`)
+})

@@ -458,7 +458,10 @@ module.exports = function createPaint () {
     const hold = target.animate(animation.effect.getKeyframes(), {
       ...animation.effect.getTiming(),
       pseudoElement,
-      composite
+      composite,
+      timeline: animation.timeline,
+      rangeStart: animation.rangeStart,
+      rangeEnd: animation.rangeEnd
     })
     hold.pause()
     hold.currentTime = animation.currentTime
@@ -576,29 +579,35 @@ module.exports = function createPaint () {
 
   const readAtColorEnd = (animations, style, ends) => {
     const seeked = []
+    const resumeAt = []
     const holds = []
     const layers = heldLayers()
-    for (const animation of animations) {
-      if (layers.isAbove(animation)) {
-        holds.push(isFinished(animation) ? holdAsShown(animation) : holdAtLastKeyframe(animation))
-      } else if (isFinished(animation)) {
-        continue
-      } else if (addsAtEnd(animation)) {
-        seeked.push(animation)
-      } else {
-        holds.push(holdAtLastKeyframe(animation))
-        layers.start(animation)
+    try {
+      for (const animation of animations) {
+        if (layers.isAbove(animation)) {
+          holds.push(isFinished(animation) ? holdAsShown(animation) : holdAtLastKeyframe(animation))
+        } else if (isFinished(animation)) {
+          continue
+        } else if (addsAtEnd(animation)) {
+          seeked.push(animation)
+        } else {
+          holds.push(holdAtLastKeyframe(animation))
+          layers.start(animation)
+        }
       }
+      for (const animation of seeked) {
+        resumeAt.push(animation.currentTime)
+        animation.currentTime = lastKeyframeTime(animation)
+      }
+      for (const property of COLOR_DEPENDENT_PROPERTIES) {
+        if (!(property in ends)) ends[property] = style[property]
+      }
+    } finally {
+      for (const hold of holds) hold.cancel()
+      resumeAt.forEach((time, index) => {
+        seeked[index].currentTime = time
+      })
     }
-    const resumeAt = seeked.map(animation => animation.currentTime)
-    for (const animation of seeked) animation.currentTime = lastKeyframeTime(animation)
-    for (const property of COLOR_DEPENDENT_PROPERTIES) {
-      if (!(property in ends)) ends[property] = style[property]
-    }
-    for (const hold of holds) hold.cancel()
-    seeked.forEach((animation, index) => {
-      animation.currentTime = resumeAt[index]
-    })
   }
 
   const settledStyle = (element, pseudo = null) => {

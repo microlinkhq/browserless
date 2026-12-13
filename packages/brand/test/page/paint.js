@@ -906,6 +906,81 @@ test('a finished animation is read as its fill shows it, whichever way and howev
   })
 })
 
+test('a finished scroll-driven animation above a held one is held on its own timeline', async t => {
+  const { page, run } = await openDocument(
+    t,
+    `<div style="color:#000000;animation:low 100s linear paused, flip linear both;animation-timeline:auto, scroll()"><p id="scrolled">text</p></div>
+    <div style="color:#000000;animation:low 100s linear paused, flip linear both;animation-timeline:auto, scroll();animation-range:normal, 0% 50%"><p id="ranged">text</p></div>
+    <div style="height:5000px"></div>`,
+    `<style>
+      @keyframes flip { from { color: #00FF00 } to { color: #0000FF } }
+      @keyframes low { from { color: #000000 } to { color: #FF0000 } }
+    </style>`
+  )
+  await page.evaluate(async () => {
+    const scrollable = document.documentElement.scrollHeight - window.innerHeight
+    window.scrollTo(0, scrollable * 0.75)
+    await new Promise(resolve =>
+      window.requestAnimationFrame(() => window.requestAnimationFrame(resolve))
+    )
+  })
+  const read = await run((_, { createPaint, toHex }) => {
+    const { settledStyle } = createPaint()
+    const states = document.getAnimations().map(({ playState }) => playState)
+    const of = id => settledStyle(document.getElementById(id)).color
+    const live = id => window.getComputedStyle(document.getElementById(id)).color
+    return {
+      states,
+      scrolled: of('scrolled') === live('scrolled'),
+      ranged: of('ranged'),
+      left: document.getAnimations().length
+    }
+  })
+  t.deepEqual(read, {
+    states: ['paused', 'running', 'paused', 'finished'],
+    scrolled: false,
+    ranged: 'rgb(0, 0, 255)',
+    left: 4
+  })
+})
+
+test('a read that throws midway cancels the holds it made and puts back what it moved', async t => {
+  const { run } = await openDocument(
+    t,
+    '<div style="color:#000000;animation:low 100s linear paused"><p id="inside" style="animation:lift 100s linear paused;animation-delay:-50s;animation-composition:add">text</p></div>',
+    `<style>
+      @keyframes low { from { color: #000000 } to { color: #FF0000 } }
+      @keyframes lift { from { color: rgb(0, 20, 0) } to { color: rgb(0, 0, 100) } }
+    </style>`
+  )
+  const read = await run((_, { createPaint }) => {
+    const { settledStyle } = createPaint()
+    const times = () => document.getAnimations().map(({ currentTime }) => currentTime)
+    const before = times()
+    const getComputedStyle = window.getComputedStyle
+    window.getComputedStyle = (...args) =>
+      new Proxy(getComputedStyle(...args), {
+        get: (style, property) => {
+          if (property === 'boxShadow') throw new Error('read failed')
+          return style[property]
+        }
+      })
+    let message = null
+    try {
+      settledStyle(document.getElementById('inside'))
+    } catch (error) {
+      message = error.message
+    }
+    window.getComputedStyle = getComputedStyle
+    return {
+      message,
+      same: JSON.stringify(times()) === JSON.stringify(before),
+      left: document.getAnimations().length
+    }
+  })
+  t.deepEqual(read, { message: 'read failed', same: true, left: 2 })
+})
+
 test('a color animation that already finished is read without being replayed', async t => {
   const { page, run } = await openDocument(
     t,

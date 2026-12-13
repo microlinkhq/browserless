@@ -125,6 +125,7 @@ const run = async (
   let replaced = false
   const step = async promise => {
     const value = await promise.catch(error => {
+      if (isContextDestroyed(error)) replaced = true
       throw replaced ? contextDisconnected() : error
     })
     if (isAbandoned()) throw new Error('Brand extraction abandoned')
@@ -140,13 +141,11 @@ const run = async (
   await step(evaluate(renderDeferred))
   const home = await step(evaluate(() => ({ top: window.scrollY, left: window.scrollX })))
   cleanups.push(() =>
-    replaced
-      ? undefined
-      : realm(page).evaluate(forgetScrollingLayers, {
-        ...options,
-        home,
-        waitsForRest: !isAbandoned()
-      })
+    realm(page).evaluate(forgetScrollingLayers, {
+      ...options,
+      home: replaced ? null : home,
+      waitsForRest: !isAbandoned()
+    })
   )
   await step(readDocument(findScrollingLayers))
   const raw = (await step(readDocument(collect))) ?? EMPTY_RAW
