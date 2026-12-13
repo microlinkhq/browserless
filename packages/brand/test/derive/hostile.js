@@ -76,26 +76,22 @@ const deriveAll = (text, family) => {
   )
 }
 
-test('no page-controlled string makes derive super-linear', t => {
-  const slow = []
-  for (const prefix of TOKENS) {
-    for (const repeated of TOKENS) {
-      const unit = toUnit(prefix, repeated)
-      for (const wrap of WRAPPERS) {
+for (const wrap of WRAPPERS) {
+  test(`no page-controlled string makes derive super-linear in ${wrap('X')}`, t => {
+    const slow = []
+    for (const prefix of TOKENS) {
+      for (const repeated of TOKENS) {
+        const unit = toUnit(prefix, repeated)
         const { linear, detail } = growthOf(scale => {
           const sheet = toSheet(wrap(unit), scale)
           return () => deriveAll(sheet, unit)
         })
-        if (!linear) {
-          slow.push(
-            `${JSON.stringify(prefix)} + ${JSON.stringify(repeated)} in ${wrap('X')}: ${detail}`
-          )
-        }
+        if (!linear) slow.push(`${JSON.stringify(prefix)} + ${JSON.stringify(repeated)}: ${detail}`)
       }
     }
-  }
-  t.deepEqual(slow, [])
-})
+    t.deepEqual(slow, [])
+  })
+}
 
 test('a 2 MB sheet of font faces with hundreds of sources each is cut at the face cap', t => {
   const face = `@font-face{font-family:a;src:${Array.from({ length: 280 }, () => 'url(a)').join(

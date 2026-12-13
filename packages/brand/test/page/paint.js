@@ -737,19 +737,25 @@ test('a color animation that adds to the color under it is read at its last keyf
 test('a color animation that already finished is read without being replayed', async t => {
   const { page, run } = await openDocument(
     t,
-    '<p id="done" style="color:#FF0000;border:2px solid;animation:shift 1ms linear forwards">text</p>',
+    `<p id="done" style="color:#FF0000;border:2px solid;animation:shift 1ms linear forwards">text</p>
+    <p id="added" style="color:#FF0000;border:2px solid;animation:shift 1ms linear forwards;animation-composition:add">text</p>`,
     '<style>@keyframes shift { to { color: #0000FF } }</style>'
   )
   await page.evaluate(async () => {
-    const [animation] = document.getElementById('done').getAnimations()
-    await animation.finished
+    const elements = ['done', 'added'].map(id => document.getElementById(id))
+    const animations = elements.flatMap(element => element.getAnimations())
+    await Promise.all(animations.map(animation => animation.finished))
+    await new Promise(resolve =>
+      window.requestAnimationFrame(() => window.requestAnimationFrame(resolve))
+    )
     window.finishes = 0
-    animation.addEventListener('finish', () => window.finishes++)
-    document.getElementById('done').addEventListener('animationend', () => window.finishes++)
+    for (const animation of animations) { animation.addEventListener('finish', () => window.finishes++) }
+    for (const element of elements) { element.addEventListener('animationend', () => window.finishes++) }
   })
   const read = await run((_, { createPaint }) => {
     const { settledStyle, textPaint, toHex } = createPaint()
     const style = settledStyle(document.getElementById('done'))
+    settledStyle(document.getElementById('added'))
     return { text: textPaint(style), border: toHex(style.borderTopColor) }
   })
   await page.evaluate(
