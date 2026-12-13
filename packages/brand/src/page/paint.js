@@ -388,11 +388,20 @@ module.exports = function createPaint () {
         .filter(({ effect }) => effect?.target === element && effect.pseudoElement === pseudo)
       : element.getAnimations()
 
+  const ADDING_COMPOSITES = new Set(['add', 'accumulate'])
+
+  const lastKeyframesOf = animation =>
+    animation.effect.getKeyframes().filter(keyframe => keyframe.computedOffset === 1)
+
+  const addsAtEnd = animation =>
+    ADDING_COMPOSITES.has(animation.effect.composite) ||
+    lastKeyframesOf(animation).some(keyframe => ADDING_COMPOSITES.has(keyframe.composite))
+
   const animationEnds = (element, pseudo) => {
     const ends = {}
     for (const animation of animationsOf(element, pseudo)) {
-      if (animation.currentTime === null) continue
-      const keyframe = animation.effect?.getKeyframes().at(-1) ?? {}
+      if (animation.currentTime === null || !animation.effect || addsAtEnd(animation)) continue
+      const keyframe = Object.assign({}, ...lastKeyframesOf(animation))
       for (const property of SETTLED_PROPERTIES) {
         if (property in keyframe) ends[property] = keyframe[property]
       }
@@ -421,6 +430,14 @@ module.exports = function createPaint () {
     }
     const span = duration.to('percent').value
     return window.CSS.percent(reversed ? SEEK_INSIDE_PERCENT : span - SEEK_INSIDE_PERCENT)
+  }
+
+  const holdAtLastKeyframe = animation => {
+    const keyframe = Object.assign({}, ...lastKeyframesOf(animation), { offset: null })
+    const { target, pseudoElement } = animation.effect
+    const hold = target.animate([keyframe, keyframe], { duration: 1, fill: 'both', pseudoElement })
+    hold.pause()
+    return hold
   }
 
   const forThisTask = compute => {
@@ -495,21 +512,21 @@ module.exports = function createPaint () {
 
   const transitionsUnderTarget = forThisTask(() => new Map())
 
-  const seekStartsTransitions = ({ effect }) => {
+  const holdStartsTransitions = ({ effect }) => {
     if (effect.pseudoElement !== null) return false
     const known = transitionsUnderTarget()
     if (!known.has(effect.target)) known.set(effect.target, transitionsUnder(effect.target))
     return known.get(effect.target)
   }
 
-  const SEEKABLE_STATES = new Set(['running', 'paused'])
+  const SHOWN_STATES = new Set(['running', 'paused'])
 
-  const isSeekable = animation =>
-    SEEKABLE_STATES.has(animation.playState) &&
+  const isHoldable = animation =>
+    SHOWN_STATES.has(animation.playState) &&
     animation.currentTime !== null &&
-    !seekStartsTransitions(animation)
+    !holdStartsTransitions(animation)
 
-  const colorAnimations = () => pageColorAnimations().filter(isSeekable)
+  const colorAnimations = () => pageColorAnimations().filter(isHoldable)
 
   const inheritsFrom = (element, target) => {
     for (let node = element; node; node = parentOf(node)) {
@@ -526,12 +543,15 @@ module.exports = function createPaint () {
     )
 
   const readAtColorEnd = (animations, style, ends) => {
-    const resumeAt = animations.map(animation => animation.currentTime)
-    for (const animation of animations) animation.currentTime = lastKeyframeTime(animation)
+    const seeked = animations.filter(addsAtEnd)
+    const resumeAt = seeked.map(animation => animation.currentTime)
+    for (const animation of seeked) animation.currentTime = lastKeyframeTime(animation)
+    const holds = animations.filter(animation => !addsAtEnd(animation)).map(holdAtLastKeyframe)
     for (const property of COLOR_DEPENDENT_PROPERTIES) {
       if (!(property in ends)) ends[property] = style[property]
     }
-    animations.forEach((animation, index) => {
+    for (const hold of holds) hold.cancel()
+    seeked.forEach((animation, index) => {
       animation.currentTime = resumeAt[index]
     })
   }

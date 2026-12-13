@@ -338,7 +338,7 @@ test('a color animating on an ancestor is read at its end on the text that inher
   t.not(read.stillAnimating, 'rgb(0, 0, 255)')
 })
 
-test('reading a style seeks only the color animations it inherits from', async t => {
+test('reading a style holds only the color animations it inherits from', async t => {
   const { run } = await openDocument(
     t,
     `<p id="other" style="animation:shift 100s linear">text</p>
@@ -350,30 +350,27 @@ test('reading a style seeks only the color animations it inherits from', async t
       .both::before, .both::after { content: 'x'; animation: shift 100s linear }
     </style>`
   )
-  const seeks = await run((_, { createPaint }) => {
-    const { set } = Object.getOwnPropertyDescriptor(window.Animation.prototype, 'currentTime')
-    const seeks = []
-    Object.defineProperty(window.Animation.prototype, 'currentTime', {
-      configurable: true,
-      get: Object.getOwnPropertyDescriptor(window.Animation.prototype, 'currentTime').get,
-      set (value) {
-        seeks.push(`${this.effect.target.id}${this.effect.pseudoElement ?? ''}`)
-        set.call(this, value)
-      }
-    })
+  const holds = await run((_, { createPaint }) => {
+    const animate = window.Element.prototype.animate
+    const holds = []
+    window.Element.prototype.animate = function (keyframes, options) {
+      holds.push(`${this.id}${options.pseudoElement ?? ''}`)
+      return animate.call(this, keyframes, options)
+    }
     const { settledStyle } = createPaint()
-    const seeksOf = (id, pseudo) => {
-      seeks.length = 0
+    const holdsOf = (id, pseudo) => {
+      holds.length = 0
       settledStyle(document.getElementById(id), pseudo)
-      return [...new Set(seeks)]
+      return [...new Set(holds)]
     }
     return {
-      plain: seeksOf('plain'),
-      marked: seeksOf('marked'),
-      before: seeksOf('marked', '::before')
+      plain: holdsOf('plain'),
+      marked: holdsOf('marked'),
+      before: holdsOf('marked', '::before'),
+      left: document.getAnimations().length
     }
   })
-  t.deepEqual(seeks, { plain: [], marked: [], before: ['marked::before'] })
+  t.deepEqual(holds, { plain: [], marked: [], before: ['marked::before'], left: 5 })
 })
 
 test('a scroll-driven color animation is read at its last keyframe and left where the scroll puts it', async t => {
@@ -639,6 +636,102 @@ test('slotted text takes its color from the slot it renders in', async t => {
     }
   })
   t.deepEqual(read, { own: '#533AFD', nested: '#533AFD', textStyle: '#533AFD' })
+})
+
+test('a stepped or very short color animation is read at its last keyframe, and left where it was', async t => {
+  const { run } = await openDocument(
+    t,
+    `<p id="stepped" style="color:#FF0000;border:2px solid;-webkit-text-fill-color:currentcolor;animation:shift 100s steps(1, end) paused">text</p>
+    <p id="short" style="color:#FF0000;border:2px solid;animation:shift 1ms linear paused">text</p>
+    <p id="stepwise" style="color:#FF0000;border:2px solid;animation:stepwise 100s linear paused">text</p>
+    <div id="parent" style="color:#FF0000;animation:shift 100s steps(1, end) paused"><span id="child">text</span></div>`,
+    `<style>
+      @keyframes shift { to { color: #0000FF } }
+      @keyframes stepwise { 50% { color: #00FF00 } 100% { color: #0000FF; animation-timing-function: steps(1, end) } 100% { border-top-color: #00FF00; animation-timing-function: linear } }
+    </style>`
+  )
+  const read = await run((_, { createPaint }) => {
+    const { settledStyle, textPaint, toHex } = createPaint()
+    const of = id => {
+      const style = settledStyle(document.getElementById(id))
+      return {
+        text: textPaint(style),
+        border: toHex(style.borderTopColor)
+      }
+    }
+    const result = {
+      stepped: of('stepped'),
+      short: of('short'),
+      stepwise: of('stepwise'),
+      child: of('child').text
+    }
+    result.shown = toHex(window.getComputedStyle(document.getElementById('stepped')).color)
+    result.times = document.getAnimations().map(animation => animation.currentTime)
+    return result
+  })
+  t.deepEqual(read, {
+    stepped: { text: '#0000FF', border: '#0000FF' },
+    short: { text: '#0000FF', border: '#0000FF' },
+    stepwise: { text: '#0000FF', border: '#00FF00' },
+    child: '#0000FF',
+    shown: '#FF0000',
+    times: [0, 0, 0, 0]
+  })
+})
+
+test('an animation with two last keyframes is read at both', async t => {
+  const { run } = await openDocument(
+    t,
+    '<p id="split" style="color:#FF0000;opacity:1;animation:split 100s linear paused">text</p>',
+    `<style>
+      @keyframes split {
+        100% { opacity: 0.5; animation-timing-function: steps(1, end) }
+        100% { color: #0000FF; animation-timing-function: linear }
+      }
+    </style>`
+  )
+  const read = await run((_, { createPaint }) => {
+    const { settledStyle } = createPaint()
+    const style = settledStyle(document.getElementById('split'))
+    return {
+      frames: document
+        .getAnimations()[0]
+        .effect.getKeyframes()
+        .filter(frame => frame.computedOffset === 1).length,
+      opacity: style.opacity,
+      color: style.color
+    }
+  })
+  t.deepEqual(read, { frames: 2, opacity: '0.5', color: 'rgb(0, 0, 255)' })
+})
+
+test('a color animation that adds to the color under it is read at its last keyframe on top of that color', async t => {
+  const { run } = await openDocument(
+    t,
+    `<p id="effect" style="color:rgb(100, 0, 0);animation:shift 100s linear paused;animation-delay:-50s;animation-composition:add">text</p>
+    <p id="keyframe" style="color:rgb(100, 0, 0);animation:own 100s linear paused;animation-delay:-50s">text</p>
+    <p id="accumulated" style="color:rgb(100, 0, 0);animation:shift 100s linear paused;animation-delay:-50s;animation-composition:accumulate">text</p>`,
+    `<style>
+      @keyframes shift { from { color: rgb(0, 50, 0) } to { color: rgb(0, 0, 100) } }
+      @keyframes own { from { color: rgb(0, 50, 0) } to { color: rgb(0, 0, 100); animation-composition: add } }
+    </style>`
+  )
+  const read = await run((_, { createPaint }) => {
+    const { settledStyle } = createPaint()
+    const of = id => settledStyle(document.getElementById(id)).color
+    return {
+      effect: of('effect'),
+      keyframe: of('keyframe'),
+      accumulated: of('accumulated'),
+      times: document.getAnimations().map(animation => animation.currentTime)
+    }
+  })
+  t.deepEqual(read, {
+    effect: 'rgb(100, 0, 100)',
+    keyframe: 'rgb(100, 0, 100)',
+    accumulated: 'rgb(100, 0, 100)',
+    times: [0, 0, 0]
+  })
 })
 
 test('a color animation that already finished is read without being replayed', async t => {
