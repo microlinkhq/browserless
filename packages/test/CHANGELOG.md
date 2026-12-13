@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [15.1.0](https://github.com/microlinkhq/browserless/compare/v15.0.17...v15.1.0) (2026-12-13)
+
+### Features
+
+* **brand:** extract a page's design from what it shows ([#1122](https://github.com/microlinkhq/browserless/issues/1122)) ([15162b0](https://github.com/microlinkhq/browserless/commit/15162b00ec0513f15f9dbd3d971babff08671704))
+
 ## [15.0.17](https://github.com/microlinkhq/browserless/compare/v15.0.16...v15.0.17) (2026-12-12)
 
 **Note:** Version bump only for package @browserless/test
