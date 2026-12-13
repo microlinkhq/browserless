@@ -2662,6 +2662,26 @@ test('the page is scrolled back to where it was once the extraction ends', async
   t.is(await page.evaluate(() => window.scrollY), 1234)
 })
 
+test('an extraction cut short while it probes a scrolling layer leaves later scrolls alone', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      html(`<style>@keyframes drift { to { transform: translateY(-40px) } }</style>
+      <div style="position:fixed;inset:0;overflow:hidden">
+        <div style="height:3000px;animation:drift 0.2s linear infinite alternate">${LOREM}</div>
+      </div>
+      <div style="height:4000px"></div>`)
+    )
+  )
+  const stepped = page.waitForFunction(() => window.scrollY > 0)
+  await createBrand.extract(page, { timeout: 1000 }).catch(() => null)
+  await stepped
+  await page.evaluate(() => window.scrollTo(0, 300))
+  await new Promise(resolve => setTimeout(resolve, 1500))
+  t.is(await page.evaluate(() => window.scrollY), 300)
+})
+
 test('a page that scrolls itself back still has its first screen judged', async t => {
   const { page } = await openPage(t)
   await page.goto(await servePage(t, ghostPage(HIDDEN_LAYERS['clip-path polygon'])))

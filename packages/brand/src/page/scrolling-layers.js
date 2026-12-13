@@ -84,6 +84,7 @@ const findScrollingLayers = async ({ documentKey }) => {
     )
   window.scrollTo({ top: home.top + step, left: home.left, behavior: 'instant' })
   const after = await settle(isFollowing)
+  if (!isCurrent()) return
   window.scrollTo({ ...home, behavior: 'instant' })
   await settle((tops, index) => isStill(tops, before[index]))
   if (!isCurrent()) return
@@ -93,9 +94,10 @@ const findScrollingLayers = async ({ documentKey }) => {
   )
 }
 
-const forgetScrollingLayers = ({ documentKey }) => {
+const forgetScrollingLayers = ({ documentKey, home }) => {
   delete globalThis[`${documentKey}:scrolling-layers`]
   delete globalThis[`${documentKey}:scrolling-probe`]
+  if (home) window.scrollTo({ ...home, behavior: 'instant' })
 }
 
 module.exports = { findScrollingLayers, forgetScrollingLayers }

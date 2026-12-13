@@ -174,11 +174,30 @@ test('a probe forgotten before it scrolls never scrolls and publishes nothing', 
   t.deepEqual(await probeForgottenAfter(t, 0), { scrollTops: [], kept: false })
 })
 
-test('a probe forgotten after it scrolled goes home and publishes nothing', async t => {
-  const { scrollTops, kept } = await probeForgottenAfter(t, 150)
-  t.is(scrollTops.at(-1), 0)
-  t.true(scrollTops.length > 0)
-  t.false(kept)
+const DRIFTS = '<style>@keyframes drift { to { transform: translateY(-40px) } }</style>'
+const DRIFTING = '<div id="content" style="animation:drift 0.2s linear infinite alternate">'
+
+test('a probe forgotten while its scroll settles leaves the scroll to whoever forgot it', async t => {
+  const { page } = await openDocument(
+    t,
+    layerPage(`${DRIFTING}${TALL}</div>`, `${DRIFTS}${RECORDS_SCROLL}`)
+  )
+  const probing = findLayers(page)
+  await page.waitForFunction(() => window.scrollY > 0)
+  await page.evaluate(
+    `(${forgetScrollingLayers})({ documentKey: '${KEY}', home: { top: 50, left: 0 } })`
+  )
+  await probing
+  t.deepEqual(
+    await page.evaluate(
+      key => ({
+        scrollY: window.scrollY,
+        kept: `${key}:scrolling-layers` in globalThis || `${key}:scrolling-probe` in globalThis
+      }),
+      KEY
+    ),
+    { scrollY: 50, kept: false }
+  )
 })
 
 test('a deferred section with no selector of its own adds no rule', async t => {

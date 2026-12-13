@@ -20,7 +20,7 @@ const { findScrollingLayers, forgetScrollingLayers } = require('./page/scrolling
 const readCandidateStates = require('./page/read-states')
 const { recordRunningTransitions, finishForcedTransitions } = require('./page/transitions')
 const { pageScript } = require('./page/script')
-const { measureScreen, restoreScroll, candidateBoxes, probeCandidates } = require('./page/screen')
+const { measureScreen, candidateBoxes, probeCandidates } = require('./page/screen')
 const { decode } = require('./pixels/image')
 const { samplePaint, awaitsReveal } = require('./pixels/sample')
 const { planWindows, readFills, applyFills } = require('./pixels/fills')
@@ -138,8 +138,7 @@ const run = async (
   await step(evaluate(markDocument))
   await step(evaluate(renderDeferred))
   const home = await step(evaluate(() => ({ top: window.scrollY, left: window.scrollX })))
-  cleanups.push(() => realm(page).evaluate(restoreScroll, home))
-  cleanups.push(() => evaluate(forgetScrollingLayers))
+  cleanups.push(() => realm(page).evaluate(forgetScrollingLayers, { ...options, home }))
   await step(readDocument(findScrollingLayers))
   const raw = (await step(readDocument(collect))) ?? EMPTY_RAW
   let incomplete = false

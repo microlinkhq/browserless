@@ -83,8 +83,6 @@ const measureScreen = async ({ candidatesKey, top, track = [] }, { createPaint, 
   return { before, tracked, scrollY: window.scrollY, width, height, rects, unsettled }
 }
 
-const restoreScroll = ({ top, left }) => window.scrollTo({ top, left, behavior: 'instant' })
-
 const candidateBoxes = ({ candidatesKey }) =>
   (globalThis[candidatesKey] ?? []).map(element => {
     if (!element.isConnected) return null
@@ -178,4 +176,4 @@ const probeCandidates = async ({ candidatesKey, top }, { createPaint, settleScro
   return { scrollY: window.scrollY, points: (globalThis[candidatesKey] ?? []).map(pointsOf) }
 }
 
-module.exports = { settleScroll, measureScreen, restoreScroll, candidateBoxes, probeCandidates }
+module.exports = { settleScroll, measureScreen, candidateBoxes, probeCandidates }
