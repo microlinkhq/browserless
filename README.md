@@ -211,7 +211,41 @@ type: `string`<br/>
 default: `launch`<br/>
 values: `'launch'` | `'connect'`
 
-Specifies if the browser instance should be spawned using [puppeteer.launch](https://github.com/puppeteer/puppeteer/blob/v5.5.0/docs/api.md#puppeteerlaunchoptions) or [puppeteer.connect](https://github.com/puppeteer/puppeteer/blob/v5.5.0/docs/api.md#puppeteerconnectoptions).
+Use [Puppeteer launch](https://pptr.dev/api/puppeteer.puppeteernode.launch) to start Chromium,
+or [Puppeteer connect](https://pptr.dev/api/puppeteer.puppeteer.connect) to attach to Chromium you
+already control. In connect mode, pass the complete browser-level WebSocket URL as
+`browserWSEndpoint`, including its path and any required authentication query. Keep the URL in
+an environment variable and avoid logging it.
+
+```js
+const createBrowser = require('browserless')
+
+const main = async () => {
+  const browserWSEndpoint = process.env.BROWSER_WS_ENDPOINT
+  if (!browserWSEndpoint) throw new Error('BROWSER_WS_ENDPOINT is required')
+
+  const browser = createBrowser({ mode: 'connect', browserWSEndpoint })
+  try {
+    const context = await browser.createContext()
+    try {
+      const png = await context.screenshot('data:text/html,<h1>Remote Chrome</h1>')
+      console.log(png.length)
+    } finally {
+      await context.destroyContext()
+    }
+  } finally {
+    await browser.close()
+  }
+}
+
+main().catch(error => {
+  console.error('Browser connection or screenshot failed:', error.name)
+  process.exitCode = 1
+})
+```
+
+The sample uses an isolated context and leaves any existing tabs in place. It was verified with
+local Chrome and a disposable [Cloudbrowser virtual browser](https://cloudbrowser.tv/virtual-browser).
 
 ##### timeout
 
@@ -297,7 +331,8 @@ This method is an implementation detail, normally you don't need to call it.
 
 ### .close()
 
-Closes the internal browser.
+Closes a browser started in launch mode. In connect mode, it disconnects the client and leaves the
+external browser running. Call `destroyContext()` on each context you created before disconnecting.
 
 A call whose function has not returned yet rejects with an `AbortError` instead of retrying. An error that would not have been retried reaches the caller unchanged.
 
