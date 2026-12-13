@@ -38,7 +38,11 @@ const TOKENS = [
   '@media ',
   'transition:',
   '__',
-  'Fallback'
+  'Fallback',
+  '@import ',
+  'layer(',
+  'supports(',
+  'print'
 ]
 
 const WRAPPERS = [
@@ -47,7 +51,8 @@ const WRAPPERS = [
   unit => `@font-face{font-family:a;src:${unit}}`,
   unit => `@font-face{font-family:a;src:"${unit}"}`,
   unit => `@font-face{font-family:${unit};src:url(a.woff2)}`,
-  unit => `@media ${unit}{a{color:red}}`
+  unit => `@media ${unit}{a{color:red}}`,
+  unit => `@import url(a.css) ${unit};@media print{${unit}}`
 ]
 
 const toUnit = (prefix, repeated) =>

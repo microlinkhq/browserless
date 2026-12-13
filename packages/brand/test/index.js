@@ -2419,7 +2419,7 @@ test('stylesheets and queries for print only add no breakpoint', async t => {
   const width = px => `@media (min-width: ${px}px) { p { color: #111111 } }`
   const url = await serveRoutes(t, {
     '/': {
-      headers: { 'content-type': 'text/html' },
+      headers: HTML,
       body: html('<p>shown</p>').replace(
         '</head>',
         `<link rel="stylesheet" media="print" href="/linked.css">

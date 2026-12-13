@@ -164,8 +164,10 @@ test('a width nested inside a print-only query is not a breakpoint, and the quer
     @media print { a { color: red } }
     @media (min-width: 700px) { @media print { @media (min-width: 750px) { a { color: red } } } }
     @media print, screen { @media (min-width: 800px) { a { color: red } } }
+    @media print { @media print { a { color: red } } @media (min-width: 850px) { a { color: red } } }
+    print { @media (min-width: 870px) { a { color: red } } }
     @media (min-width: 900px) { a { color: red } }`
-  t.deepEqual(parseBreakpoints([css]), [700, 800, 900])
+  t.deepEqual(parseBreakpoints([css]), [700, 800, 870, 900])
 })
 
 test('font faces and transitions inside a print-only query count for nothing', t => {
@@ -192,6 +194,7 @@ test('a stylesheet loaded for print only is not read', t => {
     sheet(500, 'print'),
     sheet(550, 'only print'),
     sheet(600, ' PRINT '),
+    sheet(650, 'print,'),
     sheet(700, 'print, screen'),
     sheet(800, 'not print'),
     sheet(900, ''),
@@ -223,11 +226,15 @@ test('a stylesheet imported for print only is not read, nor what it imports', t 
         @import url(layered.css) layer(base) supports(selector(:has(a))) print;
         @import url(shown.css) screen;
         @import "both.css" print, screen;
+        "stray.css" print;
+        a { @import url(nested-rule.css) print; }
         ${WIDTH_SHEET(900)}`,
       url: base + 'site.css'
-    }
+    },
+    imported('stray.css', 950),
+    imported('nested-rule.css', 1000)
   ])
-  t.deepEqual(breakpoints, [600, 700, 800, 900])
+  t.deepEqual(breakpoints, [600, 700, 800, 900, 950, 1000])
 })
 
 test('hostile stylesheets parse in linear time', t => {
