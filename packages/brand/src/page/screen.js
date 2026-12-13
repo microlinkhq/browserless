@@ -32,6 +32,7 @@ const measureScreen = async (
   const ANIMATION_END_MARGIN_MS = 1
   const LOOPING_GROUP = -1
   const MAX_SEEK_AHEAD_MS = 5000
+  const MAX_PEERS_PER_CLIP = 50
   const layers = globalThis[`${candidatesKey}:layers`] ?? []
   const maskedIndices = new Set(masked)
   const movingAlone = new Set(alone)
@@ -82,7 +83,20 @@ const measureScreen = async (
     }
     const isClippedInView = element =>
       isInViewport(clipNow().clipAround(element, window.getComputedStyle(element)))
-    return { shownBox, groupOf, motionOf, isClippedInView }
+    const peersOf = (clipper, excluded) => {
+      const peers = []
+      for (const [index, element] of layers.entries()) {
+        if (peers.length >= MAX_PEERS_PER_CLIP) break
+        if (excluded.has(index) || !element?.isConnected || !clipper.contains(element)) continue
+        const rect = element.getBoundingClientRect()
+        if (clipNow().clipperOf(element) !== clipper) continue
+        const { share } = placeAt(element, rect)
+        peers.push([index, share, clipperIdOf(clipper), ...motionOf(element, rect).slice(1)])
+      }
+      return peers
+    }
+    const clipperOf = element => clipNow().clipperOf(element)
+    return { shownBox, groupOf, motionOf, isClippedInView, peersOf, clipperOf }
   }
   const endsSoon = animation => {
     const { delay, activeDuration } = animation.effect.getComputedTiming()
@@ -198,9 +212,21 @@ const measureScreen = async (
         : entry
     ]
   })
+  const peersOfTracked = () => {
+    const excluded = new Set(track)
+    const clips = new Set(
+      track.flatMap(index => {
+        const element = layers[index]
+        if (!maskedIndices.has(index) || !element?.isConnected) return []
+        const clipper = beforeScroll.clipperOf(element)
+        return clipper ? [clipper] : []
+      })
+    )
+    return [...clips].flatMap(clipper => beforeScroll.peersOf(clipper, excluded))
+  }
   const before = window.scrollY
   const trackedAt = document.timeline.currentTime
-  if (top === null) return { before, tracked, trackedAt }
+  if (top === null) return { before, tracked, trackedAt, peers: peersOfTracked() }
   await settleScroll(top)
   const width = window.innerWidth
   const height = window.innerHeight

@@ -445,7 +445,7 @@ const screenSharesIn = ({ rects = [], motions = [], frameAt }, groups) => {
 const LOOPING_GROUP = -1
 const MIN_TRAVEL = 1
 const MIN_MOTION_SPEED = 0.02
-const STEADY_TOLERANCE = 0.05
+const SAME_VELOCITY_TOLERANCE = 0.1
 const SETTLING_SLOWDOWN = 0.9
 
 const loopingGroups = observations => {
@@ -470,11 +470,6 @@ const speedBetween = (before, now) => {
   return elapsed > 0 ? Math.hypot(now.x - before.x, now.y - before.y) / elapsed : NaN
 }
 
-const isSteady = (first, second) =>
-  first > MIN_MOTION_SPEED &&
-  second > MIN_MOTION_SPEED &&
-  Math.abs(second / first - 1) <= STEADY_TOLERANCE
-
 const samplesOf = observations => {
   const samples = new Map()
   for (const shares of observations) {
@@ -491,19 +486,35 @@ const samplesOf = observations => {
 const speedsOf = records =>
   records.slice(1).map((record, position) => speedBetween(records[position], record))
 
-const steadyGroups = samples => {
-  const steady = new Set()
-  for (const records of samples.values()) {
-    const speeds = speedsOf(records)
-    const isSteadyAt = position =>
-      isSteady(speeds[position - 2], speeds[position - 1]) &&
-      isSteady(speeds[position - 1], speeds[position])
-    if (speeds.some((_, position) => position > 1 && isSteadyAt(position))) {
-      steady.add(records.at(-1).group)
-    }
-  }
-  return steady
+const velocityOf = (before, now) => {
+  const elapsed = now.frameAt - before.frameAt
+  return elapsed > 0 ? [(now.x - before.x) / elapsed, (now.y - before.y) / elapsed] : null
 }
+
+const leavingVelocities = polls => {
+  const leaving = []
+  polls.forEach(({ peers = [], trackedAt }, position) => {
+    if (position === 0) return
+    const before = new Map(
+      (polls[position - 1].peers ?? []).map(([index, ...peer]) => [index, peer])
+    )
+    const beforeAt = polls[position - 1].trackedAt
+    for (const [index, share, group, x, y] of peers) {
+      const [beforeShare, , beforeX, beforeY] = before.get(index) ?? []
+      if (!(share < beforeShare - MIN_SHARE_GAIN)) continue
+      const velocity = velocityOf(
+        { x: beforeX, y: beforeY, frameAt: beforeAt },
+        { x, y, frameAt: trackedAt }
+      )
+      if (velocity && Math.hypot(...velocity) > MIN_MOTION_SPEED) leaving.push({ group, velocity })
+    }
+  })
+  return leaving
+}
+
+const movesWith = (velocity, other) =>
+  Math.hypot(velocity[0] - other[0], velocity[1] - other[1]) <=
+  Math.hypot(...other) * SAME_VELOCITY_TOLERANCE
 
 const awaitsMotion = ({ layers = [], screens = [], polls = [], deadline = Infinity }) => {
   if (!screens.length || !polls.length) return false
@@ -523,7 +534,16 @@ const awaitsMotion = ({ layers = [], screens = [], polls = [], deadline = Infini
     ]),
     ...reads
   ])
-  const looping = new Set([...loopingGroups([...screenReads, ...reads]), ...steadyGroups(samples)])
+  const looping = loopingGroups([...screenReads, ...reads])
+  const leaving = leavingVelocities(polls)
+  const isInLoop = (index, group) => {
+    const records = samples.get(index) ?? []
+    const velocity = records.length > 1 ? velocityOf(records.at(-2), records.at(-1)) : null
+    return (
+      velocity !== null &&
+      leaving.some(peer => peer.group === group && movesWith(velocity, peer.velocity))
+    )
+  }
   const landed = new Set(
     screens.flatMap(({ rects = [] }) =>
       rects.filter(entry => entry[END_SHARE] >= MIN_UNMASKED_SHARE).map(([index]) => index)
@@ -558,6 +578,7 @@ const awaitsMotion = ({ layers = [], screens = [], polls = [], deadline = Infini
       isFollowed(layers[index]) &&
       !landed.has(index) &&
       !looping.has(now.group) &&
+      !isInLoop(index, now.group) &&
       (isComing(index, now, before) || (now.share >= 1 - SHARE_NOISE && isSettling(index)))
     )
   })

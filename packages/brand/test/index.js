@@ -4755,11 +4755,11 @@ for (const [name, content] of Object.entries(STILL_CONTENT)) {
 }
 
 const STYLE_TWEEN_SCRIPT = `<script>
-  const tweenStyle = (element, styleAt, { delay = 0, duration = 800 } = {}) => {
+  const tweenStyle = (element, styleAt, { delay = 0, duration = 800, linear = false } = {}) => {
     const startsAt = performance.now() + delay
     const frame = now => {
       const progress = Math.min(1, Math.max(0, (now - startsAt) / duration))
-      Object.assign(element.style, styleAt(1 - Math.pow(1 - progress, 3)))
+      Object.assign(element.style, styleAt(linear ? progress : 1 - Math.pow(1 - progress, 3)))
       if (progress < 1) requestAnimationFrame(frame)
     }
     requestAnimationFrame(frame)
@@ -4817,6 +4817,46 @@ const SCRIPT_REVEALS = {
       ).join('')}</div>`,
     script:
       "section => section.querySelectorAll('.card').forEach((card, index) => tweenStyle(card, progress => ({ transform: 'translateX(' + -120 * (1 - progress) + 'vw)' }), { delay: 400 + index * 200, duration: 900 }))"
+  },
+  'a panel a script slides in at a linear pace': {
+    hex: '#7C3AED',
+    content: hidden =>
+      `<div style="overflow:hidden"><div class="panel" style="height:240px;background:#7C3AED;${
+        hidden ? 'transform:translateX(120vw)' : ''
+      }"></div></div>`,
+    script:
+      "section => tweenStyle(section.querySelector('.panel'), progress => ({ transform: 'translateX(' + 120 * (1 - progress) + 'vw)' }), { delay: 200, duration: 1500, linear: true })"
+  },
+  'a panel a script eases in under the same clip as a ticker': {
+    hex: '#EA580C',
+    content: hidden =>
+      `<div style="overflow:hidden"><div class="strip" style="position:relative;height:120px">${Array.from(
+        { length: 8 },
+        (_, index) =>
+          `<div class="item" style="position:absolute;top:0;left:0;width:360px;height:120px;background:#4F46E5;transform:translateX(${
+            index * 384
+          }px)"></div>`
+      ).join('')}</div><div class="panel" style="margin-top:20px;height:240px;background:#EA580C;${
+        hidden ? 'transform:translateX(120vw)' : ''
+      }"></div></div>
+      <script>
+        const items = [...document.querySelectorAll('.item')]
+        const span = 384 * items.length
+        const offsets = items.map((_, index) => index * 384)
+        let last = performance.now()
+        const frame = now => {
+          items.forEach((item, index) => {
+            offsets[index] -= (now - last) * 0.15
+            if (offsets[index] < -384) offsets[index] += span
+            item.style.transform = 'translateX(' + offsets[index] + 'px)'
+          })
+          last = now
+          requestAnimationFrame(frame)
+        }
+        requestAnimationFrame(frame)
+      </script>`,
+    script:
+      "section => tweenStyle(section.querySelector('.panel'), progress => ({ transform: 'translateX(' + 120 * (1 - progress) + 'vw)' }), { delay: 200, duration: 1500 })"
   },
   'sixteen tiles a long CSS stagger raises': {
     hex: '#0D9488',
