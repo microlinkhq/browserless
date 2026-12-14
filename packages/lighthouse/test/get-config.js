@@ -1,6 +1,6 @@
 'use strict'
 
-const { readdirSync } = require('fs')
+const { readdirSync, readFileSync } = require('fs')
 const path = require('path')
 const { default: test } = require('ava')
 
@@ -18,17 +18,32 @@ test('load default by default', async t => {
   t.snapshot(config)
 })
 
-test('invalid preset', async t => {
-  const config = await getConfig({ preset: 'notexist' })
-  t.snapshot(config)
+test('an unknown preset throws, naming the shipped presets', async t => {
+  await t.throwsAsync(getConfig({ preset: 'desktp' }), {
+    instanceOf: TypeError,
+    message: `Unknown Lighthouse preset \`desktp\`. Use one of: ${configs.join(', ')}`
+  })
 })
 
-test('invalid preset with settings', async t => {
-  const config = await getConfig({
-    preset: 'notexist',
-    skipAudits: ['uses-http2', 'bf-cache']
+test('an empty preset throws instead of falling back to the default', async t => {
+  await t.throwsAsync(getConfig({ preset: '' }), {
+    instanceOf: TypeError,
+    message: /^Unknown Lighthouse preset ``/
   })
-  t.snapshot(config)
+})
+
+test('the README lists every shipped preset', t => {
+  const readme = readFileSync(path.join(__dirname, '../README.md'), 'utf8')
+  const [, sentence] = readme.match(/The preset must be one Lighthouse ships: (.+?)\. /)
+  const listed = sentence.match(/`[^`]+`/g).map(name => name.slice(1, -1))
+  t.deepEqual(listed.sort(), [...configs].sort())
+})
+
+test('a preset cannot walk out of the Lighthouse config folder', async t => {
+  await t.throwsAsync(getConfig({ preset: '../../../lighthouse/core/config/desktop' }), {
+    instanceOf: TypeError,
+    message: /^Unknown Lighthouse preset/
+  })
 })
 
 for (const preset of configs) {

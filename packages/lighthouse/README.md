@@ -62,7 +62,7 @@ console.log(report.categories.performance.score)
 |--------|------|---------|-------------|
 | `output` | `string` | `'json'` | Report format: `'json'`, `'html'`, or `'csv'` |
 | `timeout` | `number` | — | Audit timeout in milliseconds |
-| `preset` | `string` | — | Lighthouse preset: `'lr-desktop'`, `'lr-mobile'`, etc. |
+| `preset` | `string` | — | Lighthouse preset: `'lr-desktop'`, `'lr-mobile'`, etc. An unknown name throws a `TypeError`. |
 | `flags` | `object` | — | [Lighthouse flags](https://github.com/GoogleChrome/lighthouse/blob/main/docs/configuration.md) |
 | `onlyAudits` | `string[]` | — | Run only specific audits |
 | `skipAudits` | `string[]` | — | Skip specific audits |
@@ -94,6 +94,8 @@ const report = await lighthouse(url, { preset: 'lr-desktop' })
 // Mobile configuration (smaller viewport, CPU/network throttling)
 const report = await lighthouse(url, { preset: 'lr-mobile' })
 ```
+
+The preset must be one Lighthouse ships: `agentic-browsing`, `default`, `desktop`, `experimental`, `full`, `lr-desktop`, `lr-mobile` or `perf`. Any other name rejects with `Unknown Lighthouse preset`, and the error lists the valid names, before a browser is started.
 
 ### Customizing audits
 
