@@ -4438,6 +4438,59 @@ test('text of a line already in view before it is raised counts once', async t =
   t.is(colors.text, '#111111')
 })
 
+test('text positioned out of a collapsed box into view while its line waits off the canvas counts once', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      `<!doctype html><body style="margin:0;background:#FFFFFF;font:16px Helvetica,sans-serif;color:#111111">
+      <p>${LOREM.repeat(3)}</p><div style="height:100vh"></div>
+      <section class="reveal" style="position:relative;height:400px">
+        <div class="line" style="position:absolute;top:0;left:-3000px;width:600px;height:300px;transition:left 300ms;color:${MOVED_COLOR}">Raised
+          <div style="width:0;height:300px;overflow:hidden"><div style="height:300px"><p style="position:absolute;top:0;left:3000px;width:600px;margin:0;color:#B91C1C">${LOREM.repeat(
+            2
+          )}</p></div></div>
+        </div>
+      </section>
+      <div style="height:100vh"></div>
+      ${onScrolledInto(
+        '.reveal',
+        "section => { section.querySelector('.line').style.left = '0px' }"
+      )}
+      </body>`
+    )
+  )
+  const { colors } = await createBrand.extract(page)
+  t.is(colors.text, '#111111')
+})
+
+const SHOWN_IN_HIDDEN = {
+  directly: text => `<p style="visibility:visible;margin:0;color:#B91C1C">${text}</p>`,
+  'out of a collapsed box': text =>
+    `<div style="width:0;height:400px;overflow:hidden"><p style="position:absolute;top:0;left:0;width:600px;visibility:visible;margin:0;color:#B91C1C">${text}</p></div>`
+}
+
+for (const [path, shown] of Object.entries(SHOWN_IN_HIDDEN)) {
+  test(`text shown inside a section hidden until it is scrolled to counts once (${path})`, async t => {
+    const { page } = await openPage(t)
+    await page.goto(
+      await servePage(
+        t,
+        `<!doctype html><body style="margin:0;background:#FFFFFF;font:16px Helvetica,sans-serif;color:#111111">
+        <p>${LOREM.repeat(3)}</p><div style="height:100vh"></div>
+        <section class="reveal" style="position:relative;visibility:hidden;height:400px;background:${MOVED_FILL}">${shown(
+          LOREM.repeat(2)
+        )}</section>
+        <div style="height:100vh"></div>
+        ${onScrolledInto('.reveal', "section => { section.style.visibility = 'visible' }")}
+        </body>`
+      )
+    )
+    const { colors } = await createBrand.extract(page)
+    t.is(colors.text, '#111111')
+  })
+}
+
 test('text a fixed chat panel has scrolled above the top of the page does not count', async t => {
   const url = await servePage(
     t,
