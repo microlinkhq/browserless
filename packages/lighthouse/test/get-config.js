@@ -18,17 +18,17 @@ test('load default by default', async t => {
   t.snapshot(config)
 })
 
-test('invalid preset', async t => {
-  const config = await getConfig({ preset: 'notexist' })
-  t.snapshot(config)
+test('an unknown preset throws, naming the shipped presets', async t => {
+  const error = await t.throwsAsync(getConfig({ preset: 'desktp' }), { instanceOf: TypeError })
+  t.true(error.message.startsWith('Unknown Lighthouse preset `desktp`. Use one of: '))
+  for (const preset of configs) t.true(error.message.includes(preset), preset)
 })
 
-test('invalid preset with settings', async t => {
-  const config = await getConfig({
-    preset: 'notexist',
-    skipAudits: ['uses-http2', 'bf-cache']
+test('a preset cannot walk out of the Lighthouse config folder', async t => {
+  await t.throwsAsync(getConfig({ preset: '../../../lighthouse/core/config/desktop' }), {
+    instanceOf: TypeError,
+    message: /^Unknown Lighthouse preset/
   })
-  t.snapshot(config)
 })
 
 for (const preset of configs) {
