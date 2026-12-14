@@ -48,6 +48,29 @@ test('a screen keeps the boxes it shows and leaves out empty ones and ones outsi
   ])
 })
 
+test('a screen read only to scroll scrolls and tracks, and reads nothing else', async t => {
+  const { run } = await openDocument(
+    t,
+    `<div style="height:3000px;width:100px"></div>${box(
+      'left:10px;top:10px;width:100px;height:40px'
+    )}`
+  )
+  await track(run, '.layer')
+  const scrolled = await run(measureScreen, {
+    candidatesKey: KEY,
+    top: 500,
+    track: [0],
+    readsScreen: false
+  })
+  t.deepEqual(Object.keys(scrolled).sort(), ['before', 'tracked'])
+  t.is(scrolled.before, 0)
+  t.deepEqual(
+    scrolled.tracked.map(([index, , top]) => [index, top]),
+    [[0, 10]]
+  )
+  t.is(await run(() => window.scrollY), 500)
+})
+
 const CONTROL =
   'position:absolute;top:100px;display:inline-block;font:16px sans-serif;background:#533AFD;color:#FFFFFF'
 

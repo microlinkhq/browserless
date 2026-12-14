@@ -20,7 +20,7 @@ const { findScrollingLayers, forgetScrollingLayers } = require('./page/scrolling
 const readCandidateStates = require('./page/read-states')
 const { recordRunningTransitions, finishForcedTransitions } = require('./page/transitions')
 const { pageScript } = require('./page/script')
-const { measureScreen, candidateBoxes, probeCandidates, settleAt } = require('./page/screen')
+const { measureScreen, candidateBoxes, probeCandidates } = require('./page/screen')
 const { decode } = require('./pixels/image')
 const { samplePaint, awaitsReveal } = require('./pixels/sample')
 const { planWindows, readFills, applyFills } = require('./pixels/fills')
@@ -250,8 +250,11 @@ const run = async (
 
   const indicesOf = screen => (screen ? screen.rects.map(([index]) => index) : [])
   const measureAfterJump = async (top, previous) => {
-    const { tracked } = previous ? await measure({ top: null, track: indicesOf(previous) }) : {}
-    const before = await scrollTo(settleAt, { top })
+    const { before, tracked } = await measure({
+      top,
+      track: indicesOf(previous),
+      readsScreen: false
+    })
     await step(clock.advance())
     const screen = await measure({ top, settled: true })
     return { ...screen, before, tracked }

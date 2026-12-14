@@ -14,7 +14,16 @@ const settleScroll = async top => {
 }
 
 const measureScreen = async (
-  { candidatesKey, documentKey, top, track = [], masked = [], wiped = [], settled = false },
+  {
+    candidatesKey,
+    documentKey,
+    top,
+    track = [],
+    masked = [],
+    wiped = [],
+    settled = false,
+    readsScreen = true
+  },
   { createPaint, createClip, settleScroll }
 ) => {
   const paint = createPaint()
@@ -180,6 +189,7 @@ const measureScreen = async (
   const before = window.scrollY
   if (top === null) return { before, tracked }
   if (!settled) await settleScroll(top)
+  if (!readsScreen) return { before, tracked }
   const width = window.innerWidth
   const height = window.innerHeight
   const animatedTargets = new Set(
@@ -363,10 +373,4 @@ const probeCandidates = async ({ candidatesKey, top }, { createPaint, settleScro
   return { scrollY: window.scrollY, points: (globalThis[candidatesKey] ?? []).map(pointsOf) }
 }
 
-const settleAt = async ({ top }, { settleScroll }) => {
-  const before = window.scrollY
-  await settleScroll(top)
-  return before
-}
-
-module.exports = { settleScroll, settleAt, measureScreen, candidateBoxes, probeCandidates }
+module.exports = { settleScroll, measureScreen, candidateBoxes, probeCandidates }

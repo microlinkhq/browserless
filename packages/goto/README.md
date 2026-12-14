@@ -230,6 +230,7 @@ This is the **core navigation engine** used by the entire browserless ecosystem:
 | `is-url-http` | Detect if value is URL for injection |
 | `p-reflect` / `p-timeout` | Promise utilities for timeouts |
 | `shallow-equal` | Viewport comparison optimization |
+| `timeweb` | Virtual clock source, patched and exported as `timeweb` for `@browserless/capture` frames and `@browserless/brand` |
 | `tough-cookie` | Cookie string parsing |
 
 ## License

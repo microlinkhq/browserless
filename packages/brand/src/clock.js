@@ -262,7 +262,6 @@ const jump = async ({
   jumped
 }) => {
   const clock = window[Symbol.for(key)]
-  if (!clock) return null
   const realNow = () => clock.realtime.performance.now()
   const startedAt = realNow()
   const idleUntil = clock.pending().now + idleHorizonMs
@@ -372,9 +371,8 @@ const jump = async ({
 }
 
 const standStillIn = ({ key }) => {
-  const clock = window[Symbol.for(key)]
-  clock?.standStill()
-  return Boolean(clock)
+  window[Symbol.for(key)].standStill()
+  return true
 }
 
 const evaluateClock = (page, fn, args) =>
@@ -385,7 +383,6 @@ const evaluateClock = (page, fn, args) =>
 
 const resumeIn = ({ key, simulation }) => {
   const clock = window[Symbol.for(key)]
-  if (!clock) return
   clock.held?.forEach(
     (anchor, animation) => animation.playState === 'paused' && clock.animations.play.call(animation)
   )
@@ -395,15 +392,21 @@ const resumeIn = ({ key, simulation }) => {
 
 const createClock = (page, { present: startsPresent = true } = {}) => {
   let present = startsPresent
+  let stopped = false
   let spent = 0
   let led = 0
   const inPage = (fn, args) => evaluateClock(page, fn, args)
-  const resume = () => inPage(resumeIn, { key: CLOCK_KEY, simulation: SIMULATION })
+  const resume = async () => {
+    if (!stopped) return
+    stopped = false
+    await inPage(resumeIn, { key: CLOCK_KEY, simulation: SIMULATION })
+  }
   const start = async () => {
     if (present) present = (await inPage(standStillIn, { key: CLOCK_KEY })) === true
   }
   const advance = async () => {
     if (!present) return false
+    stopped = true
     const result = await inPage(jump, {
       key: CLOCK_KEY,
       maxJumpMs: JUMP_MS,
@@ -426,4 +429,4 @@ const createClock = (page, { present: startsPresent = true } = {}) => {
   return { start, advance, resume, isPresent: () => present }
 }
 
-module.exports = { installClock, createClock, patchClock, CLOCK_KEY, CLOCK_SCRIPT }
+module.exports = { installClock, createClock, patchClock, CLOCK_KEY }

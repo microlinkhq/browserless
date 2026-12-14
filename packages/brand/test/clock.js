@@ -7,7 +7,10 @@ const { getBrowserContext } = require('@browserless/test/create')({
 const { default: test } = require('ava')
 
 const createBrand = require('..')
-const { CLOCK_KEY, createClock } = require('../src/clock')
+const {
+  timeweb: { TIMEWEB }
+} = require('@browserless/goto')
+const { CLOCK_KEY, createClock, patchClock } = require('../src/clock')
 const { servePage, LOREM } = require('./_fixture')
 
 const REVEALED = '#7C3AED'
@@ -118,6 +121,44 @@ test('a page loaded with the clock is jumped', async t => {
   const clock = createClock(page)
   await clock.start()
   t.true(clock.isPresent())
+})
+
+const countingPage = () => {
+  const evaluated = []
+  return {
+    evaluated,
+    mainFrame: () => ({
+      evaluate: async fn => {
+        evaluated.push(fn.name)
+        return null
+      }
+    })
+  }
+}
+
+test('a clock that never jumped resumes without a round trip to the page', async t => {
+  const page = countingPage()
+  const clock = createClock(page, { present: false })
+  await clock.start()
+  await clock.resume()
+  await clock.resume()
+  t.deepEqual(page.evaluated, [])
+})
+
+test('a clock resumes the page once after each jump', async t => {
+  const page = countingPage()
+  const clock = createClock(page)
+  await clock.advance()
+  await clock.resume()
+  await clock.resume()
+  t.deepEqual(page.evaluated, ['jump', 'resumeIn'])
+})
+
+test('a clock patch that no longer matches exactly once throws', t => {
+  t.throws(() => patchClock(''), { message: /`animations` matches 0 times/ })
+  t.throws(() => patchClock(`${TIMEWEB}${TIMEWEB}`), {
+    message: /matches 2 times instead of once/
+  })
 })
 
 test('the page cannot tell its timers from the native ones', async t => {
