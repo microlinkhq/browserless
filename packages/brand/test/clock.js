@@ -669,6 +669,43 @@ test('the transitions a jump held run on once the extraction ends', async t => {
   t.is(paused, 0)
 })
 
+const HELD_ANIMATION_MS = 3000
+
+const jumpedClock = async (t, html, inPage = () => {}, arg) => {
+  const { page } = await openPage(t)
+  await createBrand.installClock(page)
+  await page.goto(await servePage(t, html))
+  const clock = createClock(page)
+  await clock.start()
+  await page.evaluate(inPage, arg)
+  t.true(await clock.advance())
+  return { page, clock }
+}
+
+test('an animation the page pauses after the last jump held it stays paused once the clock resumes', async t => {
+  const { page, clock } = await jumpedClock(
+    t,
+    `<p>${LOREM}</p><i id="paused"></i><i id="held"></i>`,
+    duration =>
+      setTimeout(() => {
+        const keyframes = [{ opacity: 0 }, { opacity: 1 }]
+        window.pausedLater = document.getElementById('paused').animate(keyframes, duration)
+        window.heldOnly = document.getElementById('held').animate(keyframes, duration)
+      }, 100),
+    HELD_ANIMATION_MS
+  )
+  t.deepEqual(
+    await page.evaluate(() => [window.pausedLater.playState, window.heldOnly.playState]),
+    ['paused', 'paused']
+  )
+  await page.evaluate(() => window.pausedLater.pause())
+  await clock.resume()
+  t.deepEqual(
+    await page.evaluate(() => [window.pausedLater.playState, window.heldOnly.playState]),
+    ['paused', 'running']
+  )
+})
+
 const SCRIPTED_HOVER = '#9F1239'
 
 const scriptedHoverPage = timerRevealPage({

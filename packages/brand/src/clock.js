@@ -387,8 +387,10 @@ const evaluateClock = (page, fn, args) =>
 
 const resumeIn = ({ key, simulation }) => {
   const clock = window[Symbol.for(key)]
+  const { touched, play } = clock.animations
   clock.held?.forEach(
-    (anchor, animation) => animation.playState === 'paused' && clock.animations.play.call(animation)
+    (anchor, animation) =>
+      animation.playState === 'paused' && !touched.has(animation) && play.call(animation)
   )
   clock.held?.clear()
   clock.startRealtimeSimulation(simulation)
