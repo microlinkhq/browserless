@@ -225,6 +225,7 @@ const CANDIDATE = 'position:absolute;top:0;left:0;width:400px;height:200px;backg
 const SLIDE_IN = "[{ transform: 'translateX(100%)' }, { transform: 'none' }]"
 const SLIDE_OUT = "[{ transform: 'none' }, { transform: 'translateX(-100%)' }]"
 const UNREAD = 9
+const ENDPOINT_SHARE = 13
 
 const screenAfter = async (t, body, script, head = '') => {
   const { page, run } = await openDocument(
@@ -386,7 +387,9 @@ for (const [name, { frame, shift, seeked }] of Object.entries(OUT_OF_VIEW)) {
       `<div style="${FRAME};position:absolute;left:0;${frame}"><div class="layer" style="${CANDIDATE};transform:${shift}"></div></div>`,
       `document.querySelector('.layer').animate([{ transform: '${shift}' }, { transform: 'none' }], { duration: 2000, fill: 'forwards' })`
     )
-    t.is(Boolean(entryOf(screen)), seeked, JSON.stringify(screen.rects))
+    const entry = entryOf(screen)
+    if (seeked) t.true(entry?.[ENDPOINT_SHARE] >= 0.5, JSON.stringify(screen.rects))
+    else t.is(entry, undefined, JSON.stringify(screen.rects))
   })
 }
 
