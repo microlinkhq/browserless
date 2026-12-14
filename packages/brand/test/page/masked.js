@@ -162,3 +162,35 @@ test('a box hidden by its own clip path inside a section whose content is hidden
   )
   t.deepEqual(layers, [])
 })
+
+for (const clip of ['inset(0)', 'inset(0 round 4px)', 'circle(100%)']) {
+  test(`a box a legacy clip hides is faded, not wiped, when its own clip path, ${clip}, shows it all`, async t => {
+    const layers = await layersOf(
+      t,
+      `<div style="position:relative"><div style="position:absolute;clip:rect(0 0 0 0);clip-path:${clip};width:200px;height:50px;background:#0EA5E9">Skip to content</div></div>`
+    )
+    t.deepEqual(
+      layers.map(({ hex, masked, wiped, peek }) => [hex, Boolean(masked), Boolean(wiped), peek]),
+      [['#0EA5E9', false, false, undefined]]
+    )
+  })
+}
+
+test('a box a legacy clip hides is wiped when its own clip path hides it too', async t => {
+  const layers = await layersOf(
+    t,
+    '<div style="position:relative"><div style="position:absolute;clip:rect(0 0 0 0);clip-path:inset(0 100% 0 0);width:200px;height:50px;background:#0EA5E9">Band</div></div>'
+  )
+  t.deepEqual(
+    layers.map(({ hex, masked, wiped }) => [hex, masked, wiped]),
+    [['#0EA5E9', true, true]]
+  )
+})
+
+test('a display: contents box with a clip path that shows nothing is not wiped, since it has no box to clip', async t => {
+  const layers = await layersOf(
+    t,
+    '<div style="display:contents;clip-path:inset(50%)"><div style="height:200px;background:#0EA5E9">Band</div></div>'
+  )
+  t.deepEqual(layers, [])
+})

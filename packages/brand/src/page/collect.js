@@ -79,6 +79,7 @@ module.exports = (
     textPaint,
     textStyleOf,
     isClippedAway: isPaintClippedAway,
+    removesPaint,
     isBoxless,
     paintedOpacity,
     opacityChain,
@@ -396,6 +397,18 @@ module.exports = (
 
   const isClippedAway = node => isPaintClippedAway(node, window.getComputedStyle(node))
 
+  const withoutLegacyClip = style => ({
+    clipPath: style.clipPath,
+    filter: style.filter,
+    maskImage: style.maskImage
+  })
+
+  const isClipPathHiding = (node, style) => {
+    if (isBoxless(style)) return false
+    const rect = node.getBoundingClientRect()
+    return removesPaint(withoutLegacyClip(style), rect.width, rect.height)
+  }
+
   const isWipedAway = node => {
     const style = window.getComputedStyle(node)
     return (
@@ -404,7 +417,7 @@ module.exports = (
       (style.maskImage ?? 'none') === 'none' &&
       !SKIP_TAGS.has(node.tagName) &&
       !hasNoBox(node) &&
-      isClippedAway(node)
+      isClipPathHiding(node, style)
     )
   }
 
