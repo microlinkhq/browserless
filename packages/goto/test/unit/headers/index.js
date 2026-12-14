@@ -111,6 +111,34 @@ test('set `cookie` header', async t => {
   t.is(cookies.length, 2)
 })
 
+test('set `cookie` header with a trailing `;`', async t => {
+  const browserless = await getBrowserContext(t)
+  const ping = createPing(browserless)
+  const url = await getUrl(t)
+  const { cookies, body } = await ping(url, {
+    headers: {
+      cookie: 'yummy_cookie=choco; tasty_cookie=strawberry;'
+    }
+  })
+
+  t.is(body.headers.cookie, 'yummy_cookie=choco; tasty_cookie=strawberry')
+  t.deepEqual(cookies.map(({ name }) => name).sort(), ['tasty_cookie', 'yummy_cookie'])
+})
+
+test('a `cookie` header with only delimiters sets no cookies', async t => {
+  const browserless = await getBrowserContext(t)
+  const ping = createPing(browserless)
+  const url = await getUrl(t)
+  const { cookies, body } = await ping(url, {
+    headers: {
+      cookie: ';'
+    }
+  })
+
+  t.is(body.headers.cookie, undefined)
+  t.deepEqual(cookies, [])
+})
+
 test('does not forward cookie through extra headers', async t => {
   const browserless = await getBrowserContext(t)
   const url = await getUrl(t)
