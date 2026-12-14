@@ -169,8 +169,8 @@ const patchClock = source =>
 const CONSTRUCTORS = ['Date', 'CustomEvent']
 
 const PAGE_ANIMATION_CONTROLS = ['pause', 'finish', 'cancel', 'reverse', 'updatePlaybackRate']
-const PAGE_ANIMATION_STOPS = ['pause', 'cancel']
-const PAGE_ANIMATION_SETTERS = ['currentTime', 'playbackRate']
+const PAGE_PLAY_STATE_CHANGES = ['pause', 'cancel', 'startTime']
+const PAGE_ANIMATION_SETTERS = ['currentTime', 'playbackRate', 'startTime']
 const LOOP_AFTER_MS = 1500
 
 const MASKED = [
@@ -221,11 +221,12 @@ const CLOCK_SCRIPT = `(() => {
   masked.set(toString, nativeToString.call(nativeToString))
   const animationProto = Animation.prototype
   const touched = new WeakSet()
-  const stoppedByPage = new WeakSet()
+  const playStateByPage = new WeakSet()
+  const playStateChanges = ${JSON.stringify(PAGE_PLAY_STATE_CHANGES)}
   const currentTime = Object.getOwnPropertyDescriptor(animationProto, 'currentTime')
   clock.animations = {
     touched,
-    stoppedByPage,
+    playStateByPage,
     pause: animationProto.pause,
     play: animationProto.play,
     finish: animationProto.finish,
@@ -233,10 +234,10 @@ const CLOCK_SCRIPT = `(() => {
   };
   ${JSON.stringify(PAGE_ANIMATION_CONTROLS)}.forEach(name => {
     const native = animationProto[name]
-    const stopsIt = ${JSON.stringify(PAGE_ANIMATION_STOPS)}.includes(name)
+    const ownsPlayState = playStateChanges.includes(name)
     const replaced = asMethod(name, function (...args) {
       touched.add(this)
-      if (stopsIt) stoppedByPage.add(this)
+      if (ownsPlayState) playStateByPage.add(this)
       return native.apply(this, args)
     })
     Object.defineProperty(replaced, 'length', { value: native.length, configurable: true })
@@ -245,8 +246,10 @@ const CLOCK_SCRIPT = `(() => {
   });
   ${JSON.stringify(PAGE_ANIMATION_SETTERS)}.forEach(name => {
     const native = Object.getOwnPropertyDescriptor(animationProto, name)
+    const ownsPlayState = playStateChanges.includes(name)
     const set = Object.getOwnPropertyDescriptor({ set [name] (value) {
       touched.add(this)
+      if (ownsPlayState) playStateByPage.add(this)
       native.set.call(this, value)
     } }, name).set
     masked.set(set, nativeToString.call(native.set))
@@ -317,7 +320,7 @@ const jump = async ({
   const withinBudget = () => realNow() - startedAt < budgetMs
   const jumpMs = Math.min(leadMs, maxJumpMs)
   const held = clock.held ?? (clock.held = new Map())
-  const { touched, stoppedByPage, pause, play, finish, seek } = clock.animations
+  const { touched, playStateByPage, pause, play, finish, seek } = clock.animations
   const followsPageTime = animation =>
     animation.effect !== null && animation.timeline === document.timeline
   const endOf = animation => animation.effect.getComputedTiming().endTime
@@ -333,7 +336,7 @@ const jump = async ({
   }
   const letGo = animation => {
     held.delete(animation)
-    if (animation.playState === 'paused' && !stoppedByPage.has(animation)) play.call(animation)
+    if (animation.playState === 'paused' && !playStateByPage.has(animation)) play.call(animation)
   }
   const holdAt = now =>
     held.forEach((anchor, animation) => {
@@ -409,10 +412,10 @@ const evaluateClock = (page, fn, args) =>
 
 const resumeIn = ({ key, simulation }) => {
   const clock = window[Symbol.for(key)]
-  const { stoppedByPage, play } = clock.animations
+  const { playStateByPage, play } = clock.animations
   clock.held?.forEach(
     (anchor, animation) =>
-      animation.playState === 'paused' && !stoppedByPage.has(animation) && play.call(animation)
+      animation.playState === 'paused' && !playStateByPage.has(animation) && play.call(animation)
   )
   clock.held?.clear()
   clock.startRealtimeSimulation(simulation)
