@@ -334,3 +334,202 @@ test('a carousel a script steps on is read as the same carousel at rest, with ea
   t.deepEqual(paletteOf(stepping.result.colors), paletteOf(rest.result.colors))
   t.is(usageOf(stepping.result.colors, CASES[0]), 0)
 })
+
+const nativeShapeProbe = () => {
+  const timers = [
+    setTimeout,
+    setInterval,
+    clearTimeout,
+    window.requestAnimationFrame,
+    performance.now,
+    Date.now,
+    document.createElement,
+    Function.prototype.toString
+  ]
+  const constructs = fn => {
+    try {
+      Reflect.construct(fn, [])
+      return true
+    } catch {
+      return false
+    }
+  }
+  return {
+    prototypes: timers.map(fn => 'prototype' in fn),
+    constructible: timers.map(constructs),
+    lengths: [...timers, Date, CustomEvent].map(fn => fn.length),
+    dateNow: Date.now.toString(),
+    calledDate: typeof Date(),
+    constructedDate: new Date(2020, 0, 1).getFullYear(),
+    dateConstructor: new Date().constructor === Date,
+    instance: new Date() instanceof Date,
+    nowDescriptor: Object.getOwnPropertyDescriptor(Object.getPrototypeOf(performance), 'now')
+      .enumerable
+  }
+}
+
+test('the functions the clock replaces keep the native shape, and Date still works called with or without new', async t => {
+  const plain = await openPage(t)
+  await plain.page.goto(await servePage(t, `<p>${LOREM}</p>`))
+  const clocked = await openPage(t)
+  await createBrand.installClock(clocked.page)
+  await clocked.page.goto(await servePage(t, `<p>${LOREM}</p>`))
+  t.deepEqual(
+    await clocked.page.evaluate(nativeShapeProbe),
+    await plain.page.evaluate(nativeShapeProbe)
+  )
+})
+
+const SLIDES = ['#0EA5E9', '#DC2626', '#65A30D']
+
+const SECTION_STYLE = `<style>
+  body { margin: 0; font-family: Arial, sans-serif; color: #111111; background: #FFFFFF }
+  section { min-height: 100vh; padding: 80px 60px; box-sizing: border-box; position: relative }
+  p { font-size: 18px; line-height: 1.6; max-width: 700px }
+</style>`
+
+const TEXT_SECTION = `<section><p>${LOREM}</p><p>${LOREM}</p></section>`
+
+const stepSlides = (selector, everyMs) => `<script>
+  const slides = [...document.querySelectorAll('${selector}')]
+  let shown = 0
+  setInterval(() => {
+    const next = (shown + 1) % slides.length
+    slides[next].style.transition = 'none'
+    slides[next].style.transform = 'translateX(100%)'
+    slides[next].offsetWidth
+    slides[next].style.transition = ''
+    slides[shown].style.transform = 'translateX(-100%)'
+    slides[next].style.transform = 'none'
+    shown = next
+  }, ${everyMs})
+</script>`
+
+const transitionCarouselPage = ({ stepping = true } = {}) => `<!doctype html>
+<html><head>${SECTION_STYLE}<style>
+  .frame { position: relative; overflow: hidden; height: 380px }
+  .slide { position: absolute; inset: 0; transition: transform .6s; padding: 40px }
+</style></head><body>
+  ${TEXT_SECTION}${TEXT_SECTION}
+  <section><h2>Featured</h2><div class="frame">${SLIDES.map(
+    (hex, index) =>
+      `<div class="slide" style="background:${hex};transform:translateX(${
+        index ? 100 : 0
+      }%)"></div>`
+  ).join('')}</div></section>
+  ${stepping ? stepSlides('.slide', 1500) : ''}
+</body></html>`
+
+const slidesOf = colors => SLIDES.map(hex => usageOf(colors, hex)).filter(usage => usage > 0)
+
+test('a carousel that steps with CSS transitions on a timer is read on one whole slide, the same on every run', async t => {
+  const rest = await extractionTime(t, transitionCarouselPage({ stepping: false }))
+  const runs = [
+    await extractionTime(t, transitionCarouselPage()),
+    await extractionTime(t, transitionCarouselPage())
+  ]
+  const [atRest] = slidesOf(rest.result.colors)
+  runs.forEach(({ result }) => {
+    t.deepEqual(slidesOf(result.colors), [atRest], JSON.stringify(result.colors.palette))
+  })
+  t.deepEqual(runs[0].result.colors.palette, runs[1].result.colors.palette)
+})
+
+const PANEL = '#F59E0B'
+
+const slideshowRevealPage = `<!doctype html>
+<html><head>${SECTION_STYLE}<style>
+  .s { position: absolute; inset: 0; transition: transform 1s ease }
+  .panel { position: relative; width: 520px; height: 260px; background: ${PANEL}; transform: translateX(150vw); transition: transform .8s cubic-bezier(.2, .7, .2, 1) .9s }
+  .in .panel { transform: none }
+</style></head><body>
+  ${TEXT_SECTION}
+  <section class="show" style="overflow:hidden;height:100vh;background:#F8FAFC">
+    <div class="s" style="background:#E2E8F0"></div>
+    <div class="s" style="background:#CBD5E1;transform:translateX(100%)"></div>
+    <div class="s" style="background:#E5E7EB;transform:translateX(100%)"></div>
+    <div class="panel"></div>
+  </section>
+  ${TEXT_SECTION}
+  <script>
+    new IntersectionObserver(([entry], observer) => {
+      if (!entry.isIntersecting) return
+      observer.disconnect()
+      entry.target.classList.add('in')
+    }, { threshold: 0.3 }).observe(document.querySelector('.show'))
+  </script>
+  ${stepSlides('.s', 1100)}
+</body></html>`
+
+test('a panel sliding in beside an autoplay slideshow in the same clip counts under the clock', async t => {
+  const { result } = await extractionTime(t, slideshowRevealPage)
+  t.true(usageOf(result.colors, PANEL) > 0, JSON.stringify(result.colors.palette))
+})
+
+const framesCountedPage = `<!doctype html>
+<body style="margin:0;background:#FFFFFF;font:16px Helvetica,sans-serif;color:#111111">
+  <p>${LOREM.repeat(3)}</p><div style="height:150vh"></div><p>${LOREM}</p>
+  <script>
+    window.frames_ = 0
+    const frame = () => {
+      window.frames_++
+      window.requestAnimationFrame(frame)
+    }
+    window.requestAnimationFrame(frame)
+  </script>
+</body>`
+
+test('a page with nothing to reveal is never jumped, so its animation frames follow real time', async t => {
+  const { page } = await openPage(t)
+  await createBrand.installClock(page)
+  await page.goto(await servePage(t, framesCountedPage))
+  const before = await page.evaluate(() => window.frames_)
+  const startedAt = Date.now()
+  await createBrand.extract(page)
+  const frames = (await page.evaluate(() => window.frames_)) - before
+  const realFrames = (Date.now() - startedAt) / FRAME_MS
+  t.true(frames < realFrames * 2 + 10, `${frames} frames in ${Math.round(realFrames)} real ones`)
+})
+
+test('the transitions a jump held run on once the extraction ends', async t => {
+  const { page } = await openPage(t)
+  await createBrand.installClock(page)
+  await page.goto(await servePage(t, transitionCarouselPage()))
+  await createBrand.extract(page)
+  const paused = await page.evaluate(
+    () => document.getAnimations().filter(animation => animation.playState === 'paused').length
+  )
+  t.is(paused, 0)
+})
+
+const SNAPPED = '#0891B2'
+
+const snapRevealPage = ({ snapped = false } = {}) => `<!doctype html>
+<html><head>${SECTION_STYLE}<style>
+  .box { height: 240px; background: ${SNAPPED}; transform: translateX(${
+  snapped ? 0 : 120
+}vw); transition: transform 2s linear }
+</style></head><body>
+  ${TEXT_SECTION}
+  <section class="clip" style="overflow:hidden"><div class="box"></div></section>
+  ${TEXT_SECTION}
+  ${
+    snapped
+      ? ''
+      : `<script>
+    new IntersectionObserver(([entry], observer) => {
+      if (!entry.isIntersecting) return
+      observer.disconnect()
+      const box = entry.target.querySelector('.box')
+      setTimeout(() => (box.style.transform = 'none'), 500)
+      setTimeout(() => (box.style.transition = 'none'), 1500)
+    }).observe(document.querySelector('.clip'))
+  </script>`
+  }
+</body></html>`
+
+test('a transition the page cancels during a jump stays cancelled, so the box is read where the page snapped it', async t => {
+  const still = await extractionTime(t, snapRevealPage({ snapped: true }))
+  const { result } = await extractionTime(t, snapRevealPage())
+  t.is(usageOf(result.colors, SNAPPED), usageOf(still.result.colors, SNAPPED))
+})

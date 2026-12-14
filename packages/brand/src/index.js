@@ -243,7 +243,7 @@ const run = async (
   const scrollTo = (fn, extra) => step(readDocument(fn, extra))
   const masked = raw.layers.flatMap((layer, index) => (layer.masked ? [index] : []))
   const measure = extra => scrollTo(measureScreen, { ...extra, masked })
-  const clock = createClock(page)
+  const clock = createClock(page, { present: raw.layers.some(layer => layer.dormant) })
   cleanups.push(clock.resume)
 
   const indicesOf = screen => (screen ? screen.rects.map(([index]) => index) : [])

@@ -11,6 +11,7 @@ const MIN_TIMER_MS = 16
 const FRAME_MS = 1000 / 60
 const JUMP_MS = 3000
 const JUMP_STEP_MS = 50
+const SETTLE_MS = 1000
 const IDLE_HORIZON_MS = 2000
 const JUMP_TIMEOUT = 1500
 const JUMP_BUDGET_MS = 250
@@ -51,6 +52,27 @@ const PATCHES = [
     () => 'simulationTime = Math.max(simulationTime + fixedFrameDuration, virtualTime);'
   ],
   [
+    'date',
+    `var VirtualDate = class Date extends oldDate {
+    constructor() {
+      if (!arguments.length) {
+        super(virtualNow() + startTime);
+      } else {
+        super(...arguments);
+      }
+    }
+  };`,
+    () => `var VirtualDate = function Date(year, monthIndex, day, hours, minutes, seconds, milliseconds) {
+    if (!new.target) return new oldDate(virtualNow() + startTime).toString();
+    var args = arguments.length ? Array.prototype.slice.call(arguments) : [virtualNow() + startTime];
+    return Reflect.construct(oldDate, args, new.target);
+  };
+  Object.defineProperty(VirtualDate, 'prototype', { value: oldDate.prototype, writable: false });
+  Object.defineProperty(oldDate.prototype, 'constructor', { value: VirtualDate, writable: true, configurable: true });
+  VirtualDate.parse = oldDate.parse;
+  VirtualDate.UTC = oldDate.UTC;`
+  ],
+  [
     'pending',
     'exports.version = version;',
     found => `${found}
@@ -76,6 +98,8 @@ const patchClock = source =>
     return patched.replace(from, to)
   }, source)
 
+const CONSTRUCTORS = ['Date', 'CustomEvent']
+
 const MASKED = [
   ['window', 'setTimeout'],
   ['window', 'setInterval'],
@@ -87,31 +111,40 @@ const MASKED = [
   ['window', 'CustomEvent'],
   ['document', 'createElement'],
   ['document', 'createElementNS'],
-  ['performance', 'now']
+  ['performance', 'now'],
+  ['Date', 'now']
 ]
 
 const CLOCK_SCRIPT = `(() => {
   const key = Symbol.for(${JSON.stringify(CLOCK_KEY)})
   if (window[key]) return
   const nativeToString = Function.prototype.toString
-  const targets = ${JSON.stringify(MASKED)}.map(([owner, name]) => [globalThis[owner], name])
-  const natives = targets.map(([owner, name]) => nativeToString.call(owner[name]));
+  const paths = ${JSON.stringify(MASKED)}
+  const constructors = ${JSON.stringify(CONSTRUCTORS)}
+  const natives = paths.map(([owner, name]) => {
+    const native = globalThis[owner][name]
+    return { source: nativeToString.call(native), length: native.length }
+  });
   ${patchClock(TIMEWEB)};
   const clock = window.timeweb
   delete window.timeweb
   Object.defineProperty(window, key, { value: clock })
+  const masked = new WeakMap()
+  const asMethod = (name, virtual) => ({ [name] (...args) { return virtual.apply(this, args) } })[name]
+  paths.forEach(([ownerName, name], index) => {
+    const owner = globalThis[ownerName]
+    const replaced = constructors.includes(name) ? owner[name] : asMethod(name, owner[name])
+    Object.defineProperty(replaced, 'name', { value: name, configurable: true })
+    Object.defineProperty(replaced, 'length', { value: natives[index].length, configurable: true })
+    masked.set(replaced, natives[index].source)
+    owner[name] = replaced
+  })
   const virtualNow = performance.now
   delete performance.now
-  Object.defineProperty(Performance.prototype, 'now', { value: virtualNow, configurable: true, writable: true })
-  const masked = new WeakMap()
-  targets.forEach(([owner, name], index) => {
-    const replaced = owner[name]
-    masked.set(replaced, natives[index])
-    Object.defineProperty(replaced, 'name', { value: name, configurable: true })
-  })
-  const toString = function toString () {
+  Object.defineProperty(Performance.prototype, 'now', { value: virtualNow, configurable: true, enumerable: true, writable: true })
+  const toString = ({ toString () {
     return masked.has(this) ? masked.get(this) : nativeToString.call(this)
-  }
+  } }).toString
   masked.set(toString, nativeToString.call(nativeToString))
   Function.prototype.toString = toString
   clock.config({ minimumTimeout: ${MIN_TIMER_MS} })
@@ -123,7 +156,7 @@ const installClock = async page => {
   return () => page.removeScriptToEvaluateOnNewDocument(identifier)
 }
 
-const jump = async ({ key, jumpMs, stepMs, idleHorizonMs, budgetMs, jumped }) => {
+const jump = async ({ key, jumpMs, stepMs, settleMs, idleHorizonMs, budgetMs, jumped }) => {
   const clock = window[Symbol.for(key)]
   if (!clock) return null
   const realNow = () => clock.realtime.performance.now()
@@ -134,24 +167,71 @@ const jump = async ({ key, jumpMs, stepMs, idleHorizonMs, budgetMs, jumped }) =>
     return frames > 0 || nextTimer <= idleUntil
   }
   const withinBudget = () => realNow() - startedAt < budgetMs
+  const held = clock.held ?? (clock.held = new Map())
+  const known = new Set(document.getAnimations())
+  const adoptBorn = () => {
+    const { now } = clock.pending()
+    for (const animation of document.getAnimations()) {
+      if (known.has(animation)) continue
+      known.add(animation)
+      held.set(animation, now - (animation.currentTime ?? 0))
+    }
+  }
+  const holdAt = now =>
+    held.forEach((anchor, animation) => {
+      const at = now - anchor
+      if (animation.playState === 'idle') {
+        held.delete(animation)
+        return
+      }
+      if (at >= animation.effect.getComputedTiming().endTime) {
+        animation.finish()
+        held.delete(animation)
+        return
+      }
+      animation.currentTime = at
+      animation.pause()
+    })
   const later = clock.timersAfter(idleUntil)
   const postpone = by => later.forEach(timer => (timer.time += by))
   clock.stopRealtimeSimulation()
   postpone(jumpMs)
+  const step = async () => {
+    await clock.increment(stepMs)
+    adoptBorn()
+    holdAt(clock.pending().now)
+  }
   let advanced = 0
   while (advanced < jumpMs && isAnimating() && withinBudget()) {
-    await clock.increment(stepMs)
+    await step()
     advanced += stepMs
   }
   postpone(advanced - jumpMs)
+  const isSettling = () =>
+    [...held.keys()].some(animation =>
+      Number.isFinite(animation.effect.getComputedTiming().endTime)
+    )
+  const waiting = clock.timersAfter(-Infinity)
+  waiting.forEach(timer => (timer.time += settleMs))
+  let settled = 0
+  while (settled < settleMs && isSettling() && withinBudget()) {
+    await step()
+    settled += stepMs
+  }
+  waiting.forEach(timer => (timer.time -= settleMs))
   return { outcome: jumped, spent: realNow() - startedAt }
 }
 
-const resumeIn = ({ key, simulation }) =>
-  window[Symbol.for(key)]?.startRealtimeSimulation(simulation)
+const resumeIn = ({ key, simulation }) => {
+  const clock = window[Symbol.for(key)]
+  if (!clock) return
+  clock.held?.forEach((anchor, animation) => animation.playState === 'paused' && animation.play())
+  clock.held?.clear()
+  clock.startRealtimeSimulation(simulation)
+}
 
-const createClock = page => {
-  let present = true
+const createClock = (page, { present: startsPresent = true } = {}) => {
+  let present = startsPresent
   let spent = 0
   const inPage = (fn, args) =>
     pTimeout((async () => page.mainFrame().evaluate(fn, args))(), {
@@ -165,6 +245,7 @@ const createClock = page => {
       key: CLOCK_KEY,
       jumpMs: JUMP_MS,
       stepMs: JUMP_STEP_MS,
+      settleMs: SETTLE_MS,
       idleHorizonMs: IDLE_HORIZON_MS,
       budgetMs: JUMP_BUDGET_MS,
       jumped: JUMPED
