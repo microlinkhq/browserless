@@ -245,6 +245,7 @@ const run = async (
   const measure = extra => scrollTo(measureScreen, { ...extra, masked })
   const clock = createClock(page, { present: raw.layers.some(layer => layer.dormant) })
   cleanups.push(clock.resume)
+  await step(clock.start())
 
   const indicesOf = screen => (screen ? screen.rects.map(([index]) => index) : [])
   const measureAfterJump = async (top, previous) => {

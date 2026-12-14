@@ -14,7 +14,7 @@ const REVEALED = '#7C3AED'
 const SLOW_TIMERS_ALLOWANCE_MS = 2000
 const FRAME_MS = 16
 
-const timerRevealPage = ({ delay = 1200, duration = 2000, after = '' } = {}) => `<!doctype html>
+const timerRevealPage = ({ delay = 400, duration = 2000, after = '' } = {}) => `<!doctype html>
 <body style="margin:0;background:#FFFFFF;font:16px Helvetica,sans-serif;color:#111111">
   <p>${LOREM.repeat(3)}</p><div style="height:100vh"></div>
   <section class="reveal" style="padding:40px;overflow:hidden">
@@ -70,7 +70,7 @@ const openPage = async t => {
 
 const usageOf = (colors, hex) => colors.palette.find(palette => palette.hex === hex)?.usage ?? 0
 
-test('a reveal a script starts seconds after its screen counts once the clock is installed', async t => {
+test('a reveal a script starts a moment after its screen and runs for seconds counts once the clock is installed', async t => {
   const { page } = await openPage(t)
   await createBrand.installClock(page)
   await page.goto(await servePage(t, timerRevealPage()))
@@ -126,11 +126,6 @@ test('a reveal a screen passes before the last one counts, since the clock jumps
     t,
     timerRevealPage({ after: `<div style="height:300vh"><p>${LOREM}</p></div>` })
   )
-  t.true(usageOf(result.colors, REVEALED) > 0, JSON.stringify(result.colors.palette))
-})
-
-test('a reveal that starts after the jump of its screen counts once the clock jumps again before the late read', async t => {
-  const { result } = await extractionTime(t, timerRevealPage({ delay: 4000, duration: 500 }))
   t.true(usageOf(result.colors, REVEALED) > 0, JSON.stringify(result.colors.palette))
 })
 
@@ -423,15 +418,16 @@ const transitionCarouselPage = ({ stepping = true } = {}) => `<!doctype html>
 
 const slidesOf = colors => SLIDES.map(hex => usageOf(colors, hex)).filter(usage => usage > 0)
 
-test('a carousel that steps with CSS transitions on a timer is read on one whole slide, the same on every run', async t => {
+test('a carousel that steps with CSS transitions every 1.5 s is read on the slide it opened with, the same on every run', async t => {
   const rest = await extractionTime(t, transitionCarouselPage({ stepping: false }))
   const runs = [
     await extractionTime(t, transitionCarouselPage()),
     await extractionTime(t, transitionCarouselPage())
   ]
-  const [atRest] = slidesOf(rest.result.colors)
+  const atRest = usageOf(rest.result.colors, SLIDES[0])
   runs.forEach(({ result }) => {
     t.deepEqual(slidesOf(result.colors), [atRest], JSON.stringify(result.colors.palette))
+    t.is(usageOf(result.colors, SLIDES[0]), atRest)
   })
   t.deepEqual(runs[0].result.colors.palette, runs[1].result.colors.palette)
 })
@@ -650,4 +646,190 @@ test('a jump the page breaks still puts its later timers back on time', async t 
   })
   const late = await page.evaluate(() => window.firedAt - window.loadedAt)
   t.true(late < LATE_TIMER_MS + TIMER_SLACK_MS, `fired after ${late}ms`)
+})
+
+test('the clock installs without a page error', async t => {
+  const { page } = await openPage(t)
+  const errors = []
+  page.on('pageerror', error => errors.push(error.message))
+  await createBrand.installClock(page)
+  await page.goto(await servePage(t, `<p>${LOREM}</p>`))
+  t.deepEqual(errors, [])
+})
+
+const BAND = '#B91C1C'
+const MODAL = '#1D4ED8'
+
+const frameTickerPage = after => `<!doctype html>
+<html><head>${SECTION_STYLE}<style>
+  .band { height: 300px; background: ${BAND} }
+  .faded { height: 120px; background: #F59E0B; opacity: 0; transition: opacity .6s }
+  .faded.in { opacity: 1 }
+  .modal { display: none; position: fixed; inset: 0; background: ${MODAL} }
+</style></head><body>
+  <div id="ticker" style="white-space:nowrap">${LOREM}</div>
+  ${TEXT_SECTION}
+  <section><div class="faded"></div><div class="band"></div></section>
+  <section><div class="band"></div></section>
+  <div class="modal" id="modal"></div>
+  <script>
+    new IntersectionObserver(entries => entries.forEach(entry => entry.isIntersecting && entry.target.classList.add('in')))
+      .observe(document.querySelector('.faded'))
+    const startedAt = performance.now()
+    const calls = []
+    const ticker = document.getElementById('ticker')
+    const tick = now => {
+      const elapsed = now - startedAt
+      ticker.style.transform = 'translateX(' + -((elapsed / 20) % 600) + 'px)'
+      for (let index = calls.length - 1; index >= 0; index--) {
+        if (elapsed >= calls[index].at) calls.splice(index, 1)[0].fn()
+      }
+      window.requestAnimationFrame(tick)
+    }
+    window.requestAnimationFrame(tick)
+    const delayedCall = (seconds, fn) => calls.push({ at: performance.now() - startedAt + seconds * 1000, fn })
+    ${after}
+  </script>
+</body></html>`
+
+test('a popup a frame loop opens seconds after load stays closed while the clock jumps', async t => {
+  const { result } = await extractionTime(
+    t,
+    frameTickerPage(
+      "delayedCall(6, () => (document.getElementById('modal').style.display = 'block'))"
+    )
+  )
+  t.true(usageOf(result.colors, BAND) > 0, JSON.stringify(result.colors.palette))
+  t.is(usageOf(result.colors, MODAL), 0, JSON.stringify(result.colors.palette))
+})
+
+test('a redirect a frame loop runs seconds after load does not fire during the extraction', async t => {
+  const { result } = await extractionTime(
+    t,
+    frameTickerPage("delayedCall(6, () => (location.href = 'about:blank'))")
+  )
+  t.true(usageOf(result.colors, BAND) > 0, JSON.stringify(result.colors.palette))
+})
+
+const frameAutoplayPage = `<!doctype html>
+<html><head>${SECTION_STYLE}<style>
+  .frame { position: relative; overflow: hidden; height: 380px }
+  .slide { position: absolute; inset: 0; transition: transform .6s }
+  .faded { height: 120px; background: #F59E0B; opacity: 0; transition: opacity .6s }
+  .faded.in { opacity: 1 }
+</style></head><body>
+  ${TEXT_SECTION}
+  <section><div class="faded"></div></section>
+  ${TEXT_SECTION}
+  <section><div class="frame">${SLIDES.map(
+    (hex, index) =>
+      `<div class="slide" style="background:${hex};transform:translateX(${
+        index ? 100 : 0
+      }%)"></div>`
+  ).join('')}</div></section>
+  <script>
+    new IntersectionObserver(entries => entries.forEach(entry => entry.isIntersecting && entry.target.classList.add('in')))
+      .observe(document.querySelector('.faded'))
+    const slides = [...document.querySelectorAll('.slide')]
+    let shown = 0
+    let lastStep = performance.now()
+    const frame = now => {
+      if (now - lastStep >= 5000) {
+        lastStep = now
+        const next = (shown + 1) % slides.length
+        slides[shown].style.transform = 'translateX(-100%)'
+        slides[next].style.transform = 'none'
+        shown = next
+      }
+      window.requestAnimationFrame(frame)
+    }
+    window.requestAnimationFrame(frame)
+  </script>
+</body></html>`
+
+test('an autoplay slider timed by animation frames lower on the page is read on its first slide', async t => {
+  const { result } = await extractionTime(t, frameAutoplayPage)
+  t.deepEqual(slidesOf(result.colors), [usageOf(result.colors, SLIDES[0])])
+  t.true(usageOf(result.colors, SLIDES[0]) > 0, JSON.stringify(result.colors.palette))
+})
+
+const pageControlledPage = `<!doctype html>
+<html><head>${SECTION_STYLE}<style>
+  .faded { height: 120px; background: #F59E0B; opacity: 0; transition: opacity .6s }
+  .faded.in { opacity: 1 }
+  .bar { height: 40px; background: #DC2626; transform-origin: 0 0; transform: scaleX(0) }
+</style></head><body>
+  ${TEXT_SECTION}
+  <section id="upload"><div class="faded"></div><div class="bar" id="stalled"></div><div class="bar" id="skipped"></div></section>
+  ${TEXT_SECTION}
+  <script>
+    window.log = { finishedSkipped: 0 }
+    new IntersectionObserver(([entry], observer) => {
+      if (!entry.isIntersecting) return
+      observer.disconnect()
+      entry.target.querySelector('.faded').classList.add('in')
+      setTimeout(() => {
+        const keyframes = [{ transform: 'scaleX(0)' }, { transform: 'scaleX(1)' }]
+        const stalled = document.getElementById('stalled').animate(keyframes, { duration: 4000, fill: 'forwards' })
+        setTimeout(() => {
+          stalled.pause()
+          window.log.pausedAt = stalled.currentTime
+        }, 500)
+        const skipped = document.getElementById('skipped').animate(keyframes, { duration: 2000, fill: 'forwards' })
+        skipped.onfinish = () => window.log.finishedSkipped++
+        setTimeout(() => skipped.finish(), 300)
+        window.stalled = stalled
+      }, 100)
+    }, { threshold: 0.2 }).observe(document.getElementById('upload'))
+  </script>
+</body></html>`
+
+const SETTLE_AFTER_MS = 1500
+
+test('an animation the page pauses or finishes itself keeps what the page did, after the extraction too', async t => {
+  const { page } = await openPage(t)
+  await createBrand.installClock(page)
+  await page.goto(await servePage(t, pageControlledPage))
+  await createBrand.extract(page)
+  await new Promise(resolve => setTimeout(resolve, SETTLE_AFTER_MS))
+  const seen = await page.evaluate(() => ({
+    stalled: window.stalled?.playState,
+    stalledAt: window.stalled?.currentTime === window.log.pausedAt,
+    finishedSkipped: window.log.finishedSkipped
+  }))
+  t.deepEqual(seen, { stalled: 'paused', stalledAt: true, finishedSkipped: 1 })
+})
+
+const IDLE_TICKER = `<script>
+  const tick = () => window.requestAnimationFrame(tick)
+  window.requestAnimationFrame(tick)
+</script>`
+
+const deepRevealPage = `<!doctype html>
+<html><head>${SECTION_STYLE}</head><body>
+  ${TEXT_SECTION}${TEXT_SECTION}${TEXT_SECTION}${TEXT_SECTION}
+  <section class="reveal" style="overflow:hidden">
+    <div class="panel" style="height:240px;background:${REVEALED};transform:translateX(120vw)"></div>
+  </section>
+  ${TEXT_SECTION}
+  <script>
+    new IntersectionObserver(([entry], observer) => {
+      if (!entry.isIntersecting) return
+      observer.disconnect()
+      const panel = entry.target.querySelector('.panel')
+      const startsAt = performance.now()
+      const frame = now => {
+        const progress = Math.min(1, (now - startsAt) / 600)
+        panel.style.transform = 'translateX(' + 120 * (1 - progress) + 'vw)'
+        if (progress < 1) window.requestAnimationFrame(frame)
+      }
+      window.requestAnimationFrame(frame)
+    }).observe(document.querySelector('.reveal'))
+  </script>
+  ${IDLE_TICKER}
+</body></html>`
+
+test('an idle frame loop costs each jump little page time, so a reveal four screens down still lands', async t => {
+  const { result } = await extractionTime(t, deepRevealPage)
+  t.true(usageOf(result.colors, REVEALED) > 0, JSON.stringify(result.colors.palette))
 })

@@ -12,7 +12,9 @@ const FRAME_MS = 1000 / 60
 const JUMP_MS = 3000
 const JUMP_STEP_MS = 50
 const SETTLE_MS = 1000
+const PAGE_LEAD_MS = 4000
 const IDLE_HORIZON_MS = 2000
+const QUIET_MS = 500
 const JUMP_TIMEOUT = 1500
 const JUMP_BUDGET_MS = 250
 const EXTRACTION_BUDGET_MS = 600
@@ -28,7 +30,8 @@ const PATCHES = [
     found => `${found}
   var nativeNow = exportObject.performance.now.bind(exportObject.performance);
   var virtualSetAt = nativeNow();
-  var lastNow = 0;`
+  var lastNow = 0;
+  var runningBlock = null;`
   ],
   [
     'set time',
@@ -73,6 +76,40 @@ const PATCHES = [
   VirtualDate.UTC = oldDate.UTC;`
   ],
   [
+    'timer origin',
+    `pendingBlocks.push({
+      time: timeout + virtualNow(),
+      id: id,
+      fn: blockFn,
+      args: args
+    });`,
+    () => `pendingBlocks.push({
+      time: timeout + virtualNow(),
+      id: id,
+      fn: blockFn,
+      args: args,
+      standing: runningBlock ? runningBlock.standing : false,
+      periodic: runningBlock !== null
+    });`
+  ],
+  [
+    'running block',
+    'runPageCallback(function () { block.fn.apply(exportObject, block.args); });',
+    found => `var outerBlock = runningBlock;
+    runningBlock = block;
+    ${found}
+    runningBlock = outerBlock;`
+  ],
+  [
+    'interval origin',
+    '    lastCallId = virtualSetTimeout(intervalFn, interval);\n    // according',
+    () => `    lastCallId = virtualSetTimeout(intervalFn, interval);
+    pendingBlocks.forEach(function (block) {
+      if (block.id === lastCallId) block.periodic = true;
+    });
+    // according`
+  ],
+  [
     'date now',
     `  VirtualDate.now = function () {
     return virtualNow() + startTime;
@@ -88,12 +125,19 @@ const PATCHES = [
   exports.pending = function () {
     var nextTimer = Infinity;
     for (var index = 0; index < pendingBlocks.length; index++) {
-      nextTimer = Math.min(nextTimer, pendingBlocks[index].time);
+      var block = pendingBlocks[index];
+      if (!isStandingLoop(block)) nextTimer = Math.min(nextTimer, block.time);
     }
     return { frames: animationFrameBlocks.length, nextTimer: nextTimer, now: virtualTime };
   };
+  function isStandingLoop(block) {
+    return block.standing && block.periodic;
+  }
+  exports.standStill = function () {
+    pendingBlocks.forEach(function (block) { block.standing = true; });
+  };
   exports.timersAfter = function (time) {
-    return pendingBlocks.filter(function (block) { return block.time > time; });
+    return pendingBlocks.filter(function (block) { return block.time > time || isStandingLoop(block); });
   };`
   ]
 ]
@@ -108,6 +152,10 @@ const patchClock = source =>
   }, source)
 
 const CONSTRUCTORS = ['Date', 'CustomEvent']
+
+const PAGE_ANIMATION_CONTROLS = ['pause', 'finish', 'cancel', 'reverse', 'updatePlaybackRate']
+const PAGE_ANIMATION_SETTERS = ['currentTime', 'playbackRate']
+const LOOP_AFTER_MS = 1500
 
 const MASKED = [
   ['window', 'setTimeout'],
@@ -155,6 +203,35 @@ const CLOCK_SCRIPT = `(() => {
     return masked.has(this) ? masked.get(this) : nativeToString.call(this)
   } }).toString
   masked.set(toString, nativeToString.call(nativeToString))
+  const animationProto = Animation.prototype
+  const touched = new WeakSet()
+  const currentTime = Object.getOwnPropertyDescriptor(animationProto, 'currentTime')
+  clock.animations = {
+    touched,
+    pause: animationProto.pause,
+    play: animationProto.play,
+    finish: animationProto.finish,
+    seek: currentTime.set
+  };
+  ${JSON.stringify(PAGE_ANIMATION_CONTROLS)}.forEach(name => {
+    const native = animationProto[name]
+    const replaced = asMethod(name, function (...args) {
+      touched.add(this)
+      return native.apply(this, args)
+    })
+    Object.defineProperty(replaced, 'length', { value: native.length, configurable: true })
+    masked.set(replaced, nativeToString.call(native))
+    animationProto[name] = replaced
+  });
+  ${JSON.stringify(PAGE_ANIMATION_SETTERS)}.forEach(name => {
+    const native = Object.getOwnPropertyDescriptor(animationProto, name)
+    const set = Object.getOwnPropertyDescriptor({ set [name] (value) {
+      touched.add(this)
+      native.set.call(this, value)
+    } }, name).set
+    masked.set(set, nativeToString.call(native.set))
+    Object.defineProperty(animationProto, name, { ...native, set })
+  })
   Function.prototype.toString = toString
   clock.config({ minimumTimeout: ${MIN_TIMER_MS} })
   clock.startRealtimeSimulation(${JSON.stringify(SIMULATION)})
@@ -165,18 +242,53 @@ const installClock = async page => {
   return () => page.removeScriptToEvaluateOnNewDocument(identifier)
 }
 
-const jump = async ({ key, jumpMs, stepMs, settleMs, idleHorizonMs, budgetMs, jumped }) => {
+const jump = async ({
+  key,
+  maxJumpMs,
+  leadMs,
+  stepMs,
+  settleMs,
+  quietMs,
+  loopAfterMs,
+  idleHorizonMs,
+  budgetMs,
+  jumped
+}) => {
   const clock = window[Symbol.for(key)]
   if (!clock) return null
   const realNow = () => clock.realtime.performance.now()
   const startedAt = realNow()
   const idleUntil = clock.pending().now + idleHorizonMs
+  let changedAt = clock.pending().now
+  const loops = clock.loops ?? (clock.loops = { streaks: new WeakMap(), looping: new WeakSet() })
+  const changedValue = record =>
+    record.type !== 'attributes' ||
+    record.target.getAttribute(record.attributeName) !== record.oldValue
+  const isNewChange = (record, now) => {
+    const { target } = record
+    if (!changedValue(record) || loops.looping.has(target)) return false
+    const streak = loops.streaks.get(target)
+    const continues = streak && now - streak.last <= stepMs * 2
+    const from = continues ? streak.from : now
+    loops.streaks.set(target, { from, last: now })
+    if (now - from <= loopAfterMs) return true
+    loops.looping.add(target)
+    return false
+  }
+  const markChanged = records => {
+    const { now } = clock.pending()
+    if (records.filter(record => isNewChange(record, now)).length) changedAt = now
+  }
+  const changes = new window.MutationObserver(markChanged)
+  const sawChanges = () => markChanged(changes.takeRecords())
   const isAnimating = () => {
-    const { frames, nextTimer } = clock.pending()
-    return frames > 0 || nextTimer <= idleUntil
+    const { frames, nextTimer, now } = clock.pending()
+    return nextTimer <= idleUntil || (frames > 0 && now - changedAt <= quietMs)
   }
   const withinBudget = () => realNow() - startedAt < budgetMs
+  const jumpMs = Math.min(leadMs, maxJumpMs)
   const held = clock.held ?? (clock.held = new Map())
+  const { touched, pause, finish, seek } = clock.animations
   const followsPageTime = animation =>
     animation.effect !== null &&
     animation.timeline === document.timeline &&
@@ -187,29 +299,31 @@ const jump = async ({ key, jumpMs, stepMs, settleMs, idleHorizonMs, budgetMs, ju
     const { now } = clock.pending()
     for (const animation of document.getAnimations()) {
       if (known.has(animation)) continue
-      if (animation.playState !== 'running' || !followsPageTime(animation)) continue
+      if (animation.playState !== 'running' || touched.has(animation)) continue
+      if (!followsPageTime(animation)) continue
       known.add(animation)
       held.set(animation, now - animation.currentTime / animation.playbackRate)
     }
   }
   const holdAt = now =>
     held.forEach((anchor, animation) => {
-      if (animation.playState === 'idle' || !followsPageTime(animation)) {
+      if (touched.has(animation) || animation.playState === 'idle' || !followsPageTime(animation)) {
         held.delete(animation)
         return
       }
       const at = (now - anchor) * animation.playbackRate
       if (at >= endOf(animation)) {
-        animation.finish()
+        finish.call(animation)
         held.delete(animation)
         return
       }
-      animation.currentTime = at
-      animation.pause()
+      seek.call(animation, at)
+      pause.call(animation)
     })
   const isSettling = () => [...held.keys()].some(animation => Number.isFinite(endOf(animation)))
   const step = async () => {
     await clock.increment(stepMs)
+    sawChanges()
     adoptBorn()
     holdAt(clock.pending().now)
   }
@@ -217,6 +331,13 @@ const jump = async ({ key, jumpMs, stepMs, settleMs, idleHorizonMs, budgetMs, ju
   const postpone = by => later.forEach(timer => (timer.time += by))
   clock.stopRealtimeSimulation()
   postpone(jumpMs)
+  changes.observe(document, {
+    subtree: true,
+    attributes: true,
+    attributeOldValue: true,
+    childList: true,
+    characterData: true
+  })
   let advanced = 0
   try {
     while (advanced < jumpMs && isAnimating() && withinBudget()) {
@@ -225,23 +346,37 @@ const jump = async ({ key, jumpMs, stepMs, settleMs, idleHorizonMs, budgetMs, ju
     }
   } finally {
     postpone(advanced - jumpMs)
+    changes.disconnect()
   }
   const waiting = clock.timersAfter(-Infinity)
   waiting.forEach(timer => (timer.time += settleMs))
+  const settleFor = Math.min(settleMs, leadMs - advanced)
+  let settled = 0
   try {
-    for (let settled = 0; settled < settleMs && isSettling() && withinBudget(); settled += stepMs) {
+    while (settled < settleFor && isSettling() && withinBudget()) {
       await step()
+      settled += stepMs
     }
   } finally {
     waiting.forEach(timer => (timer.time -= settleMs))
   }
-  return { outcome: jumped, spent: realNow() - startedAt }
+  return { outcome: jumped, spent: realNow() - startedAt, advanced: advanced + settled }
 }
+
+const standStillIn = ({ key }) => window[Symbol.for(key)]?.standStill()
+
+const evaluateClock = (page, fn, args) =>
+  pTimeout((async () => page.mainFrame().evaluate(fn, args))(), {
+    milliseconds: JUMP_TIMEOUT,
+    fallback: () => null
+  }).catch(() => null)
 
 const resumeIn = ({ key, simulation }) => {
   const clock = window[Symbol.for(key)]
   if (!clock) return
-  clock.held?.forEach((anchor, animation) => animation.playState === 'paused' && animation.play())
+  clock.held?.forEach(
+    (anchor, animation) => animation.playState === 'paused' && clock.animations.play.call(animation)
+  )
   clock.held?.clear()
   clock.startRealtimeSimulation(simulation)
 }
@@ -249,30 +384,34 @@ const resumeIn = ({ key, simulation }) => {
 const createClock = (page, { present: startsPresent = true } = {}) => {
   let present = startsPresent
   let spent = 0
-  const inPage = (fn, args) =>
-    pTimeout((async () => page.mainFrame().evaluate(fn, args))(), {
-      milliseconds: JUMP_TIMEOUT,
-      fallback: () => null
-    }).catch(() => null)
+  let led = 0
+  const inPage = (fn, args) => evaluateClock(page, fn, args)
   const resume = () => inPage(resumeIn, { key: CLOCK_KEY, simulation: SIMULATION })
+  const start = async () => {
+    if (present) await inPage(standStillIn, { key: CLOCK_KEY })
+  }
   const advance = async () => {
     if (!present) return false
     const result = await inPage(jump, {
       key: CLOCK_KEY,
-      jumpMs: JUMP_MS,
+      maxJumpMs: JUMP_MS,
+      leadMs: PAGE_LEAD_MS - led,
       stepMs: JUMP_STEP_MS,
       settleMs: SETTLE_MS,
+      quietMs: QUIET_MS,
+      loopAfterMs: LOOP_AFTER_MS,
       idleHorizonMs: IDLE_HORIZON_MS,
       budgetMs: JUMP_BUDGET_MS,
       jumped: JUMPED
     })
     const jumped = result?.outcome === JUMPED
     spent += jumped ? result.spent : 0
-    present = jumped && spent <= EXTRACTION_BUDGET_MS
+    led += jumped ? result.advanced : 0
+    present = jumped && spent <= EXTRACTION_BUDGET_MS && led < PAGE_LEAD_MS
     if (!present) await resume()
     return jumped
   }
-  return { advance, resume, isPresent: () => present }
+  return { start, advance, resume, isPresent: () => present }
 }
 
 module.exports = { installClock, createClock, patchClock, CLOCK_KEY, CLOCK_SCRIPT }
