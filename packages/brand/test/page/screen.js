@@ -384,6 +384,30 @@ for (const [name, { track, seeked }] of Object.entries(TRACKS)) {
   })
 }
 
+const FADE_IN_FRAME = '[{ opacity: 0.9 }, { opacity: 1 }]'
+
+const FADING_FRAME_TRACKS = {
+  'a track that slides it in from its empty half inside a frame fading in': {
+    track: `<div class="layer" style="${PANEL}"></div>`,
+    seeked: true
+  },
+  'a track that swaps it in for the slide it moves out inside a frame fading in': {
+    track: `<div class="slide" style="${CANDIDATE};background:#0EA5E9"></div><div class="layer" style="${PANEL}"></div>`,
+    seeked: false
+  }
+}
+
+for (const [name, { track, seeked }] of Object.entries(FADING_FRAME_TRACKS)) {
+  test(`a masked box ${seeked ? 'is' : 'is not'} read at the end of ${name}`, async t => {
+    const screen = await screenAfter(
+      t,
+      `<div class="frame" style="${FRAME}"><div class="track" style="${TRACK}">${track}</div></div>`,
+      `document.querySelector('.frame').animate(${FADE_IN_FRAME}, { duration: 2000, fill: 'forwards' }); document.querySelector('.track').animate(${SLIDE_TRACK}, { duration: 2000, fill: 'forwards' })`
+    )
+    t.is(entryOf(screen).length > UNREAD, seeked, JSON.stringify(screen.rects))
+  })
+}
+
 const SLIDE_TRACK_FRAMES = [{ transform: 'none' }, { transform: 'translateX(-400px)' }]
 
 const SHADOW_TRACKS = {

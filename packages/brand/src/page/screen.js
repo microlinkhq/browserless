@@ -162,13 +162,14 @@ const measureScreen = async (
       [...(siblingsUnder.get(target) ?? [])].some(
         sibling => watchedChange(sibling) < -SHARE_EPSILON
       )
-    const leaving = new Set(
-      targets
-        .filter(target => shareChange(target) < -SHARE_EPSILON || swaps(target))
-        .map(target => clipperOfTarget.get(target))
-        .filter(Boolean)
+    const leavingTargets = new Set(
+      targets.filter(target => shareChange(target) < -SHARE_EPSILON || swaps(target))
     )
-    const isLeaving = target => leaving.has(clipperOfTarget.get(target))
+    const leaving = new Set(
+      [...leavingTargets].map(target => clipperOfTarget.get(target)).filter(Boolean)
+    )
+    const isLeaving = target =>
+      leavingTargets.has(target) || leaving.has(clipperOfTarget.get(target))
     const entering = targets.filter(
       target => !isLeaving(target) && shareChange(target) > SHARE_EPSILON
     )
