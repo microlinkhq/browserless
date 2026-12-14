@@ -834,8 +834,13 @@ test('an animation the page pauses after the last jump held it stays paused once
 const SEEK_TO_MS = 1000
 const CHANGED_RATE = 0.5
 const CHANGE_AFTER_MS = 200
-const PLAYING = ['seeked', 'rerated', 'updated']
-const LEFT_AS_THE_PAGE_LEFT_THEM = { paused: 'paused', finished: 'finished', cancelled: 'idle' }
+const PLAYING = ['seeked', 'rerated', 'updated', 'finishedThenSeeked']
+const LEFT_AS_THE_PAGE_LEFT_THEM = {
+  paused: 'paused',
+  finished: 'finished',
+  cancelled: 'idle',
+  cancelledThenSeeked: 'paused'
+}
 const CHANGED = [...PLAYING, ...Object.keys(LEFT_AS_THE_PAGE_LEFT_THEM)]
 const CHANGED_HTML = `<p>${LOREM}</p>${CHANGED.map(name => `<i id="${name}"></i>`).join('')}`
 
@@ -853,6 +858,10 @@ const startChangeableAnimations = ({ names, duration, change, changeAfterMs }) =
       changeable.paused.pause()
       changeable.finished.finish()
       changeable.cancelled.cancel()
+      changeable.finishedThenSeeked.finish()
+      changeable.finishedThenSeeked.currentTime = seekToMs
+      changeable.cancelledThenSeeked.cancel()
+      changeable.cancelledThenSeeked.currentTime = seekToMs
     }
     if (change) setTimeout(() => window.changeAnimations(change), changeAfterMs)
   }, 100)
@@ -870,8 +879,11 @@ const assertLeftAsChanged = (t, animations) => {
     animations.map(({ name, playState }) => [name, playState]),
     [...PLAYING.map(name => [name, 'running']), ...Object.entries(LEFT_AS_THE_PAGE_LEFT_THEM)]
   )
-  const [seeked, rerated, updated] = animations
+  const byName = Object.fromEntries(animations.map(animation => [animation.name, animation]))
+  const { seeked, rerated, updated, finishedThenSeeked, cancelledThenSeeked } = byName
   t.true(seeked.currentTime >= SEEK_TO_MS, JSON.stringify(seeked))
+  t.true(finishedThenSeeked.currentTime >= SEEK_TO_MS, JSON.stringify(finishedThenSeeked))
+  t.is(cancelledThenSeeked.currentTime, SEEK_TO_MS)
   t.is(rerated.playbackRate, CHANGED_RATE)
   t.is(updated.playbackRate, CHANGED_RATE)
 }
@@ -885,7 +897,7 @@ const changeableAnimations = change => ({
 
 const CHANGE = { seekToMs: SEEK_TO_MS, rate: CHANGED_RATE }
 
-test('an animation the page seeks or changes the rate of after the last jump held it plays on from there once the clock resumes, and one it pauses, finishes or cancels stays so', async t => {
+test('an animation the page seeks or changes the rate of after the last jump held it plays on from there once the clock resumes, and one it pauses, finishes or cancels is left as the page leaves it, a later seek included', async t => {
   const { page, clock } = await jumpedClock(
     t,
     CHANGED_HTML,
@@ -901,7 +913,7 @@ test('an animation the page seeks or changes the rate of after the last jump hel
   assertLeftAsChanged(t, await page.evaluate(changedAnimations))
 })
 
-test('an animation a timer seeks or changes the rate of while a jump holds it plays on from there, and one it pauses, finishes or cancels stays so', async t => {
+test('an animation a timer seeks or changes the rate of while a jump holds it plays on from there, and one it pauses, finishes or cancels is left as the page leaves it, a later seek included', async t => {
   const { page } = await jumpedClock(
     t,
     CHANGED_HTML,
