@@ -746,6 +746,52 @@ test('an animation the page pauses after the last jump held it stays paused once
   )
 })
 
+const startedClock = async (t, html, inPage = () => {}, arg) => {
+  const { page } = await openPage(t)
+  await createBrand.installClock(page)
+  await page.goto(await servePage(t, html))
+  await page.evaluate(inPage, arg)
+  const clock = createClock(page)
+  await clock.start()
+  return { page, clock }
+}
+
+const KEEPS_JUMPING_MS = 1500
+
+test('a timer a load timer sets once runs during the first jump, so the reveal it times lands', async t => {
+  const { page, clock } = await startedClock(t, `<p>${LOREM}</p>`, () =>
+    setTimeout(() => setTimeout(() => (window.landed = true), 400), 300)
+  )
+  t.true(await clock.advance())
+  t.true(await page.evaluate(() => window.landed === true))
+})
+
+const LOOP_RUNS_BEFORE_MS = 1000
+
+test('a timer loop that sets each next timer from a fresh callback does not run during the jumps', async t => {
+  const { page, clock } = await startedClock(
+    t,
+    `<p>${LOREM}</p>`,
+    async waitMs => {
+      window.steps = 0
+      const next = () => {
+        window.steps++
+        setTimeout(() => next(), 300)
+      }
+      setTimeout(next, 300)
+      await new Promise(resolve => setTimeout(resolve, waitMs))
+    },
+    LOOP_RUNS_BEFORE_MS
+  )
+  const before = await page.evaluate(delay => {
+    setTimeout(() => {}, delay)
+    return window.steps
+  }, KEEPS_JUMPING_MS)
+  t.true(await clock.advance())
+  t.true(before > 0)
+  t.is(await page.evaluate(() => window.steps), before)
+})
+
 const RATE_CHANGES = {
   'stops it': 'stop',
   'stops it through updatePlaybackRate': 'update',

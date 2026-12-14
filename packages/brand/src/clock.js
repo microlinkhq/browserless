@@ -92,8 +92,9 @@ const PATCHES = [
       id: id,
       fn: blockFn,
       args: args,
+      delay: timeout,
       standing: runningBlock ? runningBlock.standing : false,
-      periodic: runningBlock !== null
+      periodic: runningBlock !== null && runningBlock.delay === timeout
     });`
   ],
   [
