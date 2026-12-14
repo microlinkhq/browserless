@@ -6,6 +6,7 @@ module.exports = (
 ) => {
   const MIN_PAINTED_SHARE = 0.5
   const MAX_PAINTED_TEXT_NODES = 50
+  const MAX_SCANNED_TEXT_NODES = 500
   const UNBOUNDED = { left: -Infinity, top: -Infinity, right: Infinity, bottom: Infinity }
 
   const CLIPPING = new Set(['hidden', 'clip'])
@@ -265,17 +266,19 @@ module.exports = (
     let shown = 0
     let measured = 0
     for (
-      let node = walker.nextNode();
-      node && measured < MAX_PAINTED_TEXT_NODES;
-      node = walker.nextNode()
+      let node = walker.nextNode(), scanned = 1;
+      node && measured < MAX_PAINTED_TEXT_NODES && scanned <= MAX_SCANNED_TEXT_NODES;
+      node = walker.nextNode(), scanned++
     ) {
       if (!node.nodeValue.trim()) continue
-      measured++
       range.selectNodeContents(node)
+      let area = 0
       for (const line of range.getClientRects()) {
-        total += line.width * line.height
+        area += line.width * line.height
         shown += visibleArea(intersect(line, clip))
       }
+      if (area > 0) measured++
+      total += area
     }
     return total > 0 && shown / total >= MIN_PAINTED_SHARE
   }
