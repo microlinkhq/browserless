@@ -21,7 +21,7 @@ const loadPreset = async name => {
 }
 
 module.exports = async ({ preset, ...settings } = {}) => {
-  const presetConfig = preset ? await loadPreset(preset) : DEFAULT_CONFIG
+  const presetConfig = preset === undefined ? DEFAULT_CONFIG : await loadPreset(preset)
   const config = { ...presetConfig }
   if (Object.keys(settings).length > 0) config.settings = { ...presetConfig.settings, ...settings }
   return config

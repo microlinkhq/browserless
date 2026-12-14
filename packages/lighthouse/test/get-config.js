@@ -25,6 +25,13 @@ test('an unknown preset throws, naming the shipped presets', async t => {
   })
 })
 
+test('an empty preset throws instead of falling back to the default', async t => {
+  await t.throwsAsync(getConfig({ preset: '' }), {
+    instanceOf: TypeError,
+    message: /^Unknown Lighthouse preset ``/
+  })
+})
+
 test('the README lists every shipped preset', t => {
   const readme = readFileSync(path.join(__dirname, '../README.md'), 'utf8')
   const [, sentence] = readme.match(/The preset must be one Lighthouse ships: (.+?)\. /)
