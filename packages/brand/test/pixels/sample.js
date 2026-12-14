@@ -858,3 +858,26 @@ test('a masked box revealed below where the page ended when it was read lengthen
   })
   t.is(shareOf(paint, '#0EA5E9'), 0.5)
 })
+
+test('a box that paints nothing does not lengthen the page it is moved below', t => {
+  const page = { ...DOCUMENT, height: 100 }
+  const layers = [
+    layer('#0EA5E9', 0, 50),
+    layer('#000000', 0, 50, { alpha: 0.5, veil: true }),
+    layer(null, 0, 50, { root: true }),
+    layer('#E11D48', 0, 50, { alpha: 0, dormant: true, kind: 'DIV:10' })
+  ]
+  const belowThePage = index => [index, 0, 150, WIDTH, 250, 1]
+  const screen = {
+    scrollY: 0,
+    width: WIDTH,
+    height: HEIGHT,
+    rects: [],
+    moved: [belowThePage(1), belowThePage(2), belowThePage(3)]
+  }
+  for (const screens of [[], [screen]]) {
+    const paint = samplePaint({ layers, document: page, screens })
+    t.is(shareOf(paint, '#0EA5E9'), 0.5)
+    t.is(shareOf(paint, '#E11D48'), 0)
+  }
+})

@@ -381,8 +381,10 @@ const samplePaint = ({
     late,
     lateScrollY
   )
-  const seenBoxes = declared.map(seenAt)
-  const layers = declared.map((layer, index) => ({ ...layer, ...seenBoxes[index] }))
+  const sharedAlpha = ({ layer }) => judged[layer.index].alpha * judged[layer.index].share
+  const paints = layer => !layer.veil && !isPaintless(layer) && sharedAlpha({ layer }) > 0
+  const painting = declared.filter(paints)
+  const seenBoxes = painting.map(seenAt)
   const extent = { ...page, height: seenBoxes.reduce(lowestBottom, page.height) }
   const grid = createGrid(extent)
   const painted = new Map()
@@ -390,10 +392,9 @@ const samplePaint = ({
     if (weight > 0) painted.set(hex, (painted.get(hex) ?? 0) + weight)
   }
   const stackAt = createIndex(
-    layers.filter(layer => !layer.veil && !isPaintless(layer)).map(layer => ({ ...layer, layer })),
+    painting.map((layer, position) => ({ ...layer, ...seenBoxes[position], layer })),
     rowSpan(grid, extent.height)
   )
-  const sharedAlpha = ({ layer }) => judged[layer.index].alpha * judged[layer.index].share
   for (let row = 0; row < grid.rows; row++) {
     for (let column = 0; column < SAMPLE_COLUMNS; column++) {
       modelWeights(stackAt(row, grid.x(column), grid.y(row)), page.canvas, add, sharedAlpha)
