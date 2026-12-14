@@ -85,10 +85,17 @@ test('without the clock the same reveal is read as its screens show it, so it do
   t.is(usageOf(colors, REVEALED), 0, JSON.stringify(colors.palette))
 })
 
-test('extracting from a url installs the clock for the page and removes it afterwards', async t => {
+test('extracting from a url leaves the page on its own clock unless the clock is asked for', async t => {
+  const { page, brand } = await openPage(t)
+  const { colors } = await brand(page)(await servePage(t, timerRevealPage()))
+  t.is(usageOf(colors, REVEALED), 0, JSON.stringify(colors.palette))
+  t.false(await page.evaluate(key => Boolean(window[Symbol.for(key)]), CLOCK_KEY))
+})
+
+test('extracting from a url with the clock installs it for the page and removes it afterwards', async t => {
   const { page, brand } = await openPage(t)
   const url = await servePage(t, timerRevealPage())
-  const { colors } = await brand(page)(url)
+  const { colors } = await brand(page)(url, { clock: true })
   t.true(usageOf(colors, REVEALED) > 0, JSON.stringify(colors.palette))
   t.true(await page.evaluate(key => Boolean(window[Symbol.for(key)]), CLOCK_KEY))
   await page.goto(url)
@@ -556,7 +563,6 @@ test('an animation the page creates paused during a jump stays where the page le
   await createBrand.installClock(page)
   await page.goto(await servePage(t, preparedDrawerPage))
   const { colors } = await createBrand.extract(page)
-  await page.waitForFunction(() => window.menu)
   const menu = await page.evaluate(() => ({
     playState: window.menu.playState,
     currentTime: window.menu.currentTime
@@ -711,89 +717,6 @@ test('a redirect a frame loop runs seconds after load does not fire during the e
   )
   t.true(usageOf(result.colors, BAND) > 0, JSON.stringify(result.colors.palette))
 })
-
-const POLLED = '#0EA5E9'
-
-const pollingRevealPage = period => `<!doctype html>
-<html><head>${SECTION_STYLE}<style>
-  .card { height: 260px; background: ${POLLED}; visibility: hidden }
-  .card.shown { visibility: visible; animation: rise 1s both }
-  @keyframes rise { from { opacity: 0; transform: translateY(100%) } to { opacity: 1; transform: none } }
-</style></head><body>
-  ${TEXT_SECTION}
-  ${TEXT_SECTION}
-  <section><div class="card"></div></section>
-  <script>
-    let scrolled = true
-    window.addEventListener('scroll', () => (scrolled = true))
-    setInterval(() => {
-      if (!scrolled) return
-      scrolled = false
-      document.querySelectorAll('.card:not(.shown)').forEach(card => {
-        const { top, bottom } = card.getBoundingClientRect()
-        if (top <= innerHeight && bottom >= 0) card.classList.add('shown')
-      })
-    }, ${period})
-  </script>
-</body></html>`
-
-const POLLED_POPUPS = {
-  'the time on the page passes 2 s': `const openedAt = Date.now()
-    setInterval(() => Date.now() - openedAt > 2000 && openModal(), 100)`,
-  'a 100 ms interval has ticked 20 times': `let ticks = 0
-    setInterval(() => ++ticks >= 20 && openModal(), 100)`
-}
-
-const SUBSCRIBE = '#EA580C'
-
-const RISING_CARDS = `<section>${'<div class="card"></div>'.repeat(3)}</section>`
-
-const polledPopupPage = script => `<!doctype html>
-<html><head>${SECTION_STYLE}<style>
-  .band { height: 300px; background: ${BAND} }
-  .card { display: inline-block; width: 260px; height: 160px; margin: 10px; background: #0F766E; opacity: 0; transform: translateY(40px); transition: opacity .6s, transform .6s }
-  .card.in { opacity: 1; transform: none }
-  .modal { display: none; position: fixed; inset: 0; background: rgba(0, 0, 0, .65) }
-  .modal .box { position: absolute; left: 50%; top: 50%; width: 520px; height: 340px; margin: -170px 0 0 -260px; background: #FFFFFF }
-  .modal button { width: 100%; margin-top: 200px; padding: 18px; border: 0; background: ${SUBSCRIBE} }
-</style></head><body>
-  <div id="ticker" style="white-space:nowrap">${LOREM}</div>
-  ${TEXT_SECTION}
-  ${RISING_CARDS}
-  <section><div class="band"></div>${RISING_CARDS}</section>
-  <section><div class="band"></div></section>
-  <div class="modal" id="modal"><div class="box"><button>Subscribe</button></div></div>
-  <script>
-    const cards = new IntersectionObserver(entries => entries.forEach(entry => entry.isIntersecting && entry.target.classList.add('in')), { threshold: 0.2 })
-    document.querySelectorAll('.card').forEach(card => cards.observe(card))
-    const ticker = document.getElementById('ticker')
-    const startedAt = performance.now()
-    const tick = now => {
-      ticker.style.transform = 'translateX(' + -(((now - startedAt) / 20) % 600) + 'px)'
-      window.requestAnimationFrame(tick)
-    }
-    window.requestAnimationFrame(tick)
-    const openModal = () => (document.getElementById('modal').style.display = 'block')
-    ${script}
-  </script>
-</body></html>`
-
-for (const [trigger, script] of Object.entries(POLLED_POPUPS)) {
-  test(`a popup a page opens once ${trigger} stays closed while the clock jumps`, async t => {
-    const still = await extractionTime(t, polledPopupPage(''))
-    const { result } = await extractionTime(t, polledPopupPage(script))
-    const palette = JSON.stringify(result.colors.palette)
-    t.is(usageOf(result.colors, SUBSCRIBE), 0, palette)
-    t.true(usageOf(result.colors, BAND) >= usageOf(still.result.colors, BAND) * 0.95, palette)
-  })
-}
-
-for (const period of [50, 250]) {
-  test(`a reveal a page polls for every ${period} ms from a timer started at load shows once it is scrolled into`, async t => {
-    const { result } = await extractionTime(t, pollingRevealPage(period))
-    t.true(usageOf(result.colors, POLLED) > 0, JSON.stringify(result.colors.palette))
-  })
-}
 
 const frameAutoplayPage = `<!doctype html>
 <html><head>${SECTION_STYLE}<style>

@@ -462,8 +462,8 @@ module.exports = ({ goto, ...gotoOpts } = {}) => {
 
   const brand =
     page =>
-      async (url, { groups, logoColors, extractTimeout, ...opts } = {}) => {
-        const uninstallClock = await installClock(page)
+      async (url, { groups, logoColors, extractTimeout, clock = false, ...opts } = {}) => {
+        const uninstallClock = clock ? await installClock(page) : async () => {}
         try {
           await capture.prepare(page, url, prepareOpts(opts), {})
           return await extract(page, { groups, logoColors, timeout: extractTimeout })

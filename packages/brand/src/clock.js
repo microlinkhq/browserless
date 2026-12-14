@@ -31,12 +31,7 @@ const PATCHES = [
   var nativeNow = exportObject.performance.now.bind(exportObject.performance);
   var virtualSetAt = nativeNow();
   var lastNow = 0;
-  var runningBlock = null;
-  var pollShift = 0;
-  function pageNow() {
-    lastNow = Math.max(lastNow, virtualTime + nativeNow() - virtualSetAt);
-    return lastNow;
-  }`
+  var runningBlock = null;`
   ],
   [
     'set time',
@@ -50,7 +45,8 @@ const PATCHES = [
     'read time',
     'function virtualNow() {\n    return virtualTime;\n  }',
     () => `function virtualNow() {
-    return runningBlock && isStandingPoll(runningBlock) ? pageNow() - pollShift : pageNow();
+    lastNow = Math.max(lastNow, virtualTime + nativeNow() - virtualSetAt);
+    return lastNow;
   }`
   ],
   [
@@ -87,15 +83,13 @@ const PATCHES = [
       fn: blockFn,
       args: args
     });`,
-    () => `var rearmed = runningBlock !== null && runningBlock.fn === blockFn;
-    pendingBlocks.push({
-      time: timeout + pageNow(),
+    () => `pendingBlocks.push({
+      time: timeout + virtualNow(),
       id: id,
       fn: blockFn,
       args: args,
-      standing: runningBlock !== null && runningBlock.standing && (rearmed || !isStandingPoll(runningBlock)),
-      periodic: runningBlock !== null,
-      delay: timeout
+      standing: runningBlock ? runningBlock.standing : false,
+      periodic: runningBlock !== null
     });`
   ],
   [
@@ -132,29 +126,18 @@ const PATCHES = [
     var nextTimer = Infinity;
     for (var index = 0; index < pendingBlocks.length; index++) {
       var block = pendingBlocks[index];
-      if (!isStanding(block)) nextTimer = Math.min(nextTimer, block.time);
+      if (!isStandingLoop(block)) nextTimer = Math.min(nextTimer, block.time);
     }
     return { frames: animationFrameBlocks.length, nextTimer: nextTimer, now: virtualTime };
   };
-  function isStanding(block) {
+  function isStandingLoop(block) {
     return block.standing && block.periodic;
   }
-  function isStandingPoll(block) {
-    return block.standing && block.periodic && block.delay <= ${POLL_MS};
-  }
-  exports.standingPolls = function () {
-    return pendingBlocks.filter(isStandingPoll);
-  };
-  exports.shiftPolls = function (by) {
-    pollShift += by;
-  };
   exports.standStill = function () {
     pendingBlocks.forEach(function (block) { block.standing = true; });
   };
   exports.timersAfter = function (time) {
-    return pendingBlocks.filter(function (block) {
-      return block.time > time || (isStanding(block) && !isStandingPoll(block));
-    });
+    return pendingBlocks.filter(function (block) { return block.time > time || isStandingLoop(block); });
   };`
   ]
 ]
@@ -173,7 +156,6 @@ const CONSTRUCTORS = ['Date', 'CustomEvent']
 const PAGE_ANIMATION_CONTROLS = ['pause', 'finish', 'cancel', 'reverse', 'updatePlaybackRate']
 const PAGE_ANIMATION_SETTERS = ['currentTime', 'playbackRate']
 const LOOP_AFTER_MS = 1500
-const POLL_MS = 500
 
 const MASKED = [
   ['window', 'setTimeout'],
@@ -301,10 +283,8 @@ const jump = async ({
   const sawChanges = () => markChanged(changes.takeRecords())
   const isAnimating = () => {
     const { frames, nextTimer, now } = clock.pending()
-    return !polled || nextTimer <= idleUntil || (frames > 0 && now - changedAt <= quietMs)
+    return nextTimer <= idleUntil || (frames > 0 && now - changedAt <= quietMs)
   }
-  const polls = clock.standingPolls()
-  let polled = polls.length === 0
   const withinBudget = () => realNow() - startedAt < budgetMs
   const jumpMs = Math.min(leadMs, maxJumpMs)
   const held = clock.held ?? (clock.held = new Map())
@@ -347,17 +327,10 @@ const jump = async ({
     adoptBorn()
     holdAt(clock.pending().now)
   }
-  const later = clock.timersAfter(idleUntil).filter(timer => !polls.includes(timer))
+  const later = clock.timersAfter(idleUntil)
   const postpone = by => later.forEach(timer => (timer.time += by))
-  const holdPolls = () => {
-    const rearmed = clock.standingPolls()
-    rearmed.forEach(timer => (timer.time += jumpMs))
-    later.push(...rearmed)
-    polled = true
-  }
   clock.stopRealtimeSimulation()
   postpone(jumpMs)
-  polls.forEach(poll => (poll.time = clock.pending().now + stepMs))
   changes.observe(document, {
     subtree: true,
     attributes: true,
@@ -370,7 +343,6 @@ const jump = async ({
     while (advanced < jumpMs && isAnimating() && withinBudget()) {
       await step()
       advanced += stepMs
-      if (!polled) holdPolls()
     }
   } finally {
     postpone(advanced - jumpMs)
@@ -388,7 +360,6 @@ const jump = async ({
   } finally {
     waiting.forEach(timer => (timer.time -= settleMs))
   }
-  clock.shiftPolls(advanced + settled)
   return { outcome: jumped, spent: realNow() - startedAt, advanced: advanced + settled }
 }
 
