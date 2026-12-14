@@ -300,7 +300,7 @@ const run = async (
   }
   const finish = async ({ screens, ...parts }) => {
     if (!screens.length) return deriveFrom(parts)
-    if (clock.isPresent()) await step(clock.advance())
+    if (clock.isPresent() && !pastShare(FINISH_DEADLINE_SHARE)) await step(clock.advance())
     if (!clock.isPresent() && awaitsReveal({ layers: raw.layers, screens })) {
       await pause(screensEndedAt + LATE_REVEAL_MS - Date.now())
     }

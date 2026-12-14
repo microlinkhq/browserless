@@ -121,6 +121,48 @@ test('extracting from a url with the clock removes it even when the extraction f
   t.false(await page.evaluate(key => Boolean(window[Symbol.for(key)]), CLOCK_KEY))
 })
 
+const LATE_EXTRACT_TIMEOUT = 10000
+
+const countJumps = (page, onJumped) => {
+  const frame = page.mainFrame()
+  const evaluate = frame.evaluate.bind(frame)
+  const jumps = { count: 0 }
+  frame.evaluate = async (fn, ...args) => {
+    if (fn.name !== 'jump') return evaluate(fn, ...args)
+    jumps.count++
+    const result = await evaluate(fn, ...args)
+    onJumped()
+    return result
+  }
+  return jumps
+}
+
+const shiftNodeClock = t => {
+  const nativeNow = Date.now
+  let shiftMs = 0
+  Date.now = () => nativeNow() + shiftMs
+  t.teardown(() => {
+    Date.now = nativeNow
+  })
+  return by => {
+    shiftMs = by
+  }
+}
+
+test.serial(
+  'the clock does not jump for the late read once its cutoff has passed, so the result comes back partial instead of waiting on the page',
+  async t => {
+    const { page } = await openPage(t)
+    await createBrand.installClock(page)
+    await page.goto(await servePage(t, timerRevealPage()))
+    const shiftBy = shiftNodeClock(t)
+    const jumps = countJumps(page, () => shiftBy(LATE_EXTRACT_TIMEOUT))
+    const result = await createBrand.extract(page, { timeout: LATE_EXTRACT_TIMEOUT })
+    t.is(jumps.count, 1)
+    t.true(result.partial)
+  }
+)
+
 const UNSETTLED_REMOVAL_GUARD_MS = 8000
 
 test('extracting from a url with the clock returns even when removing the clock never settles', async t => {
