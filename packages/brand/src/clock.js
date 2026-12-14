@@ -33,6 +33,7 @@ const PATCHES = [
   var lastNow = 0;
   var runningBlock = null;
   var standingShift = 0;
+  var timerHold = 0;
   function pageNow() {
     lastNow = Math.max(lastNow, virtualTime + nativeNow() - virtualSetAt);
     return lastNow;
@@ -86,7 +87,8 @@ const PATCHES = [
       args: args
     });`,
     () => `pendingBlocks.push({
-      time: timeout + pageNow(),
+      time: timeout + pageNow() + timerHold,
+      hold: timerHold,
       id: id,
       fn: blockFn,
       args: args,
@@ -140,6 +142,13 @@ const PATCHES = [
   };
   exports.standStill = function () {
     pendingBlocks.forEach(function (block) { block.standing = true; });
+  };
+  exports.holdTimers = function (by) {
+    pendingBlocks.forEach(function (block) {
+      block.time += by - block.hold;
+      block.hold = by;
+    });
+    timerHold = by;
   };
   exports.timersAfter = function (time) {
     return pendingBlocks.filter(function (block) { return block.time > time || isStandingLoop(block); });
@@ -349,17 +358,16 @@ const jump = async ({
     postpone(advanced - jumpMs)
     changes.disconnect()
   }
-  const waiting = clock.timersAfter(-Infinity)
-  waiting.forEach(timer => (timer.time += settleMs))
   const settleFor = Math.min(settleMs, leadMs - advanced)
   let settled = 0
+  clock.holdTimers(settleMs)
   try {
     while (settled < settleFor && isSettling() && withinBudget()) {
       await step()
       settled += stepMs
     }
   } finally {
-    waiting.forEach(timer => (timer.time -= settleMs))
+    clock.holdTimers(0)
     postpone(settled)
   }
   clock.shiftStanding(advanced + settled)

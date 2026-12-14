@@ -106,6 +106,21 @@ test('extracting from a url with the clock installs it for the page and removes 
   t.false(await page.evaluate(key => Boolean(window[Symbol.for(key)]), CLOCK_KEY))
 })
 
+test('extracting from a url with the clock removes it even when the extraction fails', async t => {
+  const browserless = await getBrowserContext(t)
+  const page = await browserless.page()
+  t.teardown(() => page.isClosed() || page.close())
+  const failingGoto = Object.assign(async () => {
+    throw new Error('navigation failed')
+  }, browserless.goto)
+  const url = await servePage(t, timerRevealPage())
+  await t.throwsAsync(createBrand({ goto: failingGoto })(page)(url, { clock: true }), {
+    message: 'navigation failed'
+  })
+  await page.goto(url)
+  t.false(await page.evaluate(key => Boolean(window[Symbol.for(key)]), CLOCK_KEY))
+})
+
 test('a page loaded without the clock is never jumped', async t => {
   const { page } = await openPage(t)
   await page.goto(await servePage(t, timerRevealPage()))
@@ -1252,13 +1267,33 @@ test('a page whose frames are costly still jumps on later screens, since each ju
   t.true(usageOf(result.colors, REVEALED) > 0, JSON.stringify(result.colors.palette))
 })
 
-const heldTimersPage = `<!doctype html>
+const SNAP_BACK = `
+      panel.style.transition = 'none'
+      panel.style.transform = 'translateX(120vw)'`
+
+const HELD_TIMERS = {
+  'set before the jump': `setInterval(() => {
+      if (!revealing) return${SNAP_BACK}
+    }, 300)`,
+  'set while it settles': `let armed = false
+    const frame = () => {
+      const left = new DOMMatrix(getComputedStyle(panel).transform).m41
+      if (revealing && !armed && left < window.innerWidth * 0.6) {
+        armed = true
+        setTimeout(() => {${SNAP_BACK}
+        }, 100)
+      }
+      requestAnimationFrame(frame)
+    }
+    requestAnimationFrame(frame)`
+}
+
+const heldTimersPage = timers => `<!doctype html>
 <html><head>${SECTION_STYLE}</head><body>
-  ${TEXT_SECTION}${TEXT_SECTION}
+  ${TEXT_SECTION}
   <section class="watched" style="overflow:hidden">
     <div class="panel" style="height:240px;background:${REVEALED};transform:translateX(120vw);transition:transform 2s"></div>
   </section>
-  ${TEXT_SECTION}
   <script>
     const panel = document.querySelector('.panel')
     let revealing = false
@@ -1269,19 +1304,17 @@ const heldTimersPage = `<!doctype html>
         revealing = true
         panel.style.transform = 'none'
       }, 100)
-    }).observe(document.querySelector('.watched'))
-    setInterval(() => {
-      if (!revealing) return
-      panel.style.transition = 'none'
-      panel.style.transform = 'translateX(120vw)'
-    }, 300)
+    }, { threshold: 0.5 }).observe(document.querySelector('.watched'))
+    ${timers}
   </script>
 </body></html>`
 
-test('the timers a jump holds back while a transition it started settles do not fire', async t => {
-  const { result } = await extractionTime(t, heldTimersPage)
-  t.true(usageOf(result.colors, REVEALED) > 0, JSON.stringify(result.colors.palette))
-})
+for (const [when, timers] of Object.entries(HELD_TIMERS)) {
+  test(`the timers a jump holds back while a transition it started settles do not fire, ${when}`, async t => {
+    const { result } = await extractionTime(t, heldTimersPage(timers))
+    t.true(usageOf(result.colors, REVEALED) > 0, JSON.stringify(result.colors.palette))
+  })
+}
 
 const slowFadePage = timerRevealPage({
   after: `<div id="slow" style="width:20px;height:20px;background:#111111;transition:opacity 10s linear"></div>
