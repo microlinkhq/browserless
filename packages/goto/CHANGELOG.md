@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [15.1.2](https://github.com/microlinkhq/browserless/compare/v15.1.1...v15.1.2) (2026-12-14)
+
+### Bug Fixes
+
+* **goto:** accept a trailing semicolon in the cookie header ([#1126](https://github.com/microlinkhq/browserless/issues/1126)) ([9ce4f27](https://github.com/microlinkhq/browserless/commit/9ce4f27615b97010e9a772cb10ec6db8d6dee5d8)), references [#1091](https://github.com/microlinkhq/browserless/issues/1091)
+
 ## [15.1.1](https://github.com/microlinkhq/browserless/compare/v15.1.0...v15.1.1) (2026-12-13)
 
 **Note:** Version bump only for package @browserless/goto
