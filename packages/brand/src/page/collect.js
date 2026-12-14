@@ -66,10 +66,9 @@ module.exports = (
   const unmaskedRoots = new Set(unmasked.map(layerAt).filter(Boolean))
   const otherRoots = new Set(roots.map(layerAt).filter(Boolean))
   const SHOWN_KEY = `${candidatesKey}:shown`
-  const TEXT_SHOWN_KEY = `${candidatesKey}:shown-text`
-  const readFirstAs = key => new Set(scope === 'revealed' ? globalThis[key] ?? [] : [])
-  const readAlready = readFirstAs(SHOWN_KEY)
-  const textReadAlready = readFirstAs(TEXT_SHOWN_KEY)
+  const shownFirst = scope === 'revealed' ? globalThis[SHOWN_KEY] : undefined
+  const readAlready = new Set(shownFirst?.read ?? [])
+  const textReadAlready = new Set(shownFirst?.textRead ?? [])
 
   const paint = createPaint()
   const {
@@ -974,8 +973,7 @@ module.exports = (
     const { left, top, right, bottom } = element.getBoundingClientRect()
     return [left, top + window.scrollY, right, bottom + window.scrollY, window.scrollY]
   })
-  globalThis[SHOWN_KEY] = readFirst
-  globalThis[TEXT_SHOWN_KEY] = textReadFirst
+  globalThis[SHOWN_KEY] = { read: readFirst, textRead: textReadFirst }
 
   return {
     viewport: { width: viewportWidth, height: viewportHeight },
