@@ -927,6 +927,70 @@ test('an animation a timer seeks, re-times or changes the rate of while a jump h
   assertLeftAsChanged(t, await page.evaluate(changedAnimations))
 })
 
+const startHeldAnimations = ({ names, duration, loops }) =>
+  setTimeout(() => {
+    const keyframes = [{ opacity: 0 }, { opacity: 1 }]
+    const iterations = loops ? Infinity : 1
+    window.held = Object.fromEntries(
+      names.map(name => [
+        name,
+        document.getElementById(name).animate(keyframes, { duration, iterations })
+      ])
+    )
+  }, 100)
+
+const heldPlayStates = () => Object.values(window.held).map(animation => animation.playState)
+
+const rejectedByAnimation = change => {
+  try {
+    change()
+    return false
+  } catch {
+    return true
+  }
+}
+
+test('an animation the page fails to re-time while the clock holds it plays on once the clock resumes', async t => {
+  const names = ['rejected', 'untouched']
+  const { page, clock } = await jumpedClock(
+    t,
+    `<p>${LOREM}</p>${names.map(name => `<i id="${name}"></i>`).join('')}`,
+    startHeldAnimations,
+    { names, duration: HELD_ANIMATION_MS, loops: false }
+  )
+  t.deepEqual(await page.evaluate(heldPlayStates), ['paused', 'paused'])
+  t.true(
+    await page.evaluate(`(${rejectedByAnimation})(() => { window.held.rejected.startTime = NaN })`)
+  )
+  await clock.resume()
+  t.deepEqual(await page.evaluate(heldPlayStates), ['running', 'running'])
+})
+
+const JUMP_AGAIN_AFTER_MS = 300
+
+test('an animation the page fails to finish or seek while the clock holds it stays held through the next jump and plays on once the clock resumes', async t => {
+  const names = ['unfinishable', 'unseekable', 'untouched']
+  const { page, clock } = await jumpedClock(
+    t,
+    `<p>${LOREM}</p>${names.map(name => `<i id="${name}"></i>`).join('')}`,
+    startHeldAnimations,
+    { names, duration: HELD_ANIMATION_MS, loops: true }
+  )
+  t.deepEqual(await page.evaluate(heldPlayStates), ['paused', 'paused', 'paused'])
+  t.deepEqual(
+    await page.evaluate(`[
+      (${rejectedByAnimation})(() => window.held.unfinishable.finish()),
+      (${rejectedByAnimation})(() => { window.held.unseekable.currentTime = NaN })
+    ]`),
+    [true, true]
+  )
+  await page.evaluate(delay => setTimeout(() => {}, delay), JUMP_AGAIN_AFTER_MS)
+  t.true(await clock.advance())
+  t.deepEqual(await page.evaluate(heldPlayStates), ['paused', 'paused', 'paused'])
+  await clock.resume()
+  t.deepEqual(await page.evaluate(heldPlayStates), ['running', 'running', 'running'])
+})
+
 const startedClock = async (t, html, inPage = () => {}, arg) => {
   const { page } = await openPage(t)
   await createBrand.installClock(page)

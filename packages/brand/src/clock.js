@@ -236,9 +236,10 @@ const CLOCK_SCRIPT = `(() => {
     const native = animationProto[name]
     const ownsPlayState = playStateChanges.includes(name)
     const replaced = asMethod(name, function (...args) {
+      const result = native.apply(this, args)
       touched.add(this)
       if (ownsPlayState) playStateByPage.add(this)
-      return native.apply(this, args)
+      return result
     })
     Object.defineProperty(replaced, 'length', { value: native.length, configurable: true })
     masked.set(replaced, nativeToString.call(native))
@@ -248,9 +249,9 @@ const CLOCK_SCRIPT = `(() => {
     const native = Object.getOwnPropertyDescriptor(animationProto, name)
     const ownsPlayState = playStateChanges.includes(name)
     const set = Object.getOwnPropertyDescriptor({ set [name] (value) {
+      native.set.call(this, value)
       touched.add(this)
       if (ownsPlayState) playStateByPage.add(this)
-      native.set.call(this, value)
     } }, name).set
     masked.set(set, nativeToString.call(native.set))
     Object.defineProperty(animationProto, name, { ...native, set })
