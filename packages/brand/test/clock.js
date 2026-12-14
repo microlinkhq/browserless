@@ -569,6 +569,31 @@ test('a timer on a page busier than its frames fires on time', async t => {
   t.true(late < BUSY_TIMER_SLACK_MS, `fired ${late}ms late`)
 })
 
+const busyTasksPage = `<!doctype html><body><p>${LOREM}</p><script>
+  const channel = new MessageChannel()
+  channel.port1.onmessage = () => {
+    const until = new Event('busy').timeStamp + ${BUSY_FRAME_MS}
+    while (new Event('busy').timeStamp < until) {}
+    channel.port2.postMessage(0)
+  }
+  channel.port2.postMessage(0)
+</script></body>`
+
+test('a timer on a page whose tasks slow its frames without reading the time fires on time', async t => {
+  const { page } = await openPage(t)
+  await createBrand.installClock(page)
+  await page.goto(await servePage(t, busyTasksPage))
+  const late = await page.evaluate(
+    delay =>
+      new Promise(resolve => {
+        const setAt = new Event('set').timeStamp
+        setTimeout(() => resolve(new Event('fired').timeStamp - setAt - delay), delay)
+      }),
+    BUSY_TIMER_MS
+  )
+  t.true(late < BUSY_TIMER_SLACK_MS, `fired ${late}ms late`)
+})
+
 test('a clock installed twice on a page replaces its functions once', async t => {
   const plain = await openPage(t)
   await plain.page.goto(await servePage(t, `<p>${LOREM}</p>`))
