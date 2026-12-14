@@ -882,6 +882,36 @@ test('a box that paints nothing does not lengthen the page it is moved below', t
   }
 })
 
+test('a slide clipped on one side when first read and moved to show its other side hides what is under it where it shows, not where it was clipped', t => {
+  const blueUnder = clipped => {
+    const blue = layer('#1D4ED8', 0, 100)
+    const amber = { ...layer('#B45309', 0, 100), ...(clipped ? { clipped } : {}) }
+    const seen = [1, 0, 0, WIDTH, 100, '#B45309', 1, 1, 1]
+    const under = [0, 0, 0, WIDTH, 100, '#1D4ED8', 1, 1, 1]
+    const screen = {
+      scrollY: 0,
+      width: WIDTH,
+      height: HEIGHT,
+      scale: 1,
+      image: solidImage(WIDTH, HEIGHT, '#1D4ED8', [
+        { left: 0, top: 0, right: WIDTH / 2, bottom: 100, hex: '#B45309' }
+      ]),
+      rects: [under, seen],
+      after: [
+        [...under.slice(0, 5), 1, 1],
+        [...seen.slice(0, 5), 1, 1]
+      ],
+      moved: [[1, 0, 0, WIDTH / 2, 100, 0.5]]
+    }
+    return shareOf(
+      samplePaint({ layers: [blue, amber], document: DOCUMENT, screens: [screen] }),
+      '#1D4ED8'
+    )
+  }
+  t.true(blueUnder(null) > 0)
+  t.is(blueUnder([WIDTH / 2, 0, 0, 0]), blueUnder(null))
+})
+
 test('a box moved partly out of its clip is judged only where its clip lets it show, so its clip is not counted twice', t => {
   const amber = layer('#B45309', 200, 300)
   const seen = [0, 0, 0, WIDTH, 100, '#B45309', 1, 1, 1]

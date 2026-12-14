@@ -231,7 +231,7 @@ test('a control that gains a box as its masked section reveals is read, though t
   t.deepEqual(revealed.texts, [['#FFFFFF', 3]])
 })
 
-test('a control mostly clipped out of view while its masked section waits is read once revealed, and its text counts once', async t => {
+test('a control mostly clipped out of view with its label hidden while its masked section waits is read once revealed, its text included', async t => {
   const revealed = await readAfterReveal(
     t,
     `<div style="overflow:hidden;height:100px"><div class="panel" style="transform:translateY(82%);height:100px">
@@ -241,6 +241,19 @@ test('a control mostly clipped out of view while its masked section waits is rea
       document.querySelector('.panel').style.transform = 'none'
     }
   )
+  t.deepEqual(controlFills(revealed), ['#E11D48'])
+  t.deepEqual(revealed.texts, [['#FFFFFF', 3]])
+})
+
+test('a control mostly clipped out of view with its label showing while its masked section waits is read once revealed, and its text counts once', async t => {
+  const body = `<div style="overflow:hidden;height:100px"><div class="panel" style="transform:translateY(80%);height:100px">
+    <button style="display:block;height:60px;${BUTTON};padding:0 24px 42px">Buy</button>
+  </div></div>`
+  const { run } = await openDocument(t, body)
+  t.deepEqual((await run(collect, OPTIONS)).texts, [['#FFFFFF', 3]])
+  const revealed = await readAfterReveal(t, body, () => {
+    document.querySelector('.panel').style.transform = 'none'
+  })
   t.deepEqual(controlFills(revealed), ['#E11D48'])
   t.deepEqual(revealed.texts, [])
 })

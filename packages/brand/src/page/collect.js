@@ -766,7 +766,7 @@ module.exports = (
       code = textStyle(element, textual)
     }
     if (clippedOut) {
-      textReadFirst.push(element)
+      if (characters > 0) textReadFirst.push(element)
       continue
     }
     readFirst.push(element)
