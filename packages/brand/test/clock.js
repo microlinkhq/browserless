@@ -556,6 +556,7 @@ test('an animation the page creates paused during a jump stays where the page le
   await createBrand.installClock(page)
   await page.goto(await servePage(t, preparedDrawerPage))
   const { colors } = await createBrand.extract(page)
+  await page.waitForFunction(() => window.menu)
   const menu = await page.evaluate(() => ({
     playState: window.menu.playState,
     currentTime: window.menu.currentTime
@@ -735,6 +736,57 @@ const pollingRevealPage = period => `<!doctype html>
     }, ${period})
   </script>
 </body></html>`
+
+const POLLED_POPUPS = {
+  'the time on the page passes 2 s': `const openedAt = Date.now()
+    setInterval(() => Date.now() - openedAt > 2000 && openModal(), 100)`,
+  'a 100 ms interval has ticked 20 times': `let ticks = 0
+    setInterval(() => ++ticks >= 20 && openModal(), 100)`
+}
+
+const SUBSCRIBE = '#EA580C'
+
+const RISING_CARDS = `<section>${'<div class="card"></div>'.repeat(3)}</section>`
+
+const polledPopupPage = script => `<!doctype html>
+<html><head>${SECTION_STYLE}<style>
+  .band { height: 300px; background: ${BAND} }
+  .card { display: inline-block; width: 260px; height: 160px; margin: 10px; background: #0F766E; opacity: 0; transform: translateY(40px); transition: opacity .6s, transform .6s }
+  .card.in { opacity: 1; transform: none }
+  .modal { display: none; position: fixed; inset: 0; background: rgba(0, 0, 0, .65) }
+  .modal .box { position: absolute; left: 50%; top: 50%; width: 520px; height: 340px; margin: -170px 0 0 -260px; background: #FFFFFF }
+  .modal button { width: 100%; margin-top: 200px; padding: 18px; border: 0; background: ${SUBSCRIBE} }
+</style></head><body>
+  <div id="ticker" style="white-space:nowrap">${LOREM}</div>
+  ${TEXT_SECTION}
+  ${RISING_CARDS}
+  <section><div class="band"></div>${RISING_CARDS}</section>
+  <section><div class="band"></div></section>
+  <div class="modal" id="modal"><div class="box"><button>Subscribe</button></div></div>
+  <script>
+    const cards = new IntersectionObserver(entries => entries.forEach(entry => entry.isIntersecting && entry.target.classList.add('in')), { threshold: 0.2 })
+    document.querySelectorAll('.card').forEach(card => cards.observe(card))
+    const ticker = document.getElementById('ticker')
+    const startedAt = performance.now()
+    const tick = now => {
+      ticker.style.transform = 'translateX(' + -(((now - startedAt) / 20) % 600) + 'px)'
+      window.requestAnimationFrame(tick)
+    }
+    window.requestAnimationFrame(tick)
+    const openModal = () => (document.getElementById('modal').style.display = 'block')
+    ${script}
+  </script>
+</body></html>`
+
+for (const [trigger, script] of Object.entries(POLLED_POPUPS)) {
+  test(`a popup a page opens once ${trigger} stays closed while the clock jumps`, async t => {
+    const still = await extractionTime(t, polledPopupPage(''))
+    const { result } = await extractionTime(t, polledPopupPage(script))
+    const palette = JSON.stringify(result.colors.palette)
+    t.is(usageOf(result.colors, SUBSCRIBE), 0, palette)
+    t.true(usageOf(result.colors, BAND) >= usageOf(still.result.colors, BAND) * 0.95, palette)
+  })
+}
 
 for (const period of [50, 250]) {
   test(`a reveal a page polls for every ${period} ms from a timer started at load shows once it is scrolled into`, async t => {
