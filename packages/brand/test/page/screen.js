@@ -219,3 +219,175 @@ test('a layer under a display: contents wrapper is not faded by the opacity or f
     ]
   )
 })
+
+const FRAME = 'position:relative;overflow:hidden;width:400px;height:200px'
+const CANDIDATE = 'position:absolute;top:0;left:0;width:400px;height:200px;background:#E11D48'
+const SLIDE_IN = "[{ transform: 'translateX(100%)' }, { transform: 'none' }]"
+const SLIDE_OUT = "[{ transform: 'none' }, { transform: 'translateX(-100%)' }]"
+const UNREAD = 9
+
+const screenAfter = async (t, body, script) => {
+  const { page, run } = await openDocument(t, `${body}<div style="height:3000px;width:10px"></div>`)
+  await track(run, '.layer')
+  await page.evaluate(script)
+  return run(measureScreen, {
+    candidatesKey: KEY,
+    documentKey: `${KEY}:document`,
+    top: 0,
+    masked: [0]
+  })
+}
+
+const entryOf = ({ rects }) => rects.find(([index]) => index === 0)
+
+const SEEKS = {
+  'a running animation that brings it into its clip': {
+    script: `document.querySelector('.layer').animate(${SLIDE_IN}, { duration: 2000, fill: 'forwards' })`,
+    seeked: true
+  },
+  'a paused animation': {
+    script: `document.querySelector('.layer').animate(${SLIDE_IN}, { duration: 2000, fill: 'forwards' }).pause()`,
+    seeked: false
+  },
+  'an animation on another timeline': {
+    script: `new Animation(new KeyframeEffect(document.querySelector('.layer'), ${SLIDE_IN}, { duration: 2000, fill: 'forwards' }), new DocumentTimeline()).play()`,
+    seeked: false
+  },
+  'an animation running backwards': {
+    script: `const animation = document.querySelector('.layer').animate(${SLIDE_IN}, { duration: 2000, fill: 'both' }); animation.currentTime = 100; animation.playbackRate = -1`,
+    seeked: false
+  },
+  'a slide stepping out of the same clip from another wrapper': {
+    before:
+      '<div style="position:absolute;inset:0"><div class="slide" style="width:400px;height:200px;background:#0EA5E9"></div></div>',
+    script: `document.querySelector('.layer').animate(${SLIDE_IN}, { duration: 2000, fill: 'forwards' }); document.querySelector('.slide').animate(${SLIDE_OUT}, { duration: 2000, fill: 'forwards' })`,
+    seeked: false
+  }
+}
+
+for (const [name, { before = '', script, seeked }] of Object.entries(SEEKS)) {
+  test(`a masked box ${seeked ? 'is' : 'is not'} read at the end of ${name}`, async t => {
+    const screen = await screenAfter(
+      t,
+      `<div style="${FRAME}">${before}<div style="position:absolute;inset:0"><div class="layer" style="${CANDIDATE};transform:translateX(100%)"></div></div></div>`,
+      script
+    )
+    t.is(entryOf(screen).length > UNREAD, seeked, JSON.stringify(screen.rects))
+  })
+}
+
+const GROWING = {
+  'a box that widens from nothing around it, clipping nothing': {
+    target: 'position:relative;width:0;height:200px',
+    candidate: `${CANDIDATE};left:auto;right:0`,
+    keyframes: "[{ width: '0px' }, { width: '400px' }]",
+    seeked: true
+  },
+  'a box that grows taller around it, clipping nothing': {
+    target: 'position:relative;width:400px;height:100px',
+    candidate: `${CANDIDATE};left:400px`,
+    keyframes: "[{ height: '100px' }, { height: '200px' }]",
+    seeked: false
+  },
+  'a box that grows taller around it, clipping it with a clip path': {
+    target: 'position:relative;width:400px;height:100px;clip-path:inset(0)',
+    candidate: `${CANDIDATE};top:150px;height:40px`,
+    keyframes: "[{ height: '100px' }, { height: '200px' }]",
+    seeked: true
+  }
+}
+
+for (const [name, { target, candidate, keyframes, seeked }] of Object.entries(GROWING)) {
+  test(`a masked box ${seeked ? 'is' : 'is not'} read at the end of ${name}`, async t => {
+    const screen = await screenAfter(
+      t,
+      `<div style="${FRAME}"><div class="grow" style="${target}"><div class="layer" style="${candidate}"></div></div></div>`,
+      `document.querySelector('.grow').animate(${keyframes}, { delay: 500, duration: 2000, fill: 'both' })`
+    )
+    t.is(entryOf(screen).length > UNREAD, seeked, JSON.stringify(screen.rects))
+  })
+}
+
+const OUT_OF_VIEW = {
+  'within a screen below the viewport, in a clip on screen': {
+    frame: 'top:0',
+    shift: 'translateY(150vh)',
+    seeked: true
+  },
+  'more than a screen below the viewport, in a clip on screen': {
+    frame: 'top:0',
+    shift: 'translateY(400vh)',
+    seeked: false
+  },
+  'within a screen below the viewport, in a clip off screen': {
+    frame: 'top:500vh',
+    shift: 'translateY(-350vh)',
+    seeked: false
+  }
+}
+
+for (const [name, { frame, shift, seeked }] of Object.entries(OUT_OF_VIEW)) {
+  test(`a masked box out of view ${seeked ? 'is' : 'is not'} read at its end ${name}`, async t => {
+    const screen = await screenAfter(
+      t,
+      `<div style="${FRAME};position:absolute;left:0;${frame}"><div class="layer" style="${CANDIDATE};transform:${shift}"></div></div>`,
+      `document.querySelector('.layer').animate([{ transform: '${shift}' }, { transform: 'none' }], { duration: 2000, fill: 'forwards' })`
+    )
+    t.is(Boolean(entryOf(screen)), seeked, JSON.stringify(screen.rects))
+  })
+}
+
+test('a box that is not masked shows its whole box on its screen, clipped or not', async t => {
+  const { run } = await openDocument(
+    t,
+    `<div style="position:relative;overflow:hidden;width:100px;height:50px">${box(
+      'left:50px;top:0;width:100px;height:50px'
+    )}</div>`
+  )
+  await track(run, '.layer')
+  const { rects } = await run(measureScreen, { candidatesKey: KEY, top: 0 })
+  t.deepEqual(rects[0].slice(0, 5), [0, 50, 0, 150, 50])
+  t.is(rects[0].at(-1), 1)
+})
+
+test('a masked box its clip hides on its screen shows no box there', async t => {
+  const { run } = await openDocument(
+    t,
+    `<div style="position:relative;overflow:hidden;width:100px;height:50px">${box(
+      'left:120px;top:0;width:100px;height:50px'
+    )}</div>`
+  )
+  await track(run, '.layer')
+  const { rects } = await run(measureScreen, { candidatesKey: KEY, top: 0, masked: [0] })
+  t.deepEqual(rects[0].slice(0, 5), [0, 0, 0, 0, 0])
+  t.is(rects[0].at(-1), 0)
+})
+
+test('a box is reported moved only when it moved both in the page and in the viewport', async t => {
+  const { run } = await openDocument(
+    t,
+    `<div style="height:3000px;width:10px"></div>${box(
+      'left:10px;top:10px;width:100px;height:40px'
+    )}${box('position:fixed;left:10px;top:0;width:100px;height:40px')}`
+  )
+  await track(run, '.layer')
+  await run(
+    ({ key }) => {
+      globalThis[`${key}:placed`] = [
+        [10, 10, 110, 50, 0],
+        [10, 0, 110, 40, 0]
+      ]
+    },
+    { key: KEY }
+  )
+  const { moved, rects } = await run(measureScreen, {
+    candidatesKey: KEY,
+    documentKey: `${KEY}:document`,
+    top: 5
+  })
+  t.deepEqual(
+    rects.map(([index]) => index),
+    [0, 1]
+  )
+  t.deepEqual(moved, [])
+})
