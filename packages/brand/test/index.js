@@ -4698,6 +4698,23 @@ test('a band wiped in by a clip path on scroll counts', async t => {
   )
 })
 
+const growingClipPage =
+  height => `<!doctype html><body style="margin:0;background:#FFFFFF;font:16px Helvetica,sans-serif;color:#111111">
+  <p>${LOREM.repeat(3)}</p><div style="height:100vh"></div>
+  <section class="reveal"><div class="grow" style="overflow:hidden;height:${height}px;transition:height 4s linear"><div style="height:400px;background:${MOVED_FILL}"></div></div></section>
+  ${onScrolledInto(
+    '.reveal',
+    "section => { section.querySelector('.grow').style.height = '400px' }"
+  )}
+</body>`
+
+test('content a clipping box uncovers as it slowly grows taller on scroll counts where it ends', async t => {
+  const atRest = await usageIn(t, growingClipPage(400), MOVED_FILL)
+  const grown = await usageIn(t, growingClipPage(20), MOVED_FILL)
+  t.true(atRest > 0)
+  t.true(grown >= atRest * 0.9, `${grown} against ${atRest} at rest`)
+})
+
 test('a popup set to slide in long after the page loads does not count', async t => {
   const { page } = await openPage(t)
   await page.goto(

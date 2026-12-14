@@ -123,17 +123,44 @@ test('a page loaded with the clock is jumped', async t => {
   t.true(clock.isPresent())
 })
 
-const countingPage = () => {
+const countingPage = (jumps = []) => {
   const evaluated = []
   return {
     evaluated,
     mainFrame: () => ({
       evaluate: async fn => {
         evaluated.push(fn.name)
-        return null
+        return fn.name === 'jump' ? jumps.shift() ?? null : null
       }
     })
   }
+}
+
+const jumped = (spent, advanced) => ({ outcome: 'jumped', spent, advanced })
+
+test('a clock that is not on the page makes no round trip to jump', async t => {
+  const page = countingPage()
+  const clock = createClock(page, { present: false })
+  t.false(await clock.advance())
+  t.deepEqual(page.evaluated, [])
+})
+
+const SPENT_PAST_BUDGETS = {
+  'real time past its budget': [jumped(400, 100), jumped(400, 100)],
+  'page time past its lead': [jumped(10, 2000), jumped(10, 2000)]
+}
+
+for (const [spent, jumps] of Object.entries(SPENT_PAST_BUDGETS)) {
+  test(`a clock whose jumps spend ${spent} resumes the page and jumps no more`, async t => {
+    const page = countingPage([...jumps, jumped(10, 10)])
+    const clock = createClock(page)
+    t.true(await clock.advance())
+    t.true(clock.isPresent())
+    t.true(await clock.advance())
+    t.false(clock.isPresent())
+    t.false(await clock.advance())
+    t.deepEqual(page.evaluated, ['jump', 'jump', 'resumeIn'])
+  })
 }
 
 test('a clock that never jumped resumes without a round trip to the page', async t => {

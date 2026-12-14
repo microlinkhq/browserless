@@ -358,6 +358,8 @@ const judgeScreens = (layers, page, screens, late, lateScrollY) => {
   return { judged, revealedRoots, unmaskedRoots, seenAt }
 }
 
+const lowestBottom = (height, box) => (box ? Math.max(height, box.bottom) : height)
+
 const samplePaint = ({
   layers: rawLayers = [],
   document: page,
@@ -365,7 +367,6 @@ const samplePaint = ({
   late = [],
   lateScrollY = 0
 }) => {
-  const grid = createGrid(page)
   const declared = toLayers(rawLayers)
   const { judged, revealedRoots, unmaskedRoots, seenAt } = judgeScreens(
     declared,
@@ -374,14 +375,17 @@ const samplePaint = ({
     late,
     lateScrollY
   )
-  const layers = declared.map(layer => ({ ...layer, ...seenAt(layer) }))
+  const seenBoxes = declared.map(seenAt)
+  const layers = declared.map((layer, index) => ({ ...layer, ...seenBoxes[index] }))
+  const extent = { ...page, height: seenBoxes.reduce(lowestBottom, page.height) }
+  const grid = createGrid(extent)
   const painted = new Map()
   const add = (hex, weight) => {
     if (weight > 0) painted.set(hex, (painted.get(hex) ?? 0) + weight)
   }
   const stackAt = createIndex(
     layers.filter(layer => !layer.veil && !isPaintless(layer)).map(layer => ({ ...layer, layer })),
-    rowSpan(grid, page.height)
+    rowSpan(grid, extent.height)
   )
   const sharedAlpha = ({ layer }) => judged[layer.index].alpha * judged[layer.index].share
   for (let row = 0; row < grid.rows; row++) {

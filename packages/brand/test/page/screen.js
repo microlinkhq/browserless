@@ -96,6 +96,23 @@ test('a box moved since it was placed is reported where it shows, unless its cli
   t.deepEqual(moved, [[1, 300, 0, 350, 50, 1]])
 })
 
+test('a screen already settled where it is read is not scrolled again', async t => {
+  const { run } = await openDocument(
+    t,
+    `<div style="height:3000px;width:100px"></div>${box(
+      'left:10px;top:10px;width:100px;height:40px'
+    )}`
+  )
+  await track(run, '.layer')
+  const { scrollY } = await run(measureScreen, {
+    candidatesKey: KEY,
+    documentKey: `${KEY}:document`,
+    top: 500,
+    settled: true
+  })
+  t.is(scrollY, 0)
+})
+
 const CONTROL =
   'position:absolute;top:100px;display:inline-block;font:16px sans-serif;background:#533AFD;color:#FFFFFF'
 

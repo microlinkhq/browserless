@@ -796,3 +796,13 @@ test('a masked box partly shown and never revealed counts where it peeks, and it
   t.deepEqual(revealedRoots, [0])
   t.deepEqual(unmaskedRoots, [])
 })
+
+test('a masked box revealed below where the page ended when it was read lengthens the page it is painted on', t => {
+  const page = { ...DOCUMENT, height: 100 }
+  const { paint } = sampleScreens({
+    layers: [layer('#0EA5E9', 0, 100, MASKED)],
+    document: page,
+    late: [[0, 0, 100, WIDTH, 200, 1, 1]]
+  })
+  t.is(shareOf(paint, '#0EA5E9'), 0.5)
+})
