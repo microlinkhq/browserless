@@ -162,6 +162,10 @@ test('animations stay disabled on the prettified page by default, like goto', as
   t.is(await animatedJsonPage(t), '0s')
 })
 
+test('`animations: false` disables animations on the prettified page', async t => {
+  t.is(await animatedJsonPage(t, { animations: false }), '0s')
+})
+
 test('`animations: true` keeps animations on the prettified page', async t => {
   t.is(await animatedJsonPage(t, { animations: true }), '2s')
 })
