@@ -190,6 +190,7 @@ module.exports = (
   }
 
   const clipRects = new Map()
+  const forgetClipRects = () => clipRects.clear()
   const remember = (element, clip) => {
     clipRects.set(element, clip)
     return clip
@@ -290,6 +291,7 @@ module.exports = (
     clipperOf,
     clipsThrough,
     containingBlockOf,
+    forgetClipRects,
     hasPaintedText,
     intersect,
     isClippedOut,

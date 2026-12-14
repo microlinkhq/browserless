@@ -97,6 +97,7 @@ module.exports = (
     clipAround,
     clipsThrough,
     containingBlockOf,
+    forgetClipRects,
     hasPaintedText,
     intersect,
     isClippedOut,
@@ -122,12 +123,17 @@ module.exports = (
       ? 1
       : paintedOpacity(element, style)
 
-  const effectiveOpacity = opacityChain(ownOpacity)
+  let effectiveOpacity = opacityChain(ownOpacity)
 
   const isOpaqueEnough = element => effectiveOpacity(element) >= MIN_OPACITY
 
   const paintedChain = opacityChain()
   const shownOpacity = element => shownThrough(paintedChain, element)
+
+  const forgetSeekedState = () => {
+    effectiveOpacity = opacityChain(ownOpacity)
+    forgetClipRects()
+  }
 
   let unmaskedRoot = null
 
@@ -714,6 +720,7 @@ module.exports = (
       unmaskedRoot = unmaskedRoots.has(root) ? root : null
       const restoreUnder = seekToEnd(animationsUnder(root).filter(isSeekable))
       const restoreAbove = seekAboveWhileShown(root)
+      forgetSeekedState()
       try {
         yield * walkRoot(root)
         readHeadingAround(root)

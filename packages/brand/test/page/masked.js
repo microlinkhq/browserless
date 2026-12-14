@@ -747,3 +747,38 @@ test('a panel a track carries in, read as if nothing around it clipped it, is re
   })
   t.is(revealed.headings.H2?.size, 48)
 })
+
+const sideBySide = around => `<div class="wipe" style="display:flex;width:800px">
+    <div class="faded" style="opacity:0;flex:0 0 400px;height:200px;background:#FFFFFF">
+      <p style="font:16px Georgia,serif;margin:0">Left side</p>
+    </div>
+    <div style="flex:0 0 400px;opacity:${around}">
+      <div class="faded" style="opacity:0;height:200px;background:#0EA5E9">
+        <h2 style="font:700 32px Georgia,serif;margin:0">Right side</h2>
+      </div>
+    </div>
+  </div>`
+
+const revealSideBySideUnder = ending => {
+  for (const faded of document.querySelectorAll('.faded')) faded.style.opacity = '1'
+  document.querySelector('.wipe').animate([{}, ending], {
+    duration: 1000,
+    delay: 3000,
+    fill: 'forwards',
+    easing: 'step-start'
+  })
+}
+
+test('the second of two faded sections revealed side by side is read without the end of a wipe around both that the first kept and that clips the second away', async t => {
+  const revealed = await readAfterReveal(t, sideBySide(1), revealSideBySideUnder, {
+    clipPath: 'inset(0 50% 0 0)'
+  })
+  t.is(revealed.headings.H2?.size, 32)
+})
+
+test('the second of two faded sections revealed side by side is read without the end of a fade around both that the first kept and that fades the second out', async t => {
+  const revealed = await readAfterReveal(t, sideBySide(0.1), revealSideBySideUnder, {
+    opacity: 0.2
+  })
+  t.is(revealed.headings.H2?.size, 32)
+})
