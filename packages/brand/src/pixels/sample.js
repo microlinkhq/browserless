@@ -222,6 +222,13 @@ const clipLive = ({ clipped }, box) => {
   }
 }
 
+const intersect = (a, b) => ({
+  left: Math.max(a.left, b.left),
+  top: Math.max(a.top, b.top),
+  right: Math.min(a.right, b.right),
+  bottom: Math.min(a.bottom, b.bottom)
+})
+
 const lastScreenBottom = screens =>
   screens.length ? Math.max(...screens.map(({ scrollY, height }) => scrollY + height)) : 0
 
@@ -294,18 +301,31 @@ const judgeScreens = (layers, page, screens, late, lateScrollY) => {
 
   for (const screen of screens) {
     if (!screen.after) continue
+    const movedOnScreen = new Map(
+      (screen.moved ?? []).map(([index, left, top, right, bottom]) => [
+        index,
+        boxAt(screen.scrollY, left, top, right, bottom)
+      ])
+    )
+    const shownPart = (index, box) => {
+      const moved = movedOnScreen.get(index)
+      return moved ? intersect(box, moved) : box
+    }
     const placedBoxes = (observed, extraOf = () => ({})) =>
       observed
         .filter(([index]) => !isPaintless(layers[index]))
         .map(([index, left, top, right, bottom, ...rest]) => ({
           index,
           ...extraOf(index, rest),
-          ...clipLive(layers[index], {
-            left,
-            top: top + screen.scrollY,
-            right,
-            bottom: bottom + screen.scrollY
-          })
+          ...shownPart(
+            index,
+            clipLive(layers[index], {
+              left,
+              top: top + screen.scrollY,
+              right,
+              bottom: bottom + screen.scrollY
+            })
+          )
         }))
     const afterAt = createIndex(placedBoxes(screen.after), rowSpan(grid, page.height))
     const unsettled = new Set([

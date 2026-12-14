@@ -881,3 +881,23 @@ test('a box that paints nothing does not lengthen the page it is moved below', t
     t.is(shareOf(paint, '#E11D48'), 0)
   }
 })
+
+test('a box moved partly out of its clip is judged only where its clip lets it show, so its clip is not counted twice', t => {
+  const amber = layer('#B45309', 200, 300)
+  const seen = [0, 0, 0, WIDTH, 100, '#B45309', 1, 1, 1]
+  const image = solidImage(WIDTH, HEIGHT, '#FFFFFF', [
+    { left: 0, top: 0, right: WIDTH, bottom: 40, hex: '#B45309' }
+  ])
+  const screen = {
+    scrollY: 0,
+    width: WIDTH,
+    height: HEIGHT,
+    scale: 1,
+    image,
+    rects: [seen],
+    after: [[...seen.slice(0, 5), 1, 1]],
+    moved: [[0, 0, 0, WIDTH, 40, 0.4]]
+  }
+  const paint = samplePaint({ layers: [amber], document: DOCUMENT, screens: [screen] })
+  t.is(shareOf(paint, '#B45309'), 0.04)
+})
