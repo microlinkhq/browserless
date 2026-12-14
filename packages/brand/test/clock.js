@@ -746,6 +746,41 @@ test('an animation the page pauses after the last jump held it stays paused once
   )
 })
 
+const RATE_CHANGES = {
+  'stops it': 'stop',
+  'stops it through updatePlaybackRate': 'update',
+  'reverses it once the jump holds it': 'reverse'
+}
+
+const startChangedAnimation = ({ duration, change }) =>
+  setTimeout(() => {
+    const animation = document
+      .getElementById('changed')
+      .animate([{ opacity: 0 }, { opacity: 1 }], duration)
+    const changes = {
+      stop: () => (animation.playbackRate = 0),
+      update: () => animation.updatePlaybackRate(0),
+      reverse: () => setTimeout(() => animation.reverse(), 200)
+    }
+    changes[change]()
+    window.changed = animation
+  }, 100)
+
+for (const [changed, change] of Object.entries(RATE_CHANGES)) {
+  test(`an animation a timer starts and ${changed} during a jump is left running and the clock jumping`, async t => {
+    const { page, clock } = await jumpedClock(
+      t,
+      `<p>${LOREM}</p><i id="changed"></i>`,
+      startChangedAnimation,
+      { duration: HELD_ANIMATION_MS, change }
+    )
+    t.is(await page.evaluate(() => window.changed.playState), 'running')
+    await page.evaluate(() => setTimeout(() => {}, 100))
+    t.true(await clock.advance())
+    t.true(clock.isPresent())
+  })
+}
+
 const SCRIPTED_HOVER = '#9F1239'
 
 const scriptedHoverPage = timerRevealPage({
