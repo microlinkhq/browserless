@@ -241,10 +241,13 @@ const run = async (
   }
 
   const scrollTo = (fn, extra) => step(readDocument(fn, extra))
-  const masked = raw.layers.flatMap((layer, index) => (layer.masked ? [index] : []))
-  const wiped = raw.layers.flatMap((layer, index) => (layer.wiped ? [index] : []))
+  const indicesWith = trait => raw.layers.flatMap((layer, index) => (layer[trait] ? [index] : []))
+  const masked = indicesWith('masked')
+  const wiped = indicesWith('wiped')
+  const dormant = indicesWith('dormant')
+  const roots = indicesWith('root')
   const measure = extra => scrollTo(measureScreen, { ...extra, masked, wiped })
-  const clock = createClock(page, { present: raw.layers.some(layer => layer.dormant) })
+  const clock = createClock(page, { present: dormant.length > 0 })
   cleanups.push(clock.resume)
   await step(clock.start())
 
@@ -286,8 +289,6 @@ const run = async (
     }
     return screens
   }
-  const dormant = raw.layers.flatMap((layer, index) => (layer.dormant ? [index] : []))
-  const roots = raw.layers.flatMap((layer, index) => (layer.root ? [index] : []))
   let screensEndedAt = 0
   const pause = async milliseconds => {
     const until = Date.now() + milliseconds
