@@ -384,6 +384,63 @@ for (const [name, { track, seeked }] of Object.entries(TRACKS)) {
   })
 }
 
+const SLIDE_TRACK_FRAMES = [{ transform: 'none' }, { transform: 'translateX(-400px)' }]
+
+const SHADOW_TRACKS = {
+  'a shadow host track that slides it in from its empty half': {
+    host: '',
+    shadow: `<div class="layer" style="${PANEL}"></div>`,
+    animated: 'host',
+    seeked: true
+  },
+  'a track in a shadow tree that slides it in from its empty half through a slot': {
+    host: `<div class="layer" style="${PANEL}"></div>`,
+    shadow: `<div class="track" style="${TRACK}"><slot></slot></div>`,
+    animated: 'shadow',
+    seeked: true
+  },
+  'a shadow host track that swaps it in for the slide it moves out': {
+    host: '',
+    shadow: `<div class="slide" style="${CANDIDATE};background:#0EA5E9"></div><div class="layer" style="${PANEL}"></div>`,
+    animated: 'host',
+    seeked: false
+  },
+  'a track in a shadow tree that swaps it in through a slot for the slide it moves out': {
+    host: `<div class="slide" style="${CANDIDATE};background:#0EA5E9"></div><div class="layer" style="${PANEL}"></div>`,
+    shadow: `<div class="track" style="${TRACK}"><slot></slot></div>`,
+    animated: 'shadow',
+    seeked: false
+  }
+}
+
+for (const [name, { host, shadow, animated, seeked }] of Object.entries(SHADOW_TRACKS)) {
+  test(`a masked box ${seeked ? 'is' : 'is not'} read at the end of ${name}`, async t => {
+    const { run } = await openDocument(
+      t,
+      `<div style="${FRAME}"><div id="host" style="${TRACK}">${host}</div></div>`
+    )
+    await run(
+      ({ key, shadow, animated, keyframes }) => {
+        const host = document.getElementById('host')
+        host.attachShadow({ mode: 'open' }).innerHTML = shadow
+        const layer = host.querySelector('.layer') ?? host.shadowRoot.querySelector('.layer')
+        globalThis[key] = [layer]
+        globalThis[`${key}:layers`] = [layer]
+        const moving = animated === 'host' ? host : host.shadowRoot.querySelector('.track')
+        moving.animate(keyframes, { duration: 2000, fill: 'forwards' })
+      },
+      { key: KEY, shadow, animated, keyframes: SLIDE_TRACK_FRAMES }
+    )
+    const screen = await run(measureScreen, {
+      candidatesKey: KEY,
+      documentKey: `${KEY}:document`,
+      top: 0,
+      masked: [0]
+    })
+    t.is(entryOf(screen).length > UNREAD, seeked, JSON.stringify(screen.rects))
+  })
+}
+
 const OUT_OF_VIEW = {
   'within a screen below the viewport, in a clip on screen': {
     frame: 'top:0',

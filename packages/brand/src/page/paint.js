@@ -717,6 +717,7 @@ module.exports = function createPaint () {
     lengthIn,
     lengthTokens,
     parentOf,
+    flatChildrenOf,
     pageAnimations,
     animationsUnder,
     isSeekable,

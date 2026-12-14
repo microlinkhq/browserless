@@ -34,6 +34,8 @@ const measureScreen = async (
     shownOpacity,
     isClippedAway,
     isBoxless,
+    parentOf,
+    flatChildrenOf,
     pageAnimations,
     isSeekable,
     seekToEnd
@@ -92,17 +94,18 @@ const measureScreen = async (
   const MAX_SIBLINGS_PER_LEVEL = 20
   const siblingsOnPath = (target, element) => {
     const siblings = []
-    for (let node = element; node !== target; node = node.parentElement) {
-      const nearest = Array.prototype.slice.call(
-        node.parentElement.children,
-        0,
-        MAX_SIBLINGS_PER_LEVEL
-      )
+    for (let node = element; node !== target; node = parentOf(node)) {
+      const nearest = flatChildrenOf(parentOf(node)).slice(0, MAX_SIBLINGS_PER_LEVEL)
       for (const sibling of nearest) {
         if (sibling !== node) siblings.push(sibling)
       }
     }
     return siblings
+  }
+  const ancestorsOf = element => {
+    const ancestors = new Set()
+    for (let node = parentOf(element); node; node = parentOf(node)) ancestors.add(node)
+    return ancestors
   }
   const seekEnds = candidates => {
     const animations = pageAnimations().filter(isSeekable)
@@ -111,10 +114,10 @@ const measureScreen = async (
     const startClip = createClip({ documentKey }, paint)
     const clipperOfTarget = new Map(targets.map(target => [target, startClip.clipperOf(target)]))
     const carriers = new Map(
-      candidates.map(([, element]) => [
-        element,
-        targets.filter(target => target !== element && target.contains(element))
-      ])
+      candidates.map(([, element]) => {
+        const ancestors = ancestorsOf(element)
+        return [element, targets.filter(target => ancestors.has(target))]
+      })
     )
     const siblingsUnder = new Map()
     for (const [element, carriedBy] of carriers) {
@@ -172,8 +175,7 @@ const measureScreen = async (
     const carriesIn = element =>
       carriers.get(element).some(target => !isLeaving(target)) &&
       watchedChange(element) > SHARE_EPSILON
-    const isEntering = element =>
-      entering.some(target => target === element || target.contains(element)) || carriesIn(element)
+    const isEntering = element => entering.includes(element) || carriesIn(element)
     return new Map(
       ends.filter(([, element]) => isEntering(element)).map(([index, , place]) => [index, place])
     )
