@@ -447,18 +447,14 @@ module.exports = (
         if (!isRevealedScope && isClippedAway(node)) recordFaded(node, node.getBoundingClientRect())
         return window.NodeFilter.FILTER_REJECT
       }
-      if (!isOverflowClipper(node)) {
-        return readAlready.has(node)
-          ? window.NodeFilter.FILTER_SKIP
-          : window.NodeFilter.FILTER_ACCEPT
-      }
+      if (!isOverflowClipper(node)) return window.NodeFilter.FILTER_ACCEPT
       clippers.push(node)
       if (!isRevealedScope) recordCollapsed(node)
       return window.NodeFilter.FILTER_REJECT
     }
     const walker = document.createTreeWalker(root, window.NodeFilter.SHOW_ELEMENT, { acceptNode })
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      yield node
+      if (!readAlready.has(node)) yield node
       if (node.shadowRoot) yield * walk(node.shadowRoot)
     }
     for (const clipper of clippers) {

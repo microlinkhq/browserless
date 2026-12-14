@@ -308,6 +308,38 @@ test('a control that gains a box as its masked section reveals is read, though t
   t.deepEqual(revealed.texts, [['#FFFFFF', 3]])
 })
 
+test('a control that gains a box inside the shadow tree of a host that showed and was read first is read once its masked section reveals', async t => {
+  const { page, run } = await openDocument(
+    t,
+    `<div style="overflow:hidden;height:100px"><div class="panel" style="transform:translateY(90%);height:100px">
+      <div id="host" style="font:16px Helvetica,sans-serif;color:#111111"></div>
+    </div></div>`
+  )
+  await page.evaluate(button => {
+    document
+      .getElementById('host')
+      .attachShadow({
+        mode: 'open'
+      }).innerHTML = `<span>Lead</span><button style="display:none;${button}">Buy</button>`
+  }, BUTTON)
+  const { layers } = await run(collect, OPTIONS)
+  const rootIndices = layers.flatMap((layer, index) => (layer.root ? [index] : []))
+  await page.evaluate(() => {
+    document.getElementById('host').shadowRoot.querySelector('button').style.display =
+      'inline-block'
+    document.querySelector('.panel').style.transform = 'none'
+  })
+  const revealed = await run(collect, {
+    ...OPTIONS,
+    scope: 'revealed',
+    revealed: rootIndices,
+    unmasked: rootIndices.filter(index => layers[index].masked),
+    roots: rootIndices
+  })
+  t.deepEqual(controlFills(revealed), ['#E11D48'])
+  t.deepEqual(revealed.texts, [['#FFFFFF', 3]])
+})
+
 for (const [name, clipper] of Object.entries({
   'a box whose own clip path shows nothing': 'clip-path:inset(0 100% 0 0)',
   'a collapsed box': 'overflow:hidden;height:0'
