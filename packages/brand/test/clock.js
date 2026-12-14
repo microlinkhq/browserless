@@ -121,6 +121,24 @@ test('extracting from a url with the clock removes it even when the extraction f
   t.false(await page.evaluate(key => Boolean(window[Symbol.for(key)]), CLOCK_KEY))
 })
 
+const UNSETTLED_REMOVAL_GUARD_MS = 8000
+
+test('extracting from a url with the clock returns even when removing the clock never settles', async t => {
+  const { page, brand } = await openPage(t)
+  let removals = 0
+  page.removeScriptToEvaluateOnNewDocument = () => {
+    removals++
+    return new Promise(() => {})
+  }
+  const extraction = brand(page)(await servePage(t, timerRevealPage()), { clock: true })
+  const stillWaiting = Symbol('still waiting')
+  const guard = wait(UNSETTLED_REMOVAL_GUARD_MS, stillWaiting, { ref: false })
+  const result = await Promise.race([extraction, guard])
+  t.not(result, stillWaiting, 'the extraction waited on the clock removal')
+  t.true(usageOf(result.colors, REVEALED) > 0, JSON.stringify(result.colors.palette))
+  t.is(removals, 1)
+})
+
 test('a page loaded without the clock is never jumped', async t => {
   const { page } = await openPage(t)
   await page.goto(await servePage(t, timerRevealPage()))

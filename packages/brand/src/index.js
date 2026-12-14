@@ -409,6 +409,8 @@ const onceCrashed = page => {
   return { promise, happened: () => happened, stop: () => page.off('error', onError) }
 }
 
+const finishWithin = promise => pTimeout(promise, { milliseconds: CLEANUP_TIMEOUT }).catch(noop)
+
 const runCleanups = cleanups => Promise.allSettled(cleanups.map(async cleanup => cleanup()))
 
 const extract = async (page, { groups = {}, logoColors, timeout = DEFAULT_TIMEOUT } = {}) => {
@@ -434,7 +436,6 @@ const extract = async (page, { groups = {}, logoColors, timeout = DEFAULT_TIMEOU
       sessionReady.then(opened => opened?.detach(), noop),
       pTimeout(runCleanups(cleanups), { milliseconds: TEARDOWN_TIMEOUT }).catch(noop)
     ])
-  const finishWithin = promise => pTimeout(promise, { milliseconds: CLEANUP_TIMEOUT }).catch(noop)
   try {
     const result = await pTimeout(running, {
       milliseconds: timeout,
@@ -473,7 +474,7 @@ module.exports = ({ goto, ...gotoOpts } = {}) => {
           await capture.prepare(page, url, prepareOpts(opts), {})
           return await extract(page, { groups, logoColors, timeout: extractTimeout })
         } finally {
-          await uninstallClock().catch(noop)
+          await finishWithin(uninstallClock())
         }
       }
 
