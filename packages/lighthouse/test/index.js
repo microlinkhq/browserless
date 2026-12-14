@@ -70,3 +70,16 @@ test('overlapping runs all complete', async t => {
   const reports = await Promise.all(runs)
   reports.forEach(report => t.deepEqual(report.configSettings.onlyAudits, ['accessibility']))
 })
+
+test('an unknown preset rejects before a browser is started', async t => {
+  let started = false
+  const run = createLighthouse(() => {
+    started = true
+    return {}
+  })
+  await t.throwsAsync(run('http://127.0.0.1', { preset: 'desktp' }), {
+    instanceOf: TypeError,
+    message: /^Unknown Lighthouse preset `desktp`/
+  })
+  t.false(started)
+})
