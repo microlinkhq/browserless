@@ -123,10 +123,9 @@ const measureScreen = async (
   const grows = (target, before, after) =>
     isClipping(window.getComputedStyle(target)) &&
     after.get(target).area - before.get(target).area > AREA_EPSILON
-  const NOTHING_SEEKED = { ends: new Map(), leaving: new Set() }
   const seekEnds = candidates => {
     const animations = pageAnimations().filter(isSeekable)
-    if (!animations.length) return NOTHING_SEEKED
+    if (!animations.length) return new Map()
     const targets = [...new Set(animations.map(animation => animation.effect.target))]
     const startClip = createClip({ documentKey }, paint)
     const clipperOfTarget = new Map(targets.map(target => [target, startClip.clipperOf(target)]))
@@ -167,12 +166,9 @@ const measureScreen = async (
     )
     const isEntering = element =>
       entering.some(target => target === element || target.contains(element))
-    return {
-      ends: new Map(
-        ends.filter(([, element]) => isEntering(element)).map(([index, , place]) => [index, place])
-      ),
-      leaving
-    }
+    return new Map(
+      ends.filter(([, element]) => isEntering(element)).map(([index, , place]) => [index, place])
+    )
   }
   const trackedOpacity = opacityChain()
   const beforeScroll = placesNow()
@@ -254,7 +250,7 @@ const measureScreen = async (
     ...maskedInView.map(([index, element]) => [index, element]),
     ...maskedOutOfView
   ]
-  const { ends } = endCandidates.length ? seekEnds(endCandidates) : NOTHING_SEEKED
+  const ends = endCandidates.length ? seekEnds(endCandidates) : new Map()
   const endOf = index => {
     const end = ends.get(index)
     return end
