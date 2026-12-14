@@ -82,3 +82,21 @@ test('a box whose own clip path shows nothing is masked with its content, not fa
   t.true(layerOf('#7C3AED').root)
   t.is(layers.filter(layer => layer.masked && layer.root).length, 2)
 })
+
+const PANEL =
+  '<div style="clip-path:inset(0 100% 0 0)"><div style="height:200px;background:#7C3AED">Panel</div></div>'
+
+for (const clip of ['inset(0 100% 0 0)', 'inset(50%)', 'circle(0)']) {
+  test(`a box with no box collects nothing even when its own clip path, ${clip}, shows nothing`, async t => {
+    const collectIn = async body => {
+      const { run } = await openDocument(t, body)
+      return run(collect, OPTIONS)
+    }
+    t.deepEqual(
+      await collectIn(
+        `<div style="display:none;clip-path:${clip}"><div style="height:200px;background:#0EA5E9">Band</div></div>${PANEL}`
+      ),
+      await collectIn(PANEL)
+    )
+  })
+}
