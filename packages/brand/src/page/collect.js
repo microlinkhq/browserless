@@ -688,15 +688,24 @@ module.exports = (
     return animations
   }
 
-  const isShownNow = element => shownThrough(opacityChain(), element) >= MIN_OPACITY
+  const isShownNow = element => shownThrough(opacityChain(ownOpacity), element) >= MIN_OPACITY
+
+  const seekAboveWhileShown = root => {
+    const restores = []
+    for (const animation of animationsAbove(root).filter(isSeekable)) {
+      const restore = seekToEnd([animation])
+      if (isShownNow(root)) restores.push(restore)
+      else restore()
+    }
+    return () => restores.forEach(restore => restore())
+  }
 
   function * revealedElements () {
     for (const root of revealedRoots) {
       if (!root.isConnected) continue
       unmaskedRoot = unmaskedRoots.has(root) ? root : null
       const restoreUnder = seekToEnd(animationsUnder(root).filter(isSeekable))
-      const restoreAbove = seekToEnd(animationsAbove(root).filter(isSeekable))
-      if (!isShownNow(root)) restoreAbove()
+      const restoreAbove = seekAboveWhileShown(root)
       try {
         yield * walkRoot(root)
         readHeadingAround(root)

@@ -629,3 +629,54 @@ test('a panel a track carries into view is read with the animations around it at
     '16px'
   )
 })
+
+const readCarriedPanelWith = async (t, fadeOutSelector) => {
+  const { page, run } = await openDocument(
+    t,
+    `<div class="section">
+      <div class="frame" style="width:400px;overflow:hidden;font-size:16px">
+        <div class="track" style="display:flex;width:800px">
+          <div style="flex:0 0 400px;height:200px;background:#FFFFFF"></div>
+          <div class="panel" style="flex:0 0 400px;height:200px;background:#0EA5E9">
+            <h2 style="font-weight:700;font-family:Georgia,serif;font-size:inherit;margin:0">Carried in</h2>
+          </div>
+        </div>
+      </div>
+    </div>`
+  )
+  const { layers } = await run(collect, OPTIONS)
+  const roots = layers.flatMap((layer, index) => (layer.root ? [index] : []))
+  await page.evaluate(fadeOutSelector => {
+    const timing = { duration: 1000, delay: 3000, fill: 'forwards', easing: 'step-start' }
+    document.querySelector(fadeOutSelector).animate([{ opacity: 1 }, { opacity: 0 }], timing)
+    document.querySelector('.frame').animate([{ fontSize: '16px' }, { fontSize: '48px' }], timing)
+    document
+      .querySelector('.track')
+      .animate([{ transform: 'none' }, { transform: 'translateX(-400px)' }], timing)
+  }, fadeOutSelector)
+  const revealed = await run(collect, {
+    ...OPTIONS,
+    scope: 'revealed',
+    revealed: roots,
+    unmasked: roots,
+    roots
+  })
+  const leftAsThePageHasThem = await page.evaluate(() =>
+    [...document.querySelectorAll('.section, .frame, .track, .panel')]
+      .flatMap(element => element.getAnimations())
+      .every(animation => animation.playState === 'running' && animation.currentTime < 1000)
+  )
+  return { revealed, leftAsThePageHasThem }
+}
+
+test('a panel a track carries in while the box around it fades out by its end is read at the font size it inherits by its end, only the fade left as it shows', async t => {
+  const { revealed, leftAsThePageHasThem } = await readCarriedPanelWith(t, '.section')
+  t.is(revealed.headings.H2?.size, 48)
+  t.true(leftAsThePageHasThem)
+})
+
+test('a panel a track carries in that fades out itself by its end is read as shown, at the font size it inherits by its end', async t => {
+  const { revealed, leftAsThePageHasThem } = await readCarriedPanelWith(t, '.panel')
+  t.is(revealed.headings.H2?.size, 48)
+  t.true(leftAsThePageHasThem)
+})
