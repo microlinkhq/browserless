@@ -86,5 +86,29 @@
       "hasTouch": false,
       "isLandscape": false
     }
+  },
+  "Galaxy M02s": {
+    "name": "Galaxy M02s",
+    "userAgent": "Mozilla/5.0 (Linux; Android 10; SM-M025F) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Mobile Safari/537.36",
+    "viewport": {
+      "width": 411,
+      "height": 784,
+      "deviceScaleFactor": 1.75,
+      "isMobile": true,
+      "hasTouch": true,
+      "isLandscape": false
+    }
+  },
+  "Galaxy M02s landscape": {
+    "name": "Galaxy M02s landscape",
+    "userAgent": "Mozilla/5.0 (Linux; Android 10; SM-M025F) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Mobile Safari/537.36",
+    "viewport": {
+      "width": 784,
+      "height": 411,
+      "deviceScaleFactor": 1.75,
+      "isMobile": true,
+      "hasTouch": true,
+      "isLandscape": true
+    }
   }
 }

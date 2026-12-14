@@ -186,3 +186,19 @@ test('a device without a user agent keeps the one the caller sent', t => {
     'googlebot'
   )
 })
+
+test('resolves the Galaxy M02s custom device', t => {
+  const getDevice = createGetDevice({ puppeteer: {} })
+  const device = getDevice({ device: 'Galaxy M02s' })
+
+  t.deepEqual(device.viewport, {
+    width: 411,
+    height: 784,
+    deviceScaleFactor: 1.75,
+    isMobile: true,
+    hasTouch: true,
+    isLandscape: false
+  })
+  t.true(device.userAgent.includes('SM-M025F'))
+  t.true(getDevice.deviceDescriptors.includes('Galaxy M02s landscape'))
+})

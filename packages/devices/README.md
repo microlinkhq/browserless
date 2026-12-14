@@ -23,7 +23,7 @@ npm install @browserless/devices --save
 
 ## About
 
-This package provides a **device descriptor library** for browser emulation. It extends Puppeteer's built-in device list with additional desktop devices and provides fuzzy matching capabilities for device name resolution.
+This package provides a **device descriptor library** for browser emulation. It extends Puppeteer's built-in device list with additional devices and provides fuzzy matching capabilities for device name resolution.
 
 ### What this package does
 
@@ -49,7 +49,7 @@ Each device descriptor includes:
 
 ### Custom Devices
 
-This package extends [Puppeteer's KnownDevices](https://pptr.dev/api/puppeteer.knowndevices/) with additional desktop devices. Chrome user agents (including Puppeteer's Android descriptors) are rewritten at runtime to `puppeteer.PUPPETEER_REVISIONS.chrome`. Safari/iOS descriptors are left unchanged.
+This package extends [Puppeteer's KnownDevices](https://pptr.dev/api/puppeteer.knowndevices/) with additional devices. Chrome user agents (including Puppeteer's Android descriptors) are rewritten at runtime to `puppeteer.PUPPETEER_REVISIONS.chrome`. Safari/iOS descriptors are left unchanged.
 
 The desktop devices below carry no user agent of their own: they supply the viewport, and the platform token inside the user agent comes from the host, `Macintosh; Intel Mac OS X 10_15_7` on macOS, `X11; Linux x86_64` on Linux, `Windows NT 10.0; Win64; x64` on Windows. Worker scopes always report the real host platform, so advertising the host is what keeps `navigator.platform` and the client hints consistent across them.
 
@@ -63,6 +63,13 @@ The desktop devices below carry no user agent of their own: they supply the view
 | `iMac 24 4.5K` | 4480 × 2520 | 1x |
 | `iMac 27` | 2560 × 1440 | 1x |
 | `iMac 27 5K` | 2560 × 1440 | 2x |
+
+It also adds one low-end Android phone that Puppeteer's list does not cover, measured on a real device (Galaxy M02s, SM-M025F, Android 10, Chrome with "Desktop site" off):
+
+| Device | Viewport | Scale |
+|--------|----------|-------|
+| `Galaxy M02s` | 411 × 784 | 1.75x |
+| `Galaxy M02s landscape` | 784 × 411 | 1.75x |
 
 ### Fuzzy Device Name Matching
 
