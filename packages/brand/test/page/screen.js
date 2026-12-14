@@ -301,6 +301,13 @@ const GROWING = {
     keyframes: "[{ height: '100px' }, { height: '200px' }]",
     seeked: false
   },
+  'a box that grows taller around it and stops clipping it by its end': {
+    target: 'position:relative;width:400px;height:100px;overflow:hidden',
+    candidate: `${CANDIDATE};top:150px;height:40px`,
+    keyframes:
+      "[{ height: '100px', overflow: 'hidden' }, { height: '200px', overflow: 'visible' }]",
+    seeked: true
+  },
   'a box that grows taller around it, clipping it with a clip path': {
     target: 'position:relative;width:400px;height:100px;clip-path:inset(0)',
     candidate: `${CANDIDATE};top:150px;height:40px`,

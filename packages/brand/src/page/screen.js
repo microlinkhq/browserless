@@ -39,7 +39,6 @@ const measureScreen = async (
     seekToEnd
   } = paint
   const SHARE_EPSILON = 0.01
-  const AREA_EPSILON = 1
   const layers = globalThis[`${candidatesKey}:layers`] ?? []
   const placed = globalThis[`${candidatesKey}:placed`] ?? []
   const MOVED_TOLERANCE_PX = 2
@@ -82,23 +81,6 @@ const measureScreen = async (
       isInViewport(clipNow().clipAround(element, window.getComputedStyle(element)))
     return { shownBox, placeAt, isClippedInView }
   }
-  const isClipping = style =>
-    [style.overflowX, style.overflowY].some(overflow => overflow !== 'visible') ||
-    style.clipPath !== 'none'
-  const measureTargets = (clip, targets) =>
-    new Map(
-      targets.map(target => {
-        const style = window.getComputedStyle(target)
-        const rect = target.getBoundingClientRect()
-        return [
-          target,
-          {
-            share: clip.placeOf(target, style, rect).share,
-            area: clip.visibleArea(clip.paintBoxOf(style, rect))
-          }
-        ]
-      })
-    )
   const measureShares = (clip, elements) =>
     new Map(
       [...elements].map(element => [
@@ -122,9 +104,6 @@ const measureScreen = async (
     }
     return siblings
   }
-  const grows = (target, before, after) =>
-    isClipping(window.getComputedStyle(target)) &&
-    after.get(target).area - before.get(target).area > AREA_EPSILON
   const seekEnds = candidates => {
     const animations = pageAnimations().filter(isSeekable)
     if (!animations.length) return new Map()
@@ -148,7 +127,7 @@ const measureScreen = async (
       ...[...carriers.keys()].filter(element => carriers.get(element).length),
       ...[...siblingsUnder.values()].flatMap(siblings => [...siblings])
     ])
-    const before = measureTargets(startClip, targets)
+    const before = measureShares(startClip, targets)
     const sharesBefore = measureShares(startClip, watched)
     const restore = seekToEnd(animations)
     let after
@@ -156,7 +135,7 @@ const measureScreen = async (
     let ends
     try {
       const endClip = createClip({ documentKey }, paint)
-      after = measureTargets(endClip, targets)
+      after = measureShares(endClip, targets)
       sharesAfter = measureShares(endClip, watched)
       const endOpacity = opacityChain()
       ends = candidates.map(([index, element]) => [
@@ -174,9 +153,8 @@ const measureScreen = async (
     } finally {
       restore()
     }
-    const shareChange = target => after.get(target).share - before.get(target).share
+    const shareChange = target => after.get(target) - before.get(target)
     const watchedChange = element => sharesAfter.get(element) - sharesBefore.get(element)
-    const rises = target => shareChange(target) > SHARE_EPSILON || grows(target, before, after)
     const swaps = target =>
       [...(siblingsUnder.get(target) ?? [])].some(
         sibling => watchedChange(sibling) < -SHARE_EPSILON
@@ -188,7 +166,9 @@ const measureScreen = async (
         .filter(Boolean)
     )
     const isLeaving = target => leaving.has(clipperOfTarget.get(target))
-    const entering = targets.filter(target => !isLeaving(target) && rises(target))
+    const entering = targets.filter(
+      target => !isLeaving(target) && shareChange(target) > SHARE_EPSILON
+    )
     const carriesIn = element =>
       carriers.get(element).some(target => !isLeaving(target)) &&
       watchedChange(element) > SHARE_EPSILON

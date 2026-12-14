@@ -258,6 +258,20 @@ test('a control mostly clipped out of view with its label showing while its mask
   t.deepEqual(revealed.texts, [])
 })
 
+test('visually hidden text a clip path hides is a wiped root that paints nothing and adds no text, even when judged revealed', async t => {
+  const body =
+    '<p>Lead</p><span style="position:absolute;width:1px;height:1px;clip-path:inset(50%);white-space:nowrap;font:16px Helvetica,sans-serif;color:#111111">Skip to content</span>'
+  const { run } = await openDocument(t, body)
+  const { layers } = await run(collect, OPTIONS)
+  t.deepEqual(
+    layers.filter(layer => layer.wiped).map(({ root, hex }) => ({ root, hex })),
+    [{ root: true, hex: null }]
+  )
+  const revealed = await readAfterReveal(t, body, () => {})
+  t.deepEqual(revealed.texts, [])
+  t.deepEqual(revealed.controls, [])
+})
+
 test('a control above the page while its masked section waits beside a page scroller is read once both slide in', async t => {
   const revealed = await readAfterReveal(
     t,
