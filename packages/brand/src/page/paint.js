@@ -505,12 +505,25 @@ module.exports = function createPaint () {
   ]
 
   const ANIMATION_END_MARGIN_MS = 1
+  const ANIMATION_END_MARGIN_SHARE = 0.01
   const MAX_SEEK_AHEAD_MS = 5000
 
+  const activeEndOf = ({ delay, activeDuration, endTime }) =>
+    Math.min(delay + activeDuration, endTime)
+
   const endsSoon = animation => {
-    const { delay, activeDuration } = animation.effect.getComputedTiming()
-    const remaining = delay + activeDuration - (animation.currentTime ?? 0)
+    const remaining =
+      activeEndOf(animation.effect.getComputedTiming()) - (animation.currentTime ?? 0)
     return remaining / animation.playbackRate <= MAX_SEEK_AHEAD_MS
+  }
+
+  const lastActiveTimeOf = animation => {
+    const timing = animation.effect.getComputedTiming()
+    const activeEnd = activeEndOf(timing)
+    const activeInterval = activeEnd - timing.delay
+    return (
+      activeEnd - Math.min(ANIMATION_END_MARGIN_MS, activeInterval * ANIMATION_END_MARGIN_SHARE)
+    )
   }
 
   const isSeekable = animation =>
@@ -522,10 +535,7 @@ module.exports = function createPaint () {
 
   const seekToEnd = animations => {
     const saved = animations.map(animation => animation.currentTime)
-    for (const animation of animations) {
-      const { delay, activeDuration } = animation.effect.getComputedTiming()
-      animation.currentTime = delay + activeDuration - ANIMATION_END_MARGIN_MS
-    }
+    for (const animation of animations) animation.currentTime = lastActiveTimeOf(animation)
     return () =>
       animations.forEach((animation, position) => {
         animation.currentTime = saved[position]

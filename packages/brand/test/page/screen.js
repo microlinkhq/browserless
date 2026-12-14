@@ -258,6 +258,18 @@ const SEEKS = {
     script: `document.querySelector('.layer').animate(${SLIDE_IN}, { duration: 4000, fill: 'forwards' }).playbackRate = 0.1`,
     seeked: false
   },
+  'a running animation cut short to end 4 s ahead by a negative end delay': {
+    script: `document.querySelector('.layer').animate(${SLIDE_IN}, { duration: 6000, endDelay: -2000, fill: 'forwards' })`,
+    seeked: true
+  },
+  'a running animation shorter than a millisecond after a delay': {
+    script: `document.querySelector('.layer').animate(${SLIDE_IN}, { delay: 3000, duration: 0.5, fill: 'both' })`,
+    seeked: true
+  },
+  'a running animation of no length after a delay': {
+    script: `document.querySelector('.layer').animate(${SLIDE_IN}, { delay: 3000, duration: 0, fill: 'both' })`,
+    seeked: true
+  },
   'a paused animation': {
     script: `document.querySelector('.layer').animate(${SLIDE_IN}, { duration: 2000, fill: 'forwards' }).pause()`,
     seeked: false
@@ -288,6 +300,16 @@ for (const [name, { before = '', script, seeked }] of Object.entries(SEEKS)) {
     t.is(entryOf(screen).length > UNREAD, seeked, JSON.stringify(screen.rects))
   })
 }
+
+test('a masked box cut short by a negative end delay is read where its animation stops', async t => {
+  const screen = await screenAfter(
+    t,
+    `<div style="${FRAME}"><div style="position:absolute;inset:0"><div class="layer" style="${CANDIDATE};transform:translateX(100%)"></div></div></div>`,
+    `document.querySelector('.layer').animate(${SLIDE_IN}, { duration: 4000, endDelay: -2000, fill: 'forwards' })`
+  )
+  const share = entryOf(screen)?.[ENDPOINT_SHARE]
+  t.true(share > 0.45 && share < 0.55, JSON.stringify(screen.rects))
+})
 
 const GROWING = {
   'a box that widens from nothing around it, clipping nothing': {
