@@ -4665,6 +4665,38 @@ test('a headline whose lines rise after a preloader keeps its heading', async t 
   t.is(typography.scale.h1?.size, 72, JSON.stringify(typography.scale))
 })
 
+const risingHeadingPage = ({
+  before = '',
+  line
+}) => `<!doctype html><body style="margin:0;background:#FFFFFF;font:16px Helvetica,sans-serif;color:#111111">
+  ${before}<p>${LOREM.repeat(3)}</p><div style="height:100vh"></div>
+  <div class="reveal" style="overflow:hidden"><h2 style="font:700 48px Georgia,serif;margin:0"><span style="display:block;overflow:hidden"><span class="line" style="display:block;transform:translateY(110%);transition:transform 300ms">${line}</span></span></h2></div>
+  <div style="height:100vh"></div>
+  ${onScrolledInto('.reveal', "frame => { frame.querySelector('.line').style.transform = 'none' }")}
+</body>`
+
+const RISING_HEADINGS = {
+  'keeps its heading': { line: 'Brand design', size: 48 },
+  'leaves the heading read before it': {
+    before: '<h2 style="font:700 32px Georgia,serif">Read first</h2>',
+    line: 'Brand design',
+    size: 32
+  },
+  'with no text sets no heading': {
+    line: '<span style="display:block;height:48px;width:200px;background:#0EA5E9"></span>',
+    size: undefined
+  }
+}
+
+for (const [name, { before, line, size }] of Object.entries(RISING_HEADINGS)) {
+  test(`a heading whose only line rises into a frame clipped tight around it ${name}`, async t => {
+    const { page } = await openPage(t)
+    await page.goto(await servePage(t, risingHeadingPage({ before, line })))
+    const { typography } = await createBrand.extract(page)
+    t.is(typography.scale.h2?.size, size, JSON.stringify(typography.scale))
+  })
+}
+
 test('collapsed answers below the last screen of a long page of rising cards do not count', async t => {
   const { page } = await openPage(t)
   const sections = Array.from(

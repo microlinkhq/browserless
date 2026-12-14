@@ -654,6 +654,32 @@ test('the transitions a jump held run on once the extraction ends', async t => {
   t.is(paused, 0)
 })
 
+const SCRIPTED_HOVER = '#9F1239'
+
+const scriptedHoverPage = timerRevealPage({
+  after: `<a class="cta" href="/start" style="display:inline-block;margin:40px;padding:12px 24px;background:#E11D48;color:#FFFFFF">Start now</a>
+  <script>
+    const cta = document.querySelector('.cta')
+    const paint = () => {
+      cta.style.background = cta.matches(':hover') ? '${SCRIPTED_HOVER}' : '#E11D48'
+      requestAnimationFrame(paint)
+    }
+    requestAnimationFrame(paint)
+  </script>`
+})
+
+test('the page runs at its own pace while control states are read, so a hover a frame loop paints counts', async t => {
+  const { page } = await openPage(t)
+  await createBrand.installClock(page)
+  await page.goto(await servePage(t, scriptedHoverPage))
+  const { components } = await createBrand.extract(page)
+  t.deepEqual(
+    components.button?.primary?.hover,
+    { background: SCRIPTED_HOVER },
+    JSON.stringify(components.button)
+  )
+})
+
 const SNAPPED = '#0891B2'
 
 const snapRevealPage = ({ snapped = false } = {}) => `<!doctype html>
