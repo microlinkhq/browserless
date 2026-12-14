@@ -274,7 +274,7 @@ const run = async (
       const screen = clock.isPresent()
         ? await measureAfterJump(top, previous)
         : await measure({ top, track: indicesOf(previous) })
-      if (previous) previous.after = screen.tracked
+      if (previous) Object.assign(previous, { after: screen.tracked, afterScrollY: screen.before })
       if (previous && (screen.before !== previous.scrollY || screen.scrollY <= previous.scrollY)) {
         break
       }
@@ -285,7 +285,8 @@ const run = async (
     }
     const last = screens.at(-1)
     if (last && !last.after) {
-      last.after = (await measure({ top: null, track: indicesOf(last) })).tracked
+      const { tracked, before } = await measure({ top: null, track: indicesOf(last) })
+      Object.assign(last, { after: tracked, afterScrollY: before })
     }
     return screens
   }

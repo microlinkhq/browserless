@@ -147,6 +147,11 @@ const bestBoxes = () => {
   return { boxes, offer }
 }
 
+const afterScrollYOf = screen => screen.afterScrollY ?? screen.scrollY
+
+const isCheckedAfterCapture = screen =>
+  Boolean(screen.after) && afterScrollYOf(screen) === screen.scrollY
+
 const observeReveals = (layers, screens, late, lateScrollY = 0) => {
   const opacities = layers.map(() => 0)
   const seen = bestBoxes()
@@ -183,7 +188,7 @@ const observeReveals = (layers, screens, late, lateScrollY = 0) => {
       }
     }
     for (const [index, left, top, right, bottom, opacity, share] of screen.after ?? []) {
-      observe(index, opacity, share, boxAt(screen.scrollY, left, top, right, bottom))
+      observe(index, opacity, share, boxAt(afterScrollYOf(screen), left, top, right, bottom))
     }
   }
   for (const [index, left, top, right, bottom, opacity, share] of late) {
@@ -300,7 +305,7 @@ const judgeScreens = (layers, page, screens, late, lateScrollY) => {
     Math.abs(live.alpha - alphas[index]) > SETTLED_ALPHA_TOLERANCE
 
   for (const screen of screens) {
-    if (!screen.after) continue
+    if (!isCheckedAfterCapture(screen)) continue
     const movedOnScreen = new Map(
       (screen.moved ?? []).map(([index, left, top, right, bottom]) => [
         index,

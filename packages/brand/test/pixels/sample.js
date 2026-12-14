@@ -951,3 +951,35 @@ test('a masked box is placed where a screen saw it revealed, not where it showed
   t.is(shareOf(paint, '#111111'), 0)
   t.is(shareOf(paint, '#0EA5E9'), 0.25)
 })
+
+test('a masked box read after its capture with the page scrolled elsewhere is placed where the page was scrolled then', t => {
+  const page = { ...DOCUMENT, height: 400 }
+  const { paint } = sampleScreens({
+    layers: [layer('#111111', 300, 400), layer('#0EA5E9', 0, 100, MASKED)],
+    document: page,
+    screens: [
+      {
+        ...maskedScreen({
+          scrollY: 200,
+          image: solidImage(WIDTH, HEIGHT, '#FFFFFF'),
+          rects: [hiddenRect(1, 0)],
+          after: [[1, 0, 50, WIDTH, 150, 1, 1]]
+        }),
+        afterScrollY: 250
+      }
+    ]
+  })
+  t.is(shareOf(paint, '#111111'), 0)
+  t.is(shareOf(paint, '#0EA5E9'), 0.25)
+})
+
+test('a screen whose positions were checked with the page scrolled elsewhere casts no vote', t => {
+  const layers = [layer('#E6007A')]
+  const image = solidImage(WIDTH, HEIGHT, '#FFFFFF')
+  const paint = samplePaint({
+    layers,
+    document: DOCUMENT,
+    screens: [screenOf(layers, 0, image, { afterScrollY: 10 })]
+  })
+  t.deepEqual(paint, [['#E6007A', 1]])
+})
