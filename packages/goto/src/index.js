@@ -167,11 +167,17 @@ const getDefaultPath = pathname => {
   return rightSlash === 0 ? '/' : pathname.slice(0, rightSlash)
 }
 
+const splitCookieHeader = str =>
+  str
+    .split(';')
+    .map(chunk => chunk.trim())
+    .filter(chunk => chunk.length > 0)
+
 const parseCookiesWithJar = (url, str) => {
   const jar = new toughCookie.CookieJar(undefined, { rejectPublicSuffixes: false })
 
-  return str.split(';').reduce((acc, cookieStr) => {
-    const cookie = jar.setCookieSync(cookieStr.trim(), url)
+  return splitCookieHeader(str).reduce((acc, cookieStr) => {
+    const cookie = jar.setCookieSync(cookieStr, url)
     if (!cookie) return acc
     const parsedCookie = cookie.toJSON()
 
@@ -235,17 +241,11 @@ const parseCookies = (url, str) => {
   }
 
   const path = getDefaultPath(parsedURL.pathname)
-  const chunks = str.split(';')
+  const chunks = splitCookieHeader(str)
   const cookies = new Array(chunks.length)
   let index = 0
 
-  for (const chunk of chunks) {
-    const cookieStr = chunk.trim()
-
-    if (cookieStr.length === 0) {
-      return parseCookiesWithJar(url, str)
-    }
-
+  for (const cookieStr of chunks) {
     const separatorIndex = cookieStr.indexOf('=')
 
     if (separatorIndex === -1) {
