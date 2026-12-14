@@ -128,25 +128,34 @@ const entriesOf = (painted, samples) =>
     .slice(0, MAX_TALLY_ENTRIES)
     .map(([hex, weight]) => [hex, weight / samples])
 
+const boxAt = (scrollY, left, top, right, bottom) => ({
+  left,
+  right,
+  top: top + scrollY,
+  bottom: bottom + scrollY
+})
+
+const bestBoxes = () => {
+  const boxes = new Map()
+  const shares = new Map()
+  const offer = (index, share, box) => {
+    const best = shares.get(index) ?? 0
+    if (share < best - SHARE_NOISE) return
+    shares.set(index, Math.max(best, share))
+    boxes.set(index, box)
+  }
+  return { boxes, offer }
+}
+
 const observeReveals = (layers, screens, late, lateScrollY = 0) => {
   const opacities = layers.map(() => 0)
-  const seenBoxes = new Map()
-  const seenShares = new Map()
+  const seen = bestBoxes()
   const judged = new Set()
   const observe = (index, opacity, share, box) => {
     if (layers[index].masked && share < MIN_UNMASKED_SHARE) return
     opacities[index] = Math.max(opacities[index], opacity)
-    const bestShare = seenShares.get(index) ?? 0
-    if (!layers[index].masked || share < bestShare - SHARE_NOISE) return
-    seenShares.set(index, Math.max(bestShare, share))
-    seenBoxes.set(index, box)
+    if (layers[index].masked) seen.offer(index, share, box)
   }
-  const boxAt = (scrollY, left, top, right, bottom) => ({
-    left,
-    right,
-    top: top + scrollY,
-    bottom: bottom + scrollY
-  })
   for (const screen of screens) {
     for (const [
       index,
@@ -185,22 +194,19 @@ const observeReveals = (layers, screens, late, lateScrollY = 0) => {
       .filter(layer => layer.dormant && isRevealedTo(opacities[layer.index]))
       .map(({ index }) => index)
   )
-  return { opacities, judged, revealed, seenBoxes }
+  return { opacities, judged, revealed, seenBoxes: seen.boxes }
 }
 
 const isRevealedTo = opacity => opacity >= MIN_REVEALED_OPACITY
 
 const movedBoxesOf = screens => {
-  const boxes = new Map()
-  const shares = new Map()
+  const best = bestBoxes()
   for (const { scrollY, moved = [] } of screens) {
     for (const [index, left, top, right, bottom, share] of moved) {
-      if (share < (shares.get(index) ?? 0) - SHARE_NOISE) continue
-      shares.set(index, Math.max(shares.get(index) ?? 0, share))
-      boxes.set(index, { left, right, top: top + scrollY, bottom: bottom + scrollY })
+      best.offer(index, share, boxAt(scrollY, left, top, right, bottom))
     }
   }
-  return boxes
+  return best.boxes
 }
 
 const isPaintless = layer => layer.root && layer.hex === null
