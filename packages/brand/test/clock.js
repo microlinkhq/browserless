@@ -360,6 +360,7 @@ const nativeShapeProbe = () => {
     lengths: [...timers, Date, CustomEvent].map(fn => fn.length),
     dateNow: Date.now.toString(),
     calledDate: typeof Date(),
+    wholeMilliseconds: Number.isInteger(Date.now()),
     constructedDate: new Date(2020, 0, 1).getFullYear(),
     dateConstructor: new Date().constructor === Date,
     instance: new Date() instanceof Date,
@@ -532,4 +533,121 @@ test('a transition the page cancels during a jump stays cancelled, so the box is
   const still = await extractionTime(t, snapRevealPage({ snapped: true }))
   const { result } = await extractionTime(t, snapRevealPage())
   t.is(usageOf(result.colors, SNAPPED), usageOf(still.result.colors, SNAPPED))
+})
+
+const DRAWER = '#DC2626'
+
+const preparedDrawerPage = `<!doctype html>
+<html><head>${SECTION_STYLE}<style>
+  .drawer { position: fixed; top: 0; right: 0; width: 420px; height: 100vh; background: ${DRAWER}; transform: translateX(100%) }
+</style></head><body>
+  ${TEXT_SECTION}${TEXT_SECTION}${TEXT_SECTION}
+  <nav class="drawer"></nav>
+  <script>
+    setTimeout(() => {
+      const drawer = document.querySelector('.drawer')
+      window.menu = drawer.animate(
+        [{ transform: 'translateX(100%)' }, { transform: 'translateX(0)' }],
+        { duration: 350, fill: 'both' }
+      )
+      window.menu.pause()
+    }, 600)
+  </script>
+</body></html>`
+
+test('an animation the page creates paused during a jump stays where the page left it, during and after the extraction', async t => {
+  const { page } = await openPage(t)
+  await createBrand.installClock(page)
+  await page.goto(await servePage(t, preparedDrawerPage))
+  const { colors } = await createBrand.extract(page)
+  const menu = await page.evaluate(() => ({
+    playState: window.menu.playState,
+    currentTime: window.menu.currentTime
+  }))
+  t.is(usageOf(colors, DRAWER), 0, JSON.stringify(colors.palette))
+  t.deepEqual(menu, { playState: 'paused', currentTime: 0 })
+})
+
+const RAISED = '#0D9488'
+
+const oddAnimationsPage = ({ odd = true } = {}) => `<!doctype html>
+<html><head>${SECTION_STYLE}<style>
+  .card { height: 200px; background: #EA580C; animation: rise linear both; animation-timeline: view() }
+  @keyframes rise { from { opacity: 0 } to { opacity: 1 } }
+  .mask { overflow: hidden; height: 90px }
+  .line { height: 90px; background: ${RAISED}; transform: translateY(100%) }
+</style></head><body>
+  ${TEXT_SECTION}${TEXT_SECTION}
+  <section><div id="cards"></div></section>
+  <section><div class="mask"><div class="line" id="line"></div></div></section>
+  ${TEXT_SECTION}
+  <script>
+    const line = document.getElementById('line')
+    new IntersectionObserver(([entry], observer) => {
+      if (!entry.isIntersecting) return
+      observer.disconnect()
+      setTimeout(() => {
+        const startsAt = performance.now()
+        const frame = now => {
+          const progress = Math.min(1, (now - startsAt) / 800)
+          line.style.transform = 'translateY(' + 100 * (1 - progress) + '%)'
+          if (progress < 1) requestAnimationFrame(frame)
+        }
+        requestAnimationFrame(frame)
+      }, 1500)
+    }, { threshold: 0.5 }).observe(line.parentNode)
+    ${
+      odd
+        ? `setTimeout(() => {
+      const cards = document.getElementById('cards')
+      for (let index = 0; index < 3; index++) {
+        const card = document.createElement('div')
+        card.className = 'card'
+        cards.appendChild(card)
+      }
+      const still = document.body.animate([{ opacity: 1 }, { opacity: 1 }], { duration: 1000 })
+      still.playbackRate = 0
+    }, 400)`
+        : ''
+    }
+  </script>
+</body></html>`
+
+test('a scroll-driven or stopped animation started during a jump leaves the clock on, so a later script reveal still counts', async t => {
+  const plain = await extractionTime(t, oddAnimationsPage({ odd: false }))
+  const odd = await extractionTime(t, oddAnimationsPage())
+  t.true(usageOf(plain.result.colors, RAISED) > 0, JSON.stringify(plain.result.colors.palette))
+  t.is(usageOf(odd.result.colors, RAISED), usageOf(plain.result.colors, RAISED))
+})
+
+const brokenAnimationsPage = `<!doctype html>
+<html><head>${SECTION_STYLE}<style>
+  .faded { height: 160px; background: #1D4ED8; opacity: 0 }
+  .moving { height: 40px; background: #F1F5F9; transition: transform .6s }
+</style></head><body>
+  ${TEXT_SECTION}
+  <section><div class="faded"></div><div class="moving"></div></section>
+  <script>
+    window.loadedAt = Date.now()
+    Animation.prototype.pause = () => {
+      throw new Error('broken')
+    }
+    setTimeout(() => (document.querySelector('.moving').style.transform = 'translateX(40px)'), 300)
+    setTimeout(() => (window.firedAt = Date.now()), 2400)
+  </script>
+</body></html>`
+
+const LATE_TIMER_MS = 2400
+const TIMER_SLACK_MS = 600
+
+test('a jump the page breaks still puts its later timers back on time', async t => {
+  const { page } = await openPage(t)
+  await createBrand.installClock(page)
+  await page.goto(await servePage(t, brokenAnimationsPage))
+  await createBrand.extract(page)
+  await page.waitForFunction(() => window.firedAt, {
+    timeout: LATE_TIMER_MS + TIMER_SLACK_MS * 2
+  })
+  const late = await page.evaluate(() => window.firedAt - window.loadedAt)
+  t.true(late < LATE_TIMER_MS + TIMER_SLACK_MS, `fired after ${late}ms`)
 })

@@ -73,6 +73,15 @@ const PATCHES = [
   VirtualDate.UTC = oldDate.UTC;`
   ],
   [
+    'date now',
+    `  VirtualDate.now = function () {
+    return virtualNow() + startTime;
+  };`,
+    () => `  VirtualDate.now = function () {
+    return Math.floor(virtualNow() + startTime);
+  };`
+  ],
+  [
     'pending',
     'exports.version = version;',
     found => `${found}
@@ -168,23 +177,29 @@ const jump = async ({ key, jumpMs, stepMs, settleMs, idleHorizonMs, budgetMs, ju
   }
   const withinBudget = () => realNow() - startedAt < budgetMs
   const held = clock.held ?? (clock.held = new Map())
+  const followsPageTime = animation =>
+    animation.effect !== null &&
+    animation.timeline === document.timeline &&
+    animation.playbackRate > 0
+  const endOf = animation => animation.effect.getComputedTiming().endTime
   const known = new Set(document.getAnimations())
   const adoptBorn = () => {
     const { now } = clock.pending()
     for (const animation of document.getAnimations()) {
       if (known.has(animation)) continue
+      if (animation.playState !== 'running' || !followsPageTime(animation)) continue
       known.add(animation)
-      held.set(animation, now - (animation.currentTime ?? 0))
+      held.set(animation, now - animation.currentTime / animation.playbackRate)
     }
   }
   const holdAt = now =>
     held.forEach((anchor, animation) => {
-      const at = now - anchor
-      if (animation.playState === 'idle') {
+      if (animation.playState === 'idle' || !followsPageTime(animation)) {
         held.delete(animation)
         return
       }
-      if (at >= animation.effect.getComputedTiming().endTime) {
+      const at = (now - anchor) * animation.playbackRate
+      if (at >= endOf(animation)) {
         animation.finish()
         held.delete(animation)
         return
@@ -192,33 +207,34 @@ const jump = async ({ key, jumpMs, stepMs, settleMs, idleHorizonMs, budgetMs, ju
       animation.currentTime = at
       animation.pause()
     })
-  const later = clock.timersAfter(idleUntil)
-  const postpone = by => later.forEach(timer => (timer.time += by))
-  clock.stopRealtimeSimulation()
-  postpone(jumpMs)
+  const isSettling = () => [...held.keys()].some(animation => Number.isFinite(endOf(animation)))
   const step = async () => {
     await clock.increment(stepMs)
     adoptBorn()
     holdAt(clock.pending().now)
   }
+  const later = clock.timersAfter(idleUntil)
+  const postpone = by => later.forEach(timer => (timer.time += by))
+  clock.stopRealtimeSimulation()
+  postpone(jumpMs)
   let advanced = 0
-  while (advanced < jumpMs && isAnimating() && withinBudget()) {
-    await step()
-    advanced += stepMs
+  try {
+    while (advanced < jumpMs && isAnimating() && withinBudget()) {
+      await step()
+      advanced += stepMs
+    }
+  } finally {
+    postpone(advanced - jumpMs)
   }
-  postpone(advanced - jumpMs)
-  const isSettling = () =>
-    [...held.keys()].some(animation =>
-      Number.isFinite(animation.effect.getComputedTiming().endTime)
-    )
   const waiting = clock.timersAfter(-Infinity)
   waiting.forEach(timer => (timer.time += settleMs))
-  let settled = 0
-  while (settled < settleMs && isSettling() && withinBudget()) {
-    await step()
-    settled += stepMs
+  try {
+    for (let settled = 0; settled < settleMs && isSettling() && withinBudget(); settled += stepMs) {
+      await step()
+    }
+  } finally {
+    waiting.forEach(timer => (timer.time -= settleMs))
   }
-  waiting.forEach(timer => (timer.time -= settleMs))
   return { outcome: jumped, spent: realNow() - startedAt }
 }
 
