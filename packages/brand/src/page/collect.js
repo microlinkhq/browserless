@@ -81,6 +81,8 @@ module.exports = (
     textPaint,
     textStyleOf,
     animationsUnder,
+    isSeekable,
+    seekToEnd,
     isClippedAway: isPaintClippedAway,
     removesPaint,
     isBoxless,
@@ -675,29 +677,6 @@ module.exports = (
     if (textPaint(textual) && heading.textContent.trim()) {
       headings[heading.tagName] = textStyle(heading, textual)
     }
-  }
-
-  const ANIMATION_END_MARGIN_MS = 1
-  const MAX_SEEK_AHEAD_MS = 5000
-
-  const endsSoon = animation => {
-    const { delay, activeDuration } = animation.effect.getComputedTiming()
-    return delay + activeDuration - (animation.currentTime ?? 0) <= MAX_SEEK_AHEAD_MS
-  }
-
-  const isSeekable = animation =>
-    animation.playState === 'running' && animation.playbackRate > 0 && endsSoon(animation)
-
-  const seekToEnd = animations => {
-    const saved = animations.map(animation => animation.currentTime)
-    for (const animation of animations) {
-      const { delay, activeDuration } = animation.effect.getComputedTiming()
-      animation.currentTime = delay + activeDuration - ANIMATION_END_MARGIN_MS
-    }
-    return () =>
-      animations.forEach((animation, position) => {
-        animation.currentTime = saved[position]
-      })
   }
 
   function * revealedElements () {

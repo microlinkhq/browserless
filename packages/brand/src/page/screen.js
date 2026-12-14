@@ -34,12 +34,12 @@ const measureScreen = async (
     shownOpacity,
     isClippedAway,
     isBoxless,
-    pageAnimations
+    pageAnimations,
+    isSeekable,
+    seekToEnd
   } = paint
   const SHARE_EPSILON = 0.01
   const AREA_EPSILON = 1
-  const ANIMATION_END_MARGIN_MS = 1
-  const MAX_SEEK_AHEAD_MS = 5000
   const layers = globalThis[`${candidatesKey}:layers`] ?? []
   const placed = globalThis[`${candidatesKey}:placed`] ?? []
   const MOVED_TOLERANCE_PX = 2
@@ -82,17 +82,6 @@ const measureScreen = async (
       isInViewport(clipNow().clipAround(element, window.getComputedStyle(element)))
     return { shownBox, placeAt, isClippedInView }
   }
-  const endsSoon = animation => {
-    const { delay, activeDuration } = animation.effect.getComputedTiming()
-    const remaining = delay + activeDuration - (animation.currentTime ?? 0)
-    return remaining / animation.playbackRate <= MAX_SEEK_AHEAD_MS
-  }
-  const isSeekable = animation =>
-    animation.playState === 'running' &&
-    animation.timeline === document.timeline &&
-    animation.playbackRate > 0 &&
-    animation.effect?.target instanceof window.Element &&
-    endsSoon(animation)
   const isClipping = style =>
     [style.overflowX, style.overflowY].some(overflow => overflow !== 'visible') ||
     style.clipPath !== 'none'
@@ -132,17 +121,6 @@ const measureScreen = async (
       }
     }
     return siblings
-  }
-  const seekToEnd = animations => {
-    const saved = animations.map(animation => animation.currentTime)
-    for (const animation of animations) {
-      const { delay, activeDuration } = animation.effect.getComputedTiming()
-      animation.currentTime = delay + activeDuration - ANIMATION_END_MARGIN_MS
-    }
-    return () =>
-      animations.forEach((animation, position) => {
-        animation.currentTime = saved[position]
-      })
   }
   const grows = (target, before, after) =>
     isClipping(window.getComputedStyle(target)) &&
