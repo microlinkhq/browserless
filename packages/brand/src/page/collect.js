@@ -66,7 +66,10 @@ module.exports = (
   const unmaskedRoots = new Set(unmasked.map(layerAt).filter(Boolean))
   const otherRoots = new Set(roots.map(layerAt).filter(Boolean))
   const SHOWN_KEY = `${candidatesKey}:shown`
-  const readAlready = new Set(scope === 'revealed' ? globalThis[SHOWN_KEY] ?? [] : [])
+  const TEXT_SHOWN_KEY = `${candidatesKey}:shown-text`
+  const readFirstAs = key => new Set(scope === 'revealed' ? globalThis[key] ?? [] : [])
+  const readAlready = readFirstAs(SHOWN_KEY)
+  const textReadAlready = readFirstAs(TEXT_SHOWN_KEY)
 
   const paint = createPaint()
   const {
@@ -442,7 +445,11 @@ module.exports = (
         if (!isRevealedScope && isClippedAway(node)) recordFaded(node, node.getBoundingClientRect())
         return window.NodeFilter.FILTER_REJECT
       }
-      if (!isOverflowClipper(node)) return window.NodeFilter.FILTER_ACCEPT
+      if (!isOverflowClipper(node)) {
+        return readAlready.has(node)
+          ? window.NodeFilter.FILTER_SKIP
+          : window.NodeFilter.FILTER_ACCEPT
+      }
       clippers.push(node)
       if (!isRevealedScope) recordCollapsed(node)
       return window.NodeFilter.FILTER_REJECT
@@ -459,22 +466,15 @@ module.exports = (
 
   const escapesUnmaskedRoot = node => unmaskedRoot !== null && !clipsThrough(node, unmaskedRoot)
 
-  const isReadElsewhere = node =>
-    otherRoots.has(node) || readAlready.has(node) || escapesUnmaskedRoot(node)
+  const isReadElsewhere = node => otherRoots.has(node) || escapesUnmaskedRoot(node)
 
   function * walkSubtree (element) {
-    if (
-      isSkipped(element) ||
-      (isRevealedScope && readAlready.has(element)) ||
-      escapesUnmaskedRoot(element)
-    ) {
-      return
-    }
+    if (isSkipped(element) || escapesUnmaskedRoot(element)) return
     if (isOverflowClipper(element)) {
       for (const escaped of escapedFrom(element)) yield * walkSubtree(escaped)
       return
     }
-    yield element
+    if (!readAlready.has(element)) yield element
     if (element.shadowRoot) yield * walk(element.shadowRoot)
     yield * walk(element)
   }
@@ -620,6 +620,7 @@ module.exports = (
 
   const maskedShares = new Map()
   const readFirst = []
+  const textReadFirst = []
 
   const maskedPlace = (element, rect) => {
     const place = placeOf(element, window.getComputedStyle(element), rect)
@@ -702,7 +703,6 @@ module.exports = (
         recordMasked(element, rect, masked)
         continue
       }
-      readFirst.push(element)
     }
     if (!isOnPage(rect)) continue
     const style = settledStyle(element)
@@ -720,7 +720,7 @@ module.exports = (
     const textual = textStyleOf(element, style)
     const glyphs = textPaint(textual)
     const characters = readable && glyphs ? paintedTextLength(element) : 0
-    if (characters > 0) {
+    if (characters > 0 && !textReadAlready.has(element)) {
       const heading = /^H[1-6]$/.test(tag)
       add(element.closest('a') ? linkTexts : texts, glyphs, characters * (heading ? 4 : 1))
       add(families, capFamily(textual.fontFamily), characters)
@@ -750,7 +750,11 @@ module.exports = (
     ) {
       code = textStyle(element, textual)
     }
-    if (clippedOut) continue
+    if (clippedOut) {
+      textReadFirst.push(element)
+      continue
+    }
+    readFirst.push(element)
 
     const borderWidth = px(style.borderTopWidth)
     if (borderWidth > 0 && borderWidth <= 2 && style.borderTopStyle !== 'none') {
@@ -963,6 +967,7 @@ module.exports = (
     return [left, top + window.scrollY, right, bottom + window.scrollY, window.scrollY]
   })
   globalThis[SHOWN_KEY] = readFirst
+  globalThis[TEXT_SHOWN_KEY] = textReadFirst
 
   return {
     viewport: { width: viewportWidth, height: viewportHeight },

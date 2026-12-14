@@ -194,3 +194,89 @@ test('a display: contents box with a clip path that shows nothing is not wiped, 
   )
   t.deepEqual(layers, [])
 })
+
+const readAfterReveal = async (t, body, reveal) => {
+  const { page, run } = await openDocument(t, body)
+  const { layers } = await run(collect, OPTIONS)
+  const rootIndices = layers.flatMap((layer, index) => (layer.root ? [index] : []))
+  await page.evaluate(reveal)
+  return run(collect, {
+    ...OPTIONS,
+    scope: 'revealed',
+    revealed: rootIndices,
+    unmasked: rootIndices.filter(index => layers[index].masked),
+    roots: rootIndices
+  })
+}
+
+const BUTTON =
+  'padding:12px 24px;font:16px Helvetica,sans-serif;color:#FFFFFF;background:#E11D48;border:0'
+
+const controlFills = ({ controls }) => controls.map(({ background }) => background)
+
+test('a control that gains a box as its masked section reveals is read, though the box around it showed and was read first', async t => {
+  const revealed = await readAfterReveal(
+    t,
+    `<style>.late { display: none } .panel.in .late { display: block }</style>
+    <div style="overflow:hidden;height:100px"><div class="panel" style="transform:translateY(90%);height:100px">
+      <div style="font:16px Helvetica,sans-serif;color:#111111">Lead<button class="late" style="${BUTTON}">Buy</button></div>
+    </div></div>`,
+    () => {
+      const panel = document.querySelector('.panel')
+      panel.classList.add('in')
+      panel.style.transform = 'none'
+    }
+  )
+  t.deepEqual(controlFills(revealed), ['#E11D48'])
+  t.deepEqual(revealed.texts, [['#FFFFFF', 3]])
+})
+
+test('a control mostly clipped out of view while its masked section waits is read once revealed, and its text counts once', async t => {
+  const revealed = await readAfterReveal(
+    t,
+    `<div style="overflow:hidden;height:100px"><div class="panel" style="transform:translateY(82%);height:100px">
+      <button style="display:block;height:60px;${BUTTON}">Buy</button>
+    </div></div>`,
+    () => {
+      document.querySelector('.panel').style.transform = 'none'
+    }
+  )
+  t.deepEqual(controlFills(revealed), ['#E11D48'])
+  t.deepEqual(revealed.texts, [])
+})
+
+test('a control above the page while its masked section waits beside a page scroller is read once both slide in', async t => {
+  const revealed = await readAfterReveal(
+    t,
+    `<div style="overflow-x:hidden;overflow-y:auto;width:400px;height:90vh">
+      <div class="panel" style="transform:translateX(100%);height:200px">
+        <button class="raised" style="display:block;transform:translate(-400px,-3000px);${BUTTON}">Buy</button>
+      </div>
+    </div>`,
+    () => {
+      document.querySelector('.panel').style.transform = 'none'
+      document.querySelector('.raised').style.transform = 'none'
+    }
+  )
+  t.deepEqual(controlFills(revealed), ['#E11D48'])
+  t.deepEqual(revealed.texts, [['#FFFFFF', 3]])
+})
+
+test('a control that gains a box as its masked section reveals is read, though the box around it was positioned out of a collapsed box and read first', async t => {
+  const revealed = await readAfterReveal(
+    t,
+    `<style>.late { display: none } .panel.in .late { display: block }</style>
+    <div style="overflow:hidden;height:100px"><div class="panel" style="position:relative;transform:translateY(90%);height:100px">
+      <div style="width:0;height:0;overflow:hidden">
+        <div style="position:absolute;top:0;left:0;width:600px;font:16px Helvetica,sans-serif;color:#111111">Lead<button class="late" style="${BUTTON}">Buy</button></div>
+      </div>
+    </div></div>`,
+    () => {
+      const panel = document.querySelector('.panel')
+      panel.classList.add('in')
+      panel.style.transform = 'none'
+    }
+  )
+  t.deepEqual(controlFills(revealed), ['#E11D48'])
+  t.deepEqual(revealed.texts, [['#FFFFFF', 3]])
+})
