@@ -983,3 +983,42 @@ test('a screen whose positions were checked with the page scrolled elsewhere cas
   })
   t.deepEqual(paint, [['#E6007A', 1]])
 })
+
+test('a masked box revealed only by its kind is counted but keeps its clip when its content is read', t => {
+  const page = { ...DOCUMENT, height: 400 }
+  const half = WIDTH / 2
+  const image = solidImage(WIDTH, HEIGHT, '#FFFFFF', [
+    { left: 0, top: 0, right: half, bottom: HEIGHT, hex: '#0EA5E9' }
+  ])
+  const { paint, revealedRoots, unmaskedRoots } = sampleScreens({
+    layers: [
+      layer('#0EA5E9', 0, 100, { ...MASKED, right: half }),
+      layer('#E11D48', 300, 400, { ...MASKED, right: half })
+    ],
+    document: page,
+    screens: [
+      maskedScreen({
+        scrollY: 0,
+        image,
+        rects: [[0, 0, 0, half, HEIGHT, '#0EA5E9', 1, 1, 1]],
+        after: [[0, 0, 0, half, HEIGHT, 1, 1]]
+      })
+    ]
+  })
+  t.true(shareOf(paint, '#E11D48') > 0)
+  t.deepEqual(revealedRoots, [0, 1])
+  t.deepEqual(unmaskedRoots, [0])
+})
+
+test('a faded root a screen reveals is read inside its clips, since no clip hid it', t => {
+  const layers = [
+    layer('#7C3AED', 0, 100, { ...FADED, root: true, live: { hex: '#7C3AED', alpha: 1 } })
+  ]
+  const { revealedRoots, unmaskedRoots } = sampleScreens({
+    layers,
+    document: DOCUMENT,
+    screens: [screenOf(layers, 0, solidImage(WIDTH, HEIGHT, '#7C3AED'))]
+  })
+  t.deepEqual(revealedRoots, [0])
+  t.deepEqual(unmaskedRoots, [])
+})

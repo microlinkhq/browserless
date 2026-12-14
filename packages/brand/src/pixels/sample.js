@@ -378,7 +378,7 @@ const judgeScreens = (layers, page, screens, late, lateScrollY) => {
     .filter(layer => layer.root && isShown(layer))
     .map(({ index }) => index)
   const unmaskedRoots = revealedRoots.filter(
-    index => layers[index].masked && isRevealed(layers[index])
+    index => layers[index].masked && reveals.revealed.has(index)
   )
   const movedBoxes = movedBoxesOf(screens)
   const seenAt = layer => {
