@@ -14,7 +14,7 @@ const settleScroll = async top => {
 }
 
 const measureScreen = async (
-  { candidatesKey, documentKey, top, track = [], masked = [], settled = false },
+  { candidatesKey, documentKey, top, track = [], masked = [], wiped = [], settled = false },
   { createPaint, createClip, settleScroll }
 ) => {
   const paint = createPaint()
@@ -46,6 +46,7 @@ const measureScreen = async (
     )
   }
   const maskedIndices = new Set(masked)
+  const wipedIndices = new Set(wiped)
   const isInViewport = rect =>
     rect.bottom > 0 &&
     rect.top < window.innerHeight &&
@@ -171,7 +172,7 @@ const measureScreen = async (
     if (!element?.isConnected) return []
     const rect = element.getBoundingClientRect()
     const isMasked = maskedIndices.has(index)
-    if (isMasked && !isInViewport(rect)) return []
+    if (isMasked && !wipedIndices.has(index) && !isInViewport(rect)) return []
     const [left, boxTop, right, bottom, share] = beforeScroll.shownBox(index, element, rect)
     const opacity = shownOpacity(trackedOpacity, element)
     return [[index, left, boxTop, right, bottom, opacity, share]]

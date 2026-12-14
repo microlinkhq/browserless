@@ -20,11 +20,14 @@ const createBrand = require('..')
 const { serveFixture, servePage, serveRoutes, LOREM } = require('./_fixture')
 const { findScrollingLayers } = require('../src/page/scrolling-layers')
 
+const WITH_CLOCK = process.env.BRAND_CLOCK !== 'off'
+const clockTest = WITH_CLOCK ? test : test.skip
+
 const openPage = async t => {
   const browserless = await getBrowserContext(t)
   const page = await browserless.page()
   t.teardown(() => page.isClosed() || page.close())
-  await createBrand.installClock(page)
+  if (WITH_CLOCK) await createBrand.installClock(page)
   return { page, brand: createBrand({ goto: browserless.goto }) }
 }
 
@@ -4176,17 +4179,20 @@ const maskedLinesPage = ({
 </body>`
 
 for (const raised of [true, false]) {
-  test(`lines ${
-    raised
-      ? 'raised out of their masks on scroll count'
-      : 'that stay inside their masks paint no text, though their heading keeps its style'
-  }`, async t => {
-    const { page } = await openPage(t)
-    await page.goto(await servePage(t, maskedLinesPage({ raised })))
-    const { colors, typography } = await createBrand.extract(page)
-    t.is(typography.scale.h2?.size, 64, JSON.stringify(typography.scale))
-    t.is(colors.text, raised ? MOVED_COLOR : '#111111')
-  })
+  ;(raised ? clockTest : test)(
+    `lines ${
+      raised
+        ? 'raised out of their masks on scroll count'
+        : 'that stay inside their masks paint no text, though their heading keeps its style'
+    }`,
+    async t => {
+      const { page } = await openPage(t)
+      await page.goto(await servePage(t, maskedLinesPage({ raised })))
+      const { colors, typography } = await createBrand.extract(page)
+      t.is(typography.scale.h2?.size, 64, JSON.stringify(typography.scale))
+      t.is(colors.text, raised ? MOVED_COLOR : '#111111')
+    }
+  )
 }
 
 const PANEL = `<div style="flex:0 0 100vw;background:${MOVED_FILL};color:${MOVED_COLOR}"><h2 style="font:700 56px Georgia,serif">Next panel</h2><p>${LOREM.repeat(
@@ -4369,16 +4375,19 @@ const staggeredLinesPage = ({
 </body>`
 
 for (const padded of [false, true]) {
-  test(`every line of a slow staggered reveal counts, small lines${
-    padded ? ' peeking out of padded masks' : ''
-  } included`, async t => {
-    const { page } = await openPage(t)
-    await page.goto(await servePage(t, staggeredLinesPage({ padded })))
-    const { colors, typography } = await createBrand.extract(page)
-    const fill = colors.palette.find(({ hex }) => hex === MOVED_FILL)?.usage ?? 0
-    t.true(fill > 0.03, JSON.stringify(colors.palette))
-    t.is(typography.scale.h2?.size, 28, JSON.stringify(typography.scale))
-  })
+  clockTest(
+    `every line of a slow staggered reveal counts, small lines${
+      padded ? ' peeking out of padded masks' : ''
+    } included`,
+    async t => {
+      const { page } = await openPage(t)
+      await page.goto(await servePage(t, staggeredLinesPage({ padded })))
+      const { colors, typography } = await createBrand.extract(page)
+      const fill = colors.palette.find(({ hex }) => hex === MOVED_FILL)?.usage ?? 0
+      t.true(fill > 0.03, JSON.stringify(colors.palette))
+      t.is(typography.scale.h2?.size, 28, JSON.stringify(typography.scale))
+    }
+  )
 }
 
 test('a card that slides in slowly from off the canvas counts', async t => {
@@ -4476,18 +4485,21 @@ const DELAYED_REVEALS = {
 }
 
 for (const [delay, reveal] of Object.entries(DELAYED_REVEALS)) {
-  test(`a band that rises after ${delay} at the end of the page counts`, async t => {
-    const { page } = await openPage(t)
-    await page.goto(await servePage(t, risingBandPage({ reveal })))
-    const { colors } = await createBrand.extract(page)
-    t.true(
-      colors.palette.some(({ hex }) => hex === MOVED_FILL),
-      JSON.stringify(colors.palette)
-    )
-  })
+  ;(reveal.includes('tween(') ? clockTest : test)(
+    `a band that rises after ${delay} at the end of the page counts`,
+    async t => {
+      const { page } = await openPage(t)
+      await page.goto(await servePage(t, risingBandPage({ reveal })))
+      const { colors } = await createBrand.extract(page)
+      t.true(
+        colors.palette.some(({ hex }) => hex === MOVED_FILL),
+        JSON.stringify(colors.palette)
+      )
+    }
+  )
 }
 
-test('a band a script tween leaves mid-move when the next screen is taken counts', async t => {
+clockTest('a band a script tween leaves mid-move when the next screen is taken counts', async t => {
   const { page } = await openPage(t)
   await page.goto(
     await servePage(
@@ -4786,6 +4798,23 @@ const usageIn = async (t, body, hex) => {
   return colors.palette.find(palette => palette.hex === hex)?.usage ?? 0
 }
 
+const WIPED = '#2563EB'
+
+const midPageWipePage = `<!doctype html><body style="margin:0;background:#FFFFFF;font:16px Helvetica,sans-serif;color:#111111">
+  ${STYLE_TWEEN_SCRIPT}<p>${LOREM.repeat(3)}</p><div style="height:100vh"></div>
+  <section class="reveal" style="padding:40px"><div class="band" style="height:300px;background:${WIPED};clip-path:inset(0 100% 0 0)"></div></section>
+  <div style="height:200vh"></div>
+  ${onScrolledInto(
+    '.reveal',
+    "section => tweenStyle(section.querySelector('.band'), progress => ({ clipPath: 'inset(0 ' + 100 * (1 - progress) + '% 0 0)' }), { delay: 400, duration: 1000 })"
+  )}
+</body>`
+
+test('a band a script wipes in through its clip path in the middle of the page counts once the screens have passed it', async t => {
+  const usage = await usageIn(t, midPageWipePage, WIPED)
+  t.true(usage > 0, String(usage))
+})
+
 const SCRIPT_REVEALS = {
   'split lines set solid, with glyphs taller than their line box': {
     hex: '#0F766E',
@@ -4912,12 +4941,15 @@ const SCRIPT_REVEALS = {
 }
 
 for (const [name, { hex, content, script }] of Object.entries(SCRIPT_REVEALS)) {
-  test(`${name} on the last screen count as much as the same content at rest`, async t => {
-    const atRest = await usageIn(t, lastScreenPage(content(false)), hex)
-    const revealed = await usageIn(t, lastScreenPage(content(true), script), hex)
-    t.true(atRest > 0)
-    t.true(revealed >= atRest * 0.9, `${revealed} against ${atRest} at rest`)
-  })
+  ;(script.includes('tweenStyle(') ? clockTest : test)(
+    `${name} on the last screen count as much as the same content at rest`,
+    async t => {
+      const atRest = await usageIn(t, lastScreenPage(content(false)), hex)
+      const revealed = await usageIn(t, lastScreenPage(content(true), script), hex)
+      t.true(atRest > 0)
+      t.true(revealed >= atRest * 0.9, `${revealed} against ${atRest} at rest`)
+    }
+  )
 }
 
 const itemTickerPage = ({
@@ -5001,11 +5033,14 @@ const servicesPage =
   }
 </body>`
 
-test('cards a script slides in one after another are painted where they land, not where they first showed in full', async t => {
-  const atRest = await usageIn(t, servicesPage(false), '#7C3AED')
-  const revealed = await usageIn(t, servicesPage(true), '#7C3AED')
-  t.true(revealed >= atRest * 0.95, `${revealed} against ${atRest} at rest`)
-})
+clockTest(
+  'cards a script slides in one after another are painted where they land, not where they first showed in full',
+  async t => {
+    const atRest = await usageIn(t, servicesPage(false), '#7C3AED')
+    const revealed = await usageIn(t, servicesPage(true), '#7C3AED')
+    t.true(revealed >= atRest * 0.95, `${revealed} against ${atRest} at rest`)
+  }
+)
 
 const scrubbedLinesPage =
   easing => `<!doctype html><style>body{margin:0;font-family:Arial,sans-serif;color:#111111;background:#FFFFFF}section{min-height:100vh;padding:80px 60px;box-sizing:border-box}
@@ -5036,8 +5071,11 @@ const scrubbedLinesPage =
   }
 </body>`
 
-test('lines a script eases in behind the scroll count as much as the same lines at rest', async t => {
-  const atRest = await usageIn(t, scrubbedLinesPage(0), '#0F766E')
-  const eased = await usageIn(t, scrubbedLinesPage(0.1), '#0F766E')
-  t.true(eased >= atRest * 0.9, `${eased} against ${atRest} at rest`)
-})
+clockTest(
+  'lines a script eases in behind the scroll count as much as the same lines at rest',
+  async t => {
+    const atRest = await usageIn(t, scrubbedLinesPage(0), '#0F766E')
+    const eased = await usageIn(t, scrubbedLinesPage(0.1), '#0F766E')
+    t.true(eased >= atRest * 0.9, `${eased} against ${atRest} at rest`)
+  }
+)

@@ -242,7 +242,8 @@ const run = async (
 
   const scrollTo = (fn, extra) => step(readDocument(fn, extra))
   const masked = raw.layers.flatMap((layer, index) => (layer.masked ? [index] : []))
-  const measure = extra => scrollTo(measureScreen, { ...extra, masked })
+  const wiped = raw.layers.flatMap((layer, index) => (layer.wiped ? [index] : []))
+  const measure = extra => scrollTo(measureScreen, { ...extra, masked, wiped })
   const clock = createClock(page, { present: raw.layers.some(layer => layer.dormant) })
   cleanups.push(clock.resume)
   await step(clock.start())

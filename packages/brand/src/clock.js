@@ -31,7 +31,12 @@ const PATCHES = [
   var nativeNow = exportObject.performance.now.bind(exportObject.performance);
   var virtualSetAt = nativeNow();
   var lastNow = 0;
-  var runningBlock = null;`
+  var runningBlock = null;
+  var standingShift = 0;
+  function pageNow() {
+    lastNow = Math.max(lastNow, virtualTime + nativeNow() - virtualSetAt);
+    return lastNow;
+  }`
   ],
   [
     'set time',
@@ -45,8 +50,7 @@ const PATCHES = [
     'read time',
     'function virtualNow() {\n    return virtualTime;\n  }',
     () => `function virtualNow() {
-    lastNow = Math.max(lastNow, virtualTime + nativeNow() - virtualSetAt);
-    return lastNow;
+    return runningBlock && isStandingLoop(runningBlock) ? pageNow() - standingShift : pageNow();
   }`
   ],
   [
@@ -84,7 +88,7 @@ const PATCHES = [
       args: args
     });`,
     () => `pendingBlocks.push({
-      time: timeout + virtualNow(),
+      time: timeout + pageNow(),
       id: id,
       fn: blockFn,
       args: args,
@@ -133,6 +137,9 @@ const PATCHES = [
   function isStandingLoop(block) {
     return block.standing && block.periodic;
   }
+  exports.shiftStanding = function (by) {
+    standingShift += by;
+  };
   exports.standStill = function () {
     pendingBlocks.forEach(function (block) { block.standing = true; });
   };
@@ -360,10 +367,15 @@ const jump = async ({
   } finally {
     waiting.forEach(timer => (timer.time -= settleMs))
   }
+  clock.shiftStanding(advanced + settled)
   return { outcome: jumped, spent: realNow() - startedAt, advanced: advanced + settled }
 }
 
-const standStillIn = ({ key }) => window[Symbol.for(key)]?.standStill()
+const standStillIn = ({ key }) => {
+  const clock = window[Symbol.for(key)]
+  clock?.standStill()
+  return Boolean(clock)
+}
 
 const evaluateClock = (page, fn, args) =>
   pTimeout((async () => page.mainFrame().evaluate(fn, args))(), {
@@ -388,7 +400,7 @@ const createClock = (page, { present: startsPresent = true } = {}) => {
   const inPage = (fn, args) => evaluateClock(page, fn, args)
   const resume = () => inPage(resumeIn, { key: CLOCK_KEY, simulation: SIMULATION })
   const start = async () => {
-    if (present) await inPage(standStillIn, { key: CLOCK_KEY })
+    if (present) present = (await inPage(standStillIn, { key: CLOCK_KEY })) === true
   }
   const advance = async () => {
     if (!present) return false

@@ -47,7 +47,7 @@
     "src"
   ],
   "scripts": {
-    "test": "ava && BRAND_TRANSPORT=websocket ava test/index.js"
+    "test": "ava && BRAND_TRANSPORT=websocket ava test/index.js && BRAND_CLOCK=off ava test/index.js"
   },
   "license": "MIT",
   "ava": {

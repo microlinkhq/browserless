@@ -539,8 +539,9 @@ module.exports = (
       displacementOf(top, rect.height)
     ].join(':')
 
-  const maskedTraits = (element, rect, { share, box, offset }) => ({
+  const maskedTraits = (element, rect, { share, box, offset, wiped = false }) => ({
     masked: true,
+    ...(wiped ? { wiped } : {}),
     kind: maskedKindOf(element, rect, offset),
     floating: isFloating(element),
     tiled: false,
@@ -639,7 +640,7 @@ module.exports = (
 
   const recordWiped = node => {
     const rect = node.getBoundingClientRect()
-    recordMasked(node, rect, placeOf(node, window.getComputedStyle(node), rect))
+    recordMasked(node, rect, { ...placeOf(node, window.getComputedStyle(node), rect), wiped: true })
     recordCollapsed(node)
   }
 

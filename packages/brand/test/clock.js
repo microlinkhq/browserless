@@ -7,7 +7,7 @@ const { getBrowserContext } = require('@browserless/test/create')({
 const { default: test } = require('ava')
 
 const createBrand = require('..')
-const { CLOCK_KEY } = require('../src/clock')
+const { CLOCK_KEY, createClock } = require('../src/clock')
 const { servePage, LOREM } = require('./_fixture')
 
 const REVEALED = '#7C3AED'
@@ -100,6 +100,24 @@ test('extracting from a url with the clock installs it for the page and removes 
   t.true(await page.evaluate(key => Boolean(window[Symbol.for(key)]), CLOCK_KEY))
   await page.goto(url)
   t.false(await page.evaluate(key => Boolean(window[Symbol.for(key)]), CLOCK_KEY))
+})
+
+test('a page loaded without the clock is never jumped', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, timerRevealPage()))
+  const clock = createClock(page)
+  await clock.start()
+  t.false(clock.isPresent())
+  t.false(await clock.advance())
+})
+
+test('a page loaded with the clock is jumped', async t => {
+  const { page } = await openPage(t)
+  await createBrand.installClock(page)
+  await page.goto(await servePage(t, timerRevealPage()))
+  const clock = createClock(page)
+  await clock.start()
+  t.true(clock.isPresent())
 })
 
 test('the page cannot tell its timers from the native ones', async t => {
@@ -717,6 +735,57 @@ test('a redirect a frame loop runs seconds after load does not fire during the e
   )
   t.true(usageOf(result.colors, BAND) > 0, JSON.stringify(result.colors.palette))
 })
+
+const POLLED_POPUPS = {
+  'the time on the page passes 2 s': `const openedAt = Date.now()
+    setInterval(() => Date.now() - openedAt > 2000 && openModal(), 100)`,
+  'a 100 ms interval has ticked 20 times': `let ticks = 0
+    setInterval(() => ++ticks >= 20 && openModal(), 100)`
+}
+
+const SUBSCRIBE = '#EA580C'
+
+const RISING_CARDS = `<section>${'<div class="card"></div>'.repeat(3)}</section>`
+
+const polledPopupPage = script => `<!doctype html>
+<html><head>${SECTION_STYLE}<style>
+  .band { height: 300px; background: ${BAND} }
+  .card { display: inline-block; width: 260px; height: 160px; margin: 10px; background: #0F766E; opacity: 0; transform: translateY(40px); transition: opacity .6s, transform .6s }
+  .card.in { opacity: 1; transform: none }
+  .modal { display: none; position: fixed; inset: 0; background: rgba(0, 0, 0, .65) }
+  .modal .box { position: absolute; left: 50%; top: 50%; width: 520px; height: 340px; margin: -170px 0 0 -260px; background: #FFFFFF }
+  .modal button { width: 100%; margin-top: 200px; padding: 18px; border: 0; background: ${SUBSCRIBE} }
+</style></head><body>
+  <div id="ticker" style="white-space:nowrap">${LOREM}</div>
+  ${TEXT_SECTION}
+  ${RISING_CARDS}
+  <section><div class="band"></div>${RISING_CARDS}</section>
+  <section><div class="band"></div></section>
+  <div class="modal" id="modal"><div class="box"><button>Subscribe</button></div></div>
+  <script>
+    const cards = new IntersectionObserver(entries => entries.forEach(entry => entry.isIntersecting && entry.target.classList.add('in')), { threshold: 0.2 })
+    document.querySelectorAll('.card').forEach(card => cards.observe(card))
+    const ticker = document.getElementById('ticker')
+    const startedAt = performance.now()
+    const tick = now => {
+      ticker.style.transform = 'translateX(' + -(((now - startedAt) / 20) % 600) + 'px)'
+      window.requestAnimationFrame(tick)
+    }
+    window.requestAnimationFrame(tick)
+    const openModal = () => (document.getElementById('modal').style.display = 'block')
+    ${script}
+  </script>
+</body></html>`
+
+for (const [trigger, script] of Object.entries(POLLED_POPUPS)) {
+  test(`a popup a page opens once ${trigger} stays closed while the clock jumps`, async t => {
+    const still = await extractionTime(t, polledPopupPage(''))
+    const { result } = await extractionTime(t, polledPopupPage(script))
+    const palette = JSON.stringify(result.colors.palette)
+    t.is(usageOf(result.colors, SUBSCRIBE), 0, palette)
+    t.true(usageOf(result.colors, BAND) >= usageOf(still.result.colors, BAND) * 0.95, palette)
+  })
+}
 
 const frameAutoplayPage = `<!doctype html>
 <html><head>${SECTION_STYLE}<style>
