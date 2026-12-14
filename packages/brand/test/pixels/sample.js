@@ -713,10 +713,14 @@ test('a masked box still moving inside its clip is painted where it was last see
   const { paint } = sampleScreens({
     layers: [layer('#111111', 300, 400), layer('#0EA5E9', 0, 100, MASKED)],
     document: page,
-    late: [
-      [1, 0, -300, WIDTH, -200, 1, 1],
-      [1, 0, 0, WIDTH, 100, 1, 0.998]
+    screens: [
+      maskedScreen({
+        scrollY: 0,
+        image: solidImage(WIDTH, HEIGHT, '#0EA5E9'),
+        rects: [[1, 0, 0, WIDTH, 100, '#0EA5E9', 1, 1, 1]]
+      })
     ],
+    late: [[1, 0, 0, WIDTH, 100, 1, 0.998]],
     lateScrollY: 300
   })
   t.is(shareOf(paint, '#111111'), 0)

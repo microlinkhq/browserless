@@ -5190,6 +5190,7 @@ clockTest(
   async t => {
     const atRest = await usageIn(t, servicesPage(false), '#7C3AED')
     const revealed = await usageIn(t, servicesPage(true), '#7C3AED')
+    t.true(atRest > 0)
     t.true(revealed >= atRest * 0.95, `${revealed} against ${atRest} at rest`)
   }
 )
@@ -5228,6 +5229,7 @@ clockTest(
   async t => {
     const atRest = await usageIn(t, scrubbedLinesPage(0), '#0F766E')
     const eased = await usageIn(t, scrubbedLinesPage(0.1), '#0F766E')
+    t.true(atRest > 0)
     t.true(eased >= atRest * 0.9, `${eased} against ${atRest} at rest`)
   }
 )
