@@ -784,6 +784,34 @@ test('a faded section revealed under a box that half fades as it grows its font 
   t.is(revealed.headings.H2?.size, 48)
 })
 
+test('a faded section revealed under a box that half fades as it grows its font size, inside a wipe that opens by its end, is read at that font size by its end', async t => {
+  const revealed = await readAfterReveal(
+    t,
+    `<div class="wipe">
+      <div class="wrapper" style="font-size:16px">
+        <div class="faded" style="opacity:0;height:200px;background:#0EA5E9">
+          <h2 style="font-weight:700;font-family:Georgia,serif;font-size:inherit;margin:0">Faded in</h2>
+        </div>
+      </div>
+    </div>`,
+    () => {
+      const timing = { duration: 1000, delay: 3000, fill: 'both', easing: 'step-start' }
+      document.querySelector('.faded').style.opacity = '1'
+      document
+        .querySelector('.wipe')
+        .animate([{ clipPath: 'inset(0 100% 0 0)' }, { clipPath: 'inset(0)' }], timing)
+      document.querySelector('.wrapper').animate(
+        [
+          { opacity: 1, fontSize: '16px' },
+          { opacity: 0.5, fontSize: '48px' }
+        ],
+        timing
+      )
+    }
+  )
+  t.is(revealed.headings.H2?.size, 48)
+})
+
 test('a panel a track carries in, read as if nothing around it clipped it, is read with a wipe that closes around it by its end at its end, the font size it inherits included', async t => {
   const { page, run } = await openDocument(
     t,
