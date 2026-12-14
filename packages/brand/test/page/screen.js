@@ -226,8 +226,12 @@ const SLIDE_IN = "[{ transform: 'translateX(100%)' }, { transform: 'none' }]"
 const SLIDE_OUT = "[{ transform: 'none' }, { transform: 'translateX(-100%)' }]"
 const UNREAD = 9
 
-const screenAfter = async (t, body, script) => {
-  const { page, run } = await openDocument(t, `${body}<div style="height:3000px;width:10px"></div>`)
+const screenAfter = async (t, body, script, head = '') => {
+  const { page, run } = await openDocument(
+    t,
+    `${body}<div style="height:3000px;width:10px"></div>`,
+    head
+  )
   await track(run, '.layer')
   await page.evaluate(script)
   return run(measureScreen, {
@@ -390,4 +394,15 @@ test('a box is reported moved only when it moved both in the page and in the vie
     [0, 1]
   )
   t.deepEqual(moved, [])
+})
+
+test('a masked box entering the canvas is read at its end while a box leaves the canvas, even when the root contains its paint', async t => {
+  const screen = await screenAfter(
+    t,
+    `<div class="slide" style="width:400px;height:200px;background:#0EA5E9"></div>
+    <div class="layer" style="width:400px;height:200px;background:#E11D48;transform:translateX(-120%)"></div>`,
+    "document.querySelector('.layer').animate([{ transform: 'translateX(-120%)' }, { transform: 'none' }], { duration: 2000, fill: 'forwards' }); document.querySelector('.slide').animate([{ transform: 'none' }, { transform: 'translateX(-120%)' }], { duration: 2000, fill: 'forwards' })",
+    '<style>html { contain: paint }</style>'
+  )
+  t.true(entryOf(screen).length > UNREAD, JSON.stringify(screen.rects))
 })
