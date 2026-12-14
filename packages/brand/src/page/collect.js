@@ -467,6 +467,11 @@ module.exports = (
   const isReadElsewhere = node => otherRoots.has(node) || escapesUnmaskedRoot(node)
 
   function * walkSubtree (element) {
+    if (otherRoots.has(element)) return
+    yield * walkRoot(element)
+  }
+
+  function * walkRoot (element) {
     if (isSkipped(element) || escapesUnmaskedRoot(element)) return
     if (isOverflowClipper(element)) {
       for (const escaped of escapedFrom(element)) yield * walkSubtree(escaped)
@@ -681,7 +686,7 @@ module.exports = (
       unmaskedRoot = unmaskedRoots.has(root) ? root : null
       const restore = seekToEnd(animationsUnder(root).filter(isSeekable))
       try {
-        yield * walkSubtree(root)
+        yield * walkRoot(root)
         readHeadingAround(root)
       } finally {
         restore()

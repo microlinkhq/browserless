@@ -316,11 +316,9 @@ test('a control that gains a box inside the shadow tree of a host that showed an
     </div></div>`
   )
   await page.evaluate(button => {
-    document
-      .getElementById('host')
-      .attachShadow({
-        mode: 'open'
-      }).innerHTML = `<span>Lead</span><button style="display:none;${button}">Buy</button>`
+    document.getElementById('host').attachShadow({
+      mode: 'open'
+    }).innerHTML = `<span>Lead</span><button style="display:none;${button}">Buy</button>`
   }, BUTTON)
   const { layers } = await run(collect, OPTIONS)
   const rootIndices = layers.flatMap((layer, index) => (layer.root ? [index] : []))
@@ -337,6 +335,26 @@ test('a control that gains a box inside the shadow tree of a host that showed an
     roots: rootIndices
   })
   t.deepEqual(controlFills(revealed), ['#E11D48'])
+  t.deepEqual(revealed.texts, [['#FFFFFF', 3]])
+})
+
+test('a faded control positioned out of a collapsed box inside its masked section is read once when both reveal', async t => {
+  const revealed = await readAfterReveal(
+    t,
+    `<div style="overflow:hidden;height:100px"><div class="panel" style="position:relative;transform:translateY(90%);height:100px">
+      <div style="width:0;height:0;overflow:hidden">
+        <button class="late" style="position:absolute;top:0;left:0;opacity:0;${BUTTON}">Buy</button>
+      </div>
+    </div></div>`,
+    () => {
+      document.querySelector('.panel').style.transform = 'none'
+      document.querySelector('.late').style.opacity = '1'
+    }
+  )
+  t.deepEqual(
+    revealed.controls.map(({ background, count }) => [background, count]),
+    [['#E11D48', 1]]
+  )
   t.deepEqual(revealed.texts, [['#FFFFFF', 3]])
 })
 
