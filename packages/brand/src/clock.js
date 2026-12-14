@@ -362,6 +362,7 @@ const jump = async ({
     }
   } finally {
     waiting.forEach(timer => (timer.time -= settleMs))
+    postpone(settled)
   }
   clock.shiftStanding(advanced + settled)
   return { outcome: jumped, spent: realNow() - startedAt, advanced: advanced + settled }

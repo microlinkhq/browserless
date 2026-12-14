@@ -706,12 +706,13 @@ test('a jump the page breaks still puts its later timers back on time', async t 
   const { page } = await openPage(t)
   await createBrand.installClock(page)
   await page.goto(await servePage(t, brokenAnimationsPage))
+  const loadedAt = Date.now()
   await createBrand.extract(page)
   await page.waitForFunction(() => window.firedAt, {
     timeout: LATE_TIMER_MS + TIMER_SLACK_MS * 2
   })
-  const late = await page.evaluate(() => window.firedAt - window.loadedAt)
-  t.true(late < LATE_TIMER_MS + TIMER_SLACK_MS, `fired after ${late}ms`)
+  const late = Date.now() - loadedAt
+  t.true(late < LATE_TIMER_MS + TIMER_SLACK_MS, `fired ${late}ms after the page loaded`)
 })
 
 test('the clock installs without a page error', async t => {
@@ -1134,4 +1135,60 @@ test('a page whose frames are costly still jumps on later screens, since each ju
     timerRevealPage({ delay: 0, duration: 600, after: COSTLY_FRAMES })
   )
   t.true(usageOf(result.colors, REVEALED) > 0, JSON.stringify(result.colors.palette))
+})
+
+const heldTimersPage = `<!doctype html>
+<html><head>${SECTION_STYLE}</head><body>
+  ${TEXT_SECTION}${TEXT_SECTION}
+  <section class="watched" style="overflow:hidden">
+    <div class="panel" style="height:240px;background:${REVEALED};transform:translateX(120vw);transition:transform 2s"></div>
+  </section>
+  ${TEXT_SECTION}
+  <script>
+    const panel = document.querySelector('.panel')
+    let revealing = false
+    new IntersectionObserver(([entry], observer) => {
+      if (!entry.isIntersecting) return
+      observer.disconnect()
+      setTimeout(() => {
+        revealing = true
+        panel.style.transform = 'none'
+      }, 100)
+    }).observe(document.querySelector('.watched'))
+    setInterval(() => {
+      if (!revealing) return
+      panel.style.transition = 'none'
+      panel.style.transform = 'translateX(120vw)'
+    }, 300)
+  </script>
+</body></html>`
+
+test('the timers a jump holds back while a transition it started settles do not fire', async t => {
+  const { result } = await extractionTime(t, heldTimersPage)
+  t.true(usageOf(result.colors, REVEALED) > 0, JSON.stringify(result.colors.palette))
+})
+
+const slowFadePage = timerRevealPage({
+  after: `<div id="slow" style="width:20px;height:20px;background:#111111;transition:opacity 10s linear"></div>
+  <script>
+    new IntersectionObserver(([entry], observer) => {
+      if (!entry.isIntersecting) return
+      observer.disconnect()
+      setTimeout(() => (document.getElementById('slow').style.opacity = '0.2'), 100)
+    }).observe(document.querySelector('.reveal'))
+  </script>`
+})
+
+test('a transition a jump holds midway runs on once the extraction ends', async t => {
+  const { page } = await openPage(t)
+  await createBrand.installClock(page)
+  await page.goto(await servePage(t, slowFadePage))
+  await createBrand.extract(page)
+  const states = await page.evaluate(() =>
+    document
+      .getElementById('slow')
+      .getAnimations()
+      .map(animation => animation.playState)
+  )
+  t.deepEqual(states, ['running'])
 })
