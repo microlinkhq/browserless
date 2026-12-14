@@ -863,7 +863,7 @@ const startChangeableAnimations = ({ names, duration, change, changeAfterMs }) =
       changeable.finishedThenSeeked.currentTime = seekToMs
       changeable.cancelledThenSeeked.cancel()
       changeable.cancelledThenSeeked.currentTime = seekToMs
-      changeable.retimed.startTime = document.timeline.currentTime - seekToMs
+      changeable.retimed.startTime = document.timeline.currentTime - seekToMs - 1
       changeable.unstarted.startTime = null
     }
     if (change) setTimeout(() => window.changeAnimations(change), changeAfterMs)
