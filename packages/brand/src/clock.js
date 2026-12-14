@@ -293,6 +293,16 @@ const jump = async ({
     if (records.filter(record => isNewChange(record, now)).length) changedAt = now
   }
   const changes = new window.MutationObserver(markChanged)
+  const observedRoots = () => {
+    const roots = [document]
+    for (const root of roots) {
+      const elements = root.querySelectorAll('*')
+      for (let index = 0; index < elements.length; index++) {
+        if (elements[index].shadowRoot) roots.push(elements[index].shadowRoot)
+      }
+    }
+    return roots
+  }
   const sawChanges = () => markChanged(changes.takeRecords())
   const isAnimating = () => {
     const { frames, nextTimer, now } = clock.pending()
@@ -343,13 +353,15 @@ const jump = async ({
   postpone(jumpMs)
   let advanced = 0
   try {
-    changes.observe(document, {
-      subtree: true,
-      attributes: true,
-      attributeOldValue: true,
-      childList: true,
-      characterData: true
-    })
+    observedRoots().forEach(root =>
+      changes.observe(root, {
+        subtree: true,
+        attributes: true,
+        attributeOldValue: true,
+        childList: true,
+        characterData: true
+      })
+    )
     while (advanced < jumpMs && isAnimating() && withinBudget()) {
       await step()
       advanced += stepMs

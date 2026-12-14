@@ -1284,6 +1284,41 @@ for (const [changed, change] of Object.entries(FRAME_CHANGES)) {
   })
 }
 
+const shadowRevealPage = `<!doctype html>
+<body style="margin:0;background:#FFFFFF;font:16px Helvetica,sans-serif;color:#111111">
+  <p>${LOREM.repeat(3)}</p><div style="height:100vh"></div>
+  <shadow-reveal></shadow-reveal>
+  <script>
+    const host = document.querySelector('shadow-reveal')
+    const shadow = host.attachShadow({ mode: 'open' })
+    shadow.innerHTML = \`<section class="reveal" style="padding:40px;overflow:hidden">
+      <span id="counter">0</span>
+      <div class="panel" style="height:240px;background:${REVEALED};transform:translateX(120vw)"></div>
+    </section>\`
+    const counter = shadow.getElementById('counter')
+    new IntersectionObserver(([entry], observer) => {
+      if (!entry.isIntersecting) return
+      observer.disconnect()
+      const startedAt = performance.now()
+      const frame = now => {
+        const elapsed = now - startedAt
+        if (elapsed >= 1400) {
+          shadow.querySelector('.panel').style.transform = 'none'
+          return
+        }
+        counter.firstChild.data = String(Math.round(elapsed))
+        requestAnimationFrame(frame)
+      }
+      requestAnimationFrame(frame)
+    }).observe(host)
+  </script>
+</body>`
+
+test('a frame loop that changes the text inside a shadow root keeps the jump going, so the reveal it ends with counts', async t => {
+  const { result } = await extractionTime(t, shadowRevealPage)
+  t.true(usageOf(result.colors, REVEALED) > 0, JSON.stringify(result.colors.palette))
+})
+
 const LEAD_GAP_MS = 600
 
 const writerPage = writes => `<!doctype html>
