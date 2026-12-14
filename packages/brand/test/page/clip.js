@@ -146,3 +146,33 @@ test('an unmasked element is clipped by nothing around it, and by its own clip',
   t.is(lengths[0], 0)
   t.true(lengths[1] > 0)
 })
+
+const paintedText = async (t, body) => {
+  const { run } = await openDocument(t, body)
+  return run(
+    (options, { createPaint, createClip }) =>
+      createClip(options, createPaint()).hasPaintedText(document.getElementById('heading')),
+    { documentKey: 'probe' }
+  )
+}
+
+const HIDDEN = 'position:relative;top:-5000px'
+
+test('a heading whose only text on the canvas is blank has no painted text', async t => {
+  t.false(
+    await paintedText(
+      t,
+      `<h2 id="heading" style="white-space:pre;margin:0">${' '.repeat(
+        60
+      )}<span style="${HIDDEN}">Hi</span></h2>`
+    )
+  )
+})
+
+const JUDGED_TEXT_NODES = 50
+
+test('a heading is judged by its first 50 text nodes', async t => {
+  const shown = '<span>a</span>'.repeat(JUDGED_TEXT_NODES)
+  const hidden = `<span style="${HIDDEN}">${'x'.repeat(400)}</span>`.repeat(10)
+  t.true(await paintedText(t, `<h2 id="heading" style="margin:0">${shown}${hidden}</h2>`))
+})

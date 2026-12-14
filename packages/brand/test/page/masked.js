@@ -100,3 +100,45 @@ for (const clip of ['inset(0 100% 0 0)', 'inset(50%)', 'circle(0)']) {
     )
   })
 }
+
+test('a masked box keeps where it peeks out of its clip, and one that shows nothing keeps nothing', async t => {
+  const layers = await layersOf(
+    t,
+    `<div style="position:relative;overflow:hidden;width:400px;height:200px">
+      <div style="position:absolute;top:0;left:360px;width:400px;height:200px;background:#0EA5E9"></div>
+      <div style="position:absolute;top:0;left:400px;width:400px;height:200px;background:#7C3AED"></div>
+    </div>`
+  )
+  const layerOf = hex => layers.find(layer => layer.hex === hex)
+  t.deepEqual(layerOf('#0EA5E9').peek, { left: 360, top: 0, right: 400, bottom: 200 })
+  t.is(layerOf('#7C3AED').peek, undefined)
+})
+
+test('a transparent box inside a collapsed box is not a masked candidate', async t => {
+  const layers = await layersOf(
+    t,
+    `<div style="overflow:hidden;height:0">
+      <div style="height:200px;opacity:0;background:#0EA5E9"></div>
+      <div style="height:200px;background:#7C3AED"></div>
+    </div>`
+  )
+  t.deepEqual(
+    layers.map(({ hex, masked }) => [hex, Boolean(masked)]),
+    [['#7C3AED', true]]
+  )
+})
+
+test('masked boxes beside a page scroller at different heights are of one kind', async t => {
+  const layers = await layersOf(
+    t,
+    `<div style="overflow-x:hidden;overflow-y:auto;width:400px;height:90vh">
+      <div style="position:relative;height:3000px">
+        <div style="position:absolute;top:0;left:400px;width:300px;height:200px;background:#0EA5E9"></div>
+        <div style="position:absolute;top:1000px;left:400px;width:300px;height:200px;background:#7C3AED"></div>
+      </div>
+    </div>`
+  )
+  const kinds = layers.filter(layer => layer.masked).map(layer => layer.kind)
+  t.is(kinds.length, 2, JSON.stringify(layers))
+  t.is(kinds[0], kinds[1])
+})

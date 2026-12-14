@@ -77,14 +77,14 @@ module.exports = (
   const clipAround = (element, style) => {
     if (unmasked.has(element)) return UNBOUNDED
     const clippingParent = clippingParentOf(element, style)
-    return clippingParent === null && style.position === 'fixed' && isPositionedOut(style)
+    return clippingParent === null && style.position === 'fixed'
       ? viewportRect()
       : clipRectOf(clippingParent)
   }
 
   const clipsThrough = (element, ancestor) => {
     let node = element
-    while (node && node !== document.documentElement) {
+    while (node) {
       if (node === ancestor) return true
       node = clippingParentOf(node, window.getComputedStyle(node))
     }
@@ -207,7 +207,7 @@ module.exports = (
 
   const PLACE_STEP = 2
   const SHARE_STEP = 100
-  const finiteOr = value => (Number.isFinite(value) ? value : 0)
+  const offsetIn = (edge, clipEdge) => (Number.isFinite(clipEdge) ? edge - clipEdge : 0)
   const step = (value, size) => Math.round(value * size) / size
 
   const placeOf = (element, style, rect) => {
@@ -219,8 +219,8 @@ module.exports = (
       box,
       share,
       offset: [
-        step(rect.left - finiteOr(clip.left), PLACE_STEP),
-        step(rect.top - finiteOr(clip.top), PLACE_STEP),
+        step(offsetIn(rect.left, clip.left), PLACE_STEP),
+        step(offsetIn(rect.top, clip.top), PLACE_STEP),
         step(share, SHARE_STEP)
       ]
     }
