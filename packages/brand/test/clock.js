@@ -5,6 +5,7 @@ const { getBrowserContext } = require('@browserless/test/create')({
   pipe: (process.env.BRAND_TRANSPORT ?? 'pipe') === 'pipe'
 })
 const { default: test } = require('ava')
+const { setTimeout: wait } = require('timers/promises')
 
 const createBrand = require('..')
 const {
@@ -450,6 +451,8 @@ const nativeShapeProbe = () => {
     calledDate: typeof Date(),
     wholeMilliseconds: Number.isInteger(Date.now()),
     constructedDate: new Date(2020, 0, 1).getFullYear(),
+    parsedDate: Date.parse('2020-01-01T00:00:00Z'),
+    utcDate: Date.UTC(2020, 0, 1),
     dateConstructor: new Date().constructor === Date,
     instance: new Date() instanceof Date,
     nowDescriptor: Object.getOwnPropertyDescriptor(Object.getPrototypeOf(performance), 'now')
@@ -466,6 +469,65 @@ test('the functions the clock replaces keep the native shape, and Date still wor
   t.deepEqual(
     await clocked.page.evaluate(nativeShapeProbe),
     await plain.page.evaluate(nativeShapeProbe)
+  )
+})
+
+const BUSY_FRAME_MS = 40
+const REAL_PACE_WINDOW_MS = 1500
+const MIN_REAL_PACE = 0.8
+
+const busyFramesPage = `<!doctype html><body><p>${LOREM}</p><script>
+  const spin = () => {
+    const start = performance.now()
+    while (performance.now() - start < ${BUSY_FRAME_MS}) {}
+    requestAnimationFrame(spin)
+  }
+  requestAnimationFrame(spin)
+</script></body>`
+
+test('a page busier than its frames runs on the clock at its real pace', async t => {
+  const { page } = await openPage(t)
+  await createBrand.installClock(page)
+  await page.goto(await servePage(t, busyFramesPage))
+  const startedAt = await page.evaluate(() => performance.now())
+  await wait(REAL_PACE_WINDOW_MS)
+  const endedAt = await page.evaluate(() => performance.now())
+  const pace = (endedAt - startedAt) / REAL_PACE_WINDOW_MS
+  t.true(pace > MIN_REAL_PACE, `page time ran at ${pace} of real time`)
+})
+
+const BUSY_TIMER_MS = 300
+const BUSY_TIMER_SLACK_MS = 150
+
+test('a timer on a page busier than its frames fires on time', async t => {
+  const { page } = await openPage(t)
+  await createBrand.installClock(page)
+  await page.goto(await servePage(t, busyFramesPage))
+  const late = await page.evaluate(
+    delay =>
+      new Promise(resolve => {
+        const setAt = performance.now()
+        setTimeout(() => resolve(performance.now() - setAt - delay), delay)
+      }),
+    BUSY_TIMER_MS
+  )
+  t.true(late < BUSY_TIMER_SLACK_MS, `fired ${late}ms late`)
+})
+
+test('a clock installed twice on a page replaces its functions once', async t => {
+  const plain = await openPage(t)
+  await plain.page.goto(await servePage(t, `<p>${LOREM}</p>`))
+  const clocked = await openPage(t)
+  await createBrand.installClock(clocked.page)
+  await createBrand.installClock(clocked.page)
+  await clocked.page.goto(await servePage(t, `<p>${LOREM}</p>`))
+  t.deepEqual(
+    await clocked.page.evaluate(nativeShapeProbe),
+    await plain.page.evaluate(nativeShapeProbe)
+  )
+  t.is(
+    await clocked.page.evaluate(() => setTimeout.toString()),
+    await plain.page.evaluate(() => setTimeout.toString())
   )
 })
 

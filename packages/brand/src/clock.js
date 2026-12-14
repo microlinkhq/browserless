@@ -70,12 +70,10 @@ const PATCHES = [
     }
   };`,
     () => `var VirtualDate = function Date(year, monthIndex, day, hours, minutes, seconds, milliseconds) {
-    if (!new.target) return new oldDate(virtualNow() + startTime).toString();
     var args = arguments.length ? Array.prototype.slice.call(arguments) : [virtualNow() + startTime];
     return Reflect.construct(oldDate, args, new.target);
   };
   Object.defineProperty(VirtualDate, 'prototype', { value: oldDate.prototype, writable: false });
-  Object.defineProperty(oldDate.prototype, 'constructor', { value: VirtualDate, writable: true, configurable: true });
   VirtualDate.parse = oldDate.parse;
   VirtualDate.UTC = oldDate.UTC;`
   ],
