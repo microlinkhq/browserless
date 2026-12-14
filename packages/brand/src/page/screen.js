@@ -84,7 +84,8 @@ const measureScreen = async (
   }
   const endsSoon = animation => {
     const { delay, activeDuration } = animation.effect.getComputedTiming()
-    return delay + activeDuration - (animation.currentTime ?? 0) <= MAX_SEEK_AHEAD_MS
+    const remaining = delay + activeDuration - (animation.currentTime ?? 0)
+    return remaining / animation.playbackRate <= MAX_SEEK_AHEAD_MS
   }
   const isSeekable = animation =>
     animation.playState === 'running' &&

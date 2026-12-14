@@ -249,6 +249,14 @@ const SEEKS = {
     script: `document.querySelector('.layer').animate(${SLIDE_IN}, { duration: 2000, fill: 'forwards' })`,
     seeked: true
   },
+  'a running animation that ends 4 s ahead at its own rate': {
+    script: `document.querySelector('.layer').animate(${SLIDE_IN}, { duration: 4000, fill: 'forwards' })`,
+    seeked: true
+  },
+  'a running animation slowed down so that its last 4 s end 40 s ahead': {
+    script: `document.querySelector('.layer').animate(${SLIDE_IN}, { duration: 4000, fill: 'forwards' }).playbackRate = 0.1`,
+    seeked: false
+  },
   'a paused animation': {
     script: `document.querySelector('.layer').animate(${SLIDE_IN}, { duration: 2000, fill: 'forwards' }).pause()`,
     seeked: false
