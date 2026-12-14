@@ -3,6 +3,17 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [16.0.0](https://github.com/microlinkhq/browserless/compare/v15.1.3...v16.0.0) (2026-12-14)
+
+### ⚠ BREAKING CHANGES
+
+* **lighthouse:** an unknown `preset` rejects with
+  `Unknown Lighthouse preset` instead of running the default config.
+
+### Bug Fixes
+
+* **lighthouse:** throw on an unknown preset ([#1130](https://github.com/microlinkhq/browserless/issues/1130)) ([a5b34d5](https://github.com/microlinkhq/browserless/commit/a5b34d5229495341ee16056ab3e399a72601d753)), closes [#1083](https://github.com/microlinkhq/browserless/issues/1083)
+
 ## [15.1.3](https://github.com/microlinkhq/browserless/compare/v15.1.2...v15.1.3) (2026-12-14)
 
 ### Bug Fixes
