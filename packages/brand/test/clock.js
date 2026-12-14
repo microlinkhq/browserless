@@ -817,6 +817,45 @@ test('a timer loop that sets each next timer from a fresh callback does not run 
   t.is(await page.evaluate(() => window.steps), before)
 })
 
+const STALL_MS = 2000
+
+const stallJump = stallMs => {
+  const keyframes = [{ opacity: 0 }, { opacity: 1 }]
+  setTimeout(() => {
+    window.beforeStall = document.getElementById('before').animate(keyframes, 3000)
+  }, 100)
+  setTimeout(() => {
+    const until = new Event('stall').timeStamp + stallMs
+    window.spins = 0
+    while (new Event('stall').timeStamp < until) window.spins++
+    window.afterStall = document.getElementById('after').animate(keyframes, 3000)
+  }, 200)
+}
+
+test('a jump the page stalls past its timeout ends before the clock resumes, so nothing it holds stays paused', async t => {
+  const { page, clock } = await startedClock(
+    t,
+    `<p>${LOREM}</p><i id="before"></i><i id="after"></i>`,
+    stallJump,
+    STALL_MS
+  )
+  t.false(await clock.advance())
+  t.false(clock.isPresent())
+  t.deepEqual(
+    await page.evaluate(() => [window.beforeStall.playState, window.afterStall.playState]),
+    ['running', 'running']
+  )
+  const lateBy = await page.evaluate(
+    delay =>
+      new Promise(resolve => {
+        const setAt = new Event('set').timeStamp
+        setTimeout(() => resolve(new Event('fired').timeStamp - setAt - delay), delay)
+      }),
+    BUSY_TIMER_MS
+  )
+  t.true(lateBy < BUSY_TIMER_SLACK_MS, `fired ${lateBy}ms late`)
+})
+
 const RATE_CHANGES = {
   'stops it': 'stop',
   'stops it through updatePlaybackRate': 'update',
