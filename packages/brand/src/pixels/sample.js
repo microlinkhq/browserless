@@ -314,7 +314,7 @@ const judgeScreens = (layers, page, screens, late, lateScrollY) => {
     )
     const shownPart = (index, box) => {
       const moved = movedOnScreen.get(index)
-      return moved ? intersect(box, moved) : box
+      return moved ? intersect(box, moved) : clipLive(layers[index], box)
     }
     const placedBoxes = (observed, extraOf = () => ({})) =>
       observed
@@ -322,15 +322,12 @@ const judgeScreens = (layers, page, screens, late, lateScrollY) => {
         .map(([index, left, top, right, bottom, ...rest]) => ({
           index,
           ...extraOf(index, rest),
-          ...shownPart(
-            index,
-            clipLive(layers[index], {
-              left,
-              top: top + screen.scrollY,
-              right,
-              bottom: bottom + screen.scrollY
-            })
-          )
+          ...shownPart(index, {
+            left,
+            top: top + screen.scrollY,
+            right,
+            bottom: bottom + screen.scrollY
+          })
         }))
     const afterAt = createIndex(placedBoxes(screen.after), rowSpan(grid, page.height))
     const unsettled = new Set([

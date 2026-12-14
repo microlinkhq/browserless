@@ -916,6 +916,34 @@ test('a slide clipped on one side when first read and moved to show its other si
   t.is(blueUnder([WIDTH / 2, 0, 0, 0]), blueUnder(null))
 })
 
+test('a slide clipped on one side when first read and moved into its clip is refuted where it shows, though its old clip lies outside where it shows now', t => {
+  const amberOver = clipped => {
+    const blue = layer('#1D4ED8', 0, 100)
+    const amber = { ...layer('#B45309', 0, 100), ...(clipped ? { clipped } : {}) }
+    const seen = [1, 0, 0, WIDTH, 100, '#B45309', 1, 1, 1]
+    const under = [0, 0, 0, WIDTH, 100, '#1D4ED8', 1, 1, 1]
+    const screen = {
+      scrollY: 0,
+      width: WIDTH,
+      height: HEIGHT,
+      scale: 1,
+      image: solidImage(WIDTH, HEIGHT, '#1D4ED8'),
+      rects: [under, seen],
+      after: [
+        [...under.slice(0, 5), 1, 1],
+        [...seen.slice(0, 5), 1, 1]
+      ],
+      moved: [[1, 0, 0, WIDTH / 2, 100, 0.5]]
+    }
+    return shareOf(
+      samplePaint({ layers: [blue, amber], document: DOCUMENT, screens: [screen] }),
+      '#B45309'
+    )
+  }
+  t.is(amberOver(null), 0)
+  t.is(amberOver([WIDTH / 2, 0, 0, 0]), 0)
+})
+
 test('a box moved partly out of its clip is judged only where its clip lets it show, so its clip is not counted twice', t => {
   const amber = layer('#B45309', 200, 300)
   const seen = [0, 0, 0, WIDTH, 100, '#B45309', 1, 1, 1]
