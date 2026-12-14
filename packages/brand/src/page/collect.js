@@ -706,10 +706,18 @@ module.exports = (
 
   const seekAboveWhileShown = root => {
     const restores = []
-    for (const animation of animationsAbove(root).filter(isSeekable)) {
+    const keepsShown = animation => {
       const restore = seekToEnd([animation])
-      if (isShownNow(root)) restores.push(restore)
+      const shown = isShownNow(root)
+      if (shown) restores.push(restore)
       else restore()
+      return shown
+    }
+    let pending = animationsAbove(root).filter(isSeekable)
+    while (pending.length) {
+      const rejected = pending.filter(animation => !keepsShown(animation))
+      if (rejected.length === pending.length) break
+      pending = rejected
     }
     return () => restores.forEach(restore => restore())
   }

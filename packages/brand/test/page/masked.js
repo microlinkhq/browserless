@@ -675,6 +675,40 @@ test('a panel a track carries in while the box around it fades out by its end is
   t.true(leftAsThePageHasThem)
 })
 
+test('a panel a track carries in while the box around it fades in by its end is read at the font size it inherits by its end, whatever order the boxes around it come in', async t => {
+  const { page, run } = await openDocument(
+    t,
+    `<div class="section">
+      <div class="frame" style="width:400px;overflow:hidden;font-size:16px">
+        <div class="track" style="display:flex;width:800px">
+          <div style="flex:0 0 400px;height:200px;background:#FFFFFF"></div>
+          <div class="panel" style="flex:0 0 400px;height:200px;background:#0EA5E9">
+            <h2 style="font-weight:700;font-family:Georgia,serif;font-size:inherit;margin:0">Carried in</h2>
+          </div>
+        </div>
+      </div>
+    </div>`
+  )
+  const { layers } = await run(collect, OPTIONS)
+  const roots = layers.flatMap((layer, index) => (layer.root ? [index] : []))
+  await page.evaluate(() => {
+    const timing = { duration: 1000, delay: 3000, fill: 'both', easing: 'step-start' }
+    document.querySelector('.section').animate([{ opacity: 0 }, { opacity: 1 }], timing)
+    document.querySelector('.frame').animate([{ fontSize: '16px' }, { fontSize: '48px' }], timing)
+    document
+      .querySelector('.track')
+      .animate([{ transform: 'none' }, { transform: 'translateX(-400px)' }], timing)
+  })
+  const revealed = await run(collect, {
+    ...OPTIONS,
+    scope: 'revealed',
+    revealed: roots,
+    unmasked: roots,
+    roots
+  })
+  t.is(revealed.headings.H2?.size, 48)
+})
+
 test('a panel a track carries in that fades out itself by its end is read as shown, at the font size it inherits by its end', async t => {
   const { revealed, leftAsThePageHasThem } = await readCarriedPanelWith(t, '.panel')
   t.is(revealed.headings.H2?.size, 48)
