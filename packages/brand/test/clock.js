@@ -889,37 +889,37 @@ test('a scroll-driven or stopped animation started during a jump leaves the cloc
   t.is(usageOf(odd.result.colors, RAISED), usageOf(plain.result.colors, RAISED))
 })
 
-const brokenAnimationsPage = `<!doctype html>
-<html><head>${SECTION_STYLE}<style>
-  .faded { height: 160px; background: #1D4ED8; opacity: 0 }
-  .moving { height: 40px; background: #F1F5F9; transition: transform .6s }
-</style></head><body>
+const brokenObserverPage = `<!doctype html>
+<html><head>${SECTION_STYLE}</head><body>
   ${TEXT_SECTION}
-  <section><div class="faded"></div><div class="moving"></div></section>
   <script>
-    window.loadedAt = Date.now()
-    Animation.prototype.pause = () => {
-      throw new Error('broken')
+    window.MutationObserver = class extends MutationObserver {
+      observe () {
+        throw new Error('broken')
+      }
     }
-    setTimeout(() => (document.querySelector('.moving').style.transform = 'translateX(40px)'), 300)
-    setTimeout(() => (window.firedAt = Date.now()), 2400)
   </script>
 </body></html>`
 
 const LATE_TIMER_MS = 2400
 const TIMER_SLACK_MS = 600
 
-test('a jump the page breaks still puts its later timers back on time', async t => {
+test('a jump the page breaks after it postponed the timers fails and puts them back on time', async t => {
   const { page } = await openPage(t)
   await createBrand.installClock(page)
-  await page.goto(await servePage(t, brokenAnimationsPage))
-  const loadedAt = Date.now()
-  await createBrand.extract(page)
-  await page.waitForFunction(() => window.firedAt, {
-    timeout: LATE_TIMER_MS + TIMER_SLACK_MS * 2
-  })
-  const late = Date.now() - loadedAt
-  t.true(late < LATE_TIMER_MS + TIMER_SLACK_MS, `fired ${late}ms after the page loaded`)
+  await page.goto(await servePage(t, brokenObserverPage))
+  const clock = createClock(page)
+  await clock.start()
+  await page.evaluate(delay => {
+    const setAt = new Event('set').timeStamp
+    window.lateBy = new Promise(resolve =>
+      setTimeout(() => resolve(new Event('fired').timeStamp - setAt - delay), delay)
+    )
+  }, LATE_TIMER_MS)
+  t.false(await clock.advance())
+  t.false(clock.isPresent())
+  const lateBy = await page.evaluate(() => window.lateBy)
+  t.true(Math.abs(lateBy) < TIMER_SLACK_MS, `fired ${lateBy}ms off its delay`)
 })
 
 const LATE_FADE = '#9333EA'

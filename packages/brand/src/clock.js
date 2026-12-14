@@ -341,15 +341,15 @@ const jump = async ({
   const postpone = by => later.forEach(timer => (timer.time += by))
   clock.stopRealtimeSimulation()
   postpone(jumpMs)
-  changes.observe(document, {
-    subtree: true,
-    attributes: true,
-    attributeOldValue: true,
-    childList: true,
-    characterData: true
-  })
   let advanced = 0
   try {
+    changes.observe(document, {
+      subtree: true,
+      attributes: true,
+      attributeOldValue: true,
+      childList: true,
+      characterData: true
+    })
     while (advanced < jumpMs && isAnimating() && withinBudget()) {
       await step()
       advanced += stepMs
