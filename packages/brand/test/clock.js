@@ -922,6 +922,56 @@ test('a jump the page breaks still puts its later timers back on time', async t 
   t.true(late < LATE_TIMER_MS + TIMER_SLACK_MS, `fired ${late}ms after the page loaded`)
 })
 
+const LATE_FADE = '#9333EA'
+const JUMPS_BEFORE_THE_LATE_READ = 2
+
+const brokenLastJumpPage = `<!doctype html>
+<html><head>${SECTION_STYLE}<style>
+  .late { height: 160px; background: ${LATE_FADE}; opacity: 0 }
+  .late.in { opacity: 1 }
+</style></head><body>
+  ${TEXT_SECTION}
+  <section><div class="late"></div></section>
+  <script>
+    const clockKey = Object.getOwnPropertySymbols(window).find(key => key.description.startsWith('brand:clock:'))
+    const clock = window[clockKey]
+    const stop = clock.stopRealtimeSimulation
+    let jumps = 0
+    clock.stopRealtimeSimulation = (...args) => {
+      if (++jumps <= ${JUMPS_BEFORE_THE_LATE_READ}) return stop(...args)
+      setTimeout(() => document.querySelector('.late').classList.add('in'), 200)
+      throw new Error('broken')
+    }
+  </script>
+</body></html>`
+
+test('a last jump that turns the clock off makes the late read wait as without the clock', async t => {
+  const { result } = await extractionTime(t, brokenLastJumpPage)
+  t.true(usageOf(result.colors, LATE_FADE) > 0, JSON.stringify(result.colors.palette))
+})
+
+const neverRevealedPage = `<!doctype html>
+<html><head>${SECTION_STYLE}</head><body>
+  ${TEXT_SECTION}
+  <section><div style="height:160px;background:${LATE_FADE};opacity:0"></div></section>
+</body></html>`
+
+const LATE_WAIT_SAVED_MS = 300
+
+const fastestExtraction = async (t, html, options) => {
+  const runs = [await extractionTime(t, html, options), await extractionTime(t, html, options)]
+  return Math.min(...runs.map(({ ms }) => ms))
+}
+
+test('a page the clock jumps until the late read does not wait for late reveals', async t => {
+  const plain = await fastestExtraction(t, neverRevealedPage, { clock: false })
+  const clocked = await fastestExtraction(t, neverRevealedPage)
+  t.true(
+    plain - clocked > LATE_WAIT_SAVED_MS,
+    `${clocked}ms with the clock against ${plain}ms without`
+  )
+})
+
 test('the clock installs without a page error', async t => {
   const { page } = await openPage(t)
   const errors = []

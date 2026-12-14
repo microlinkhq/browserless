@@ -301,7 +301,7 @@ const run = async (
   const finish = async ({ screens, ...parts }) => {
     if (!screens.length) return deriveFrom(parts)
     if (clock.isPresent()) await step(clock.advance())
-    else if (awaitsReveal({ layers: raw.layers, screens })) {
+    if (!clock.isPresent() && awaitsReveal({ layers: raw.layers, screens })) {
       await pause(screensEndedAt + LATE_REVEAL_MS - Date.now())
     }
     const { tracked: late, before: lateScrollY } = await step(
