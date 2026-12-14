@@ -173,10 +173,10 @@ const observeReveals = (layers, screens, late, lateScrollY = 0) => {
       const shown = Math.max(opacity, endOpacity)
       observe(index, shown, share, boxAt(screen.scrollY, left, top, right, bottom))
       if (end.length) {
-        const [endLeft, endTop, endRight, endBottom, endShare, endOpacity = shown] = end
+        const [endLeft, endTop, endRight, endBottom, endShare, seekedOpacity = shown] = end
         observe(
           index,
-          Math.max(shown, endOpacity),
+          Math.max(seekedOpacity, endOpacity),
           endShare,
           boxAt(screen.scrollY, endLeft, endTop, endRight, endBottom)
         )

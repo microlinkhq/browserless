@@ -788,6 +788,58 @@ test('a masked box counts once the end of its running animation shows most of it
   t.is(shareOf(paint, '#0EA5E9'), 0.5)
 })
 
+const endOfMove = ({ opacity, endOpacity, share, endShare, seekedOpacity }) => {
+  const page = { ...DOCUMENT, height: 200 }
+  const layers = [layer('#0EA5E9', 0, 100, { ...MASKED, left: 300, right: 400 })]
+  const image = solidImage(WIDTH, HEIGHT, '#FFFFFF')
+  const rect = [
+    0,
+    0,
+    0,
+    0,
+    0,
+    '#0EA5E9',
+    opacity,
+    endOpacity,
+    share,
+    0,
+    0,
+    WIDTH,
+    100,
+    endShare,
+    seekedOpacity
+  ]
+  return sampleScreens({
+    layers,
+    document: page,
+    screens: [maskedScreen({ scrollY: 0, image, rects: [rect] })]
+  })
+}
+
+test('a masked box that fades out before its move shows most of it is not revealed by the opacity it had while hidden', t => {
+  const { paint, unmaskedRoots } = endOfMove({
+    opacity: 1,
+    endOpacity: 0,
+    share: 0.1,
+    endShare: 1,
+    seekedOpacity: 0
+  })
+  t.deepEqual(unmaskedRoots, [])
+  t.is(shareOf(paint, '#0EA5E9'), 0)
+})
+
+test('a masked box whose fade ends after its move counts at the opacity its fade ends at', t => {
+  const { paint, unmaskedRoots } = endOfMove({
+    opacity: 0,
+    endOpacity: 1,
+    share: 0,
+    endShare: 1,
+    seekedOpacity: 0
+  })
+  t.deepEqual(unmaskedRoots, [0])
+  t.is(shareOf(paint, '#0EA5E9'), 0.5)
+})
+
 test('a masked box partly shown and never revealed counts where it peeks, and its root is read as it shows', t => {
   const peek = { left: 0, top: 0, right: WIDTH, bottom: 20 }
   const layers = [layer('#0EA5E9', 0, 100, { ...MASKED, peek })]
