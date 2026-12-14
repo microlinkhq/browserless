@@ -140,3 +140,32 @@ test("don't prettify `text/plain` when markup is HTML", async t => {
 
   t.snapshot(html)
 })
+
+const prettyAnimationDuration = async (t, opts) => {
+  const page = await getPage(t)
+  const response = {
+    text: () => JSON.stringify({ hello: 'world' }),
+    headers: () => ({ 'content-type': 'application/json; charset=utf-8' })
+  }
+  await pretty(page, response, {
+    timeout: 5000,
+    codeScheme: 'ghcolors',
+    styles: ['@keyframes spin{to{transform:rotate(1turn)}} pre{animation:spin 2s infinite}'],
+    ...opts
+  })
+  return page.evaluate(
+    () => window.getComputedStyle(document.querySelector('pre')).animationDuration
+  )
+}
+
+test('animations stay disabled on the prettified page by default, like goto', async t => {
+  t.is(await prettyAnimationDuration(t), '0s')
+})
+
+test('`animations: false` disables animations on the prettified page', async t => {
+  t.is(await prettyAnimationDuration(t, { animations: false }), '0s')
+})
+
+test('`animations: true` keeps animations on the prettified page', async t => {
+  t.is(await prettyAnimationDuration(t, { animations: true }), '2s')
+})

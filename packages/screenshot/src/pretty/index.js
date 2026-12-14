@@ -31,7 +31,11 @@ const JSONParse = input => {
   }
 }
 
-module.exports = async (page, response, { timeout, codeScheme, styles, scripts, modules }) => {
+module.exports = async (
+  page,
+  response,
+  { timeout, codeScheme, animations = false, styles, scripts, modules }
+) => {
   let [theme, content, prism] = await Promise.all([getTheme(codeScheme), response.text(), getPrism])
 
   if (isHtmlContent(content)) return
@@ -49,7 +53,7 @@ module.exports = async (page, response, { timeout, codeScheme, styles, scripts, 
   const timePretty = timeSpan()
   const html = getHtml(content, { contentType, prism, theme })
   await page.setContent(html)
-  await inject(page, { timeout, modules, scripts, styles })
+  await inject(page, { timeout, animations, modules, scripts, styles })
 
   debug('pretty', { duration: timePretty() })
 }
