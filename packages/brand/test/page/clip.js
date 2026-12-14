@@ -124,27 +124,36 @@ test('only what is laid out and clipped inside an element clips through it', asy
   t.deepEqual(through, [true, false, false])
 })
 
+const UNMASKED_TEXT = 'margin:0;white-space:nowrap;font:16px monospace'
+
 test('an unmasked element is clipped by nothing around it, and by its own clip', async t => {
   const { run } = await openDocument(
     t,
     `<div style="width:100px;overflow:hidden"><div id="root" style="width:300px;margin-left:200px;overflow:hidden">
-      <p id="text" style="margin:0;white-space:nowrap">${'Moved out of view '.repeat(
-        2
-      )}</p></div></div>`
+      <p id="text" style="${UNMASKED_TEXT}">${'Moved out of view '.repeat(3)}</p></div></div>
+    <p id="control" style="${UNMASKED_TEXT}">${'Moved out of view '.repeat(3)}</p>`
   )
-  const lengths = await run(
+  const { clipped, unmasked, control, textWidth } = await run(
     (options, { createPaint, createClip }) => {
       const root = document.getElementById('root')
       const text = document.getElementById('text')
+      const range = document.createRange()
+      range.selectNodeContents(text)
       const paint = createPaint()
-      const clipped = createClip(options, paint).paintedTextLength(text)
-      const unmasked = createClip({ ...options, unmasked: new Set([root]) }, paint)
-      return [clipped, unmasked.paintedTextLength(text)]
+      const unmaskedClip = createClip({ ...options, unmasked: new Set([root]) }, paint)
+      return {
+        clipped: createClip(options, paint).paintedTextLength(text),
+        unmasked: unmaskedClip.paintedTextLength(text),
+        control: unmaskedClip.paintedTextLength(document.getElementById('control')),
+        textWidth: range.getBoundingClientRect().width
+      }
     },
     { documentKey: 'probe' }
   )
-  t.is(lengths[0], 0)
-  t.true(lengths[1] > 0)
+  t.true(textWidth > 300)
+  t.is(clipped, 0)
+  t.true(unmasked > 0)
+  t.true(unmasked < control, JSON.stringify({ unmasked, control }))
 })
 
 const paintedText = async (t, body) => {
