@@ -195,11 +195,11 @@ test('a display: contents box with a clip path that shows nothing is not wiped, 
   t.deepEqual(layers, [])
 })
 
-const readAfterReveal = async (t, body, reveal) => {
+const readAfterReveal = async (t, body, reveal, revealArgument) => {
   const { page, run } = await openDocument(t, body)
   const { layers } = await run(collect, OPTIONS)
   const rootIndices = layers.flatMap((layer, index) => (layer.root ? [index] : []))
-  await page.evaluate(reveal)
+  await page.evaluate(reveal, revealArgument)
   return run(collect, {
     ...OPTIONS,
     scope: 'revealed',
@@ -679,4 +679,71 @@ test('a panel a track carries in that fades out itself by its end is read as sho
   const { revealed, leftAsThePageHasThem } = await readCarriedPanelWith(t, '.panel')
   t.is(revealed.headings.H2?.size, 48)
   t.true(leftAsThePageHasThem)
+})
+
+const CLOSING = [{ clipPath: 'inset(0)' }, { clipPath: 'inset(0 100% 0 0)' }]
+const GROWING = [{ fontSize: '16px' }, { fontSize: '48px' }]
+const LATER_STEP = { duration: 1000, delay: 3000, fill: 'forwards', easing: 'step-start' }
+
+for (const [wiping, growing] of [
+  ['inner', 'outer'],
+  ['outer', 'inner']
+]) {
+  test(`a faded section revealed under a box whose wipe closes by its end is read with that wipe left as it shows, the font size it inherits from the ${growing} box at its end`, async t => {
+    const revealed = await readAfterReveal(
+      t,
+      `<div class="outer" style="font-size:16px">
+        <div class="inner">
+          <div class="faded" style="opacity:0;height:200px;background:#0EA5E9">
+            <h2 style="font-weight:700;font-family:Georgia,serif;font-size:inherit;margin:0">Faded in</h2>
+          </div>
+        </div>
+      </div>`,
+      ({ wiping, growing, CLOSING, GROWING, LATER_STEP }) => {
+        document.querySelector('.faded').style.opacity = '1'
+        document.querySelector(`.${wiping}`).animate(CLOSING, LATER_STEP)
+        document.querySelector(`.${growing}`).animate(GROWING, LATER_STEP)
+      },
+      { wiping, growing, CLOSING, GROWING, LATER_STEP }
+    )
+    t.is(revealed.headings.H2?.size, 48)
+  })
+}
+
+test('a panel a track carries in, read as if nothing around it clipped it, is read with a wipe that closes around it by its end at its end, the font size it inherits included', async t => {
+  const { page, run } = await openDocument(
+    t,
+    `<div class="wipe" style="font-size:16px">
+      <div class="frame" style="width:400px;overflow:hidden">
+        <div class="track" style="display:flex;width:800px">
+          <div style="flex:0 0 400px;height:200px;background:#FFFFFF"></div>
+          <div style="flex:0 0 400px;height:200px;background:#0EA5E9">
+            <h2 style="font-weight:700;font-family:Georgia,serif;font-size:inherit;margin:0">Carried in</h2>
+          </div>
+        </div>
+      </div>
+    </div>`
+  )
+  const { layers } = await run(collect, OPTIONS)
+  const roots = layers.flatMap((layer, index) => (layer.root ? [index] : []))
+  await page.evaluate(LATER_STEP => {
+    document.querySelector('.wipe').animate(
+      [
+        { clipPath: 'inset(0)', fontSize: '16px' },
+        { clipPath: 'inset(0 100% 0 0)', fontSize: '48px' }
+      ],
+      LATER_STEP
+    )
+    document
+      .querySelector('.track')
+      .animate([{ transform: 'none' }, { transform: 'translateX(-400px)' }], LATER_STEP)
+  }, LATER_STEP)
+  const revealed = await run(collect, {
+    ...OPTIONS,
+    scope: 'revealed',
+    revealed: roots,
+    unmasked: roots,
+    roots
+  })
+  t.is(revealed.headings.H2?.size, 48)
 })

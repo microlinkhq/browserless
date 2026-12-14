@@ -688,7 +688,15 @@ module.exports = (
     return animations
   }
 
-  const isShownNow = element => shownThrough(opacityChain(ownOpacity), element) >= MIN_OPACITY
+  const isClippedOutNow = element =>
+    createClip({ documentKey, unmasked: unmaskedRoots }, paint).isClippedOut(
+      element,
+      window.getComputedStyle(element),
+      element.getBoundingClientRect()
+    )
+
+  const isShownNow = element =>
+    shownThrough(opacityChain(ownOpacity), element) >= MIN_OPACITY && !isClippedOutNow(element)
 
   const seekAboveWhileShown = root => {
     const restores = []
