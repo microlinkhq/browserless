@@ -263,12 +263,14 @@ module.exports = (
     const range = document.createRange()
     let total = 0
     let shown = 0
+    let measured = 0
     for (
-      let index = 0, node = walker.nextNode();
-      node && index < MAX_PAINTED_TEXT_NODES;
-      index++, node = walker.nextNode()
+      let node = walker.nextNode();
+      node && measured < MAX_PAINTED_TEXT_NODES;
+      node = walker.nextNode()
     ) {
       if (!node.nodeValue.trim()) continue
+      measured++
       range.selectNodeContents(node)
       for (const line of range.getClientRects()) {
         total += line.width * line.height

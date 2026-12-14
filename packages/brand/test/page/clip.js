@@ -176,3 +176,19 @@ test('a heading is judged by its first 50 text nodes', async t => {
   const hidden = `<span style="${HIDDEN}">${'x'.repeat(400)}</span>`.repeat(10)
   t.true(await paintedText(t, `<h2 id="heading" style="margin:0">${shown}${hidden}</h2>`))
 })
+
+test('a heading is judged by its text, however many blank text nodes come before it', async t => {
+  const { run } = await openDocument(t, '<h2 id="heading" style="margin:0"></h2>')
+  const painted = await run(
+    ({ blankNodes, documentKey }, { createPaint, createClip }) => {
+      const heading = document.getElementById('heading')
+      for (let index = 0; index < blankNodes; index++) {
+        heading.appendChild(document.createTextNode(' '))
+      }
+      heading.appendChild(document.createTextNode('Title'))
+      return createClip({ documentKey }, createPaint()).hasPaintedText(heading)
+    },
+    { blankNodes: JUDGED_TEXT_NODES + 10, documentKey: 'probe' }
+  )
+  t.true(painted)
+})
