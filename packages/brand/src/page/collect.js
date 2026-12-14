@@ -439,10 +439,7 @@ module.exports = (
       if (node.shadowRoot) yield * walk(node.shadowRoot)
     }
     for (const clipper of clippers) {
-      for (const escaped of escapedFrom(clipper)) {
-        if (!isRevealedScope && isInsideDormant(escaped)) escapedInDormant.add(escaped)
-        yield * walkSubtree(escaped)
-      }
+      for (const escaped of escapedFrom(clipper)) yield * walkSubtree(escaped)
     }
   }
 
@@ -599,11 +596,8 @@ module.exports = (
   }
 
   let fadedRoots = 0
-  const dormantElements = new Set()
-
   const recordFaded = (element, rect) => {
     if (!isFadedOut(element, rect)) return
-    dormantElements.add(element)
     const background = toHex(settledStyle(element).backgroundColor)
     const root = fadedRoots < MAX_FADED_ROOTS && isFadedByItself(element)
     if (root) fadedRoots++
@@ -611,15 +605,7 @@ module.exports = (
   }
 
   const maskedShares = new Map()
-  const readInDormant = []
-  const escapedInDormant = new Set()
-
-  const isInsideDormant = element => {
-    for (let node = parentOf(element); node; node = parentOf(node)) {
-      if (dormantElements.has(node)) return true
-    }
-    return false
-  }
+  const readFirst = []
 
   const maskedPlace = (element, rect) => {
     const place = placeOf(element, window.getComputedStyle(element), rect)
@@ -633,7 +619,6 @@ module.exports = (
 
   const recordMasked = (element, rect, place) => {
     maskedShares.set(element, place.share)
-    dormantElements.add(element)
     const background = toHex(settledStyle(element).backgroundColor)
     const root = isRootInMasked(element) && fadedRoots < MAX_FADED_ROOTS
     if (root) fadedRoots++
@@ -703,9 +688,7 @@ module.exports = (
         recordMasked(element, rect, masked)
         continue
       }
-      if (dormantElements.has(parentOf(element)) || escapedInDormant.has(element)) {
-        readInDormant.push(element)
-      }
+      readFirst.push(element)
     }
     if (!isOnPage(rect)) continue
     const style = settledStyle(element)
@@ -965,7 +948,7 @@ module.exports = (
     const { left, top, right, bottom } = element.getBoundingClientRect()
     return [left, top + window.scrollY, right, bottom + window.scrollY, window.scrollY]
   })
-  globalThis[SHOWN_KEY] = readInDormant
+  globalThis[SHOWN_KEY] = readFirst
 
   return {
     viewport: { width: viewportWidth, height: viewportHeight },
