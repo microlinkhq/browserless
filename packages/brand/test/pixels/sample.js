@@ -931,3 +931,23 @@ test('a box moved partly out of its clip is judged only where its clip lets it s
   const paint = samplePaint({ layers: [amber], document: DOCUMENT, screens: [screen] })
   t.is(shareOf(paint, '#B45309'), 0.04)
 })
+
+test('a masked box is placed where a screen saw it revealed, not where it showed most while transparent', t => {
+  const page = { ...DOCUMENT, height: 400 }
+  const { paint } = sampleScreens({
+    layers: [layer('#111111', 300, 400), layer('#0EA5E9', 0, 100, MASKED)],
+    document: page,
+    screens: [
+      maskedScreen({
+        scrollY: 0,
+        image: solidImage(WIDTH, HEIGHT, '#FFFFFF'),
+        rects: [[1, 0, 0, WIDTH, 100, '#0EA5E9', 0, 0, 1]],
+        after: [[1, 0, 0, WIDTH, 100, 0, 1]]
+      })
+    ],
+    late: [[1, 0, 0, WIDTH, 100, 1, 0.75]],
+    lateScrollY: 300
+  })
+  t.is(shareOf(paint, '#111111'), 0)
+  t.is(shareOf(paint, '#0EA5E9'), 0.25)
+})
