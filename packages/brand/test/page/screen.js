@@ -71,6 +71,31 @@ test('a screen read only to scroll scrolls and tracks, and reads nothing else', 
   t.is(await run(() => window.scrollY), 500)
 })
 
+test('a box moved since it was placed is reported where it shows, unless its clip now hides it', async t => {
+  const { run } = await openDocument(
+    t,
+    `<div style="position:relative;overflow:hidden;width:100px;height:50px">${box(
+      'left:150px;top:0;width:50px;height:50px'
+    )}</div>${box('left:300px;top:0;width:50px;height:50px')}`
+  )
+  await track(run, '.layer')
+  await run(
+    ({ key }) => {
+      globalThis[`${key}:placed`] = [
+        [0, 0, 50, 50, 0],
+        [200, 0, 250, 50, 0]
+      ]
+    },
+    { key: KEY }
+  )
+  const { moved } = await run(measureScreen, {
+    candidatesKey: KEY,
+    documentKey: `${KEY}:document`,
+    top: 0
+  })
+  t.deepEqual(moved, [[1, 300, 0, 350, 50, 1]])
+})
+
 const CONTROL =
   'position:absolute;top:100px;display:inline-block;font:16px sans-serif;background:#533AFD;color:#FFFFFF'
 
