@@ -142,3 +142,23 @@ test('masked boxes beside a page scroller at different heights are of one kind',
   t.is(kinds.length, 2, JSON.stringify(layers))
   t.is(kinds[0], kinds[1])
 })
+
+test('boxes with no box hidden by their own clip path leave the masked roots to boxes that show', async t => {
+  const hidden = '<div style="display:none;clip-path:inset(50%)"></div>'.repeat(1000)
+  const layers = await layersOf(
+    t,
+    `${hidden}<div style="overflow:hidden;height:100px"><div style="transform:translateY(110%);height:100px"><p>Rises in</p></div></div>`
+  )
+  t.deepEqual(
+    layers.map(({ hex, masked, root }) => [hex, masked, root]),
+    [[null, true, true]]
+  )
+})
+
+test('a box hidden by its own clip path inside a section whose content is hidden is not masked', async t => {
+  const layers = await layersOf(
+    t,
+    '<div style="content-visibility:hidden;height:200px"><div style="clip-path:inset(0 100% 0 0);height:200px;background:#0EA5E9">Band</div></div>'
+  )
+  t.deepEqual(layers, [])
+})

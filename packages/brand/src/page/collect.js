@@ -403,6 +403,7 @@ module.exports = (
       style.filter === 'none' &&
       (style.maskImage ?? 'none') === 'none' &&
       !SKIP_TAGS.has(node.tagName) &&
+      !hasNoBox(node) &&
       isClippedAway(node)
     )
   }
