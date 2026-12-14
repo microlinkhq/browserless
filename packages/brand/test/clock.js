@@ -711,6 +711,38 @@ test('a redirect a frame loop runs seconds after load does not fire during the e
   t.true(usageOf(result.colors, BAND) > 0, JSON.stringify(result.colors.palette))
 })
 
+const POLLED = '#0EA5E9'
+
+const pollingRevealPage = period => `<!doctype html>
+<html><head>${SECTION_STYLE}<style>
+  .card { height: 260px; background: ${POLLED}; visibility: hidden }
+  .card.shown { visibility: visible; animation: rise 1s both }
+  @keyframes rise { from { opacity: 0; transform: translateY(100%) } to { opacity: 1; transform: none } }
+</style></head><body>
+  ${TEXT_SECTION}
+  ${TEXT_SECTION}
+  <section><div class="card"></div></section>
+  <script>
+    let scrolled = true
+    window.addEventListener('scroll', () => (scrolled = true))
+    setInterval(() => {
+      if (!scrolled) return
+      scrolled = false
+      document.querySelectorAll('.card:not(.shown)').forEach(card => {
+        const { top, bottom } = card.getBoundingClientRect()
+        if (top <= innerHeight && bottom >= 0) card.classList.add('shown')
+      })
+    }, ${period})
+  </script>
+</body></html>`
+
+for (const period of [50, 250]) {
+  test(`a reveal a page polls for every ${period} ms from a timer started at load shows once it is scrolled into`, async t => {
+    const { result } = await extractionTime(t, pollingRevealPage(period))
+    t.true(usageOf(result.colors, POLLED) > 0, JSON.stringify(result.colors.palette))
+  })
+}
+
 const frameAutoplayPage = `<!doctype html>
 <html><head>${SECTION_STYLE}<style>
   .frame { position: relative; overflow: hidden; height: 380px }

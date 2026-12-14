@@ -89,7 +89,8 @@ const PATCHES = [
       fn: blockFn,
       args: args,
       standing: runningBlock ? runningBlock.standing : false,
-      periodic: runningBlock !== null
+      periodic: runningBlock !== null,
+      delay: timeout
     });`
   ],
   [
@@ -126,18 +127,30 @@ const PATCHES = [
     var nextTimer = Infinity;
     for (var index = 0; index < pendingBlocks.length; index++) {
       var block = pendingBlocks[index];
-      if (!isStandingLoop(block)) nextTimer = Math.min(nextTimer, block.time);
+      if (!isStanding(block)) nextTimer = Math.min(nextTimer, block.time);
     }
     return { frames: animationFrameBlocks.length, nextTimer: nextTimer, now: virtualTime };
   };
-  function isStandingLoop(block) {
+  function isStanding(block) {
     return block.standing && block.periodic;
   }
+  function isStandingPoll(block) {
+    return isStanding(block) && block.delay <= ${POLL_MS};
+  }
+  exports.pollingUntil = function () {
+    var until = -Infinity;
+    pendingBlocks.forEach(function (block) {
+      if (isStandingPoll(block)) until = Math.max(until, block.time);
+    });
+    return until;
+  };
   exports.standStill = function () {
     pendingBlocks.forEach(function (block) { block.standing = true; });
   };
   exports.timersAfter = function (time) {
-    return pendingBlocks.filter(function (block) { return block.time > time || isStandingLoop(block); });
+    return pendingBlocks.filter(function (block) {
+      return block.time > time || (isStanding(block) && !isStandingPoll(block));
+    });
   };`
   ]
 ]
@@ -156,6 +169,7 @@ const CONSTRUCTORS = ['Date', 'CustomEvent']
 const PAGE_ANIMATION_CONTROLS = ['pause', 'finish', 'cancel', 'reverse', 'updatePlaybackRate']
 const PAGE_ANIMATION_SETTERS = ['currentTime', 'playbackRate']
 const LOOP_AFTER_MS = 1500
+const POLL_MS = 500
 
 const MASKED = [
   ['window', 'setTimeout'],
@@ -281,9 +295,10 @@ const jump = async ({
   }
   const changes = new window.MutationObserver(markChanged)
   const sawChanges = () => markChanged(changes.takeRecords())
+  const pollUntil = clock.pollingUntil()
   const isAnimating = () => {
     const { frames, nextTimer, now } = clock.pending()
-    return nextTimer <= idleUntil || (frames > 0 && now - changedAt <= quietMs)
+    return now < pollUntil || nextTimer <= idleUntil || (frames > 0 && now - changedAt <= quietMs)
   }
   const withinBudget = () => realNow() - startedAt < budgetMs
   const jumpMs = Math.min(leadMs, maxJumpMs)
