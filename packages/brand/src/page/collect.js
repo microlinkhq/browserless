@@ -680,24 +680,29 @@ module.exports = (
     }
   }
 
-  const animationsAround = root => {
-    const animations = animationsUnder(root)
+  const animationsAbove = root => {
+    const animations = []
     for (let node = parentOf(root); node; node = parentOf(node)) {
       animations.push(...node.getAnimations())
     }
     return animations
   }
 
+  const isShownNow = element => shownThrough(opacityChain(), element) >= MIN_OPACITY
+
   function * revealedElements () {
     for (const root of revealedRoots) {
       if (!root.isConnected) continue
       unmaskedRoot = unmaskedRoots.has(root) ? root : null
-      const restore = seekToEnd(animationsAround(root).filter(isSeekable))
+      const restoreUnder = seekToEnd(animationsUnder(root).filter(isSeekable))
+      const restoreAbove = seekToEnd(animationsAbove(root).filter(isSeekable))
+      if (!isShownNow(root)) restoreAbove()
       try {
         yield * walkRoot(root)
         readHeadingAround(root)
       } finally {
-        restore()
+        restoreAbove()
+        restoreUnder()
       }
     }
     unmaskedRoot = null
