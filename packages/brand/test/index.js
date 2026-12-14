@@ -4917,6 +4917,32 @@ test('a band a script wipes in through its clip path in the middle of the page c
   t.true(usage > 0, String(usage))
 })
 
+const delayedWipePage =
+  delay => `<!doctype html><body style="margin:0;background:#FFFFFF;font:16px Helvetica,sans-serif;color:#111111">
+  <style>.wipe { clip-path: inset(0 100% 0 0) } .wipe.in { animation: open 1s ${delay} forwards } @keyframes open { to { clip-path: inset(0) } }</style>
+  <p>${LOREM.repeat(3)}</p><div style="height:100vh"></div>
+  <section class="reveal" style="padding:40px"><div class="wipe" style="height:60vh;padding:40px;background:${WIPED}">
+    <h2 style="font:700 48px Georgia,serif;margin:0 0 24px;color:#FFFFFF">Wiped in late</h2>
+    <a href="#start" style="display:inline-block;padding:12px 24px;text-decoration:none;background:#F59E0B;color:#111111;border-radius:8px">Start now</a>
+  </div></section>
+  <div style="height:50vh"></div>
+  ${onScrolledInto('.reveal', "section => section.querySelector('.wipe').classList.add('in')")}
+</body>`
+
+for (const delay of ['0s', '3s']) {
+  test(`the heading and controls of a section a CSS animation wipes in ${delay} after it is scrolled to count`, async t => {
+    const { page } = await openPage(t)
+    await page.goto(await servePage(t, delayedWipePage(delay)))
+    const { colors, typography, components } = await createBrand.extract(page)
+    t.true(
+      colors.palette.some(({ hex }) => hex === WIPED),
+      JSON.stringify(colors.palette)
+    )
+    t.is(typography.scale.h2?.size, 48, JSON.stringify(typography.scale))
+    t.true(JSON.stringify(components).includes('#F59E0B'), JSON.stringify(components))
+  })
+}
+
 const WIPED_CONTENT = {
   directly: `<div style="height:300px;background:${WIPED}"></div>`,
   'under a transparent box': `<div><div style="height:300px;background:${WIPED}"></div></div>`

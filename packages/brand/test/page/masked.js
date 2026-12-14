@@ -335,3 +335,133 @@ test('the content of a box whose own clip path shows nothing is wiped with it, t
     ]
   )
 })
+
+const WIPE_SECTION = `<div class="wipe" style="clip-path:inset(0 100% 0 0);height:200px;background:#0EA5E9">
+  <h2 style="font:700 48px Georgia,serif;margin:0">Wiped in</h2>
+  <button style="${BUTTON}">Buy</button>
+</div>`
+
+const OPENING = [{ clipPath: 'inset(0 100% 0 0)' }, { clipPath: 'inset(0)' }]
+
+test('a box an animation wipes in later is read where it ends, and left as the page has it', async t => {
+  const { page, run } = await openDocument(t, WIPE_SECTION)
+  const { layers } = await run(collect, OPTIONS)
+  const roots = layers.flatMap((layer, index) => (layer.root ? [index] : []))
+  await page.evaluate(OPENING => {
+    document
+      .querySelector('.wipe')
+      .animate(OPENING, { duration: 1000, delay: 3000, fill: 'forwards' })
+  }, OPENING)
+  const revealed = await run(collect, {
+    ...OPTIONS,
+    scope: 'revealed',
+    revealed: roots,
+    unmasked: roots,
+    roots
+  })
+  t.is(revealed.headings.H2?.size, 48)
+  t.deepEqual(controlFills(revealed), ['#E11D48'])
+  t.deepEqual(
+    await page.evaluate(() => {
+      const wipe = document.querySelector('.wipe')
+      const [animation] = wipe.getAnimations()
+      return [
+        window.getComputedStyle(wipe).clipPath,
+        animation.playState,
+        animation.currentTime < 1000
+      ]
+    }),
+    ['inset(0px 100% 0px 0px)', 'running', true]
+  )
+})
+
+test('a box an animation wipes in later, with no fill to hold it open, is read just before the animation ends', async t => {
+  const { page, run } = await openDocument(t, WIPE_SECTION)
+  const { layers } = await run(collect, OPTIONS)
+  const roots = layers.flatMap((layer, index) => (layer.root ? [index] : []))
+  await page.evaluate(OPENING => {
+    document.querySelector('.wipe').animate(OPENING, { duration: 1000, delay: 3000 })
+  }, OPENING)
+  const revealed = await run(collect, {
+    ...OPTIONS,
+    scope: 'revealed',
+    revealed: roots,
+    unmasked: roots,
+    roots
+  })
+  t.is(revealed.headings.H2?.size, 48)
+})
+
+const readWipeWith = async (t, animate) => {
+  const { page, run } = await openDocument(t, WIPE_SECTION)
+  const { layers } = await run(collect, OPTIONS)
+  const roots = layers.flatMap((layer, index) => (layer.root ? [index] : []))
+  await page.evaluate(animate)
+  const revealed = await run(collect, {
+    ...OPTIONS,
+    scope: 'revealed',
+    revealed: roots,
+    unmasked: roots,
+    roots
+  })
+  return { page, revealed }
+}
+
+test('a box wiped open beside a looping animation is read, the loop left running', async t => {
+  const { revealed } = await readWipeWith(t, () => {
+    const wipe = document.querySelector('.wipe')
+    wipe.style.clipPath = 'inset(0)'
+    wipe.querySelector('button').animate([{ opacity: 1 }, { opacity: 0.9 }], {
+      duration: 1000,
+      iterations: Infinity
+    })
+  })
+  t.is(revealed.headings.H2?.size, 48)
+})
+
+test('a box wiped open beside an animation that follows the scroll is read', async t => {
+  const { revealed } = await readWipeWith(t, () => {
+    const wipe = document.querySelector('.wipe')
+    wipe.style.clipPath = 'inset(0)'
+    wipe
+      .querySelector('button')
+      .animate([{ opacity: 1 }, { opacity: 0.9 }], { timeline: new window.ScrollTimeline() })
+  })
+  t.is(revealed.headings.H2?.size, 48)
+})
+
+test('a box wiped open whose finished animations hold it open is read, and they never finish again', async t => {
+  const { page, revealed } = await readWipeWith(t, async () => {
+    const wipe = document.querySelector('.wipe')
+    const animation = wipe.animate([{ clipPath: 'inset(0 100% 0 0)' }, { clipPath: 'inset(0)' }], {
+      duration: 10,
+      fill: 'forwards'
+    })
+    await animation.finished
+    window.finishes = 0
+    animation.addEventListener('finish', () => window.finishes++)
+  })
+  t.is(revealed.headings.H2?.size, 48)
+  await page.evaluate(
+    () =>
+      new Promise(resolve =>
+        window.requestAnimationFrame(() => window.requestAnimationFrame(resolve))
+      )
+  )
+  t.is(await page.evaluate(() => window.finishes), 0)
+})
+
+test('a box whose wipe a reversed animation is opening is read as it shows, not where the animation started', async t => {
+  const { revealed } = await readWipeWith(t, async () => {
+    const wipe = document.querySelector('.wipe')
+    wipe.style.clipPath = 'inset(0)'
+    const animation = wipe.animate([{ clipPath: 'inset(0)' }, { clipPath: 'inset(0 100% 0 0)' }], {
+      duration: 1000,
+      fill: 'both'
+    })
+    animation.currentTime = 300
+    animation.reverse()
+    await animation.ready
+  })
+  t.is(revealed.headings.H2?.size, 48)
+})

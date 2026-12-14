@@ -80,6 +80,7 @@ module.exports = (
     settledStyle,
     textPaint,
     textStyleOf,
+    animationsUnder,
     isClippedAway: isPaintClippedAway,
     removesPaint,
     isBoxless,
@@ -676,12 +677,40 @@ module.exports = (
     }
   }
 
+  const ANIMATION_END_MARGIN_MS = 1
+  const MAX_SEEK_AHEAD_MS = 5000
+
+  const endsSoon = animation => {
+    const { delay, activeDuration } = animation.effect.getComputedTiming()
+    return delay + activeDuration - (animation.currentTime ?? 0) <= MAX_SEEK_AHEAD_MS
+  }
+
+  const isSeekable = animation =>
+    animation.playState === 'running' && animation.playbackRate > 0 && endsSoon(animation)
+
+  const seekToEnd = animations => {
+    const saved = animations.map(animation => animation.currentTime)
+    for (const animation of animations) {
+      const { delay, activeDuration } = animation.effect.getComputedTiming()
+      animation.currentTime = delay + activeDuration - ANIMATION_END_MARGIN_MS
+    }
+    return () =>
+      animations.forEach((animation, position) => {
+        animation.currentTime = saved[position]
+      })
+  }
+
   function * revealedElements () {
     for (const root of revealedRoots) {
       if (!root.isConnected) continue
       unmaskedRoot = unmaskedRoots.has(root) ? root : null
-      yield * walkSubtree(root)
-      readHeadingAround(root)
+      const restore = seekToEnd(animationsUnder(root).filter(isSeekable))
+      try {
+        yield * walkSubtree(root)
+        readHeadingAround(root)
+      } finally {
+        restore()
+      }
     }
     unmaskedRoot = null
   }
