@@ -1,6 +1,6 @@
 'use strict'
 
-const { readdirSync } = require('fs')
+const { readdirSync, readFileSync } = require('fs')
 const path = require('path')
 const { default: test } = require('ava')
 
@@ -19,9 +19,17 @@ test('load default by default', async t => {
 })
 
 test('an unknown preset throws, naming the shipped presets', async t => {
-  const error = await t.throwsAsync(getConfig({ preset: 'desktp' }), { instanceOf: TypeError })
-  t.true(error.message.startsWith('Unknown Lighthouse preset `desktp`. Use one of: '))
-  for (const preset of configs) t.true(error.message.includes(preset), preset)
+  await t.throwsAsync(getConfig({ preset: 'desktp' }), {
+    instanceOf: TypeError,
+    message: `Unknown Lighthouse preset \`desktp\`. Use one of: ${configs.join(', ')}`
+  })
+})
+
+test('the README lists every shipped preset', t => {
+  const readme = readFileSync(path.join(__dirname, '../README.md'), 'utf8')
+  const [, sentence] = readme.match(/The preset must be one Lighthouse ships: (.+?)\. /)
+  const listed = sentence.match(/`[^`]+`/g).map(name => name.slice(1, -1))
+  t.deepEqual(listed.sort(), [...configs].sort())
 })
 
 test('a preset cannot walk out of the Lighthouse config folder', async t => {
