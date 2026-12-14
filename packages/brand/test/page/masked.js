@@ -542,3 +542,50 @@ test('a box whose wipe a reversed animation is opening is read as it shows, not 
   })
   t.is(revealed.headings.H2?.size, 48)
 })
+
+test('a panel a track carries into view is read with the animations around it at their end, the font size it inherits included, and they are left as the page has them', async t => {
+  const { page, run } = await openDocument(
+    t,
+    `<div class="frame" style="width:400px;overflow:hidden;font-size:16px">
+      <div class="track" style="display:flex;width:800px">
+        <div style="flex:0 0 400px;height:200px;background:#FFFFFF"></div>
+        <div style="flex:0 0 400px;height:200px;background:#0EA5E9">
+          <h2 style="font-weight:700;font-family:Georgia,serif;font-size:inherit;margin:0">Carried in</h2>
+        </div>
+      </div>
+    </div>`
+  )
+  const { layers } = await run(collect, OPTIONS)
+  const roots = layers.flatMap((layer, index) => (layer.root ? [index] : []))
+  await page.evaluate(() => {
+    const timing = { duration: 1000, delay: 3000, fill: 'forwards', easing: 'step-start' }
+    document.querySelector('.frame').animate([{ fontSize: '16px' }, { fontSize: '48px' }], timing)
+    document
+      .querySelector('.track')
+      .animate([{ transform: 'none' }, { transform: 'translateX(-400px)' }], timing)
+  })
+  const revealed = await run(collect, {
+    ...OPTIONS,
+    scope: 'revealed',
+    revealed: roots,
+    unmasked: roots,
+    roots
+  })
+  t.is(revealed.headings.H2?.size, 48)
+  t.deepEqual(
+    await page.evaluate(() =>
+      ['.frame', '.track'].map(selector => {
+        const [animation] = document.querySelector(selector).getAnimations()
+        return [animation.playState, animation.currentTime < 1000]
+      })
+    ),
+    [
+      ['running', true],
+      ['running', true]
+    ]
+  )
+  t.is(
+    await page.evaluate(() => window.getComputedStyle(document.querySelector('h2')).fontSize),
+    '16px'
+  )
+})

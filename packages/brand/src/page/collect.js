@@ -680,11 +680,19 @@ module.exports = (
     }
   }
 
+  const animationsAround = root => {
+    const animations = animationsUnder(root)
+    for (let node = parentOf(root); node; node = parentOf(node)) {
+      animations.push(...node.getAnimations())
+    }
+    return animations
+  }
+
   function * revealedElements () {
     for (const root of revealedRoots) {
       if (!root.isConnected) continue
       unmaskedRoot = unmaskedRoots.has(root) ? root : null
-      const restore = seekToEnd(animationsUnder(root).filter(isSeekable))
+      const restore = seekToEnd(animationsAround(root).filter(isSeekable))
       try {
         yield * walkRoot(root)
         readHeadingAround(root)
