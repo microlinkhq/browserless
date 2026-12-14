@@ -1073,3 +1073,25 @@ test('a CSS animation a jump starts paused stays paused after the extraction', a
   )
   t.deepEqual(states, ['paused'])
 })
+
+const droppedAnimationPage = timerRevealPage({
+  after: `<style>@keyframes slide { to { transform: translateX(200px) } } .sliding { animation: slide 20s linear }</style>
+  <div id="dropped" style="width:20px;height:20px;background:#111111"></div>
+  <script>
+    new IntersectionObserver(([entry], observer) => {
+      if (!entry.isIntersecting) return
+      observer.disconnect()
+      const dropped = document.getElementById('dropped')
+      setTimeout(() => dropped.classList.add('sliding'), 100)
+      setTimeout(() => dropped.classList.remove('sliding'), 300)
+    }).observe(document.querySelector('.reveal'))
+  </script>`
+})
+
+test('a CSS animation the page drops during a jump stays dropped after the extraction', async t => {
+  const { page } = await openPage(t)
+  await createBrand.installClock(page)
+  await page.goto(await servePage(t, droppedAnimationPage))
+  await createBrand.extract(page)
+  t.is(await page.evaluate(() => document.getElementById('dropped').getAnimations().length), 0)
+})

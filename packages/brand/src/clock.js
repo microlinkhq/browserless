@@ -304,7 +304,6 @@ const jump = async ({
     for (const animation of document.getAnimations()) {
       if (known.has(animation)) continue
       if (animation.playState !== 'running') continue
-      if (!followsPageTime(animation)) continue
       known.add(animation)
       held.set(animation, now - animation.currentTime / animation.playbackRate)
     }
