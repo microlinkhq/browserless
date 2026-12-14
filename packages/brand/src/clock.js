@@ -296,16 +296,14 @@ const jump = async ({
   const held = clock.held ?? (clock.held = new Map())
   const { touched, pause, finish, seek } = clock.animations
   const followsPageTime = animation =>
-    animation.effect !== null &&
-    animation.timeline === document.timeline &&
-    animation.playbackRate > 0
+    animation.effect !== null && animation.timeline === document.timeline
   const endOf = animation => animation.effect.getComputedTiming().endTime
   const known = new Set(document.getAnimations())
   const adoptBorn = () => {
     const { now } = clock.pending()
     for (const animation of document.getAnimations()) {
       if (known.has(animation)) continue
-      if (animation.playState !== 'running' || touched.has(animation)) continue
+      if (animation.playState !== 'running') continue
       if (!followsPageTime(animation)) continue
       known.add(animation)
       held.set(animation, now - animation.currentTime / animation.playbackRate)

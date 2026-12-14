@@ -950,3 +950,126 @@ test('an idle frame loop costs each jump little page time, so a reveal four scre
   const { result } = await extractionTime(t, deepRevealPage)
   t.true(usageOf(result.colors, REVEALED) > 0, JSON.stringify(result.colors.palette))
 })
+
+const FRAME_CHANGES = {
+  'its text': 'counter.firstChild.data = String(Math.round(elapsed))',
+  'its children': "counter.appendChild(document.createElement('i'))",
+  'an attribute': 'counter.dataset.progress = String(Math.round(elapsed))'
+}
+
+const changingRevealPage = change => `<!doctype html>
+<body style="margin:0;background:#FFFFFF;font:16px Helvetica,sans-serif;color:#111111">
+  <p>${LOREM.repeat(3)}</p><div style="height:100vh"></div>
+  <section class="reveal" style="padding:40px;overflow:hidden">
+    <span id="counter">0</span>
+    <div class="panel" style="height:240px;background:${REVEALED};transform:translateX(120vw)"></div>
+  </section>
+  <script>
+    const counter = document.getElementById('counter')
+    new IntersectionObserver(([entry], observer) => {
+      if (!entry.isIntersecting) return
+      observer.disconnect()
+      const startedAt = performance.now()
+      const frame = now => {
+        const elapsed = now - startedAt
+        if (elapsed >= 1400) {
+          entry.target.querySelector('.panel').style.transform = 'none'
+          return
+        }
+        ${change}
+        requestAnimationFrame(frame)
+      }
+      requestAnimationFrame(frame)
+    }).observe(document.querySelector('.reveal'))
+  </script>
+</body>`
+
+for (const [changed, change] of Object.entries(FRAME_CHANGES)) {
+  test(`a frame loop that changes ${changed} keeps the jump going, so the reveal it ends with counts`, async t => {
+    const { result } = await extractionTime(t, changingRevealPage(change))
+    t.true(usageOf(result.colors, REVEALED) > 0, JSON.stringify(result.colors.palette))
+  })
+}
+
+const LEAD_GAP_MS = 600
+
+const writerPage = writes => `<!doctype html>
+<html><head>${SECTION_STYLE}<style>
+  .faded { height: 120px; background: #F59E0B; opacity: 0 }
+</style></head><body>
+  ${TEXT_SECTION}<section><div class="faded"></div></section>${TEXT_SECTION}
+  <div id="cells">${'<i></i>'.repeat(10)}</div>
+  <script>
+    const cells = [...document.querySelectorAll('#cells i')]
+    let tick = 0
+    const frame = () => {
+      cells[tick % cells.length].setAttribute('data-state', ${writes})
+      tick++
+      window.requestAnimationFrame(frame)
+    }
+    window.requestAnimationFrame(frame)
+  </script>
+</body></html>`
+
+const leadAfterExtraction = async (t, html) => {
+  const { page } = await openPage(t)
+  await createBrand.installClock(page)
+  await page.goto(await servePage(t, html))
+  await createBrand.extract(page)
+  return (await page.evaluate(() => Date.now())) - Date.now()
+}
+
+test('a frame loop that rewrites the same values does not stretch the jumps as one that changes them does', async t => {
+  const same = await leadAfterExtraction(t, writerPage("'idle'"))
+  const changing = await leadAfterExtraction(t, writerPage('String(tick)'))
+  t.true(changing - same > LEAD_GAP_MS, `page time ${same}ms ahead against ${changing}ms`)
+})
+
+const runningBeforePage = timerRevealPage({
+  after:
+    '<style>@keyframes slow { to { opacity: .99 } } #slow { animation: slow 60s linear }</style><div id="slow">Slow</div>'
+})
+
+const BROWSER_CLOCK_SLACK_MS = 500
+
+test('a CSS animation running before the extraction stays on the browser clock while the page jumps', async t => {
+  const { page } = await openPage(t)
+  await createBrand.installClock(page)
+  await page.goto(await servePage(t, runningBeforePage))
+  const currentTime = () =>
+    page.evaluate(() => document.getElementById('slow').getAnimations()[0].currentTime)
+  const [before, startedAt] = [await currentTime(), Date.now()]
+  const { colors } = await createBrand.extract(page)
+  const [after, endedAt] = [await currentTime(), Date.now()]
+  t.true(usageOf(colors, REVEALED) > 0, JSON.stringify(colors.palette))
+  t.true(
+    Math.abs(after - before - (endedAt - startedAt)) < BROWSER_CLOCK_SLACK_MS,
+    `${after - before}ms of animation in ${endedAt - startedAt}ms`
+  )
+})
+
+const pausedCssPage = timerRevealPage({
+  after: `<style>@keyframes grow { to { width: 200px } } .grow { width: 0; height: 20px; background: #111111; animation: grow 1s both paused }</style>
+  <div id="grown"></div>
+  <script>
+    new IntersectionObserver(([entry], observer) => {
+      if (!entry.isIntersecting) return
+      observer.disconnect()
+      setTimeout(() => document.getElementById('grown').classList.add('grow'), 100)
+    }).observe(document.querySelector('.reveal'))
+  </script>`
+})
+
+test('a CSS animation a jump starts paused stays paused after the extraction', async t => {
+  const { page } = await openPage(t)
+  await createBrand.installClock(page)
+  await page.goto(await servePage(t, pausedCssPage))
+  await createBrand.extract(page)
+  const states = await page.evaluate(() =>
+    document
+      .getElementById('grown')
+      .getAnimations()
+      .map(animation => animation.playState)
+  )
+  t.deepEqual(states, ['paused'])
+})
