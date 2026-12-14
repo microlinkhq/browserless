@@ -220,9 +220,11 @@ const CLOCK_SCRIPT = `(() => {
   masked.set(toString, nativeToString.call(nativeToString))
   const animationProto = Animation.prototype
   const touched = new WeakSet()
+  const pausedByPage = new WeakSet()
   const currentTime = Object.getOwnPropertyDescriptor(animationProto, 'currentTime')
   clock.animations = {
     touched,
+    pausedByPage,
     pause: animationProto.pause,
     play: animationProto.play,
     finish: animationProto.finish,
@@ -230,8 +232,10 @@ const CLOCK_SCRIPT = `(() => {
   };
   ${JSON.stringify(PAGE_ANIMATION_CONTROLS)}.forEach(name => {
     const native = animationProto[name]
+    const pausesIt = name === 'pause'
     const replaced = asMethod(name, function (...args) {
       touched.add(this)
+      if (pausesIt) pausedByPage.add(this)
       return native.apply(this, args)
     })
     Object.defineProperty(replaced, 'length', { value: native.length, configurable: true })
@@ -312,7 +316,7 @@ const jump = async ({
   const withinBudget = () => realNow() - startedAt < budgetMs
   const jumpMs = Math.min(leadMs, maxJumpMs)
   const held = clock.held ?? (clock.held = new Map())
-  const { touched, pause, finish, seek } = clock.animations
+  const { touched, pausedByPage, pause, play, finish, seek } = clock.animations
   const followsPageTime = animation =>
     animation.effect !== null && animation.timeline === document.timeline
   const endOf = animation => animation.effect.getComputedTiming().endTime
@@ -326,10 +330,14 @@ const jump = async ({
       held.set(animation, now - animation.currentTime / animation.playbackRate)
     }
   }
+  const letGo = animation => {
+    held.delete(animation)
+    if (animation.playState === 'paused' && !pausedByPage.has(animation)) play.call(animation)
+  }
   const holdAt = now =>
     held.forEach((anchor, animation) => {
       if (touched.has(animation) || animation.playState === 'idle' || !followsPageTime(animation)) {
-        held.delete(animation)
+        letGo(animation)
         return
       }
       const at = (now - anchor) * animation.playbackRate
@@ -400,10 +408,10 @@ const evaluateClock = (page, fn, args) =>
 
 const resumeIn = ({ key, simulation }) => {
   const clock = window[Symbol.for(key)]
-  const { touched, play } = clock.animations
+  const { pausedByPage, play } = clock.animations
   clock.held?.forEach(
     (anchor, animation) =>
-      animation.playState === 'paused' && !touched.has(animation) && play.call(animation)
+      animation.playState === 'paused' && !pausedByPage.has(animation) && play.call(animation)
   )
   clock.held?.clear()
   clock.startRealtimeSimulation(simulation)

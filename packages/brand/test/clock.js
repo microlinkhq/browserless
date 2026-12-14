@@ -771,6 +771,86 @@ test('an animation the page pauses after the last jump held it stays paused once
   )
 })
 
+const SEEK_TO_MS = 1000
+const CHANGED_RATE = 0.5
+const CHANGE_AFTER_MS = 200
+const PLAYING = ['seeked', 'rerated', 'updated']
+const LEFT_AS_THE_PAGE_LEFT_THEM = { paused: 'paused', finished: 'finished', cancelled: 'idle' }
+const CHANGED = [...PLAYING, ...Object.keys(LEFT_AS_THE_PAGE_LEFT_THEM)]
+const CHANGED_HTML = `<p>${LOREM}</p>${CHANGED.map(name => `<i id="${name}"></i>`).join('')}`
+
+const startChangeableAnimations = ({ names, duration, change, changeAfterMs }) =>
+  setTimeout(() => {
+    const keyframes = [{ opacity: 0 }, { opacity: 1 }]
+    const changeable = Object.fromEntries(
+      names.map(name => [name, document.getElementById(name).animate(keyframes, duration)])
+    )
+    window.changeable = changeable
+    window.changeAnimations = ({ seekToMs, rate }) => {
+      changeable.seeked.currentTime = seekToMs
+      changeable.rerated.playbackRate = rate
+      changeable.updated.updatePlaybackRate(rate)
+      changeable.paused.pause()
+      changeable.finished.finish()
+      changeable.cancelled.cancel()
+    }
+    if (change) setTimeout(() => window.changeAnimations(change), changeAfterMs)
+  }, 100)
+
+const changedAnimations = () =>
+  Object.entries(window.changeable).map(([name, animation]) => ({
+    name,
+    playState: animation.playState,
+    currentTime: animation.currentTime,
+    playbackRate: animation.playbackRate
+  }))
+
+const assertLeftAsChanged = (t, animations) => {
+  t.deepEqual(
+    animations.map(({ name, playState }) => [name, playState]),
+    [...PLAYING.map(name => [name, 'running']), ...Object.entries(LEFT_AS_THE_PAGE_LEFT_THEM)]
+  )
+  const [seeked, rerated, updated] = animations
+  t.true(seeked.currentTime >= SEEK_TO_MS, JSON.stringify(seeked))
+  t.is(rerated.playbackRate, CHANGED_RATE)
+  t.is(updated.playbackRate, CHANGED_RATE)
+}
+
+const changeableAnimations = change => ({
+  names: CHANGED,
+  duration: HELD_ANIMATION_MS,
+  change,
+  changeAfterMs: CHANGE_AFTER_MS
+})
+
+const CHANGE = { seekToMs: SEEK_TO_MS, rate: CHANGED_RATE }
+
+test('an animation the page seeks or changes the rate of after the last jump held it plays on from there once the clock resumes, and one it pauses, finishes or cancels stays so', async t => {
+  const { page, clock } = await jumpedClock(
+    t,
+    CHANGED_HTML,
+    startChangeableAnimations,
+    changeableAnimations(null)
+  )
+  t.deepEqual(
+    (await page.evaluate(changedAnimations)).map(({ playState }) => playState),
+    CHANGED.map(() => 'paused')
+  )
+  await page.evaluate(change => window.changeAnimations(change), CHANGE)
+  await clock.resume()
+  assertLeftAsChanged(t, await page.evaluate(changedAnimations))
+})
+
+test('an animation a timer seeks or changes the rate of while a jump holds it plays on from there, and one it pauses, finishes or cancels stays so', async t => {
+  const { page } = await jumpedClock(
+    t,
+    CHANGED_HTML,
+    startChangeableAnimations,
+    changeableAnimations(CHANGE)
+  )
+  assertLeftAsChanged(t, await page.evaluate(changedAnimations))
+})
+
 const startedClock = async (t, html, inPage = () => {}, arg) => {
   const { page } = await openPage(t)
   await createBrand.installClock(page)
