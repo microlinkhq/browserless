@@ -141,7 +141,7 @@ test("don't prettify `text/plain` when markup is HTML", async t => {
   t.snapshot(html)
 })
 
-const animatedJsonPage = async (t, opts) => {
+const prettyAnimationDuration = async (t, opts) => {
   const page = await getPage(t)
   const response = {
     text: () => JSON.stringify({ hello: 'world' }),
@@ -159,13 +159,13 @@ const animatedJsonPage = async (t, opts) => {
 }
 
 test('animations stay disabled on the prettified page by default, like goto', async t => {
-  t.is(await animatedJsonPage(t), '0s')
+  t.is(await prettyAnimationDuration(t), '0s')
 })
 
 test('`animations: false` disables animations on the prettified page', async t => {
-  t.is(await animatedJsonPage(t, { animations: false }), '0s')
+  t.is(await prettyAnimationDuration(t, { animations: false }), '0s')
 })
 
 test('`animations: true` keeps animations on the prettified page', async t => {
-  t.is(await animatedJsonPage(t, { animations: true }), '2s')
+  t.is(await prettyAnimationDuration(t, { animations: true }), '2s')
 })
