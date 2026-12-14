@@ -956,6 +956,25 @@ test('a masked box is placed where a screen saw it revealed, not where it showed
   t.is(shareOf(paint, '#0EA5E9'), 0.25)
 })
 
+test('a masked box is not placed where a screen saw it transparent, though its fade ends visible there', t => {
+  const page = { ...DOCUMENT, height: 400 }
+  const { paint } = sampleScreens({
+    layers: [layer('#111111', 300, 400), layer('#0EA5E9', 0, 100, MASKED)],
+    document: page,
+    screens: [
+      maskedScreen({
+        scrollY: 0,
+        image: solidImage(WIDTH, HEIGHT, '#FFFFFF'),
+        rects: [[1, 0, 0, WIDTH, 100, '#0EA5E9', 0, 1, 1]]
+      })
+    ],
+    late: [[1, 0, 0, WIDTH, 100, 1, 0.75]],
+    lateScrollY: 300
+  })
+  t.is(shareOf(paint, '#111111'), 0)
+  t.is(shareOf(paint, '#0EA5E9'), 0.25)
+})
+
 test('a masked box read after its capture with the page scrolled elsewhere is placed where the page was scrolled then', t => {
   const page = { ...DOCUMENT, height: 400 }
   const { paint } = sampleScreens({

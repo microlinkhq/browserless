@@ -156,10 +156,10 @@ const observeReveals = (layers, screens, late, lateScrollY = 0) => {
   const opacities = layers.map(() => 0)
   const seen = bestBoxes()
   const judged = new Set()
-  const observe = (index, opacity, share, box) => {
+  const observe = (index, opacity, share, box, opacityThere = opacity) => {
     if (layers[index].masked && share < MIN_UNMASKED_SHARE) return
     opacities[index] = Math.max(opacities[index], opacity)
-    if (isRevealedTo(opacity)) seen.offer(index, share, box)
+    if (isRevealedTo(opacityThere)) seen.offer(index, share, box)
   }
   for (const screen of screens) {
     for (const [
@@ -176,7 +176,7 @@ const observeReveals = (layers, screens, late, lateScrollY = 0) => {
     ] of screen.rects) {
       judged.add(index)
       const shown = Math.max(opacity, endOpacity)
-      observe(index, shown, share, boxAt(screen.scrollY, left, top, right, bottom))
+      observe(index, shown, share, boxAt(screen.scrollY, left, top, right, bottom), opacity)
       if (end.length) {
         const [endLeft, endTop, endRight, endBottom, endShare, seekedOpacity = shown] = end
         observe(
