@@ -139,14 +139,18 @@ test('a page loaded with the clock is jumped', async t => {
   t.true(clock.isPresent())
 })
 
-const countingPage = (jumps = []) => {
+const countingPage = (jumps = [], resumes = []) => {
   const evaluated = []
+  const answers = {
+    jump: () => jumps.shift() ?? null,
+    resumeIn: () => (resumes.length ? resumes.shift() : true)
+  }
   return {
     evaluated,
     mainFrame: () => ({
       evaluate: async fn => {
         evaluated.push(fn.name)
-        return fn.name === 'jump' ? jumps.shift() ?? null : null
+        return answers[fn.name]?.() ?? null
       }
     })
   }
@@ -195,6 +199,42 @@ test('a clock resumes the page once after each jump', async t => {
   await clock.resume()
   await clock.resume()
   t.deepEqual(page.evaluated, ['jump', 'resumeIn'])
+})
+
+test('a clock whose resume fails on the page resumes it again on the next call', async t => {
+  const page = countingPage([jumped(10, 10)], [null])
+  const clock = createClock(page)
+  await clock.advance()
+  await clock.resume()
+  await clock.resume()
+  await clock.resume()
+  t.deepEqual(page.evaluated, ['jump', 'resumeIn', 'resumeIn'])
+})
+
+const recordedPage = page => {
+  const evaluated = []
+  return {
+    evaluated,
+    mainFrame: () => ({
+      evaluate: (fn, args) => {
+        evaluated.push(fn.name)
+        return page.mainFrame().evaluate(fn, args)
+      }
+    })
+  }
+}
+
+test('a clock that resumed a page does not resume it again', async t => {
+  const { page } = await openPage(t)
+  await createBrand.installClock(page)
+  await page.goto(await servePage(t, timerRevealPage()))
+  const recorded = recordedPage(page)
+  const clock = createClock(recorded)
+  await clock.start()
+  t.true(await clock.advance())
+  await clock.resume()
+  await clock.resume()
+  t.deepEqual(recorded.evaluated, ['standStillIn', 'jump', 'resumeIn'])
 })
 
 test('a clock patch that no longer matches exactly once throws', t => {

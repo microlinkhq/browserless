@@ -394,6 +394,7 @@ const resumeIn = ({ key, simulation }) => {
   )
   clock.held?.clear()
   clock.startRealtimeSimulation(simulation)
+  return true
 }
 
 const createClock = (page, { present: startsPresent = true } = {}) => {
@@ -404,8 +405,7 @@ const createClock = (page, { present: startsPresent = true } = {}) => {
   const inPage = (fn, args) => evaluateClock(page, fn, args)
   const resume = async () => {
     if (!stopped) return
-    stopped = false
-    await inPage(resumeIn, { key: CLOCK_KEY, simulation: SIMULATION })
+    stopped = (await inPage(resumeIn, { key: CLOCK_KEY, simulation: SIMULATION })) !== true
   }
   const start = async () => {
     if (present) present = (await inPage(standStillIn, { key: CLOCK_KEY })) === true
