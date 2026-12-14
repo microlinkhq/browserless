@@ -67,6 +67,7 @@ const clearCandidates = ({ candidatesKey, documentKey }) => {
   delete globalThis[candidatesKey]
   delete globalThis[`${candidatesKey}:transitions`]
   delete globalThis[`${candidatesKey}:layers`]
+  delete globalThis[`${candidatesKey}:placed`]
   delete globalThis[`${candidatesKey}:shown`]
   delete globalThis[documentKey]
 }
@@ -243,6 +244,7 @@ const run = async (
   const masked = raw.layers.flatMap((layer, index) => (layer.masked ? [index] : []))
   const measure = extra => scrollTo(measureScreen, { ...extra, masked })
   const clock = createClock(page)
+  cleanups.push(clock.resume)
 
   const indicesOf = screen => (screen ? screen.rects.map(([index]) => index) : [])
   const measureAfterJump = async (top, previous) => {
@@ -323,6 +325,7 @@ const run = async (
   const screens = withColors ? await step(unlessCutShort(captureScreens(), [])) : []
   screensEndedAt = Date.now()
   if (!withStylesheets && !withComponents) return finish({ screens })
+  await step(clock.resume())
 
   const enabled = settleWithin(
     enableDomains(session, frameId),
@@ -400,7 +403,7 @@ const onceCrashed = page => {
   return { promise, happened: () => happened, stop: () => page.off('error', onError) }
 }
 
-const runCleanups = cleanups => Promise.allSettled(cleanups.map(cleanup => cleanup()))
+const runCleanups = cleanups => Promise.allSettled(cleanups.map(async cleanup => cleanup()))
 
 const extract = async (page, { groups = {}, logoColors, timeout = DEFAULT_TIMEOUT } = {}) => {
   let abandoned = false

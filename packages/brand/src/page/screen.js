@@ -32,6 +32,19 @@ const measureScreen = async (
   const ANIMATION_END_MARGIN_MS = 1
   const MAX_SEEK_AHEAD_MS = 5000
   const layers = globalThis[`${candidatesKey}:layers`] ?? []
+  const placed = globalThis[`${candidatesKey}:placed`] ?? []
+  const MOVED_TOLERANCE_PX = 2
+  const differs = (a, b) => a.some((edge, side) => Math.abs(edge - b[side]) > MOVED_TOLERANCE_PX)
+  const hasMoved = (index, rect) => {
+    if (!placed[index]) return false
+    const [left, top, right, bottom, scrollY] = placed[index]
+    const inPage = [rect.left, rect.top + window.scrollY, rect.right, rect.bottom + window.scrollY]
+    const inViewport = [rect.left, rect.top, rect.right, rect.bottom]
+    return (
+      differs(inPage, [left, top, right, bottom]) &&
+      differs(inViewport, [left, top - scrollY, right, bottom - scrollY])
+    )
+  }
   const maskedIndices = new Set(masked)
   const isInViewport = rect =>
     rect.bottom > 0 &&
@@ -57,7 +70,7 @@ const measureScreen = async (
     }
     const isClippedInView = element =>
       isInViewport(clipNow().clipAround(element, window.getComputedStyle(element)))
-    return { shownBox, isClippedInView }
+    return { shownBox, placeAt, isClippedInView }
   }
   const endsSoon = animation => {
     const { delay, activeDuration } = animation.effect.getComputedTiming()
@@ -202,6 +215,7 @@ const measureScreen = async (
   ]
   const afterScroll = placesNow()
   const rects = []
+  const moved = []
   const unsettled = []
   const maskedInView = []
   const maskedOutOfView = []
@@ -219,6 +233,10 @@ const measureScreen = async (
     const [left, boxTop, right, bottom, share] = afterScroll.shownBox(index, element, rect)
     rects.push([index, left, boxTop, right, bottom, ...livePaint(element), share])
     if (isMasked) maskedInView.push([index, element, rects.at(-1)])
+    else if (hasMoved(index, rect)) {
+      const { box, share } = afterScroll.placeAt(element, rect)
+      if (share > 0) moved.push([index, box.left, box.top, box.right, box.bottom, share])
+    }
     if (isAnimated(element) === 0) unsettled.push(index)
   })
   const endCandidates = [
@@ -246,6 +264,7 @@ const measureScreen = async (
     width,
     height,
     rects,
+    moved,
     unsettled
   }
 }

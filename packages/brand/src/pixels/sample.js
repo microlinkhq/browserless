@@ -190,6 +190,19 @@ const observeReveals = (layers, screens, late, lateScrollY = 0) => {
 
 const isRevealedTo = opacity => opacity >= MIN_REVEALED_OPACITY
 
+const movedBoxesOf = screens => {
+  const boxes = new Map()
+  const shares = new Map()
+  for (const { scrollY, moved = [] } of screens) {
+    for (const [index, left, top, right, bottom, share] of moved) {
+      if (share < (shares.get(index) ?? 0) - SHARE_NOISE) continue
+      shares.set(index, Math.max(shares.get(index) ?? 0, share))
+      boxes.set(index, { left, right, top: top + scrollY, bottom: bottom + scrollY })
+    }
+  }
+  return boxes
+}
+
 const isPaintless = layer => layer.root && layer.hex === null
 
 const clipLive = ({ clipped }, box) => {
@@ -336,8 +349,9 @@ const judgeScreens = (layers, page, screens, late, lateScrollY) => {
   const unmaskedRoots = revealedRoots.filter(
     index => layers[index].masked && isRevealed(layers[index])
   )
+  const movedBoxes = movedBoxesOf(screens)
   const seenAt = layer => {
-    if (!layer.masked) return null
+    if (!layer.masked) return movedBoxes.get(layer.index) ?? null
     if (isRevealed(layer)) return reveals.seenBoxes.get(layer.index) ?? null
     return layer.peek ?? null
   }

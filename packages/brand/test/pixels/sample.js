@@ -120,6 +120,30 @@ test('a point a layer moved into or out of between measure and capture casts no 
   t.is(shareOf(samplePaint({ layers, document: DOCUMENT, screens: [away] }), '#0EA5E9'), 0.1)
 })
 
+test('a box a script moved since collect is counted where its screen saw it, not under what covers its old place', t => {
+  const amber = { ...layer('#B45309', 0, 100), left: WIDTH / 2 }
+  const purple = { ...layer('#7C3AED', 0, 100), left: WIDTH / 2 }
+  const seen = [{ ...amber, left: 0, right: WIDTH / 2 }, purple]
+  const image = solidImage(WIDTH, HEIGHT, '#FFFFFF', [
+    { left: 0, top: 0, right: WIDTH / 2, bottom: 100, hex: '#B45309' },
+    { left: WIDTH / 2, top: 0, right: WIDTH, bottom: 100, hex: '#7C3AED' }
+  ])
+  const screen = { ...screenOf(seen, 0, image), moved: [[0, 0, 0, WIDTH / 2, 100, 1]] }
+  const paint = samplePaint({ layers: [amber, purple], document: DOCUMENT, screens: [screen] })
+  t.is(shareOf(paint, '#B45309'), 0.05)
+  t.is(shareOf(paint, '#7C3AED'), 0.05)
+})
+
+test('a moved box seen at a smaller share later keeps the box where it was seen best', t => {
+  const amber = { ...layer('#B45309', 0, 100), left: WIDTH / 2 }
+  const purple = { ...layer('#7C3AED', 0, 100), left: WIDTH / 2 }
+  const image = solidImage(WIDTH, HEIGHT, '#FFFFFF')
+  const best = { ...screenOf([], 0, image), moved: [[0, 0, 0, WIDTH / 2, 100, 1]] }
+  const worse = { ...screenOf([], 0, image), moved: [[0, WIDTH / 2, 0, WIDTH, 100, 0.2]] }
+  const paint = samplePaint({ layers: [amber, purple], document: DOCUMENT, screens: [best, worse] })
+  t.is(shareOf(paint, '#B45309'), 0.05)
+})
+
 test('a masked box that moves between measure and capture casts no vote anywhere, since its reveal is still under way', t => {
   const layers = [layer('#0EA5E9', 0, 100, MASKED)]
   const image = solidImage(WIDTH, HEIGHT, '#FFFFFF')

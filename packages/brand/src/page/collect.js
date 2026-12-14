@@ -944,6 +944,10 @@ module.exports = (
 
   globalThis[candidatesKey] = candidates
   globalThis[`${candidatesKey}:layers`] = layerElements
+  globalThis[`${candidatesKey}:placed`] = layerElements.map(element => {
+    const { left, top, right, bottom } = element.getBoundingClientRect()
+    return [left, top + window.scrollY, right, bottom + window.scrollY, window.scrollY]
+  })
   globalThis[SHOWN_KEY] = readInMasked
 
   return {
