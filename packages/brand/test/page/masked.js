@@ -280,3 +280,42 @@ test('a control that gains a box as its masked section reveals is read, though t
   t.deepEqual(controlFills(revealed), ['#E11D48'])
   t.deepEqual(revealed.texts, [['#FFFFFF', 3]])
 })
+
+for (const [name, clipper] of Object.entries({
+  'a box whose own clip path shows nothing': 'clip-path:inset(0 100% 0 0)',
+  'a collapsed box': 'overflow:hidden;height:0'
+})) {
+  test(`a painted box nested under a transparent box inside ${name} is masked`, async t => {
+    const layers = await layersOf(
+      t,
+      `<div style="${clipper}"><div><div style="height:200px;background:#0EA5E9">Band</div></div></div>`
+    )
+    t.true(
+      layers.some(layer => layer.hex === '#0EA5E9' && layer.masked),
+      JSON.stringify(layers)
+    )
+  })
+}
+
+test('a collapsed box offers at most 50 of the boxes under it as masked candidates, nested or not', async t => {
+  const box = '<div style="height:20px;background:#0EA5E9"></div>'
+  const layers = await layersOf(
+    t,
+    `<div style="overflow:hidden;height:0">${box.repeat(30)}<div>${box.repeat(30)}</div></div>`
+  )
+  t.is(layers.filter(layer => layer.hex === '#0EA5E9').length, 49)
+})
+
+test('what a section with hidden content holds inside a collapsed box is not a masked candidate', async t => {
+  const layers = await layersOf(
+    t,
+    `<div style="overflow:hidden;height:0">
+      <div style="height:200px;background:#7C3AED"></div>
+      <div style="content-visibility:hidden;height:200px"><div style="height:100px;background:#16A34A"></div></div>
+    </div>`
+  )
+  t.deepEqual(
+    layers.filter(layer => layer.hex).map(({ hex, masked }) => [hex, masked]),
+    [['#7C3AED', true]]
+  )
+})

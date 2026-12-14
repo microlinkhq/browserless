@@ -52,7 +52,7 @@ module.exports = (
     'IFRAME'
   ])
   const MAX_FADED_ROOTS = 1000
-  const MAX_COLLAPSED_CHILDREN = 50
+  const MAX_COLLAPSED_BOXES = 50
   const MASKED_SHARE = 0.25
   const KIND_WIDTH_STEP = 10
   const MAX_TILE_SCAN = 50
@@ -641,13 +641,21 @@ module.exports = (
   }
 
   const recordCollapsed = clipper => {
-    const children = clipper.children
-    for (let index = 0; index < Math.min(children.length, MAX_COLLAPSED_CHILDREN); index++) {
-      const child = children[index]
-      if (isSkipped(child) || escapesClipper(child, clipper)) continue
-      const rect = child.getBoundingClientRect()
-      if (rect.width > 0 && rect.height > 0 && isOpaqueEnough(child)) {
-        recordMasked(child, rect, placeOf(child, window.getComputedStyle(child), rect))
+    const acceptNode = node =>
+      isSkipped(node) || escapesClipper(node, clipper) || !isOpaqueEnough(node)
+        ? window.NodeFilter.FILTER_REJECT
+        : window.NodeFilter.FILTER_ACCEPT
+    const boxes = document.createTreeWalker(clipper, window.NodeFilter.SHOW_ELEMENT, {
+      acceptNode
+    })
+    for (
+      let visited = 0, box = boxes.nextNode();
+      box && visited < MAX_COLLAPSED_BOXES;
+      visited++, box = boxes.nextNode()
+    ) {
+      const rect = box.getBoundingClientRect()
+      if (rect.width > 0 && rect.height > 0) {
+        recordMasked(box, rect, placeOf(box, window.getComputedStyle(box), rect))
       }
     }
   }
