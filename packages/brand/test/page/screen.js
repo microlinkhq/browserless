@@ -320,6 +320,40 @@ for (const [name, { target, candidate, keyframes, seeked }] of Object.entries(GR
   })
 }
 
+const TRACK = 'position:absolute;top:0;left:0;width:800px;height:200px'
+const PANEL = `${CANDIDATE};left:400px`
+const SLIDE_TRACK = "[{ transform: 'none' }, { transform: 'translateX(-400px)' }]"
+
+const TRACKS = {
+  'a track that slides it in from its empty half while staying as much in view': {
+    track: `<div class="layer" style="${PANEL}"></div>`,
+    seeked: true
+  },
+  'a track nested in the moving track that slides it in from its empty half': {
+    track: `<div style="${TRACK}"><div class="layer" style="${PANEL}"></div></div>`,
+    seeked: true
+  },
+  'a track that swaps it in for the slide it moves out': {
+    track: `<div class="slide" style="${CANDIDATE};background:#0EA5E9"></div><div class="layer" style="${PANEL}"></div>`,
+    seeked: false
+  },
+  'a track that swaps it in for a slide it moves out from a nested track': {
+    track: `<div style="${TRACK}"><div class="slide" style="${CANDIDATE};background:#0EA5E9"></div><div class="layer" style="${PANEL}"></div></div>`,
+    seeked: false
+  }
+}
+
+for (const [name, { track, seeked }] of Object.entries(TRACKS)) {
+  test(`a masked box ${seeked ? 'is' : 'is not'} read at the end of ${name}`, async t => {
+    const screen = await screenAfter(
+      t,
+      `<div style="${FRAME}"><div class="track" style="${TRACK}">${track}</div></div>`,
+      `document.querySelector('.track').animate(${SLIDE_TRACK}, { duration: 2000, fill: 'forwards' })`
+    )
+    t.is(entryOf(screen).length > UNREAD, seeked, JSON.stringify(screen.rects))
+  })
+}
+
 const OUT_OF_VIEW = {
   'within a screen below the viewport, in a clip on screen': {
     frame: 'top:0',

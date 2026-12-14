@@ -110,6 +110,29 @@ const measureScreen = async (
         ]
       })
     )
+  const measureShares = (clip, elements) =>
+    new Map(
+      [...elements].map(element => [
+        element,
+        clip.placeOf(element, window.getComputedStyle(element), element.getBoundingClientRect())
+          .share
+      ])
+    )
+  const MAX_SIBLINGS_PER_LEVEL = 20
+  const siblingsOnPath = (target, element) => {
+    const siblings = []
+    for (let node = element; node !== target; node = node.parentElement) {
+      const nearest = Array.prototype.slice.call(
+        node.parentElement.children,
+        0,
+        MAX_SIBLINGS_PER_LEVEL
+      )
+      for (const sibling of nearest) {
+        if (sibling !== node) siblings.push(sibling)
+      }
+    }
+    return siblings
+  }
   const seekToEnd = animations => {
     const saved = animations.map(animation => animation.currentTime)
     for (const animation of animations) {
@@ -130,13 +153,33 @@ const measureScreen = async (
     const targets = [...new Set(animations.map(animation => animation.effect.target))]
     const startClip = createClip({ documentKey }, paint)
     const clipperOfTarget = new Map(targets.map(target => [target, startClip.clipperOf(target)]))
+    const carriers = new Map(
+      candidates.map(([, element]) => [
+        element,
+        targets.filter(target => target !== element && target.contains(element))
+      ])
+    )
+    const siblingsUnder = new Map()
+    for (const [element, carriedBy] of carriers) {
+      for (const target of carriedBy) {
+        if (!siblingsUnder.has(target)) siblingsUnder.set(target, new Set())
+        siblingsOnPath(target, element).forEach(sibling => siblingsUnder.get(target).add(sibling))
+      }
+    }
+    const watched = new Set([
+      ...[...carriers.keys()].filter(element => carriers.get(element).length),
+      ...[...siblingsUnder.values()].flatMap(siblings => [...siblings])
+    ])
     const before = measureTargets(startClip, targets)
+    const sharesBefore = measureShares(startClip, watched)
     const restore = seekToEnd(animations)
     let after
+    let sharesAfter
     let ends
     try {
       const endClip = createClip({ documentKey }, paint)
       after = measureTargets(endClip, targets)
+      sharesAfter = measureShares(endClip, watched)
       const endOpacity = opacityChain()
       ends = candidates.map(([index, element]) => [
         index,
@@ -154,19 +197,25 @@ const measureScreen = async (
       restore()
     }
     const shareChange = target => after.get(target).share - before.get(target).share
+    const watchedChange = element => sharesAfter.get(element) - sharesBefore.get(element)
+    const rises = target => shareChange(target) > SHARE_EPSILON || grows(target, before, after)
+    const swaps = target =>
+      [...(siblingsUnder.get(target) ?? [])].some(
+        sibling => watchedChange(sibling) < -SHARE_EPSILON
+      )
     const leaving = new Set(
       targets
-        .filter(target => shareChange(target) < -SHARE_EPSILON)
+        .filter(target => shareChange(target) < -SHARE_EPSILON || swaps(target))
         .map(target => clipperOfTarget.get(target))
         .filter(Boolean)
     )
-    const entering = targets.filter(
-      target =>
-        !leaving.has(clipperOfTarget.get(target)) &&
-        (shareChange(target) > SHARE_EPSILON || grows(target, before, after))
-    )
+    const isLeaving = target => leaving.has(clipperOfTarget.get(target))
+    const entering = targets.filter(target => !isLeaving(target) && rises(target))
+    const carriesIn = element =>
+      carriers.get(element).some(target => !isLeaving(target)) &&
+      watchedChange(element) > SHARE_EPSILON
     const isEntering = element =>
-      entering.some(target => target === element || target.contains(element))
+      entering.some(target => target === element || target.contains(element)) || carriesIn(element)
     return new Map(
       ends.filter(([, element]) => isEntering(element)).map(([index, , place]) => [index, place])
     )
