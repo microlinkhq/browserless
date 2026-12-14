@@ -20,6 +20,7 @@ module.exports = (
   if (!document.documentElement) return null
 
   const MIN_OPACITY = 0.05
+  const SHOWN_EPSILON = 0.01
   const OVERLAY_MAX_ALPHA = 0.9
   const OVERLAY_MIN_VIEWPORT_SHARE = 0.5
   const NORMAL_FONT_WEIGHT = 400
@@ -694,31 +695,32 @@ module.exports = (
     return animations
   }
 
-  const isClippedOutNow = element =>
-    createClip({ documentKey, unmasked: unmaskedRoots }, paint).isClippedOut(
-      element,
-      window.getComputedStyle(element),
-      element.getBoundingClientRect()
-    )
+  const shownStateOf = element => {
+    const style = window.getComputedStyle(element)
+    const rect = element.getBoundingClientRect()
+    const clip = createClip({ documentKey, unmasked: unmaskedRoots }, paint)
+    return {
+      opacity: shownThrough(opacityChain(ownOpacity), element),
+      share: clip.placeOf(element, style, rect).share,
+      clippedOut: clip.isClippedOut(element, style, rect)
+    }
+  }
 
-  const isShownNow = element =>
-    shownThrough(opacityChain(ownOpacity), element) >= MIN_OPACITY && !isClippedOutNow(element)
+  const isHidden = ({ opacity, clippedOut }) => opacity < MIN_OPACITY || clippedOut
+
+  const hidesMore = (after, before) =>
+    isHidden(after) &&
+    (after.opacity < before.opacity - SHOWN_EPSILON || after.share < before.share - SHOWN_EPSILON)
 
   const seekAboveWhileShown = root => {
     const restores = []
-    const keepsShown = animation => {
+    const seekUnlessItHides = animation => {
+      const before = shownStateOf(root)
       const restore = seekToEnd([animation])
-      const shown = isShownNow(root)
-      if (shown) restores.push(restore)
-      else restore()
-      return shown
+      if (hidesMore(shownStateOf(root), before)) restore()
+      else restores.push(restore)
     }
-    let pending = animationsAbove(root).filter(isSeekable)
-    while (pending.length) {
-      const rejected = pending.filter(animation => !keepsShown(animation))
-      if (rejected.length === pending.length) break
-      pending = rejected
-    }
+    animationsAbove(root).filter(isSeekable).forEach(seekUnlessItHides)
     return () => restores.forEach(restore => restore())
   }
 

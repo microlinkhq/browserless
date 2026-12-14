@@ -744,6 +744,46 @@ for (const [wiping, growing] of [
   })
 }
 
+test('a faded section revealed mostly clipped by a box that grows its font size is read at that font size by its end, the clip it already had not counting against it', async t => {
+  const revealed = await readAfterReveal(
+    t,
+    `<div class="wrapper" style="height:120px;overflow:hidden;font-size:16px">
+      <div class="faded" style="opacity:0;height:400px;background:#0EA5E9">
+        <h2 style="font-weight:700;font-family:Georgia,serif;font-size:inherit;margin:0">Faded in</h2>
+      </div>
+    </div>`,
+    ({ GROWING, LATER_STEP }) => {
+      document.querySelector('.faded').style.opacity = '1'
+      document.querySelector('.wrapper').animate(GROWING, LATER_STEP)
+    },
+    { GROWING, LATER_STEP }
+  )
+  t.is(revealed.headings.H2?.size, 48)
+})
+
+test('a faded section revealed under a box that half fades as it grows its font size is read at that font size by its end, since it still shows', async t => {
+  const revealed = await readAfterReveal(
+    t,
+    `<div class="wrapper" style="font-size:16px">
+      <div class="faded" style="opacity:0;height:200px;background:#0EA5E9">
+        <h2 style="font-weight:700;font-family:Georgia,serif;font-size:inherit;margin:0">Faded in</h2>
+      </div>
+    </div>`,
+    LATER_STEP => {
+      document.querySelector('.faded').style.opacity = '1'
+      document.querySelector('.wrapper').animate(
+        [
+          { opacity: 1, fontSize: '16px' },
+          { opacity: 0.5, fontSize: '48px' }
+        ],
+        LATER_STEP
+      )
+    },
+    LATER_STEP
+  )
+  t.is(revealed.headings.H2?.size, 48)
+})
+
 test('a panel a track carries in, read as if nothing around it clipped it, is read with a wipe that closes around it by its end at its end, the font size it inherits included', async t => {
   const { page, run } = await openDocument(
     t,
