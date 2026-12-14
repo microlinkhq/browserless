@@ -1114,3 +1114,24 @@ test('a transition that ends during a jump stays finished after the extraction',
   await createBrand.extract(page)
   t.is(await page.evaluate(() => document.getElementById('faded').getAnimations().length), 0)
 })
+
+const COSTLY_FRAMES = `<div id="costly"></div>
+<script>
+  const costly = document.getElementById('costly')
+  let drawn = 0
+  const draw = () => {
+    const startedAt = performance.now()
+    while (performance.now() - startedAt < 20) {}
+    costly.textContent = String(drawn++)
+    requestAnimationFrame(draw)
+  }
+  requestAnimationFrame(draw)
+</script>`
+
+test('a page whose frames are costly still jumps on later screens, since each jump spends a share of the budget', async t => {
+  const { result } = await extractionTime(
+    t,
+    timerRevealPage({ delay: 0, duration: 600, after: COSTLY_FRAMES })
+  )
+  t.true(usageOf(result.colors, REVEALED) > 0, JSON.stringify(result.colors.palette))
+})
