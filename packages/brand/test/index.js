@@ -4917,6 +4917,30 @@ test('a band a script wipes in through its clip path in the middle of the page c
   t.true(usage > 0, String(usage))
 })
 
+const WIPED_CONTENT = {
+  directly: `<div style="height:300px;background:${WIPED}"></div>`,
+  'under a transparent box': `<div><div style="height:300px;background:${WIPED}"></div></div>`
+}
+
+for (const [path, content] of Object.entries(WIPED_CONTENT)) {
+  test(`a band inside a transparent box a script wipes in through its clip path once the screens have passed it counts (${path})`, async t => {
+    const usage = await usageIn(
+      t,
+      `<!doctype html><body style="margin:0;background:#FFFFFF;font:16px Helvetica,sans-serif;color:#111111">
+      ${STYLE_TWEEN_SCRIPT}<p>${LOREM.repeat(3)}</p><div style="height:100vh"></div>
+      <section class="reveal" style="padding:40px"><div class="wipe" style="clip-path:inset(0 100% 0 0)">${content}</div></section>
+      <div style="height:200vh"></div>
+      ${onScrolledInto(
+        '.reveal',
+        "section => tweenStyle(section.querySelector('.wipe'), progress => ({ clipPath: 'inset(0 ' + 100 * (1 - progress) + '% 0 0)' }), { delay: 400, duration: 1000 })"
+      )}
+      </body>`,
+      WIPED
+    )
+    t.true(usage > 0, String(usage))
+  })
+}
+
 const SCRIPT_REVEALS = {
   'split lines set solid, with glyphs taller than their line box': {
     hex: '#0F766E',

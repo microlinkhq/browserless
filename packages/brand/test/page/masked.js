@@ -319,3 +319,19 @@ test('what a section with hidden content holds inside a collapsed box is not a m
     [['#7C3AED', true]]
   )
 })
+
+test('the content of a box whose own clip path shows nothing is wiped with it, the content of a collapsed box is not', async t => {
+  const layers = await layersOf(
+    t,
+    `<div style="clip-path:inset(0 100% 0 0)"><div><div style="height:200px;background:#0EA5E9"></div></div></div>
+    <div style="overflow:hidden;height:0"><div style="height:200px;background:#7C3AED"></div></div>`
+  )
+  t.deepEqual(
+    layers.map(({ hex, masked, wiped }) => [hex, masked, Boolean(wiped)]),
+    [
+      [null, true, true],
+      ['#0EA5E9', true, true],
+      ['#7C3AED', true, false]
+    ]
+  )
+})

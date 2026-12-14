@@ -639,7 +639,7 @@ module.exports = (
     if (background || root) addLayer(rect, background, element, { root, masked: place })
   }
 
-  const recordCollapsed = clipper => {
+  const recordCollapsed = (clipper, { wiped = false } = {}) => {
     const acceptNode = node =>
       isSkipped(node) || escapesClipper(node, clipper) || !isOpaqueEnough(node)
         ? window.NodeFilter.FILTER_REJECT
@@ -654,7 +654,7 @@ module.exports = (
     ) {
       const rect = box.getBoundingClientRect()
       if (rect.width > 0 && rect.height > 0) {
-        recordMasked(box, rect, placeOf(box, window.getComputedStyle(box), rect))
+        recordMasked(box, rect, { ...placeOf(box, window.getComputedStyle(box), rect), wiped })
       }
     }
   }
@@ -662,7 +662,7 @@ module.exports = (
   const recordWiped = node => {
     const rect = node.getBoundingClientRect()
     recordMasked(node, rect, { ...placeOf(node, window.getComputedStyle(node), rect), wiped: true })
-    recordCollapsed(node)
+    recordCollapsed(node, { wiped: true })
   }
 
   const headingAround = root => root.parentElement?.closest('h1, h2, h3, h4') ?? null
