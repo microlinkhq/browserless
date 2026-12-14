@@ -3,6 +3,10 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [15.1.3](https://github.com/microlinkhq/browserless/compare/v15.1.2...v15.1.3) (2026-12-14)
+
+**Note:** Version bump only for package @browserless/agent
+
 ## [15.1.2](https://github.com/microlinkhq/browserless/compare/v15.1.1...v15.1.2) (2026-12-14)
 
 **Note:** Version bump only for package @browserless/agent

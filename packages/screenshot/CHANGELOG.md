@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [15.1.3](https://github.com/microlinkhq/browserless/compare/v15.1.2...v15.1.3) (2026-12-14)
+
+### Bug Fixes
+
+* **screenshot:** keep animations disabled on the prettified page ([#1127](https://github.com/microlinkhq/browserless/issues/1127)) ([63849e0](https://github.com/microlinkhq/browserless/commit/63849e086019009f7d4beeb9a2dd3ef580c5d168)), closes [#1089](https://github.com/microlinkhq/browserless/issues/1089)
+
 ## [15.1.2](https://github.com/microlinkhq/browserless/compare/v15.1.1...v15.1.2) (2026-12-14)
 
 **Note:** Version bump only for package @browserless/screenshot
