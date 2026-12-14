@@ -154,7 +154,7 @@ const observeReveals = (layers, screens, late, lateScrollY = 0) => {
   const observe = (index, opacity, share, box) => {
     if (layers[index].masked && share < MIN_UNMASKED_SHARE) return
     opacities[index] = Math.max(opacities[index], opacity)
-    if (layers[index].masked) seen.offer(index, share, box)
+    seen.offer(index, share, box)
   }
   for (const screen of screens) {
     for (const [
