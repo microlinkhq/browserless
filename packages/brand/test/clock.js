@@ -1095,3 +1095,22 @@ test('a CSS animation the page drops during a jump stays dropped after the extra
   await createBrand.extract(page)
   t.is(await page.evaluate(() => document.getElementById('dropped').getAnimations().length), 0)
 })
+
+const shortTransitionPage = timerRevealPage({
+  after: `<div id="faded" style="width:20px;height:20px;background:#111111;transition:opacity .2s"></div>
+  <script>
+    new IntersectionObserver(([entry], observer) => {
+      if (!entry.isIntersecting) return
+      observer.disconnect()
+      setTimeout(() => (document.getElementById('faded').style.opacity = '0.5'), 100)
+    }).observe(document.querySelector('.reveal'))
+  </script>`
+})
+
+test('a transition that ends during a jump stays finished after the extraction', async t => {
+  const { page } = await openPage(t)
+  await createBrand.installClock(page)
+  await page.goto(await servePage(t, shortTransitionPage))
+  await createBrand.extract(page)
+  t.is(await page.evaluate(() => document.getElementById('faded').getAnimations().length), 0)
+})

@@ -255,18 +255,18 @@ const measureScreen = async (
     ...maskedOutOfView
   ]
   const { ends } = endCandidates.length ? seekEnds(endCandidates) : NOTHING_SEEKED
-  const endOf = (index, share) => {
+  const endOf = index => {
     const end = ends.get(index)
-    return end && end.share > share
+    return end
       ? [end.box.left, end.box.top, end.box.right, end.box.bottom, end.share, end.opacity]
       : null
   }
   for (const [index, , entry] of maskedInView) {
-    const end = endOf(index, entry[8])
+    const end = endOf(index)
     if (end) entry.push(...end)
   }
   for (const [index, element] of maskedOutOfView) {
-    rects.push([index, 0, 0, 0, 0, ...livePaint(element), 0, ...(endOf(index, 0) ?? [])])
+    rects.push([index, 0, 0, 0, 0, ...livePaint(element), 0, ...(endOf(index) ?? [])])
   }
   return {
     before,
