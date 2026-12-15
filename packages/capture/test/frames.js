@@ -651,6 +651,25 @@ test('an abort during a frame write the encoder does not read rejects without wa
   )
 })
 
+test('a failed frame does not wait for an encoder that does not exit', async t => {
+  const hang = path.join(path.dirname(test.ffmpegPath), 'hang-failed-frame')
+  await fs.writeFile(hang, '#!/bin/sh\nexec sleep 30\n', { mode: 0o755 })
+  const page = createPage({ renders: () => Promise.reject(new Error('screenshot failed')) })
+  const capture = createFramesCapture({ goto: createGoto() })
+  await t.throwsAsync(
+    () =>
+      rejectIfRunning(
+        capture(page)('https://example.com', {
+          duration: 100,
+          fps: 50,
+          ffmpegPath: hang
+        }),
+        2500
+      ),
+    { message: 'screenshot failed' }
+  )
+})
+
 test('an abort while the encoder flushes rejects the capture', async t => {
   const lingering = path.join(path.dirname(test.ffmpegPath), 'lingering')
   await fs.writeFile(lingering, '#!/bin/sh\ncat\nexec sleep 0.5\n', { mode: 0o755 })
