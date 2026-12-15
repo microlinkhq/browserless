@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [16.1.0](https://github.com/microlinkhq/browserless/compare/v16.0.0...v16.1.0) (2026-12-15)
+
+### Features
+
+* **brand:** follow scroll reveals that move content or grow a clip ([#1128](https://github.com/microlinkhq/browserless/issues/1128)) ([61af105](https://github.com/microlinkhq/browserless/commit/61af1057e28712bb5b7c2f6e9ca1a40a48a8941c)), references [#1123](https://github.com/microlinkhq/browserless/issues/1123)
+
 ## [16.0.0](https://github.com/microlinkhq/browserless/compare/v15.1.3...v16.0.0) (2026-12-14)
 
 **Note:** Version bump only for package @browserless/capture
