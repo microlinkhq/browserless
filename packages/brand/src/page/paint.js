@@ -180,9 +180,11 @@ module.exports = function createPaint () {
     )
   }
 
+  const isFilteredOut = style => filterOpacity(style.filter) < MIN_PSEUDO_OPACITY
+
   const removesPaint = (style, width, height) =>
     isClippedToNothing(style, width, height) ||
-    filterOpacity(style.filter) < MIN_PSEUDO_OPACITY ||
+    isFilteredOut(style) ||
     isMaskedOut(style.maskImage ?? style.webkitMaskImage ?? 'none')
 
   const isPainted = style =>
@@ -715,6 +717,7 @@ module.exports = function createPaint () {
     removesPaint,
     filterOpacity,
     isMaskedOut,
+    isFilteredOut,
     lengthIn,
     lengthTokens,
     parentOf,

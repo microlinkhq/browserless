@@ -835,6 +835,13 @@ test('a faded section revealed under a box whose CSS animation fades it out as i
 for (const [ending, style, from, to, size] of [
   ['fades it out through a filter', '', { filter: 'opacity(1)' }, { filter: 'opacity(0)' }, 16],
   [
+    'fades it nearly out through a filter',
+    '',
+    { filter: 'opacity(1)' },
+    { filter: 'opacity(0.07)' },
+    16
+  ],
+  [
     'masks it out',
     '',
     { maskImage: 'none' },
