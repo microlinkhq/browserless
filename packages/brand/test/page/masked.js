@@ -993,9 +993,15 @@ for (const [where, inside, host] of [
   })
 }
 
-for (const [hiding, hidden] of [
-  ['visibility: hidden', 'visibility:hidden'],
-  ['a box with no opacity', 'opacity:0']
+const LARGE_TEXT = 'position:absolute;top:0;left:0;font:100px Arial'
+
+for (const [hiding, hiddenText] of [
+  ['visibility: hidden', `<span style="${LARGE_TEXT};visibility:hidden">Hidden</span>`],
+  ['a box with no opacity', `<span style="${LARGE_TEXT};opacity:0">Hidden</span>`],
+  [
+    'visibility: hidden on a box with no box of its own',
+    `<span style="${LARGE_TEXT}"><span style="display:contents;visibility:hidden">Hidden</span></span>`
+  ]
 ]) {
   test(`a faded section holding a control, revealed under a box that shrinks it past reading, is read as it shows though large text hidden by ${hiding} overflows it`, async t => {
     const revealed = await readAfterReveal(
@@ -1003,7 +1009,7 @@ for (const [hiding, hidden] of [
       `<div class="wrapper">
         <div class="faded" style="opacity:0;height:20px;position:relative">
           <button aria-label="Buy" style="${BUTTON};width:120px;height:40px"></button>
-          <span style="position:absolute;top:0;left:0;font:100px Arial;${hidden}">Hidden</span>
+          ${hiddenText}
         </div>
       </div>`,
       ({ LATER_STEP }) => {
@@ -1018,30 +1024,75 @@ for (const [hiding, hidden] of [
   })
 }
 
-test('a faded section whose own animation ends with no height, with text right inside an open shadow tree, revealed under a box that grows its font size is read at that end', async t => {
-  const revealed = await readAfterReveal(
-    t,
-    `<div class="wrapper" style="font-size:16px">
-      <div class="faded" style="opacity:0;height:200px;background:#0EA5E9">
-        <div class="host"></div>
-        <h2 style="font-weight:700;font-family:Georgia,serif;font-size:inherit;margin:0">Faded in</h2>
+for (const [shown, shadow] of [
+  ['text', 'Note'],
+  ['a slot showing its fallback', '<slot>Note</slot>']
+]) {
+  test(`a faded section whose own animation ends with no height, with ${shown} right inside an open shadow tree, revealed under a box that grows its font size is read at that end`, async t => {
+    const revealed = await readAfterReveal(
+      t,
+      `<div class="wrapper" style="font-size:16px">
+        <div class="faded" style="opacity:0;height:200px;background:#0EA5E9">
+          <div class="host"></div>
+          <h2 style="font-weight:700;font-family:Georgia,serif;font-size:inherit;margin:0">Faded in</h2>
+        </div>
       </div>
-    </div>
-    <script>
-      document.querySelector('.host').attachShadow({ mode: 'open' }).textContent = 'Note'
-    </script>`,
-    ({ LATER_STEP }) => {
-      const faded = document.querySelector('.faded')
-      faded.style.opacity = '1'
-      faded.animate([{ height: '200px' }, { height: '0px' }], LATER_STEP)
-      document
-        .querySelector('.wrapper')
-        .animate([{ fontSize: '16px' }, { fontSize: '48px' }], LATER_STEP)
-    },
-    { LATER_STEP }
-  )
-  t.is(revealed.headings.H2?.size, 48)
-})
+      <script>
+        document.querySelector('.host').attachShadow({ mode: 'open' }).innerHTML = '${shadow}'
+      </script>`,
+      ({ LATER_STEP }) => {
+        const faded = document.querySelector('.faded')
+        faded.style.opacity = '1'
+        faded.animate([{ height: '200px' }, { height: '0px' }], LATER_STEP)
+        document
+          .querySelector('.wrapper')
+          .animate([{ fontSize: '16px' }, { fontSize: '48px' }], LATER_STEP)
+      },
+      { LATER_STEP }
+    )
+    t.is(revealed.headings.H2?.size, 48)
+  })
+}
+
+for (const [holder, inside, shadow] of [
+  [
+    'a box with no box of its own',
+    '<h2 style="font-weight:700;font-family:Georgia,serif;font-size:inherit;margin:0"><span style="display:contents">Faded in</span></h2>',
+    ''
+  ],
+  [
+    'a slot showing its fallback',
+    '<div class="host"></div>',
+    '<h2 style="font-weight:700;font-family:Georgia,serif;font-size:inherit;margin:0"><slot>Faded in</slot></h2>'
+  ]
+]) {
+  test(`a faded section whose own animation ends with no height, its text inside ${holder}, revealed under a box that shrinks to nothing as it grows its font size is read as it shows`, async t => {
+    const revealed = await readAfterReveal(
+      t,
+      `<div class="wrapper" style="font-size:16px">
+        <div class="faded" style="opacity:0;height:200px;background:#0EA5E9">${inside}</div>
+      </div>
+      <script>
+        const host = document.querySelector('.host')
+        if (host) host.attachShadow({ mode: 'open' }).innerHTML = ${JSON.stringify(shadow)}
+      </script>`,
+      ({ LATER_STEP }) => {
+        const faded = document.querySelector('.faded')
+        faded.style.opacity = '1'
+        faded.animate([{ height: '200px' }, { height: '0px' }], LATER_STEP)
+        document.querySelector('.wrapper').animate(
+          [
+            { transform: 'scale(1)', fontSize: '16px' },
+            { transform: 'scale(0)', fontSize: '48px' }
+          ],
+          LATER_STEP
+        )
+      },
+      { LATER_STEP }
+    )
+    t.is(revealed.headings.H2?.size, 16)
+  })
+}
 
 test('a faded section whose own animation ends with no height is judged by its box alone once its readable text sits past the text scan limit', async t => {
   const revealed = await readAfterReveal(

@@ -172,11 +172,21 @@ module.exports = (
     }
   }
 
-  const isTextShown = node =>
-    (node.parentElement ?? node.parentNode.host).checkVisibility({
-      visibilityProperty: true,
-      opacityProperty: true
-    })
+  const flatParentOf = node => node.parentElement ?? node.parentNode.host
+
+  const boxedAncestorOf = element => {
+    let boxed = element
+    while (isBoxless(window.getComputedStyle(boxed))) boxed = flatParentOf(boxed)
+    return boxed
+  }
+
+  const isTextShown = node => {
+    const parent = flatParentOf(node)
+    return (
+      window.getComputedStyle(parent).visibility === 'visible' &&
+      boxedAncestorOf(parent).checkVisibility({ opacityProperty: true })
+    )
+  }
 
   const hasReadableText = element => {
     const range = document.createRange()
