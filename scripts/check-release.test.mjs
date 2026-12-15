@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { findStalePins, forcePublishOf, loadPackageGraph } from './check-release.mjs'
+import { findPrivateScopes, findStalePins, forcePublishOf, loadPackageGraph } from './check-release.mjs'
 
 const fixtures = mkdtempSync(join(tmpdir(), 'check-release-'))
 after(() => rmSync(fixtures, { recursive: true, force: true }))
@@ -21,7 +21,7 @@ const createWorkspace = async packages => {
   writeJson(join(root, 'package.json'), { name: 'root', private: true })
   writeJson(join(root, 'lerna.json'), { version: '1.0.0', packages: ['packages/*'] })
   for (const [name, manifest] of Object.entries(packages)) {
-    writeJson(join(root, 'packages', name, 'package.json'), { name, version: '1.0.0', ...manifest })
+    writeJson(join(root, 'packages', name.replace('/', '-'), 'package.json'), { name, version: '1.0.0', ...manifest })
   }
   return loadPackageGraph(root)
 }
@@ -116,4 +116,21 @@ test('force-publish is read from the release script', () => {
   assert.equal(forcePublishOf('lerna publish --force-publish core,pdf --yes'), 'core,pdf')
   assert.equal(forcePublishOf('lerna publish --yes --force-publisher'), undefined)
   assert.equal(forcePublishOf('lerna publish --yes --sort'), undefined)
+})
+
+test('a scoped package without public access is reported', async () => {
+  const graph = await createWorkspace({ '@scope/new': {} })
+  assert.deepEqual(findPrivateScopes(graph), [
+    '@scope/new has no publishConfig.access "public", so its first publish fails with E402'
+  ])
+})
+
+test('a scoped package with public access passes', async () => {
+  const graph = await createWorkspace({ '@scope/new': { publishConfig: { access: 'public' } } })
+  assert.deepEqual(findPrivateScopes(graph), [])
+})
+
+test('unscoped and private packages need no access field', async () => {
+  const graph = await createWorkspace({ plain: {}, '@scope/internal': { private: true } })
+  assert.deepEqual(findPrivateScopes(graph), [])
 })

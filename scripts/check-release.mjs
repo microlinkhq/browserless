@@ -15,6 +15,16 @@ const isPin = spec => {
   return WORKSPACE_EXACT_RANGES.includes(range) || EXACT_VERSION.test(range)
 }
 
+const PUBLIC_ACCESS = 'public'
+
+const isScoped = name => name.startsWith('@')
+
+export const findPrivateScopes = graph =>
+  [...graph.values()]
+    .map(node => node.pkg)
+    .filter(pkg => !pkg.private && isScoped(pkg.name) && pkg.get('publishConfig')?.access !== PUBLIC_ACCESS)
+    .map(pkg => `${pkg.name} has no publishConfig.access "${PUBLIC_ACCESS}", so its first publish fails with E402`)
+
 const isFlag = arg => arg === undefined || arg.startsWith('-')
 
 export const forcePublishOf = releaseScript => {
@@ -69,6 +79,12 @@ const main = async root => {
   const { scripts } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
   const graph = await loadPackageGraph(root)
   const stalePins = findStalePins(graph, forcePublishOf(scripts.release))
+  const privateScopes = findPrivateScopes(graph)
+
+  if (privateScopes.length > 0) {
+    console.error(privateScopes.join('\n'))
+    process.exit(1)
+  }
 
   if (stalePins.length > 0) {
     console.error(stalePins.join('\n'))
