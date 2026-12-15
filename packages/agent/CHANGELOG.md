@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [16.1.2](https://github.com/microlinkhq/browserless/compare/v16.1.1...v16.1.2) (2026-12-15)
+
+### Bug Fixes
+
+* click verified points instead of tripping puppeteer 26.2's shadow host coverage check ([#1134](https://github.com/microlinkhq/browserless/issues/1134)) ([5a04ad6](https://github.com/microlinkhq/browserless/commit/5a04ad6dee5f4e2dab7e54c12dc3e754cea78f5b)), closes [#1133](https://github.com/microlinkhq/browserless/issues/1133), references [#15927](https://github.com/microlinkhq/browserless/issues/15927)
+
 ## [16.1.1](https://github.com/microlinkhq/browserless/compare/v16.1.0...v16.1.1) (2026-12-15)
 
 **Note:** Version bump only for package @browserless/agent
