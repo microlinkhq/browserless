@@ -9,7 +9,7 @@ const isHitOnOwnShadowHost = async element => {
       const paintsOverlay = host =>
         ['::before', '::after'].some(pseudo => {
           const { content, position } = window.getComputedStyle(host, pseudo)
-          return !['none', 'normal'].includes(content) && position !== 'static'
+          return content !== 'none' && position !== 'static'
         })
       const root = element.getRootNode()
       const hit = root.elementFromPoint(x, y)
