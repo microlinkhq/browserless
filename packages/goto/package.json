@@ -56,6 +56,9 @@
     "scripts",
     "src"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "postinstall": "node scripts/postinstall",
     "test": "ava"
