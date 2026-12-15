@@ -95,27 +95,36 @@ test('a frame interval longer than a timer can hold takes one frame and waits', 
   t.is(shots, 1)
 })
 
+const writeEncoder = async (name, script) => {
+  const encoderPath = path.join(path.dirname(test.ffmpegPath), name)
+  await fs.writeFile(encoderPath, `#!/bin/sh\n${script}\n`, { mode: 0o755 })
+  return encoderPath
+}
+
+const writeHangingEncoder = name => writeEncoder(name, 'exec sleep 30')
+
+const settlesWithin = async (work, ms) => {
+  const startedAt = Date.now()
+  await work.catch(error => error)
+  return Date.now() - startedAt < ms
+}
+
 test('a failed navigation does not wait for an encoder that does not exit', async t => {
-  const hang = path.join(path.dirname(test.ffmpegPath), 'hang')
-  await fs.writeFile(hang, '#!/bin/sh\nexec sleep 30\n', { mode: 0o755 })
+  const hang = await writeHangingEncoder('hang')
   const goto = createGoto(() => {
     throw new Error('navigation failed')
   })
-  const startedAt = Date.now()
-  await t.throwsAsync(
-    createScreenshotCapture({ goto })(createShootingPage(() => FRAME))(URL, {
-      duration: 100,
-      fps: 20,
-      ffmpegPath: hang
-    }),
-    { message: 'navigation failed' }
-  )
-  t.true(Date.now() - startedAt < 2000)
+  const work = createScreenshotCapture({ goto })(createShootingPage(() => FRAME))(URL, {
+    duration: 100,
+    fps: 20,
+    ffmpegPath: hang
+  })
+  t.true(await settlesWithin(work, 2000))
+  await t.throwsAsync(work, { message: 'navigation failed' })
 })
 
 test('an encoder that takes over a second to finish still delivers the video', async t => {
-  const lingering = path.join(path.dirname(test.ffmpegPath), 'lingering')
-  await fs.writeFile(lingering, '#!/bin/sh\ncat\nexec sleep 1.2\n', { mode: 0o755 })
+  const lingering = await writeEncoder('lingering', 'cat\nexec sleep 1.2')
   const video = await capture(
     createShootingPage(() => FRAME),
     { ffmpegPath: lingering }
@@ -124,18 +133,6 @@ test('an encoder that takes over a second to finish still delivers the video', a
 })
 
 const LARGE_FRAME = Buffer.alloc(512 * 1024)
-
-const writeHangingEncoder = async name => {
-  const hang = path.join(path.dirname(test.ffmpegPath), name)
-  await fs.writeFile(hang, '#!/bin/sh\nexec sleep 30\n', { mode: 0o755 })
-  return hang
-}
-
-const settlesWithin = async (work, ms) => {
-  const startedAt = Date.now()
-  await work.catch(error => error)
-  return Date.now() - startedAt < ms
-}
 
 test('an encoder that stops reading fails the capture instead of crashing the process', async t => {
   const hang = await writeHangingEncoder('hang-reading')
