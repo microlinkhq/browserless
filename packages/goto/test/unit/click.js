@@ -30,16 +30,33 @@ const SHADOW_COMPONENTS = `<script>
   )})
   define('x-static-after', ${styledButton(':host::after { content: " >" }')})
   define('x-empty-after', ${styledButton(':host::after { position: fixed; inset: 0 }')})
+  define('x-underline', ${styledButton(
+    ':host { position: relative; display: inline-block } :host::after { content: ""; position: absolute; left: 0; right: 0; bottom: -6px; height: 2px }'
+  )})
+  define('x-pointer-button', ${styledButton('button { pointer-events: auto }')})
+  define('x-outer-cover', ${styledButton('')})
   define('x-covered', '<button onclick="${COUNT_CLICKS}">Hidden</button><div style="position:fixed;inset:0"></div>')
+  customElements.define('x-adopted', class extends HTMLElement {
+    constructor () {
+      super()
+      const sheet = new CSSStyleSheet()
+      sheet.replaceSync('button { outline: 3px solid rgb(1, 2, 3) }')
+      const root = this.attachShadow({ mode: 'open' })
+      root.adoptedStyleSheets = [sheet]
+      root.innerHTML = '<button onclick="${COUNT_CLICKS}"><slot></slot></button>'
+    }
+  })
 </script>`
 
 const OVERLAY = '<div style="position:fixed;inset:0"></div>'
 
-const click = async (t, body, selector) => {
+const click = async (t, body, selector, inspect) => {
   const browserless = await getBrowserContext(t)
   const url = await runServer(t, ({ res }) => {
     res.setHeader('content-type', 'text/html; charset=utf-8')
-    res.end(`<html><body>${SHADOW_COMPONENTS}${body}</body></html>`)
+    res.end(
+      `<html><head><style>x-outer-cover::after { content: ''; position: fixed; inset: 0 }</style></head><body>${SHADOW_COMPONENTS}${body}</body></html>`
+    )
   })
   const run = browserless.withPage((page, goto) => async () => {
     await goto(page, { url, adblock: false })
@@ -47,7 +64,8 @@ const click = async (t, body, selector) => {
       () => null,
       error => error.message
     )
-    return { error, clicks: await page.evaluate(() => window.__clicks || 0) }
+    const clicks = await page.evaluate(() => window.__clicks || 0)
+    return inspect ? { error, clicks, inspected: await page.evaluate(inspect) } : { error, clicks }
   })
   return run()
 }
@@ -96,7 +114,7 @@ test('does not click a shadow button covered by an overlay inside its shadow roo
   t.regex(error, /^Node is covered by <div>/)
 })
 
-for (const host of ['x-after-cover', 'x-before-cover']) {
+for (const host of ['x-after-cover', 'x-before-cover', 'x-outer-cover']) {
   test(`does not click a shadow button its host covers with a positioned pseudo-element: ${host}`, async t => {
     const { error, clicks } = await click(t, `<${host}>Sign in</${host}>`, `${host} >>> button`)
     t.is(clicks, 0)
@@ -104,14 +122,29 @@ for (const host of ['x-after-cover', 'x-before-cover']) {
   })
 }
 
-for (const host of ['x-static-after', 'x-empty-after']) {
-  test(`clicks a slotted shadow button whose host pseudo-element paints no overlay: ${host}`, async t => {
+for (const host of ['x-static-after', 'x-empty-after', 'x-underline', 'x-pointer-button']) {
+  test(`clicks a slotted shadow button whose host pseudo-element is not at the click point: ${host}`, async t => {
     t.deepEqual(await click(t, `<${host}>Sign in</${host}>`, `${host} >>> button`), {
       error: null,
       clicks: 1
     })
   })
 }
+
+test('leaves the shadow root adopted style sheets as they were', async t => {
+  const inspect = () => {
+    const root = document.querySelector('x-adopted').shadowRoot
+    return {
+      sheets: root.adoptedStyleSheets.length,
+      outline: window.getComputedStyle(root.querySelector('button')).outlineColor
+    }
+  }
+  t.deepEqual(await click(t, '<x-adopted>Sign in</x-adopted>', 'x-adopted >>> button', inspect), {
+    error: null,
+    clicks: 1,
+    inspected: { sheets: 1, outline: 'rgb(1, 2, 3)' }
+  })
+})
 
 test('rejects a missing selector with the original click error', async t => {
   const { error, clicks } = await click(t, '', '#missing')

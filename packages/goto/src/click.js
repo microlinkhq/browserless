@@ -2,24 +2,35 @@
 
 const SKIP_COVERAGE_CHECK = { checkCoverage: false }
 
+const ONLY_HOST_PSEUDO_ELEMENTS_HIT = `
+  :host, slot { pointer-events: none !important }
+  :host::before, :host::after { pointer-events: auto !important }
+`
+
 const isHitOnOwnShadowHost = async element => {
   const { x, y } = await element.clickablePoint()
   return element.evaluate(
-    (element, x, y) => {
-      const paintsOverlay = host =>
-        ['::before', '::after'].some(pseudo => {
-          const { content, position } = window.getComputedStyle(host, pseudo)
-          return content !== 'none' && position !== 'static'
-        })
-      const root = element.getRootNode()
-      const hit = root.elementFromPoint(x, y)
-      for (let host = root.host; host; host = host.getRootNode().host) {
-        if (host === hit) return !paintsOverlay(host)
+    (element, x, y, onlyHostPseudoElementsHit) => {
+      const isHostPseudoElementAt = shadowRoot => {
+        const sheet = new window.CSSStyleSheet()
+        sheet.replaceSync(onlyHostPseudoElementsHit)
+        const sheets = [...shadowRoot.adoptedStyleSheets]
+        shadowRoot.adoptedStyleSheets = [...sheets, sheet]
+        try {
+          return shadowRoot.elementFromPoint(x, y) === shadowRoot.host
+        } finally {
+          shadowRoot.adoptedStyleSheets = sheets
+        }
+      }
+      const hit = element.getRootNode().elementFromPoint(x, y)
+      for (let root = element.getRootNode(); root.host; root = root.host.getRootNode()) {
+        if (root.host === hit) return !isHostPseudoElementAt(root)
       }
       return false
     },
     x,
-    y
+    y,
+    ONLY_HOST_PSEUDO_ELEMENTS_HIT
   )
 }
 
