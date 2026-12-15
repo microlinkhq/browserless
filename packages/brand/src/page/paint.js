@@ -113,7 +113,8 @@ module.exports = function createPaint () {
   const UNCLIPPED_INSET = /^inset\(0(?:px|%)?(?: 0(?:px|%)?){0,3}(?: round [^)]*)?\)$/
   const ZERO_RADIUS_SHAPE = /^(?:circle|ellipse)\((?:0(?:px|%)?\b(?!\.))/
   const INSET_SHAPE = /^inset\((.*?)(?:\s+round\b.*)?\)$/
-  const HIDDEN_RECT_CLIP = /^rect\(0px,? 0px,? 0px,? 0px\)$/
+  const LEGACY_CLIP_RECT = /^rect\(([^,\s]+),?\s*([^,\s]+),?\s*([^,\s]+),?\s*([^,\s]+)\)$/
+  const MIN_CLIP_SPAN = 1
   const FILTER_OPACITY = /opacity\(([\d.]+)(%?)\)/g
   const TRANSPARENT_COLOR = /^(?:transparent|rgba\([^)]*,\s*0\)|#[\da-f]{6}00)$/i
   const PERCENT = 100
@@ -154,9 +155,15 @@ module.exports = function createPaint () {
     )
   }
 
-  const isLegacyClippedToNothing = style =>
-    (style.position === 'absolute' || style.position === 'fixed') &&
-    HIDDEN_RECT_CLIP.test(style.clip)
+  const clipSpan = (from, to) => parseFloat(to) - parseFloat(from)
+
+  const isLegacyClippedToNothing = style => {
+    if (style.position !== 'absolute' && style.position !== 'fixed') return false
+    const edges = LEGACY_CLIP_RECT.exec(style.clip)
+    if (!edges) return false
+    const [, top, right, bottom, left] = edges
+    return clipSpan(left, right) < MIN_CLIP_SPAN || clipSpan(top, bottom) < MIN_CLIP_SPAN
+  }
 
   const isClippedToNothing = (style, width, height) =>
     ZERO_RADIUS_SHAPE.test(style.clipPath) ||

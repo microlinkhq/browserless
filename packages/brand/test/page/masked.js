@@ -855,6 +855,34 @@ for (const [ending, style, from, to, size] of [
     { clip: 'rect(0px, 0px, 0px, 0px)' },
     16
   ],
+  [
+    'closes its legacy clip from the side',
+    'position:absolute;width:400px',
+    { clip: 'rect(0px, 400px, 200px, 0px)' },
+    { clip: 'rect(0px, 0px, 200px, 0px)' },
+    16
+  ],
+  [
+    'closes its legacy clip from below',
+    'position:absolute;width:400px',
+    { clip: 'rect(0px, 400px, 200px, 0px)' },
+    { clip: 'rect(0px, 400px, 0px, 0px)' },
+    16
+  ],
+  [
+    'opens its legacy clip to its own edges',
+    'position:absolute;width:400px',
+    { clip: 'rect(0px, 400px, 200px, 0px)' },
+    { clip: 'rect(0px, auto, auto, 0px)' },
+    48
+  ],
+  [
+    'narrows its legacy clip, still open',
+    'position:absolute;width:400px',
+    { clip: 'rect(0px, 400px, 200px, 0px)' },
+    { clip: 'rect(0px, 200px, 200px, 0px)' },
+    48
+  ],
   ['shrinks it to nothing', '', { transform: 'scale(1)' }, { transform: 'scale(0)' }, 16],
   ['fades out with no box of its own', 'display:contents', { opacity: 1 }, { opacity: 0 }, 48]
 ]) {
@@ -881,6 +909,28 @@ for (const [ending, style, from, to, size] of [
     t.is(revealed.headings.H2?.size, size)
   })
 }
+
+test('a faded section revealed under a box whose legacy clip closes linearly as it grows its font size is read at 16px, the clip nearly closed where the read stops it', async t => {
+  const revealed = await readAfterReveal(
+    t,
+    `<div class="wrapper" style="font-size:16px;position:absolute;width:400px">
+      <div class="faded" style="opacity:0;height:200px;background:#0EA5E9">
+        <h2 style="font-weight:700;font-family:Georgia,serif;font-size:inherit;margin:0">Faded in</h2>
+      </div>
+    </div>`,
+    () => {
+      document.querySelector('.faded').style.opacity = '1'
+      document.querySelector('.wrapper').animate(
+        [
+          { clip: 'rect(0px, 400px, 200px, 0px)', fontSize: '16px' },
+          { clip: 'rect(0px, 0px, 0px, 0px)', fontSize: '48px' }
+        ],
+        { duration: 1000, delay: 3000, fill: 'forwards', easing: 'linear' }
+      )
+    }
+  )
+  t.is(revealed.headings.H2?.size, 16)
+})
 
 test('a panel a track carries in, read as if nothing around it clipped it, is read with a filtered CSS wipe that closes around it by its end at its end, the font size it inherits included', async t => {
   const { page, run } = await openDocument(
