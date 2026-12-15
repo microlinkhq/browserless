@@ -7,6 +7,7 @@ const { BlockedError, StaleDecisionError } = require('./errors')
 const { setTimeout: sleep } = require('node:timers/promises')
 
 const KEYBOARD_TARGET = { focused: true }
+const RUNTIME_CHECKS_COVERAGE = { checkCoverage: false }
 const SETTLE_LIMITS = { autocompleteMs: 200, defaultMs: 50, minFrames: 2 }
 const OUTLINE_LIMITS = { characters: 60000, text: 80, attribute: 80, siblings: 3 }
 const NAVIGATION_LIMIT_MS = 1500
@@ -107,7 +108,7 @@ const input = async (page, state, action, text) => {
     } else if (action.kind === 'click') {
       const point = await inPage(page, 'clickLabelIfCovered', action.node)
       if (point) await page.mouse.click(point.x, point.y)
-      else await element.click()
+      else await element.click(RUNTIME_CHECKS_COVERAGE)
     } else throw new TypeError('Unknown observed action.')
   } catch (error) {
     if (isTargetGone(error)) throw new StaleDecisionError()
