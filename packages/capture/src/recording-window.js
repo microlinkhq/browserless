@@ -2,28 +2,40 @@
 
 const { setTimeout: delay } = require('timers/promises')
 
-const { NOOP } = require('./constants')
+const { NOOP, toTimerDelay } = require('./constants')
 
-module.exports = async ({ duration, onStarted, untilLoaded = false, start, stop }) => {
+module.exports = async ({
+  duration,
+  onStarted,
+  onFailure = NOOP,
+  untilLoaded = false,
+  start,
+  stop
+}) => {
   const recordingWindow = new AbortController()
   let failure
+  const fail = error => {
+    if (failure !== undefined) return
+    failure = error
+    onFailure(error)
+  }
   let navigation = Promise.resolve()
 
   try {
     await start()
     navigation = Promise.resolve(onStarted?.()).catch(error => {
-      failure ??= error
+      fail(error)
       recordingWindow.abort()
     })
-    await delay(duration, undefined, { signal: recordingWindow.signal }).catch(NOOP)
+    await delay(toTimerDelay(duration), undefined, { signal: recordingWindow.signal }).catch(NOOP)
     if (untilLoaded) await navigation
   } catch (error) {
-    failure ??= error
+    fail(error)
   } finally {
     try {
       await stop()
     } catch (error) {
-      failure ??= error
+      fail(error)
     }
   }
 

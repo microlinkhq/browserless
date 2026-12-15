@@ -3,7 +3,7 @@
 const { spawn } = require('child_process')
 
 const { DEFAULT_ENCODER_BY_CONTAINER, ENCODER_PROFILES } = require('./encoders')
-const { normalizeType } = require('../constants')
+const { normalizeType, toTimerDelay } = require('../constants')
 
 const FFMPEG_PATH = process.env.FFMPEG_PATH || 'ffmpeg'
 
@@ -93,12 +93,19 @@ const spawnFfmpeg = ({ ffmpegPath = FFMPEG_PATH, args, timeout }) => {
   ffmpeg.stderr.on('data', chunk => (stderr += chunk.toString()))
   ffmpeg.stdin.on('error', () => {})
 
+  let kill
   const output = new Promise((resolve, reject) => {
+    const killWith = error => {
+      clearTimeout(timer)
+      ffmpeg.kill('SIGKILL')
+      reject(error)
+    }
+    kill = () => killWith(new Error('ffmpeg was killed'))
     const timer = timeout
-      ? setTimeout(() => {
-        ffmpeg.kill('SIGKILL')
-        reject(new Error(`ffmpeg did not finish within ${timeout}ms`))
-      }, timeout)
+      ? setTimeout(
+        () => killWith(new Error(`ffmpeg did not finish within ${timeout}ms`)),
+        toTimerDelay(timeout)
+      )
       : null
     timer?.unref()
 
@@ -118,7 +125,7 @@ const spawnFfmpeg = ({ ffmpegPath = FFMPEG_PATH, args, timeout }) => {
     })
   })
 
-  return { stdin: ffmpeg.stdin, output }
+  return { stdin: ffmpeg.stdin, output, kill }
 }
 
 module.exports = {

@@ -5,7 +5,7 @@ const { default: test } = require('ava')
 
 const { spawnFfmpeg } = require('../src/recorder/ffmpeg')
 const { ENCODERS } = require('../src/recorder/encoders')
-const { getDeviceSize, openEncoder } = require('../src/recorder')
+const { even, getDeviceSize, openEncoder } = require('../src/recorder')
 const { hasEncoder, isFfmpegAvailable } = require('./helpers/ffmpeg')
 
 if (!isFfmpegAvailable && process.env.CI) {
@@ -284,6 +284,39 @@ test('spawnFfmpeg kills the process and rejects when it exceeds the timeout', as
   // `sleep` stands in for a hung encoder that never exits on its own.
   const { output } = spawnFfmpeg({ ffmpegPath: 'sleep', args: ['10'], timeout: 100 })
   await t.throwsAsync(() => output, { message: /did not finish within 100ms/ })
+})
+
+test('spawnFfmpeg keeps a timeout longer than a timer can hold from firing at once', async t => {
+  const { output } = spawnFfmpeg({ ffmpegPath: 'sleep', args: ['0.2'], timeout: 2 ** 40 })
+  t.deepEqual(await output, Buffer.alloc(0))
+})
+
+test('kill settles the output even when a helper keeps the pipes open', async t => {
+  const { output, kill } = spawnFfmpeg({
+    ffmpegPath: 'sh',
+    args: ['-c', 'sleep 3 & exec sleep 30']
+  })
+  kill()
+  await t.throwsAsync(() => output, { message: 'ffmpeg was killed' })
+})
+
+for (const [value, side] of [
+  [0.4, 2],
+  [1, 2],
+  [2, 2],
+  [3, 2],
+  [641, 640]
+]) {
+  test(`even sizes ${value} to ${side}`, t => {
+    t.is(even(value), side)
+  })
+}
+
+test('a viewport scaled below a pixel still gets a side the encoder takes', t => {
+  t.deepEqual(getDeviceSize({ width: 2, height: 2, deviceScaleFactor: 0.5 }), {
+    width: 2,
+    height: 2
+  })
 })
 
 test('a missing ffmpeg names every mode that needs it', async t => {

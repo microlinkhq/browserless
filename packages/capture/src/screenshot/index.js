@@ -14,7 +14,7 @@
 const { setTimeout: delay } = require('timers/promises')
 const { getDeviceSize, record } = require('../recorder')
 const createCapture = require('../create-capture')
-const { EMPTY_VIDEO_MESSAGE, NOOP } = require('../constants')
+const { EMPTY_VIDEO_MESSAGE, NOOP, toTimerDelay } = require('../constants')
 const captureScreenshot = require('../capture-screenshot')
 const { isFrameGone } = require('@browserless/errors')
 
@@ -23,12 +23,12 @@ const FRAME_STALL_INTERVALS = 4
 
 class FrameStalledError extends Error {}
 
-const shootWithin = (page, quality, ms) => {
+const shootWithin = (page, quality, ms, stopped) => {
   let timer
   const stalled = new Promise((_resolve, reject) => {
-    timer = setTimeout(() => reject(new FrameStalledError()), ms)
+    timer = setTimeout(() => reject(new FrameStalledError()), toTimerDelay(ms))
   })
-  return Promise.race([captureScreenshot(page._client(), quality), stalled]).finally(() =>
+  return Promise.race([captureScreenshot(page._client(), quality), stalled, stopped]).finally(() =>
     clearTimeout(timer)
   )
 }
@@ -39,18 +39,24 @@ const startSource = ({ page, muxer, fps, quality }) => {
   const capture = new AbortController()
   const intervalMs = Math.max(1, Math.round(1000 / fps))
   const stallMs = Math.max(MIN_FRAME_STALL_MS, intervalMs * FRAME_STALL_INTERVALS)
+  const stopped = new Promise((_resolve, reject) => {
+    capture.signal.addEventListener('abort', () => reject(new FrameStalledError()), { once: true })
+  })
+  stopped.catch(NOOP)
 
   const polling = (async () => {
     while (!capture.signal.aborted) {
       const startedAt = Date.now()
       try {
-        const frame = await shootWithin(page, quality, stallMs)
+        const frame = await shootWithin(page, quality, stallMs, stopped)
         muxer.write(frame, Date.now() / 1000)
       } catch (error) {
         if (!isSkippableFrameError(error)) throw error
       }
       const remaining = intervalMs - (Date.now() - startedAt)
-      if (remaining > 0) await delay(remaining, undefined, { signal: capture.signal }).catch(NOOP)
+      if (remaining > 0) {
+        await delay(toTimerDelay(remaining), undefined, { signal: capture.signal }).catch(NOOP)
+      }
     }
   })()
   polling.catch(NOOP)

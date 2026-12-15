@@ -5,8 +5,15 @@ const { setTimeout: delay } = require('timers/promises')
 const debug = require('debug-logfmt')('browserless:capture')
 
 const createCapture = require('../create-capture')
-const { even, openEncoder } = require('../recorder')
-const { DEFAULT, DEFAULT_QUALITY, NOOP } = require('../constants')
+const { getDeviceSize, openEncoder } = require('../recorder')
+const {
+  DEFAULT,
+  DEFAULT_QUALITY,
+  EMPTY_VIDEO_MESSAGE,
+  ENCODE_FLUSH_MS,
+  NOOP,
+  toTimerDelay
+} = require('../constants')
 const captureScreenshot = require('../capture-screenshot')
 const { isFrameGone } = require('@browserless/errors')
 const { TIMEWEB } = require('@browserless/goto').timeweb
@@ -15,6 +22,7 @@ const FRAME_TIMEOUT = 5000
 const CHILD_FRAME_TIMEOUT = 1000
 const CLEANUP_TIMEOUT = 1000
 const MAX_NAVIGATIONS = 10
+const NAVIGATION_FRAME_WAITS = 2
 const NAVIGATED = Symbol('navigated')
 const CLOCK_INTERVAL = 16
 const MAX_CLOCK_STEP = 1000 / 30
@@ -93,9 +101,11 @@ const watchAbort = signal => {
 
 const settleStep = (stepDone, signal, frameTimeout) => {
   const timer = new AbortController()
-  const expired = delay(frameTimeout, undefined, { signal: timer.signal }).then(() => {
-    throw new Error(`The clock did not advance within ${frameTimeout}ms.`)
-  })
+  const expired = delay(toTimerDelay(frameTimeout), undefined, { signal: timer.signal }).then(
+    () => {
+      throw new Error(`The clock did not advance within ${frameTimeout}ms.`)
+    }
+  )
   expired.catch(NOOP)
   const { aborted, stop } = watchAbort(signal)
   return Promise.race([stepDone, aborted, expired]).finally(() => {
@@ -174,7 +184,7 @@ const withFrameTimeout = (work, { frame, frameTimeout, interrupted }) => {
   const expired = new Promise((resolve, reject) => {
     timer = setTimeout(
       () => reject(new StuckPageError(`Frame ${frame} did not render within ${frameTimeout}ms.`)),
-      frameTimeout
+      toTimerDelay(frameTimeout)
     )
   })
   return Promise.race([work, expired, ...interrupted]).finally(() => clearTimeout(timer))
@@ -191,10 +201,9 @@ const renderFrame = async ({ page, client, quality, timing, busyFrames, mark }, 
   return screenshot
 }
 
-const getScreenshotSize = ({ width, height, deviceScaleFactor }) => {
-  const scale = deviceScaleFactor > 0 ? deviceScaleFactor : 1
-  return { width: even(width * scale), height: even(height * scale) }
-}
+const encoderTimeout = ({ frames, frameTimeout }) =>
+  (frames + MAX_NAVIGATIONS * NAVIGATION_FRAME_WAITS) * Math.max(frameTimeout, FRAME_TIMEOUT) +
+  ENCODE_FLUSH_MS
 
 const averagePerFrame = (timing, frames) => ({
   advanceMs: Math.round(timing.advanceMs / frames),
@@ -299,7 +308,6 @@ const runFrames = async (page, opts, viewport, { onStarted }) => {
     encoder,
     quality = DEFAULT_QUALITY,
     ffmpegPath,
-    timeout,
     frameTimeout = FRAME_TIMEOUT,
     signal
   } = opts
@@ -308,6 +316,7 @@ const runFrames = async (page, opts, viewport, { onStarted }) => {
   const { aborted, stop } = watchAbort(signal)
   const dismissDialog = createDialogDismisser(page)
   page.on('dialog', dismissDialog)
+  let abandonEncoder = NOOP
   try {
     const navigation = Promise.resolve(onStarted?.())
     const busyFrames = new Set()
@@ -323,8 +332,9 @@ const runFrames = async (page, opts, viewport, { onStarted }) => {
       interrupted: [aborted]
     })
 
-    const { width, height } = getScreenshotSize(viewport)
-    const { muxer, output, end } = openEncoder({
+    const frames = frameCount({ duration, fps })
+    const { width, height } = getDeviceSize(viewport)
+    const { muxer, output, end, abandon } = openEncoder({
       type,
       width,
       height,
@@ -332,15 +342,16 @@ const runFrames = async (page, opts, viewport, { onStarted }) => {
       duration,
       encoder,
       ffmpegPath,
-      timeout,
+      timeout: encoderTimeout({ frames, frameTimeout }),
       pageColors: true
     })
+    abandonEncoder = abandon
+    signal?.addEventListener('abort', abandonEncoder, { once: true })
     const encoderFailed = new Promise((_resolve, reject) => {
       output.catch(reject)
     })
     encoderFailed.catch(NOOP)
 
-    const frames = frameCount({ duration, fps })
     const startedAt = Date.now()
     const timing = { advanceMs: 0, captureMs: 0, bytes: 0 }
     const takeFrame = createFrameTaker({
@@ -357,12 +368,12 @@ const runFrames = async (page, opts, viewport, { onStarted }) => {
     try {
       await stepFrames({ takeFrame, muxer, frames, signal })
     } catch (error) {
-      end()
+      abandon()
       await output.catch(NOOP)
       throw error
     }
     end()
-    const buffer = await output
+    const buffer = await Promise.race([output, aborted])
     debug('frames', {
       frames,
       frameMs: Math.round((Date.now() - startedAt) / frames),
@@ -372,11 +383,17 @@ const runFrames = async (page, opts, viewport, { onStarted }) => {
     return buffer
   } finally {
     stop()
+    signal?.removeEventListener('abort', abandonEncoder)
     page.off('dialog', dismissDialog)
     const removed = page.removeScriptToEvaluateOnNewDocument(identifier).catch(NOOP)
     await settledWithin(removed, CLEANUP_TIMEOUT)
   }
 }
 
-module.exports = createCapture({ mode: 'frames', run: runFrames, videoOnly: true })
+module.exports = createCapture({
+  mode: 'frames',
+  run: runFrames,
+  videoOnly: true,
+  emptyBufferMessage: EMPTY_VIDEO_MESSAGE
+})
 module.exports.frameCount = frameCount

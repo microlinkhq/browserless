@@ -3,14 +3,18 @@
 const { writeHeader, writeClusterHeader } = require('./ebml')
 const { getOutputArgs, spawnFfmpeg } = require('./ffmpeg')
 const openRecordingWindow = require('../recording-window')
-const { DEFAULT, DEFAULT_QUALITY, NOOP } = require('../constants')
+const { DEFAULT, DEFAULT_QUALITY, ENCODE_FLUSH_MS, NOOP } = require('../constants')
+
+const ENCODER_EXIT_GRACE_MS = 1000
+
+const MIN_SIDE = 2
 
 // vp8/h264 require even dimensions.
-const even = value => Math.round(value) & ~1
+const even = value => Math.max(MIN_SIDE, Math.round(value) & ~1)
 
-const getDeviceSize = viewport => {
-  const dpr = Math.max(Number(viewport.deviceScaleFactor) || 1, 1)
-  return { width: even(viewport.width * dpr), height: even(viewport.height * dpr) }
+const getDeviceSize = ({ width, height, deviceScaleFactor }) => {
+  const scale = deviceScaleFactor > 0 ? deviceScaleFactor : 1
+  return { width: even(width * scale), height: even(height * scale) }
 }
 
 const waitForWritable = stdin =>
@@ -122,14 +126,20 @@ const openEncoder = ({
   timeout,
   pageColors
 }) => {
-  const { stdin, output } = spawnFfmpeg({
+  const { stdin, output, kill } = spawnFfmpeg({
     ffmpegPath,
     args: getOutputArgs({ type, width, height, fps, encoder, pageColors }),
     timeout
   })
+  output.catch(NOOP)
   const muxer = createFrameMuxer({ stdin, fps, durationMs: duration })
   stdin.write(writeHeader(width, height))
-  return { muxer, output, end: () => stdin.end() }
+  const end = () => stdin.end()
+  const abandon = () => {
+    end()
+    setTimeout(kill, ENCODER_EXIT_GRACE_MS).unref()
+  }
+  return { muxer, output, end, abandon }
 }
 
 const record = async (page, opts, viewport, { onStarted, getSize, startSource }) => {
@@ -143,7 +153,7 @@ const record = async (page, opts, viewport, { onStarted, getSize, startSource })
   } = opts
   const { width, height } = getSize(viewport)
 
-  const { muxer, output, end } = openEncoder({
+  const { muxer, output, end, abandon } = openEncoder({
     type,
     width,
     height,
@@ -154,13 +164,14 @@ const record = async (page, opts, viewport, { onStarted, getSize, startSource })
     // Bound the whole process so a stuck ffmpeg can't hang the capture: the
     // recording window (`duration`) plus generous headroom for the post-
     // `stdin.end()` encode flush (slower than realtime for heavy encoders).
-    timeout: Math.ceil(duration * 2) + 10_000
+    timeout: Math.ceil(duration * 2) + ENCODE_FLUSH_MS
   })
 
   let stopSource = NOOP
   const recording = await openRecordingWindow({
     duration,
     onStarted,
+    onFailure: abandon,
     start: async () => {
       stopSource = await startSource({ page, muxer, width, height, fps, quality })
     },

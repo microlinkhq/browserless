@@ -26,7 +26,14 @@ const createGoto = (onCall, { device = DEFAULT_DEVICE } = {}) => {
   return goto
 }
 
-const createExtensionWorker = ({ chunks, tabs, hasRecorder = true, onStart, onStop }) => {
+const createExtensionWorker = ({
+  chunks,
+  tabs,
+  hasRecorder = true,
+  closeAfter,
+  onStart,
+  onStop
+}) => {
   const sockets = new Map()
 
   const START_RECORDING = async settings => {
@@ -35,7 +42,8 @@ const createExtensionWorker = ({ chunks, tabs, hasRecorder = true, onStart, onSt
     sockets.set(settings.index, socket)
     await once(socket, 'open')
     for (const chunk of chunks) socket.send(chunk)
-    if (settings.duration > 0) setTimeout(() => socket.close(), settings.duration)
+    const closeMs = closeAfter ?? settings.duration
+    if (closeMs > 0) setTimeout(() => socket.close(), closeMs)
   }
 
   const STOP_RECORDING = async index => {
@@ -61,6 +69,7 @@ const createBrowser = ({
   ],
   hasWorker = true,
   hasRecorder = true,
+  closeAfter,
   onStart,
   onStop
 } = {}) => {
@@ -69,6 +78,7 @@ const createBrowser = ({
     chunks,
     tabs,
     hasRecorder,
+    closeAfter,
     onStart,
     onStop: index => {
       stops.push(index)
@@ -107,6 +117,23 @@ const createPage = ({ browser = createBrowser(), targetId = 'target-1' } = {}) =
   }
 }
 
+const speedUpTimersLongerThan = (t, ms, speedup = 1000) => {
+  const { setTimeout: realSetTimeout } = globalThis
+  globalThis.setTimeout = (fn, delay, ...args) =>
+    realSetTimeout(fn, delay > ms ? delay / speedup : delay, ...args)
+  t.teardown(() => {
+    globalThis.setTimeout = realSetTimeout
+  })
+}
+
 const deferred = () => Promise.withResolvers()
 
-module.exports = { DEFAULT_DEVICE, VIEWPORT, createBrowser, createGoto, createPage, deferred }
+module.exports = {
+  DEFAULT_DEVICE,
+  VIEWPORT,
+  createBrowser,
+  createGoto,
+  createPage,
+  deferred,
+  speedUpTimersLongerThan
+}

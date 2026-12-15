@@ -3,11 +3,13 @@
 const fs = require('fs/promises')
 const path = require('path')
 const os = require('os')
+const { spawn } = require('child_process')
 const { once } = require('events')
 const { WebSocket } = require('ws')
 const { default: test } = require('ava')
 
 const createCapture = require('..')
+const { MAX_TIMER_MS } = require('../src/constants')
 const {
   DEFAULT_DEVICE,
   createBrowser,
@@ -147,6 +149,35 @@ test('surfaces a navigation failure without waiting for the full duration', asyn
     message: 'navigation failed'
   })
   t.is(browser.stops.length, 1)
+})
+
+test('a duration longer than a timer can hold reaches the extension as the longest timer', async t => {
+  const { duration } = await recordWithSettings(
+    { duration: MAX_TIMER_MS + 1 },
+    { closeAfter: DURATION }
+  )
+  t.is(duration, MAX_TIMER_MS)
+})
+
+test('a duration whose safety margin is longer than a timer can hold does not time out', async t => {
+  const buffer = await record(createPage({ browser: createBrowser({ closeAfter: DURATION }) }), {
+    duration: MAX_TIMER_MS
+  })
+  t.true(buffer.length > 0)
+})
+
+test('a finished recording does not keep the process alive', async t => {
+  const script = `
+    const createCapture = require(${JSON.stringify(path.resolve(__dirname, '..'))})
+    const helpers = require(${JSON.stringify(path.join(__dirname, 'helpers', 'capture'))})
+    const page = helpers.createPage({ browser: helpers.createBrowser({ closeAfter: ${DURATION} }) })
+    createCapture({ goto: helpers.createGoto() })(page)('https://example.com', { duration: 30000 })
+  `
+  const child = spawn(process.execPath, ['-e', script], { stdio: 'inherit' })
+  const stillAlive = setTimeout(() => child.kill(), 10_000)
+  const [code] = await once(child, 'exit')
+  clearTimeout(stillAlive)
+  t.is(code, 0)
 })
 
 test('streams the audio and video options as track constraints', async t => {
