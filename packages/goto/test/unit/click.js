@@ -91,7 +91,7 @@ test('rejects a missing selector with the original click error', async t => {
   t.is(error, 'No element found for selector: #missing')
 })
 
-test('rejects a hidden button with the original click error', async t => {
+test('rejects a hidden button as not clickable', async t => {
   const { error, clicks } = await click(
     t,
     `<button style="display:none" onclick="${COUNT_CLICKS}">Go</button>`,
@@ -101,7 +101,7 @@ test('rejects a hidden button with the original click error', async t => {
   t.is(error, 'Node is either not clickable or not an Element')
 })
 
-test('rejects an invalid selector with the original click error', async t => {
+test('rejects an invalid selector', async t => {
   const { error, clicks } = await click(t, '', 'button[')
   t.is(clicks, 0)
   t.regex(error, /button\[/)
