@@ -134,11 +134,13 @@ test('an encoder that takes over a second to finish still delivers the video', a
 
 const LARGE_FRAME = Buffer.alloc(512 * 1024)
 
+const DEADLINE_SPEEDUP = 20
+
 test('an encoder that stops reading fails the capture instead of crashing the process', async t => {
   const hang = await writeHangingEncoder('hang-reading')
   const script = `
     const realSetTimeout = globalThis.setTimeout
-    globalThis.setTimeout = (fn, ms, ...args) => realSetTimeout(fn, ms > 5000 ? ms / 1000 : ms, ...args)
+    globalThis.setTimeout = (fn, ms, ...args) => realSetTimeout(fn, ms > 5000 ? ms / ${DEADLINE_SPEEDUP} : ms, ...args)
     const createScreenshotCapture = require(${JSON.stringify(
       path.join(__dirname, '..', 'src', 'screenshot')
     )})
@@ -157,7 +159,9 @@ test('an encoder that stops reading fails the capture instead of crashing the pr
   const child = spawn(process.execPath, ['-e', script], { stdio: ['ignore', 'pipe', 'inherit'] })
   let stdout = ''
   child.stdout.on('data', chunk => (stdout += chunk))
+  const stillAlive = setTimeout(() => child.kill(), 10_000)
   const [code] = await once(child, 'exit')
+  clearTimeout(stillAlive)
   t.is(code, 0)
   t.is(stdout.trim(), 'ffmpeg did not finish within 10600ms')
 })
