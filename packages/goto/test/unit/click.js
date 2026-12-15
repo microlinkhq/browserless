@@ -1,0 +1,84 @@
+'use strict'
+
+const { default: test } = require('ava')
+
+const { runServer, getBrowserContext } = require('@browserless/test')
+
+const clickSelector = require('../../src/click')
+
+const COUNT_CLICKS = 'window.__clicks = (window.__clicks || 0) + 1'
+
+const SHADOW_COMPONENTS = `<script>
+  const define = (name, html) =>
+    customElements.define(name, class extends HTMLElement {
+      constructor () {
+        super()
+        this.attachShadow({ mode: 'open' }).innerHTML = html
+      }
+    })
+  define('x-button', '<button onclick="${COUNT_CLICKS}"><slot></slot></button>')
+  define('x-outer', '<x-button><slot></slot></x-button>')
+  define('x-covered', '<button onclick="${COUNT_CLICKS}">Hidden</button><div style="position:fixed;inset:0"></div>')
+</script>`
+
+const OVERLAY = '<div style="position:fixed;inset:0"></div>'
+
+const click = async (t, body, selector) => {
+  const browserless = await getBrowserContext(t)
+  const url = await runServer(t, ({ res }) => {
+    res.setHeader('content-type', 'text/html; charset=utf-8')
+    res.end(`<html><body>${SHADOW_COMPONENTS}${body}</body></html>`)
+  })
+  const run = browserless.withPage((page, goto) => async () => {
+    await goto(page, { url, adblock: false })
+    const error = await clickSelector(page, selector).then(
+      () => null,
+      error => error.message
+    )
+    return { error, clicks: await page.evaluate(() => window.__clicks || 0) }
+  })
+  return run()
+}
+
+test('clicks an uncovered button', async t => {
+  t.deepEqual(await click(t, `<button onclick="${COUNT_CLICKS}">Go</button>`, 'button'), {
+    error: null,
+    clicks: 1
+  })
+})
+
+test('clicks a shadow button whose slotted label is reported as its own host', async t => {
+  t.deepEqual(await click(t, '<x-button>Sign in</x-button>', 'x-button >>> button'), {
+    error: null,
+    clicks: 1
+  })
+})
+
+test('clicks a shadow button whose label is slotted through an outer shadow host', async t => {
+  t.deepEqual(await click(t, '<x-outer>Sign in</x-outer>', 'x-outer >>> x-button >>> button'), {
+    error: null,
+    clicks: 1
+  })
+})
+
+test('does not click a button covered by an overlay', async t => {
+  const { error, clicks } = await click(
+    t,
+    `<button onclick="${COUNT_CLICKS}">Go</button>${OVERLAY}`,
+    'button'
+  )
+  t.is(clicks, 0)
+  t.regex(error, /^Node is covered by <div>/)
+})
+
+test('does not click a shadow button covered by an overlay inside its shadow root', async t => {
+  const { error, clicks } = await click(t, '<x-covered></x-covered>', 'x-covered >>> button')
+  t.is(clicks, 0)
+  t.regex(error, /^Node is covered by <div>/)
+})
+
+test('rejects a missing selector with the original click error', async t => {
+  const { error, clicks } = await click(t, '', '#missing')
+  t.is(clicks, 0)
+  t.is(error, 'No element found for selector: #missing')
+})

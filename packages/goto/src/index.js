@@ -16,6 +16,7 @@ const { splitHeaders, hasExtraHeaders } = require('./headers')
 const networkIdle = require('./network-idle')
 const adblock = require('./adblock')
 const dismiss = require('./dismiss')
+const clickSelector = require('./click')
 const permissions = require('./permissions')
 const { getScreen } = require('./screen')
 
@@ -68,7 +69,6 @@ const METRICS_OVERRIDE = 'Emulation.setDeviceMetricsOverride'
 const screensByConnection = new WeakMap()
 
 const INTERCEPTION_DISABLED = 'disabled'
-const SKIP_COVERAGE_CHECK = { checkCoverage: false }
 
 const pageRequestRoutes = new WeakMap()
 
@@ -695,7 +695,7 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
       if (click) {
         for (const selector of castArray(click)) {
           await run({
-            fn: page.click(selector, SKIP_COVERAGE_CHECK),
+            fn: clickSelector(page, selector),
             timeout: actionTimeout,
             debug: { click: selector }
           })
