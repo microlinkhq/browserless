@@ -587,11 +587,11 @@ module.exports = function agentRuntime (method, ...args) {
       else getSelection().selectAllChildren(element)
     }
 
-    const clickLabelIfCovered = node => {
-      const input = nodes.get(node)
-      const label = toggleLabel(input)
-      if (!label || centerHits(input)) return null
-      return centerHits(label, input)
+    const clickPoint = node => {
+      const element = nodes.get(node)
+      const label = toggleLabel(element)
+      if (!label) return hitPoint(element)
+      return centerHits(element) ?? centerHits(label, element)
     }
 
     const settled = (action, limits) =>
@@ -707,7 +707,7 @@ module.exports = function agentRuntime (method, ...args) {
       snapshot,
       targetFresh,
       selectContents,
-      clickLabelIfCovered,
+      clickPoint,
       settled,
       untilIdle,
       waitForNavigation

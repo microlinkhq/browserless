@@ -44,12 +44,20 @@ class Page extends EventEmitter {
     this.disposals = 0
     this.settles = 0
     this.clickErrors = []
+    this.clickPoints = []
     this.handleErrors = []
     this.outlines = [PAGE_OUTLINE]
     this.appliedRules = []
     this.data = DATA
     this.invalidSelectors = []
-    this.mouse = { move: async () => {}, wheel: async value => this.inputs.push(value) }
+    this.mouse = {
+      move: async () => {},
+      wheel: async value => this.inputs.push(value),
+      click: async () => {
+        if (this.clickErrors.length) throw new Error(this.clickErrors.shift())
+        this.inputs.push({ click: true })
+      }
+    }
     this.keyboard = {
       sendCharacter: async text => this.inputs.push({ text }),
       press: async key => this.inputs.push({ press: key })
@@ -73,7 +81,7 @@ class Page extends EventEmitter {
         return page.guards.length ? page.guards.shift() : true
       },
       selectContents: () => page.inputs.push({ selectContents: true }),
-      clickLabelIfCovered: () => null,
+      clickPoint: () => (page.clickPoints.length ? page.clickPoints.shift() : { x: 0, y: 0 }),
       settled: () => {
         page.settles++
       },
@@ -105,10 +113,6 @@ class Page extends EventEmitter {
     const element = {
       focus: async () => {
         if (page.onFocus) page.onFocus()
-      },
-      click: async () => {
-        if (page.clickErrors.length) throw new Error(page.clickErrors.shift())
-        page.inputs.push({ click: true })
       },
       select: async value => page.inputs.push({ select: value })
     }

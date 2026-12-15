@@ -8,6 +8,9 @@ const clickSelector = require('../../src/click')
 
 const COUNT_CLICKS = 'window.__clicks = (window.__clicks || 0) + 1'
 
+const styledButton = css =>
+  JSON.stringify(`<style>${css}</style><button onclick="${COUNT_CLICKS}"><slot></slot></button>`)
+
 const SHADOW_COMPONENTS = `<script>
   const define = (name, html) =>
     customElements.define(name, class extends HTMLElement {
@@ -19,6 +22,14 @@ const SHADOW_COMPONENTS = `<script>
   define('x-button', '<button onclick="${COUNT_CLICKS}"><slot></slot></button>')
   define('x-outer', '<x-button><slot></slot></x-button>')
   define('x-link', '<p style="width:12em;line-height:4em">Read the full <a href="#" onclick="${COUNT_CLICKS}"><slot></slot></a></p>')
+  define('x-after-cover', ${styledButton(
+    ':host::after { content: ""; position: fixed; inset: 0 }'
+  )})
+  define('x-before-cover', ${styledButton(
+    ':host::before { content: ""; position: fixed; inset: 0 }'
+  )})
+  define('x-static-after', ${styledButton(':host::after { content: " >" }')})
+  define('x-empty-after', ${styledButton(':host::after { position: fixed; inset: 0 }')})
   define('x-covered', '<button onclick="${COUNT_CLICKS}">Hidden</button><div style="position:fixed;inset:0"></div>')
 </script>`
 
@@ -84,6 +95,23 @@ test('does not click a shadow button covered by an overlay inside its shadow roo
   t.is(clicks, 0)
   t.regex(error, /^Node is covered by <div>/)
 })
+
+for (const host of ['x-after-cover', 'x-before-cover']) {
+  test(`does not click a shadow button its host covers with a positioned pseudo-element: ${host}`, async t => {
+    const { error, clicks } = await click(t, `<${host}>Sign in</${host}>`, `${host} >>> button`)
+    t.is(clicks, 0)
+    t.is(error, `Node is covered by <${host}> at the click point`)
+  })
+}
+
+for (const host of ['x-static-after', 'x-empty-after']) {
+  test(`clicks a slotted shadow button whose host pseudo-element paints no overlay: ${host}`, async t => {
+    t.deepEqual(await click(t, `<${host}>Sign in</${host}>`, `${host} >>> button`), {
+      error: null,
+      clicks: 1
+    })
+  })
+}
 
 test('rejects a missing selector with the original click error', async t => {
   const { error, clicks } = await click(t, '', '#missing')
