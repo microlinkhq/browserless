@@ -714,6 +714,7 @@ module.exports = function createPaint () {
     coveringChild,
     removesPaint,
     filterOpacity,
+    isMaskedOut,
     lengthIn,
     lengthTokens,
     parentOf,

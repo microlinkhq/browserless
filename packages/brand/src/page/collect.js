@@ -88,6 +88,8 @@ module.exports = (
     removesPaint,
     isBoxless,
     paintedOpacity,
+    filterOpacity,
+    isMaskedOut,
     opacityChain,
     parentOf,
     shownOpacity: shownThrough
@@ -695,15 +697,21 @@ module.exports = (
     return animations
   }
 
-  const opacityAtEnd = (element, style) =>
-    isWipedAway(element) ? 1 : paintedOpacity(element, style)
+  const fadedOpacity = style => {
+    if (isBoxless(style)) return 1
+    if (isMaskedOut(style.maskImage ?? style.webkitMaskImage ?? 'none')) return 0
+    return parseFloat(style.opacity) * filterOpacity(style.filter)
+  }
 
   const shownStateOf = element => {
     const style = window.getComputedStyle(element)
     const rect = element.getBoundingClientRect()
     const clip = createClip({ documentKey, unmasked: unmaskedRoots }, paint)
     return {
-      opacity: shownThrough(opacityChain(opacityAtEnd), element),
+      opacity: shownThrough(
+        opacityChain((element, style) => fadedOpacity(style)),
+        element
+      ),
       share: clip.placeOf(element, style, rect).share,
       clippedOut: clip.isClippedOut(element, style, rect)
     }
