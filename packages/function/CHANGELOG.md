@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [16.1.1](https://github.com/microlinkhq/browserless/compare/v16.1.0...v16.1.1) (2026-12-15)
+
+### Bug Fixes
+
+* **release:** publish every scoped package as public ([#1131](https://github.com/microlinkhq/browserless/issues/1131)) ([e8dc63c](https://github.com/microlinkhq/browserless/commit/e8dc63c11770c6970ab1c051402c348760881390))
+
 ## [16.1.0](https://github.com/microlinkhq/browserless/compare/v16.0.0...v16.1.0) (2026-12-15)
 
 **Note:** Version bump only for package @browserless/function
