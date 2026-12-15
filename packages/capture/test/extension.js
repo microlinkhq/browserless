@@ -3,6 +3,7 @@
 const fs = require('fs/promises')
 const path = require('path')
 const os = require('os')
+const { spawn } = require('child_process')
 const { once } = require('events')
 const { WebSocket } = require('ws')
 const { default: test } = require('ava')
@@ -165,15 +166,18 @@ test('a duration whose safety margin is longer than a timer can hold does not ti
   t.true(buffer.length > 0)
 })
 
-test('leaves no timer behind once the recording ends', async t => {
-  const pendingTimeouts = () =>
-    process.getActiveResourcesInfo().filter(name => name === 'Timeout').length
-  await new Promise(resolve => setTimeout(resolve, DURATION * 2))
-  const before = pendingTimeouts()
-  await record(createPage({ browser: createBrowser({ closeAfter: DURATION }) }), {
-    duration: 30_000
-  })
-  t.is(pendingTimeouts(), before)
+test('a finished recording does not keep the process alive', async t => {
+  const script = `
+    const createCapture = require(${JSON.stringify(path.resolve(__dirname, '..'))})
+    const helpers = require(${JSON.stringify(path.join(__dirname, 'helpers', 'capture'))})
+    const page = helpers.createPage({ browser: helpers.createBrowser({ closeAfter: ${DURATION} }) })
+    createCapture({ goto: helpers.createGoto() })(page)('https://example.com', { duration: 30000 })
+  `
+  const child = spawn(process.execPath, ['-e', script], { stdio: 'inherit' })
+  const stillAlive = setTimeout(() => child.kill(), 10_000)
+  const [code] = await once(child, 'exit')
+  clearTimeout(stillAlive)
+  t.is(code, 0)
 })
 
 test('streams the audio and video options as track constraints', async t => {

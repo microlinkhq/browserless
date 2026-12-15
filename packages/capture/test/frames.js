@@ -1056,22 +1056,6 @@ test('time spent navigating to another document does not count', async t => {
   t.true(afterRedirect.virtual - beforeRedirect.virtual < 40)
 })
 
-test('an encoder that exits on its own after an abort leaves no timer behind', async t => {
-  const controller = new AbortController()
-  const page = createPage({ onFrame: () => controller.abort(new Error('over budget')) })
-  const capture = createFramesCapture({ goto: createGoto() })
-  const before = pendingTimeouts()
-  await t.throwsAsync(() =>
-    capture(page)('https://example.com', {
-      duration: 1,
-      fps: 30,
-      signal: controller.signal,
-      ffmpegPath: test.ffmpegPath
-    })
-  )
-  t.is(pendingTimeouts(), before)
-})
-
 test('an abort during the only frame rejects before the frame is written', async t => {
   const controller = new AbortController()
   const reason = new Error('over budget')

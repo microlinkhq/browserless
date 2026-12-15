@@ -134,8 +134,7 @@ const openEncoder = ({
   const end = () => stdin.end()
   const abandon = () => {
     end()
-    const grace = setTimeout(kill, ENCODER_EXIT_GRACE_MS)
-    output.finally(() => clearTimeout(grace)).catch(NOOP)
+    setTimeout(kill, ENCODER_EXIT_GRACE_MS).unref()
   }
   return { muxer, output, end, abandon }
 }
