@@ -995,12 +995,22 @@ for (const [where, inside, host] of [
 
 const LARGE_TEXT = 'position:absolute;top:0;left:0;font:100px Arial'
 
-for (const [hiding, hiddenText] of [
+for (const [hiding, hiddenText, shadow = ''] of [
   ['visibility: hidden', `<span style="${LARGE_TEXT};visibility:hidden">Hidden</span>`],
   ['a box with no opacity', `<span style="${LARGE_TEXT};opacity:0">Hidden</span>`],
   [
     'visibility: hidden on a box with no box of its own',
     `<span style="${LARGE_TEXT}"><span style="display:contents;visibility:hidden">Hidden</span></span>`
+  ],
+  [
+    'a box with no opacity around the slot showing it',
+    `<div class="host" style="${LARGE_TEXT}"><span style="display:contents">Hidden</span></div>`,
+    '<div style="opacity:0"><slot></slot></div>'
+  ],
+  [
+    'visibility: hidden around the slot showing it',
+    `<div class="host" style="${LARGE_TEXT}">Hidden</div>`,
+    '<div style="visibility:hidden"><slot></slot></div>'
   ]
 ]) {
   test(`a faded section holding a control, revealed under a box that shrinks it past reading, is read as it shows though large text hidden by ${hiding} overflows it`, async t => {
@@ -1011,7 +1021,11 @@ for (const [hiding, hiddenText] of [
           <button aria-label="Buy" style="${BUTTON};width:120px;height:40px"></button>
           ${hiddenText}
         </div>
-      </div>`,
+      </div>
+      <script>
+        const host = document.querySelector('.host')
+        if (host) host.attachShadow({ mode: 'open' }).innerHTML = '${shadow}'
+      </script>`,
       ({ LATER_STEP }) => {
         document.querySelector('.faded').style.opacity = '1'
         document

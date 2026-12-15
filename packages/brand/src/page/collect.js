@@ -172,7 +172,7 @@ module.exports = (
     }
   }
 
-  const flatParentOf = node => node.parentElement ?? node.parentNode.host
+  const flatParentOf = node => node.assignedSlot ?? node.parentElement ?? node.parentNode.host
 
   const boxedAncestorOf = element => {
     let boxed = element
