@@ -42,6 +42,14 @@ const SHADOW_COMPONENTS = `<script>
   define('x-sized-slot', '<style>:host { display: block; width: 600px; height: 200px }</style><button onclick="${COUNT_CLICKS}"><slot style="display: block; font-size: 60px; line-height: 100px"></slot></button>')
   define('x-outer-auto-slot', '<style>slot { pointer-events: auto }</style><x-button><slot></slot></x-button>')
   define('x-empty-style-slot', '<button onclick="${COUNT_CLICKS}"><slot style=""></slot></button>')
+  customElements.define('x-cssom-slot', class extends HTMLElement {
+    constructor () {
+      super()
+      const root = this.attachShadow({ mode: 'open' })
+      root.innerHTML = '<button onclick="${COUNT_CLICKS}"><slot></slot></button>'
+      root.querySelector('slot').style.setProperty('pointer-events', 'auto', 'important')
+    }
+  })
   define('x-outer-pointer', '<x-pointer-button><slot></slot></x-pointer-button>')
   define('x-other-slot', '<button onclick="${COUNT_CLICKS}" style="position:fixed;top:0;left:0;width:200px;height:80px"><slot name="label"></slot></button><span style="position:fixed;top:0;left:0;font-size:80px;line-height:80px"><slot></slot></span>')
 </script>`
@@ -185,14 +193,37 @@ const slotStyle = name => {
   }
 }
 
-for (const [host, attribute, pointerEvents] of [
-  ['x-button', null, ['', '']],
-  ['x-empty-style-slot', '', ['', '']],
-  ['x-inline-slot', 'pointer-events: auto !important;', ['auto', 'important']]
+const STYLE_ATTRIBUTES_BLOCKED = { 'content-security-policy': "style-src-attr 'none'" }
+
+for (const [label, host, headers, attribute, pointerEvents] of [
+  ['bare slot', 'x-button', {}, null, ['', '']],
+  ['empty style attribute', 'x-empty-style-slot', {}, '', ['', '']],
+  [
+    'inline important value',
+    'x-inline-slot',
+    {},
+    'pointer-events: auto !important',
+    ['auto', 'important']
+  ],
+  [
+    'inline value blocked by CSP',
+    'x-inline-slot',
+    STYLE_ATTRIBUTES_BLOCKED,
+    'pointer-events: auto !important',
+    ['', '']
+  ],
+  [
+    'script value under CSP',
+    'x-cssom-slot',
+    STYLE_ATTRIBUTES_BLOCKED,
+    'pointer-events: auto !important;',
+    ['auto', 'important']
+  ]
 ]) {
-  test(`leaves the slot style as it was: ${host}`, async t => {
+  test(`leaves the slot style as it was: ${label}`, async t => {
     t.deepEqual(
       await click(t, `<${host}>Sign in</${host}>`, `${host} >>> button`, {
+        headers,
         inspect: [slotStyle, host]
       }),
       { error: null, clicks: 1, inspected: { attribute, pointerEvents } }
@@ -203,7 +234,7 @@ for (const [host, attribute, pointerEvents] of [
 test('clicks a slotted shadow button on a page whose CSP blocks style attributes', async t => {
   t.deepEqual(
     await click(t, '<x-button>Sign in</x-button>', 'x-button >>> button', {
-      headers: { 'content-security-policy': "style-src-attr 'none'" }
+      headers: STYLE_ATTRIBUTES_BLOCKED
     }),
     { error: null, clicks: 1 }
   )

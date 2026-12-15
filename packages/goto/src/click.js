@@ -24,14 +24,18 @@ const isHitOnOwnSlottedContent = async element => {
           value: slot.style.getPropertyValue('pointer-events'),
           priority: slot.style.getPropertyPriority('pointer-events')
         }))
-        for (const { slot } of overrides) { slot.style.setProperty('pointer-events', 'none', 'important') }
+        for (const { slot } of overrides) {
+          slot.style.setProperty('pointer-events', 'none', 'important')
+        }
         try {
           return shadowRoot.elementFromPoint(x, y)
         } finally {
           for (const { slot, attribute, value, priority } of overrides) {
             if (value) slot.style.setProperty('pointer-events', value, priority)
             else slot.style.removeProperty('pointer-events')
-            if (attribute === null && slot.getAttribute('style') === '') { slot.removeAttribute('style') }
+            if (slot.getAttribute('style') === attribute) continue
+            if (attribute === null) slot.removeAttribute('style')
+            else slot.setAttribute('style', attribute)
           }
         }
       }
