@@ -18,18 +18,21 @@ const isHitOnOwnSlottedContent = async element => {
         return slots
       }
       const hitWithoutOwnSlottedContent = shadowRoot => {
-        const slots = slotsRenderedIn(element)
-        const styles = slots.map(slot => slot.getAttribute('style'))
-        slots.forEach((slot, index) => {
-          slot.setAttribute('style', `${styles[index] ?? ''}; pointer-events: none !important`)
-        })
+        const overrides = slotsRenderedIn(element).map(slot => ({
+          slot,
+          attribute: slot.getAttribute('style'),
+          value: slot.style.getPropertyValue('pointer-events'),
+          priority: slot.style.getPropertyPriority('pointer-events')
+        }))
+        for (const { slot } of overrides) { slot.style.setProperty('pointer-events', 'none', 'important') }
         try {
           return shadowRoot.elementFromPoint(x, y)
         } finally {
-          slots.forEach((slot, index) => {
-            if (styles[index] === null) slot.removeAttribute('style')
-            else slot.setAttribute('style', styles[index])
-          })
+          for (const { slot, attribute, value, priority } of overrides) {
+            if (value) slot.style.setProperty('pointer-events', value, priority)
+            else slot.style.removeProperty('pointer-events')
+            if (attribute === null && slot.getAttribute('style') === '') { slot.removeAttribute('style') }
+          }
         }
       }
       const hit = element.getRootNode().elementFromPoint(x, y)
