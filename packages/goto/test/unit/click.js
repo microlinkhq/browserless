@@ -41,6 +41,7 @@ const SHADOW_COMPONENTS = `<script>
   define('x-inline-slot', '<button onclick="${COUNT_CLICKS}"><slot style="pointer-events: auto !important"></slot></button>')
   define('x-sized-slot', '<style>:host { display: block; width: 600px; height: 200px }</style><button onclick="${COUNT_CLICKS}"><slot style="display: block; font-size: 60px; line-height: 100px"></slot></button>')
   define('x-outer-auto-slot', '<style>slot { pointer-events: auto }</style><x-button><slot></slot></x-button>')
+  define('x-block-slot', '<slot onclick="${COUNT_CLICKS}" style="display: block"></slot>')
   define('x-outer-pointer', '<x-pointer-button><slot></slot></x-pointer-button>')
   define('x-other-slot', '<button onclick="${COUNT_CLICKS}" style="position:fixed;top:0;left:0;width:200px;height:80px"><slot name="label"></slot></button><span style="position:fixed;top:0;left:0;font-size:80px;line-height:80px"><slot></slot></span>')
 </script>`
@@ -145,6 +146,13 @@ test('does not click a shadow button covered by text from another slot of its ho
   )
   t.is(clicks, 0)
   t.is(error, 'Node is covered by <x-other-slot> at the click point')
+})
+
+test('clicks a displayed slot whose own slotted label is reported as its host', async t => {
+  t.deepEqual(await click(t, '<x-block-slot>Sign in</x-block-slot>', 'x-block-slot >>> slot'), {
+    error: null,
+    clicks: 1
+  })
 })
 
 test('clicks a nested slotted button whose outer slot sets pointer-events', async t => {
