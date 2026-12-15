@@ -37,16 +37,11 @@ const SHADOW_COMPONENTS = `<script>
   define('x-specific-slot', ${styledButton('button slot { pointer-events: auto }')})
   define('x-outer-cover', ${styledButton('')})
   define('x-covered', '<button onclick="${COUNT_CLICKS}">Hidden</button><div style="position:fixed;inset:0"></div>')
-  customElements.define('x-adopted', class extends HTMLElement {
-    constructor () {
-      super()
-      const sheet = new CSSStyleSheet()
-      sheet.replaceSync('button { outline: 3px solid rgb(1, 2, 3) }')
-      const root = this.attachShadow({ mode: 'open' })
-      root.adoptedStyleSheets = [sheet]
-      root.innerHTML = '<button onclick="${COUNT_CLICKS}"><slot></slot></button>'
-    }
-  })
+  define('x-important-slot', ${styledButton('button slot { pointer-events: auto !important }')})
+  define('x-inline-slot', '<button onclick="${COUNT_CLICKS}"><slot style="pointer-events: auto !important"></slot></button>')
+  define('x-sized-slot', '<style>:host { display: block; width: 400px; height: 200px }</style><button onclick="${COUNT_CLICKS}"><slot style="display: inline-block; width: 300px; height: 100px"></slot></button>')
+  define('x-outer-pointer', '<x-pointer-button><slot></slot></x-pointer-button>')
+  define('x-other-slot', '<button onclick="${COUNT_CLICKS}" style="position:fixed;top:0;left:0;width:200px;height:80px"><slot name="label"></slot></button><span style="position:fixed;top:0;left:0;font-size:80px;line-height:80px"><slot></slot></span>')
 </script>`
 
 const OVERLAY = '<div style="position:fixed;inset:0"></div>'
@@ -128,7 +123,10 @@ for (const host of [
   'x-empty-after',
   'x-underline',
   'x-pointer-button',
-  'x-specific-slot'
+  'x-specific-slot',
+  'x-important-slot',
+  'x-inline-slot',
+  'x-sized-slot'
 ]) {
   test(`clicks a slotted shadow button whose host pseudo-element is not at the click point: ${host}`, async t => {
     t.deepEqual(await click(t, `<${host}>Sign in</${host}>`, `${host} >>> button`), {
@@ -138,19 +136,54 @@ for (const host of [
   })
 }
 
-test('leaves the shadow root adopted style sheets as they were', async t => {
-  const inspect = () => {
-    const root = document.querySelector('x-adopted').shadowRoot
-    return {
-      sheets: root.adoptedStyleSheets.length,
-      outline: window.getComputedStyle(root.querySelector('button')).outlineColor
-    }
-  }
-  t.deepEqual(await click(t, '<x-adopted>Sign in</x-adopted>', 'x-adopted >>> button', inspect), {
-    error: null,
-    clicks: 1,
-    inspected: { sheets: 1, outline: 'rgb(1, 2, 3)' }
+test('does not click a shadow button covered by text from another slot of its host', async t => {
+  const { error, clicks } = await click(
+    t,
+    '<x-other-slot><span slot="label">Sign in</span>WWWWWWWW</x-other-slot>',
+    'x-other-slot >>> button'
+  )
+  t.is(clicks, 0)
+  t.is(error, 'Node is covered by <x-other-slot> at the click point')
+})
+
+test('clicks a nested slotted button whose inner button sets pointer-events', async t => {
+  t.deepEqual(
+    await click(
+      t,
+      '<x-outer-pointer>Sign in</x-outer-pointer>',
+      'x-outer-pointer >>> x-pointer-button >>> button'
+    ),
+    { error: null, clicks: 1 }
+  )
+})
+
+test('leaves the slot style attributes as they were', async t => {
+  const inspect = () => ({
+    inline: document
+      .querySelector('x-inline-slot')
+      .shadowRoot.querySelector('slot')
+      .getAttribute('style'),
+    bare: document.querySelector('x-button').shadowRoot.querySelector('slot').hasAttribute('style')
   })
+  const restored = { inline: 'pointer-events: auto !important', bare: false }
+  t.deepEqual(
+    await click(
+      t,
+      '<x-inline-slot>Sign in</x-inline-slot><x-button>Go</x-button>',
+      'x-inline-slot >>> button',
+      inspect
+    ),
+    { error: null, clicks: 1, inspected: restored }
+  )
+  t.deepEqual(
+    await click(
+      t,
+      '<x-inline-slot>Go</x-inline-slot><x-button>Sign in</x-button>',
+      'x-button >>> button',
+      inspect
+    ),
+    { error: null, clicks: 1, inspected: restored }
+  )
 })
 
 test('rejects a missing selector with the original click error', async t => {

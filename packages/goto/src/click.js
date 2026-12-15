@@ -2,32 +2,44 @@
 
 const SKIP_COVERAGE_CHECK = { checkCoverage: false }
 
-const SLOTTED_CONTENT_UNHITTABLE = 'slot { pointer-events: none !important }'
-
-const isHitOnOwnShadowHost = async element => {
+const isHitOnOwnSlottedContent = async element => {
   const { x, y } = await element.clickablePoint()
   return element.evaluate(
-    (element, x, y, slottedContentUnhittable) => {
-      const isHostPseudoElementAt = shadowRoot => {
-        const sheet = new window.CSSStyleSheet()
-        sheet.replaceSync(slottedContentUnhittable)
-        const sheets = [...shadowRoot.adoptedStyleSheets]
-        shadowRoot.adoptedStyleSheets = [...sheets, sheet]
+    (element, x, y) => {
+      const slotsRenderedIn = target => {
+        const slots = []
+        const add = slot => {
+          slots.push(slot)
+          for (const node of slot.assignedNodes()) {
+            if (node.localName === 'slot') add(node)
+          }
+        }
+        for (const slot of target.querySelectorAll('slot')) add(slot)
+        return slots
+      }
+      const hitWithoutOwnSlottedContent = shadowRoot => {
+        const slots = slotsRenderedIn(element)
+        const styles = slots.map(slot => slot.getAttribute('style'))
+        slots.forEach((slot, index) => {
+          slot.setAttribute('style', `${styles[index] ?? ''}; pointer-events: none !important`)
+        })
         try {
-          return shadowRoot.elementFromPoint(x, y) === shadowRoot.host
+          return shadowRoot.elementFromPoint(x, y)
         } finally {
-          shadowRoot.adoptedStyleSheets = sheets
+          slots.forEach((slot, index) => {
+            if (styles[index] === null) slot.removeAttribute('style')
+            else slot.setAttribute('style', styles[index])
+          })
         }
       }
       const hit = element.getRootNode().elementFromPoint(x, y)
       for (let root = element.getRootNode(); root.host; root = root.host.getRootNode()) {
-        if (root.host === hit) return !isHostPseudoElementAt(root)
+        if (root.host === hit) return hitWithoutOwnSlottedContent(root) !== root.host
       }
       return false
     },
     x,
-    y,
-    SLOTTED_CONTENT_UNHITTABLE
+    y
   )
 }
 
@@ -38,7 +50,7 @@ module.exports = async (page, selector) => {
     const element = await page.$(selector)
     if (!element) throw error
     try {
-      if (!(await isHitOnOwnShadowHost(element))) throw error
+      if (!(await isHitOnOwnSlottedContent(element))) throw error
       await element.click(SKIP_COVERAGE_CHECK)
     } finally {
       await element.dispose()
