@@ -34,6 +34,7 @@ const SHADOW_COMPONENTS = `<script>
     ':host { position: relative; display: inline-block } :host::after { content: ""; position: absolute; left: 0; right: 0; bottom: -6px; height: 2px }'
   )})
   define('x-pointer-button', ${styledButton('button { pointer-events: auto }')})
+  define('x-specific-slot', ${styledButton('button slot { pointer-events: auto }')})
   define('x-outer-cover', ${styledButton('')})
   define('x-covered', '<button onclick="${COUNT_CLICKS}">Hidden</button><div style="position:fixed;inset:0"></div>')
   customElements.define('x-adopted', class extends HTMLElement {
@@ -122,7 +123,13 @@ for (const host of ['x-after-cover', 'x-before-cover', 'x-outer-cover']) {
   })
 }
 
-for (const host of ['x-static-after', 'x-empty-after', 'x-underline', 'x-pointer-button']) {
+for (const host of [
+  'x-static-after',
+  'x-empty-after',
+  'x-underline',
+  'x-pointer-button',
+  'x-specific-slot'
+]) {
   test(`clicks a slotted shadow button whose host pseudo-element is not at the click point: ${host}`, async t => {
     t.deepEqual(await click(t, `<${host}>Sign in</${host}>`, `${host} >>> button`), {
       error: null,

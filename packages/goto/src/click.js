@@ -2,18 +2,15 @@
 
 const SKIP_COVERAGE_CHECK = { checkCoverage: false }
 
-const ONLY_HOST_PSEUDO_ELEMENTS_HIT = `
-  :host, slot { pointer-events: none !important }
-  :host::before, :host::after { pointer-events: auto !important }
-`
+const SLOTTED_CONTENT_UNHITTABLE = 'slot { pointer-events: none !important }'
 
 const isHitOnOwnShadowHost = async element => {
   const { x, y } = await element.clickablePoint()
   return element.evaluate(
-    (element, x, y, onlyHostPseudoElementsHit) => {
+    (element, x, y, slottedContentUnhittable) => {
       const isHostPseudoElementAt = shadowRoot => {
         const sheet = new window.CSSStyleSheet()
-        sheet.replaceSync(onlyHostPseudoElementsHit)
+        sheet.replaceSync(slottedContentUnhittable)
         const sheets = [...shadowRoot.adoptedStyleSheets]
         shadowRoot.adoptedStyleSheets = [...sheets, sheet]
         try {
@@ -30,7 +27,7 @@ const isHitOnOwnShadowHost = async element => {
     },
     x,
     y,
-    ONLY_HOST_PSEUDO_ELEMENTS_HIT
+    SLOTTED_CONTENT_UNHITTABLE
   )
 }
 
