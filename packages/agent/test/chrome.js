@@ -179,7 +179,7 @@ test('a page script cannot swap the node the agent clicks', async t => {
     window.__browserlessAgent = {
       element: () => document.getElementById('bad'),
       targetFresh: () => true,
-      clickLabelIfCovered: () => null
+      clickPoint: () => null
     }
   })
   await execute(page, state, action)
@@ -498,6 +498,18 @@ test('a control covered by another element is not offered', async t => {
     actions.filter(a => a.kind === 'click').map(a => a.label),
     ['Free']
   )
+})
+
+test('a wrapped link whose first line is covered is clicked on its clear line', async t => {
+  const page = await open(
+    t,
+    `<p style="width:10em;line-height:3em;margin:0">
+       <a href="#" onclick="window.clicked = 'link'">terms and conditions of the service</a>
+     </p>
+     <div onclick="window.clicked = 'overlay'" style="position:fixed;top:0;left:0;right:0;height:3em"></div>`
+  )
+  await act(page, 'click', 'terms and conditions of the service')
+  t.is(await page.evaluate(() => window.clicked), 'link')
 })
 
 test('styles inside a shadow root never leak into a control label', async t => {

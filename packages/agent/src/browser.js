@@ -21,7 +21,7 @@ const OUTLINE_STABLE_LIMIT_MS = 3000
 const pageChanged = (before, after) =>
   JSON.stringify(before.marker) !== JSON.stringify(after.marker)
 
-const ELEMENT_GONE = /Node is detached from document|not clickable or not an Element/
+const ELEMENT_GONE = /Node is detached from document/
 
 const isTargetGone = error => isFrameGone(error) || ELEMENT_GONE.test(error.message)
 
@@ -105,9 +105,9 @@ const input = async (page, state, action, text) => {
     } else if (action.kind === 'select') {
       await element.select(action.value)
     } else if (action.kind === 'click') {
-      const point = await inPage(page, 'clickLabelIfCovered', action.node)
-      if (point) await page.mouse.click(point.x, point.y)
-      else await element.click()
+      const point = await inPage(page, 'clickPoint', action.node)
+      if (!point) throw new StaleDecisionError()
+      await page.mouse.click(point.x, point.y)
     } else throw new TypeError('Unknown observed action.')
   } catch (error) {
     if (isTargetGone(error)) throw new StaleDecisionError()

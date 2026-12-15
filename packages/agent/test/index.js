@@ -213,12 +213,7 @@ for (const [reason, changes] of [
 
 test('popup is blocked and never followed', async t => {
   const page = new Page([state(), state('Updated')])
-  const elementHandle = page.elementHandle.bind(page)
-  page.elementHandle = () => {
-    const handle = elementHandle()
-    handle.asElement().click = async () => page.emit('popup', {})
-    return handle
-  }
+  page.mouse.click = async () => page.emit('popup', {})
   const error = await t.throwsAsync(run(page, ['CLICK']), { instanceOf: agent.BlockedError })
   t.is(error.reason, 'unsupported_surface')
   t.is(page.listenerCount('popup'), 0)
@@ -585,7 +580,6 @@ test('the page is given time to settle after each executed input, not after wait
 
 for (const message of [
   'Node is detached from document',
-  'Node is either not clickable or not an Element',
   'Execution context was destroyed, most likely because of a navigation.'
 ]) {
   test(`a target that vanishes during input is a stale decision: ${message}`, async t => {
@@ -597,6 +591,14 @@ for (const message of [
     t.deepEqual(page.inputs, [{ click: true }])
   })
 }
+
+test('a target with no clear point left at click time is a stale decision', async t => {
+  const page = new Page([state(), state('Changed'), state('Results')])
+  page.clickPoints = [null]
+  const result = await run(page, ['CLICK', 'CLICK', 'DONE'])
+  t.true(result.trace[0].stale)
+  t.deepEqual(page.inputs, [{ click: true }])
+})
 
 test('an unrelated input error still stops the run', async t => {
   const page = new Page()
