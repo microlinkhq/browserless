@@ -84,7 +84,7 @@ Options:
 - `clock`: run the page on brand's clock, so reveals a script animates land before each screen (step 2), `false` by default.
 - `extractTimeout`: the deadline for the extraction once the page is loaded, 10000 ms by default.
 
-Every other option goes to the page load, as in a screenshot. Read a page that is already loaded with `brand.extract(page, { groups, logoColors, timeout })`. Call `await createBrand.installClock(page)` before loading it so script reveals land before each screen; it returns a function that removes the clock for the next navigation. Without it, script reveals are read as each screen shows them.
+Every other option goes to the page load, as in a screenshot. Read a page that is already loaded with `brand.extract(page, { groups, logoColors, timeout })`. Call `await createBrand.installClock(page)` before loading it so script reveals land before each screen; it returns a function that removes the clock, which you call once the read is done, or the clock stays on for every later navigation of that page (`clock: true` calls it on its own). Without it, script reveals are read as each screen shows them.
 
 ## License
 
