@@ -13,7 +13,20 @@ const settleScroll = async top => {
   await frame()
 }
 
-const measureScreen = async ({ candidatesKey, top, track = [] }, { createPaint, settleScroll }) => {
+const measureScreen = async (
+  {
+    candidatesKey,
+    documentKey,
+    top,
+    track = [],
+    masked = [],
+    wiped = [],
+    settled = false,
+    readsScreen = true
+  },
+  { createPaint, createClip, settleScroll }
+) => {
+  const paint = createPaint()
   const {
     toHex,
     filterOpacity,
@@ -21,21 +34,169 @@ const measureScreen = async ({ candidatesKey, top, track = [] }, { createPaint, 
     shownOpacity,
     isClippedAway,
     isBoxless,
-    pageAnimations
-  } = createPaint()
+    parentOf,
+    flatChildrenOf,
+    pageAnimations,
+    isSeekable,
+    seekToEnd
+  } = paint
+  const SHARE_EPSILON = 0.01
   const layers = globalThis[`${candidatesKey}:layers`] ?? []
+  const placed = globalThis[`${candidatesKey}:placed`] ?? []
+  const MOVED_TOLERANCE_PX = 2
+  const differs = (a, b) => a.some((edge, side) => Math.abs(edge - b[side]) > MOVED_TOLERANCE_PX)
+  const hasMoved = (index, rect) => {
+    if (!placed[index]) return false
+    const [left, top, right, bottom, scrollY] = placed[index]
+    const inPage = [rect.left, rect.top + window.scrollY, rect.right, rect.bottom + window.scrollY]
+    const inViewport = [rect.left, rect.top, rect.right, rect.bottom]
+    return (
+      differs(inPage, [left, top, right, bottom]) &&
+      differs(inViewport, [left, top - scrollY, right, bottom - scrollY])
+    )
+  }
+  const maskedIndices = new Set(masked)
+  const wipedIndices = new Set(wiped)
+  const isInViewport = rect =>
+    rect.bottom > 0 &&
+    rect.top < window.innerHeight &&
+    rect.right > 0 &&
+    rect.left < window.innerWidth
+  const isNearViewport = rect =>
+    rect.bottom > -window.innerHeight && rect.top < 2 * window.innerHeight
+  const placesNow = () => {
+    let clip = null
+    const places = new Map()
+    const clipNow = () => (clip ??= createClip({ documentKey }, paint))
+    const placeAt = (element, rect) => {
+      if (!places.has(element)) {
+        places.set(element, clipNow().placeOf(element, window.getComputedStyle(element), rect))
+      }
+      return places.get(element)
+    }
+    const shownBox = (index, element, rect) => {
+      if (!maskedIndices.has(index)) return [rect.left, rect.top, rect.right, rect.bottom, 1]
+      const { box, share } = placeAt(element, rect)
+      return share > 0 ? [box.left, box.top, box.right, box.bottom, share] : [0, 0, 0, 0, 0]
+    }
+    const isClippedInView = element =>
+      isInViewport(clipNow().clipAround(element, window.getComputedStyle(element)))
+    return { shownBox, placeAt, isClippedInView }
+  }
+  const measureShares = (clip, elements) =>
+    new Map(
+      [...elements].map(element => [
+        element,
+        clip.placeOf(element, window.getComputedStyle(element), element.getBoundingClientRect())
+          .share
+      ])
+    )
+  const MAX_SIBLINGS_PER_LEVEL = 20
+  const siblingsOnPath = (target, element) => {
+    const siblings = []
+    for (let node = element; node !== target; node = parentOf(node)) {
+      const nearest = flatChildrenOf(parentOf(node)).slice(0, MAX_SIBLINGS_PER_LEVEL)
+      for (const sibling of nearest) {
+        if (sibling !== node) siblings.push(sibling)
+      }
+    }
+    return siblings
+  }
+  const ancestorsOf = element => {
+    const ancestors = new Set()
+    for (let node = parentOf(element); node; node = parentOf(node)) ancestors.add(node)
+    return ancestors
+  }
+  const seekEnds = candidates => {
+    const animations = pageAnimations().filter(isSeekable)
+    if (!animations.length) return new Map()
+    const targets = [...new Set(animations.map(animation => animation.effect.target))]
+    const startClip = createClip({ documentKey }, paint)
+    const clipperOfTarget = new Map(targets.map(target => [target, startClip.clipperOf(target)]))
+    const carriers = new Map(
+      candidates.map(([, element]) => {
+        const ancestors = ancestorsOf(element)
+        return [element, targets.filter(target => ancestors.has(target))]
+      })
+    )
+    const siblingsUnder = new Map()
+    for (const [element, carriedBy] of carriers) {
+      for (const target of carriedBy) {
+        if (!siblingsUnder.has(target)) siblingsUnder.set(target, new Set())
+        siblingsOnPath(target, element).forEach(sibling => siblingsUnder.get(target).add(sibling))
+      }
+    }
+    const watched = new Set([
+      ...[...carriers.keys()].filter(element => carriers.get(element).length),
+      ...[...siblingsUnder.values()].flatMap(siblings => [...siblings])
+    ])
+    const before = measureShares(startClip, targets)
+    const sharesBefore = measureShares(startClip, watched)
+    const restore = seekToEnd(animations)
+    let after
+    let sharesAfter
+    let ends
+    try {
+      const endClip = createClip({ documentKey }, paint)
+      after = measureShares(endClip, targets)
+      sharesAfter = measureShares(endClip, watched)
+      const endOpacity = opacityChain()
+      ends = candidates.map(([index, element]) => [
+        index,
+        element,
+        {
+          ...endClip.placeOf(
+            element,
+            window.getComputedStyle(element),
+            element.getBoundingClientRect()
+          ),
+          opacity: shownOpacity(endOpacity, element)
+        }
+      ])
+    } finally {
+      restore()
+    }
+    const shareChange = target => after.get(target) - before.get(target)
+    const watchedChange = element => sharesAfter.get(element) - sharesBefore.get(element)
+    const swaps = target =>
+      [...(siblingsUnder.get(target) ?? [])].some(
+        sibling => watchedChange(sibling) < -SHARE_EPSILON
+      )
+    const leavingTargets = new Set(
+      targets.filter(target => shareChange(target) < -SHARE_EPSILON || swaps(target))
+    )
+    const leaving = new Set(
+      [...leavingTargets].map(target => clipperOfTarget.get(target)).filter(Boolean)
+    )
+    const isLeaving = target =>
+      leavingTargets.has(target) || leaving.has(clipperOfTarget.get(target))
+    const entering = targets.filter(
+      target => !isLeaving(target) && shareChange(target) > SHARE_EPSILON
+    )
+    const carriesIn = element =>
+      carriers.get(element).some(target => !isLeaving(target)) &&
+      watchedChange(element) > SHARE_EPSILON
+    const isEntering = element => entering.includes(element) || carriesIn(element)
+    return new Map(
+      ends.filter(([, element]) => isEntering(element)).map(([index, , place]) => [index, place])
+    )
+  }
   const trackedOpacity = opacityChain()
+  const beforeScroll = placesNow()
   const tracked = track.flatMap(index => {
     const element = layers[index]
     if (!element?.isConnected) return []
     const rect = element.getBoundingClientRect()
-    return [
-      [index, rect.left, rect.top, rect.right, rect.bottom, shownOpacity(trackedOpacity, element)]
-    ]
+    const isMasked = maskedIndices.has(index)
+    if (isMasked && !wipedIndices.has(index) && !isInViewport(rect)) return []
+    const [left, boxTop, right, bottom, share] = beforeScroll.shownBox(index, element, rect)
+    const opacity = shownOpacity(trackedOpacity, element)
+    return [[index, left, boxTop, right, bottom, opacity, share]]
   })
   const before = window.scrollY
   if (top === null) return { before, tracked }
-  await settleScroll(top)
+  if (!settled) await settleScroll(top)
+  if (!readsScreen) return { before, tracked }
   const width = window.innerWidth
   const height = window.innerHeight
   const animatedTargets = new Set(
@@ -70,17 +231,60 @@ const measureScreen = async ({ candidatesKey, top, track = [] }, { createPaint, 
     shownOpacity(opacityOf, element),
     shownOpacity(endOpacityOf, element)
   ]
+  const afterScroll = placesNow()
   const rects = []
+  const moved = []
   const unsettled = []
+  const maskedInView = []
+  const maskedOutOfView = []
   layers.forEach((element, index) => {
     if (!element.isConnected) return
     const rect = element.getBoundingClientRect()
     if (rect.width <= 0 || rect.height <= 0) return
-    if (rect.bottom <= 0 || rect.top >= height || rect.right <= 0 || rect.left >= width) return
-    rects.push([index, rect.left, rect.top, rect.right, rect.bottom, ...livePaint(element)])
+    const isMasked = maskedIndices.has(index)
+    if (!isInViewport(rect)) {
+      if (isMasked && isNearViewport(rect) && afterScroll.isClippedInView(element)) {
+        maskedOutOfView.push([index, element])
+      }
+      return
+    }
+    const [left, boxTop, right, bottom, share] = afterScroll.shownBox(index, element, rect)
+    rects.push([index, left, boxTop, right, bottom, ...livePaint(element), share])
+    if (isMasked) maskedInView.push([index, element, rects.at(-1)])
+    else if (hasMoved(index, rect)) {
+      const { box, share } = afterScroll.placeAt(element, rect)
+      if (share > 0) moved.push([index, box.left, box.top, box.right, box.bottom, share])
+    }
     if (isAnimated(element) === 0) unsettled.push(index)
   })
-  return { before, tracked, scrollY: window.scrollY, width, height, rects, unsettled }
+  const endCandidates = [
+    ...maskedInView.map(([index, element]) => [index, element]),
+    ...maskedOutOfView
+  ]
+  const ends = endCandidates.length ? seekEnds(endCandidates) : new Map()
+  const endOf = index => {
+    const end = ends.get(index)
+    return end
+      ? [end.box.left, end.box.top, end.box.right, end.box.bottom, end.share, end.opacity]
+      : null
+  }
+  for (const [index, , entry] of maskedInView) {
+    const end = endOf(index)
+    if (end) entry.push(...end)
+  }
+  for (const [index, element] of maskedOutOfView) {
+    rects.push([index, 0, 0, 0, 0, ...livePaint(element), 0, ...(endOf(index) ?? [])])
+  }
+  return {
+    before,
+    tracked,
+    scrollY: window.scrollY,
+    width,
+    height,
+    rects,
+    moved,
+    unsettled
+  }
 }
 
 const candidateBoxes = ({ candidatesKey }) =>

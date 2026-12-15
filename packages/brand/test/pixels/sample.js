@@ -120,6 +120,59 @@ test('a point a layer moved into or out of between measure and capture casts no 
   t.is(shareOf(samplePaint({ layers, document: DOCUMENT, screens: [away] }), '#0EA5E9'), 0.1)
 })
 
+test('a box a script moved since collect is counted where its screen saw it, not under what covers its old place', t => {
+  const amber = { ...layer('#B45309', 0, 100), left: WIDTH / 2 }
+  const purple = { ...layer('#7C3AED', 0, 100), left: WIDTH / 2 }
+  const seen = [{ ...amber, left: 0, right: WIDTH / 2 }, purple]
+  const image = solidImage(WIDTH, HEIGHT, '#FFFFFF', [
+    { left: 0, top: 0, right: WIDTH / 2, bottom: 100, hex: '#B45309' },
+    { left: WIDTH / 2, top: 0, right: WIDTH, bottom: 100, hex: '#7C3AED' }
+  ])
+  const screen = { ...screenOf(seen, 0, image), moved: [[0, 0, 0, WIDTH / 2, 100, 1]] }
+  const paint = samplePaint({ layers: [amber, purple], document: DOCUMENT, screens: [screen] })
+  t.is(shareOf(paint, '#B45309'), 0.05)
+  t.is(shareOf(paint, '#7C3AED'), 0.05)
+})
+
+test('a moved box seen at a smaller share later keeps the box where it was seen best', t => {
+  const amber = { ...layer('#B45309', 0, 100), left: WIDTH / 2 }
+  const purple = { ...layer('#7C3AED', 0, 100), left: WIDTH / 2 }
+  const image = solidImage(WIDTH, HEIGHT, '#FFFFFF')
+  const best = { ...screenOf([], 0, image), moved: [[0, 0, 0, WIDTH / 2, 100, 1]] }
+  const worse = { ...screenOf([], 0, image), moved: [[0, WIDTH / 2, 0, WIDTH, 100, 0.2]] }
+  const paint = samplePaint({ layers: [amber, purple], document: DOCUMENT, screens: [best, worse] })
+  t.is(shareOf(paint, '#B45309'), 0.05)
+})
+
+test('a masked box that moves between measure and capture casts no vote anywhere, since its reveal is still under way', t => {
+  const layers = [layer('#0EA5E9', 0, 100, MASKED)]
+  const image = solidImage(WIDTH, HEIGHT, '#FFFFFF')
+  const screenAt = after =>
+    maskedScreen({ scrollY: 0, image, rects: [[0, 0, 0, WIDTH, 100, '#0EA5E9', 1, 1, 1]], after })
+  t.is(
+    shareOf(
+      sampleScreens({
+        layers,
+        document: DOCUMENT,
+        screens: [screenAt([[0, 0, -20, WIDTH, 80, 1, 0.8]])]
+      }).paint,
+      '#0EA5E9'
+    ),
+    0.1
+  )
+  t.is(
+    shareOf(
+      sampleScreens({
+        layers,
+        document: DOCUMENT,
+        screens: [screenAt([[0, 0, 0, WIDTH, 100, 1, 1]])]
+      }).paint,
+      '#0EA5E9'
+    ),
+    0
+  )
+})
+
 test('a paintless wrapper seen only after the capture does not stop the points it covers from voting', t => {
   const layers = [layer(null, 0, 100, { root: true }), layer('#0EA5E9', 0, 100)]
   const screen = screenOf(layers, 0, solidImage(WIDTH, HEIGHT, '#FFFFFF'))
@@ -582,4 +635,441 @@ test('paint with the same share is listed by hex', t => {
     ['#111111', 0.5],
     ['#22C55E', 0.5]
   ])
+})
+
+const MASKED = { dormant: true, root: true, masked: true, kind: 'masked:DIV:10' }
+
+const maskedScreen = ({ scrollY, image, rects, after = [] }) => ({
+  scrollY,
+  width: WIDTH,
+  height: HEIGHT,
+  scale: 1,
+  image,
+  rects,
+  after
+})
+
+test('a masked box counts once a screen shows most of it, and is painted where it was seen', t => {
+  const page = { ...DOCUMENT, height: 200 }
+  const layers = [layer('#0EA5E9', 0, 100, { ...MASKED, left: 300, right: 400 })]
+  const image = solidImage(WIDTH, HEIGHT, '#0EA5E9')
+  const shown = [0, 0, 0, WIDTH, HEIGHT, '#0EA5E9', 1, 1, 1]
+  const { paint, revealedRoots, unmaskedRoots } = sampleScreens({
+    layers,
+    document: page,
+    screens: [
+      maskedScreen({ scrollY: 0, image, rects: [shown], after: [[0, 0, 0, WIDTH, HEIGHT, 1, 1]] })
+    ]
+  })
+  t.is(shareOf(paint, '#0EA5E9'), 0.5)
+  t.deepEqual(revealedRoots, [0])
+  t.deepEqual(unmaskedRoots, [0])
+})
+
+test('a masked box no screen shows the most of never counts, whatever its opacity', t => {
+  const layers = [layer('#0EA5E9', 0, 100, MASKED)]
+  const image = solidImage(WIDTH, HEIGHT, '#FFFFFF', [
+    { left: 0, top: 0, right: WIDTH, bottom: 40, hex: '#0EA5E9' }
+  ])
+  const { paint, revealedRoots } = sampleScreens({
+    layers,
+    document: DOCUMENT,
+    screens: [
+      maskedScreen({
+        scrollY: 0,
+        image,
+        rects: [[0, 0, 0, WIDTH, 40, '#0EA5E9', 1, 1, 0.4]],
+        after: [[0, 0, 0, WIDTH, 40, 1, 0.4]]
+      })
+    ],
+    late: [[0, 0, 0, 0, 0, 1, 0]]
+  })
+  t.is(shareOf(paint, '#0EA5E9'), 0)
+  t.deepEqual(revealedRoots, [])
+})
+
+test('a masked box shown only by the late read is placed where the page was scrolled then', t => {
+  const page = { ...DOCUMENT, height: 400 }
+  const layers = [layer('#0EA5E9', 0, 100, MASKED)]
+  const { paint, unmaskedRoots } = sampleScreens({
+    layers,
+    document: page,
+    late: [[0, 0, 0, WIDTH, 100, 1, 1]],
+    lateScrollY: 300
+  })
+  t.deepEqual(unmaskedRoots, [0])
+  t.is(shareOf(paint, '#0EA5E9'), 0.25)
+  const stack = sampleScreens({
+    layers: [layer('#111111', 300, 400), ...layers],
+    document: page,
+    late: [[1, 0, 0, WIDTH, 100, 1, 1]],
+    lateScrollY: 300
+  }).paint
+  t.is(shareOf(stack, '#111111'), 0)
+})
+
+test('a masked box still moving inside its clip is painted where it was last seen, not where it first showed in full', t => {
+  const page = { ...DOCUMENT, height: 400 }
+  const { paint } = sampleScreens({
+    layers: [layer('#111111', 300, 400), layer('#0EA5E9', 0, 100, MASKED)],
+    document: page,
+    screens: [
+      maskedScreen({
+        scrollY: 0,
+        image: solidImage(WIDTH, HEIGHT, '#0EA5E9'),
+        rects: [[1, 0, 0, WIDTH, 100, '#0EA5E9', 1, 1, 1]]
+      })
+    ],
+    late: [[1, 0, 0, WIDTH, 100, 1, 0.998]],
+    lateScrollY: 300
+  })
+  t.is(shareOf(paint, '#111111'), 0)
+  t.is(shareOf(paint, '#0EA5E9'), 0.25)
+})
+
+test('a masked box no screen reached counts like its kind only past the last screen', t => {
+  const page = { ...DOCUMENT, height: 400 }
+  const half = WIDTH / 2
+  const image = solidImage(WIDTH, HEIGHT, '#FFFFFF', [
+    { left: 0, top: 0, right: half, bottom: HEIGHT, hex: '#0EA5E9' }
+  ])
+  const layers = [
+    layer('#0EA5E9', 0, 100, { ...MASKED, right: half }),
+    layer('#22C55E', 0, 100, { ...MASKED, left: half, right: WIDTH }),
+    layer('#E11D48', 300, 400, { ...MASKED, right: half })
+  ]
+  const { paint } = sampleScreens({
+    layers,
+    document: page,
+    screens: [
+      maskedScreen({
+        scrollY: 0,
+        image,
+        rects: [[0, 0, 0, half, HEIGHT, '#0EA5E9', 1, 1, 1]],
+        after: [[0, 0, 0, half, HEIGHT, 1, 1]]
+      })
+    ]
+  })
+  t.is(shareOf(paint, '#22C55E'), 0)
+  t.true(shareOf(paint, '#E11D48') > 0)
+})
+
+test('a masked box takes its kind from masked boxes only, never from a faded one', t => {
+  const page = { ...DOCUMENT, height: 400 }
+  const image = solidImage(WIDTH, HEIGHT, '#0EA5E9')
+  const layers = [
+    layer('#0EA5E9', 0, 100, { dormant: true, root: true, kind: 'DIV:10' }),
+    layer('#E11D48', 300, 400, { ...MASKED, kind: 'masked:DIV:10' })
+  ]
+  const { paint } = sampleScreens({
+    layers,
+    document: page,
+    screens: [
+      maskedScreen({
+        scrollY: 0,
+        image,
+        rects: [[0, 0, 0, WIDTH, HEIGHT, '#0EA5E9', 1, 1]],
+        after: [[0, 0, 0, WIDTH, HEIGHT, 1]]
+      })
+    ]
+  })
+  t.true(shareOf(paint, '#0EA5E9') > 0)
+  t.is(shareOf(paint, '#E11D48'), 0)
+})
+
+const hiddenRect = (index, share, end = []) => [index, 0, 0, 0, 0, '#0EA5E9', 1, 1, share, ...end]
+
+test('a masked box counts once the end of its running animation shows most of it, painted where it ends', t => {
+  const page = { ...DOCUMENT, height: 200 }
+  const layers = [layer('#0EA5E9', 0, 100, { ...MASKED, left: 300, right: 400 })]
+  const image = solidImage(WIDTH, HEIGHT, '#FFFFFF')
+  const { paint, unmaskedRoots } = sampleScreens({
+    layers,
+    document: page,
+    screens: [maskedScreen({ scrollY: 0, image, rects: [hiddenRect(0, 0, [0, 0, WIDTH, 100, 1])] })]
+  })
+  t.deepEqual(unmaskedRoots, [0])
+  t.is(shareOf(paint, '#0EA5E9'), 0.5)
+})
+
+const endOfMove = ({ opacity, endOpacity, share, endShare, seekedOpacity }) => {
+  const page = { ...DOCUMENT, height: 200 }
+  const layers = [layer('#0EA5E9', 0, 100, { ...MASKED, left: 300, right: 400 })]
+  const image = solidImage(WIDTH, HEIGHT, '#FFFFFF')
+  const rect = [
+    0,
+    0,
+    0,
+    0,
+    0,
+    '#0EA5E9',
+    opacity,
+    endOpacity,
+    share,
+    0,
+    0,
+    WIDTH,
+    100,
+    endShare,
+    seekedOpacity
+  ]
+  return sampleScreens({
+    layers,
+    document: page,
+    screens: [maskedScreen({ scrollY: 0, image, rects: [rect] })]
+  })
+}
+
+test('a masked box that fades out before its move shows most of it is not revealed by the opacity it had while hidden', t => {
+  const { paint, unmaskedRoots } = endOfMove({
+    opacity: 1,
+    endOpacity: 0,
+    share: 0.1,
+    endShare: 1,
+    seekedOpacity: 0
+  })
+  t.deepEqual(unmaskedRoots, [])
+  t.is(shareOf(paint, '#0EA5E9'), 0)
+})
+
+test('a masked box whose fade ends after its move counts at the opacity its fade ends at', t => {
+  const { paint, unmaskedRoots } = endOfMove({
+    opacity: 0,
+    endOpacity: 1,
+    share: 0,
+    endShare: 1,
+    seekedOpacity: 0
+  })
+  t.deepEqual(unmaskedRoots, [0])
+  t.is(shareOf(paint, '#0EA5E9'), 0.5)
+})
+
+test('a masked box partly shown and never revealed counts where it peeks, and its root is read as it shows', t => {
+  const peek = { left: 0, top: 0, right: WIDTH, bottom: 20 }
+  const layers = [layer('#0EA5E9', 0, 100, { ...MASKED, peek })]
+  const { paint, revealedRoots, unmaskedRoots } = sampleScreens({ layers, document: DOCUMENT })
+  t.is(shareOf(paint, '#0EA5E9'), 0.02)
+  t.deepEqual(revealedRoots, [0])
+  t.deepEqual(unmaskedRoots, [])
+})
+
+test('a masked box revealed below where the page ended when it was read lengthens the page it is painted on', t => {
+  const page = { ...DOCUMENT, height: 100 }
+  const { paint } = sampleScreens({
+    layers: [layer('#0EA5E9', 0, 100, MASKED)],
+    document: page,
+    late: [[0, 0, 100, WIDTH, 200, 1, 1]]
+  })
+  t.is(shareOf(paint, '#0EA5E9'), 0.5)
+})
+
+test('a box that paints nothing does not lengthen the page it is moved below', t => {
+  const page = { ...DOCUMENT, height: 100 }
+  const layers = [
+    layer('#0EA5E9', 0, 50),
+    layer('#000000', 0, 50, { alpha: 0.5, veil: true }),
+    layer(null, 0, 50, { root: true }),
+    layer('#E11D48', 0, 50, { alpha: 0, dormant: true, kind: 'DIV:10' })
+  ]
+  const belowThePage = index => [index, 0, 150, WIDTH, 250, 1]
+  const screen = {
+    scrollY: 0,
+    width: WIDTH,
+    height: HEIGHT,
+    rects: [],
+    moved: [belowThePage(1), belowThePage(2), belowThePage(3)]
+  }
+  for (const screens of [[], [screen]]) {
+    const paint = samplePaint({ layers, document: page, screens })
+    t.is(shareOf(paint, '#0EA5E9'), 0.5)
+    t.is(shareOf(paint, '#E11D48'), 0)
+  }
+})
+
+test('a slide clipped on one side when first read and moved to show its other side hides what is under it where it shows, not where it was clipped', t => {
+  const blueUnder = clipped => {
+    const blue = layer('#1D4ED8', 0, 100)
+    const amber = { ...layer('#B45309', 0, 100), ...(clipped ? { clipped } : {}) }
+    const seen = [1, 0, 0, WIDTH, 100, '#B45309', 1, 1, 1]
+    const under = [0, 0, 0, WIDTH, 100, '#1D4ED8', 1, 1, 1]
+    const screen = {
+      scrollY: 0,
+      width: WIDTH,
+      height: HEIGHT,
+      scale: 1,
+      image: solidImage(WIDTH, HEIGHT, '#1D4ED8', [
+        { left: 0, top: 0, right: WIDTH / 2, bottom: 100, hex: '#B45309' }
+      ]),
+      rects: [under, seen],
+      after: [
+        [...under.slice(0, 5), 1, 1],
+        [...seen.slice(0, 5), 1, 1]
+      ],
+      moved: [[1, 0, 0, WIDTH / 2, 100, 0.5]]
+    }
+    return shareOf(
+      samplePaint({ layers: [blue, amber], document: DOCUMENT, screens: [screen] }),
+      '#1D4ED8'
+    )
+  }
+  t.true(blueUnder(null) > 0)
+  t.is(blueUnder([WIDTH / 2, 0, 0, 0]), blueUnder(null))
+})
+
+test('a slide clipped on one side when first read and moved into its clip is refuted where it shows, though its old clip lies outside where it shows now', t => {
+  const amberOver = clipped => {
+    const blue = layer('#1D4ED8', 0, 100)
+    const amber = { ...layer('#B45309', 0, 100), ...(clipped ? { clipped } : {}) }
+    const seen = [1, 0, 0, WIDTH, 100, '#B45309', 1, 1, 1]
+    const under = [0, 0, 0, WIDTH, 100, '#1D4ED8', 1, 1, 1]
+    const screen = {
+      scrollY: 0,
+      width: WIDTH,
+      height: HEIGHT,
+      scale: 1,
+      image: solidImage(WIDTH, HEIGHT, '#1D4ED8'),
+      rects: [under, seen],
+      after: [
+        [...under.slice(0, 5), 1, 1],
+        [...seen.slice(0, 5), 1, 1]
+      ],
+      moved: [[1, 0, 0, WIDTH / 2, 100, 0.5]]
+    }
+    return shareOf(
+      samplePaint({ layers: [blue, amber], document: DOCUMENT, screens: [screen] }),
+      '#B45309'
+    )
+  }
+  t.is(amberOver(null), 0)
+  t.is(amberOver([WIDTH / 2, 0, 0, 0]), 0)
+})
+
+test('a box moved partly out of its clip is judged only where its clip lets it show, so its clip is not counted twice', t => {
+  const amber = layer('#B45309', 200, 300)
+  const seen = [0, 0, 0, WIDTH, 100, '#B45309', 1, 1, 1]
+  const image = solidImage(WIDTH, HEIGHT, '#FFFFFF', [
+    { left: 0, top: 0, right: WIDTH, bottom: 40, hex: '#B45309' }
+  ])
+  const screen = {
+    scrollY: 0,
+    width: WIDTH,
+    height: HEIGHT,
+    scale: 1,
+    image,
+    rects: [seen],
+    after: [[...seen.slice(0, 5), 1, 1]],
+    moved: [[0, 0, 0, WIDTH, 40, 0.4]]
+  }
+  const paint = samplePaint({ layers: [amber], document: DOCUMENT, screens: [screen] })
+  t.is(shareOf(paint, '#B45309'), 0.04)
+})
+
+test('a masked box is placed where a screen saw it revealed, not where it showed most while transparent', t => {
+  const page = { ...DOCUMENT, height: 400 }
+  const { paint } = sampleScreens({
+    layers: [layer('#111111', 300, 400), layer('#0EA5E9', 0, 100, MASKED)],
+    document: page,
+    screens: [
+      maskedScreen({
+        scrollY: 0,
+        image: solidImage(WIDTH, HEIGHT, '#FFFFFF'),
+        rects: [[1, 0, 0, WIDTH, 100, '#0EA5E9', 0, 0, 1]],
+        after: [[1, 0, 0, WIDTH, 100, 0, 1]]
+      })
+    ],
+    late: [[1, 0, 0, WIDTH, 100, 1, 0.75]],
+    lateScrollY: 300
+  })
+  t.is(shareOf(paint, '#111111'), 0)
+  t.is(shareOf(paint, '#0EA5E9'), 0.25)
+})
+
+test('a masked box is not placed where a screen saw it transparent, though its fade ends visible there', t => {
+  const page = { ...DOCUMENT, height: 400 }
+  const { paint } = sampleScreens({
+    layers: [layer('#111111', 300, 400), layer('#0EA5E9', 0, 100, MASKED)],
+    document: page,
+    screens: [
+      maskedScreen({
+        scrollY: 0,
+        image: solidImage(WIDTH, HEIGHT, '#FFFFFF'),
+        rects: [[1, 0, 0, WIDTH, 100, '#0EA5E9', 0, 1, 1]]
+      })
+    ],
+    late: [[1, 0, 0, WIDTH, 100, 1, 0.75]],
+    lateScrollY: 300
+  })
+  t.is(shareOf(paint, '#111111'), 0)
+  t.is(shareOf(paint, '#0EA5E9'), 0.25)
+})
+
+test('a masked box read after its capture with the page scrolled elsewhere is placed where the page was scrolled then', t => {
+  const page = { ...DOCUMENT, height: 400 }
+  const { paint } = sampleScreens({
+    layers: [layer('#111111', 300, 400), layer('#0EA5E9', 0, 100, MASKED)],
+    document: page,
+    screens: [
+      {
+        ...maskedScreen({
+          scrollY: 200,
+          image: solidImage(WIDTH, HEIGHT, '#FFFFFF'),
+          rects: [hiddenRect(1, 0)],
+          after: [[1, 0, 50, WIDTH, 150, 1, 1]]
+        }),
+        afterScrollY: 250
+      }
+    ]
+  })
+  t.is(shareOf(paint, '#111111'), 0)
+  t.is(shareOf(paint, '#0EA5E9'), 0.25)
+})
+
+test('a screen whose positions were checked with the page scrolled elsewhere casts no vote', t => {
+  const layers = [layer('#E6007A')]
+  const image = solidImage(WIDTH, HEIGHT, '#FFFFFF')
+  const paint = samplePaint({
+    layers,
+    document: DOCUMENT,
+    screens: [screenOf(layers, 0, image, { afterScrollY: 10 })]
+  })
+  t.deepEqual(paint, [['#E6007A', 1]])
+})
+
+test('a masked box revealed only by its kind is counted but keeps its clip when its content is read', t => {
+  const page = { ...DOCUMENT, height: 400 }
+  const half = WIDTH / 2
+  const image = solidImage(WIDTH, HEIGHT, '#FFFFFF', [
+    { left: 0, top: 0, right: half, bottom: HEIGHT, hex: '#0EA5E9' }
+  ])
+  const { paint, revealedRoots, unmaskedRoots } = sampleScreens({
+    layers: [
+      layer('#0EA5E9', 0, 100, { ...MASKED, right: half }),
+      layer('#E11D48', 300, 400, { ...MASKED, right: half })
+    ],
+    document: page,
+    screens: [
+      maskedScreen({
+        scrollY: 0,
+        image,
+        rects: [[0, 0, 0, half, HEIGHT, '#0EA5E9', 1, 1, 1]],
+        after: [[0, 0, 0, half, HEIGHT, 1, 1]]
+      })
+    ]
+  })
+  t.true(shareOf(paint, '#E11D48') > 0)
+  t.deepEqual(revealedRoots, [0, 1])
+  t.deepEqual(unmaskedRoots, [0])
+})
+
+test('a faded root a screen reveals is read inside its clips, since no clip hid it', t => {
+  const layers = [
+    layer('#7C3AED', 0, 100, { ...FADED, root: true, live: { hex: '#7C3AED', alpha: 1 } })
+  ]
+  const { revealedRoots, unmaskedRoots } = sampleScreens({
+    layers,
+    document: DOCUMENT,
+    screens: [screenOf(layers, 0, solidImage(WIDTH, HEIGHT, '#7C3AED'))]
+  })
+  t.deepEqual(revealedRoots, [0])
+  t.deepEqual(unmaskedRoots, [])
 })

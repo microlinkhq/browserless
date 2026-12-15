@@ -26,6 +26,7 @@ const { samplePaint, awaitsReveal } = require('./pixels/sample')
 const { planWindows, readFills, applyFills } = require('./pixels/fills')
 const { mergeRevealed } = require('./derive/merge-revealed')
 const protocol = require('./session')
+const { installClock, createClock } = require('./clock')
 
 const CANDIDATES_KEY = '__browserlessBrandCandidates'
 const DEFAULT_TIMEOUT = 10000
@@ -66,6 +67,8 @@ const clearCandidates = ({ candidatesKey, documentKey }) => {
   delete globalThis[candidatesKey]
   delete globalThis[`${candidatesKey}:transitions`]
   delete globalThis[`${candidatesKey}:layers`]
+  delete globalThis[`${candidatesKey}:placed`]
+  delete globalThis[`${candidatesKey}:shown`]
   delete globalThis[documentKey]
 }
 const listCandidates = candidatesKey => globalThis[candidatesKey] ?? []
@@ -150,10 +153,10 @@ const run = async (
   await step(readDocument(findScrollingLayers))
   const raw = (await step(readDocument(collect))) ?? EMPTY_RAW
   let incomplete = false
-  const sampled = ({ screens = [], late = [] }) =>
+  const sampled = ({ screens = [], late = [], lateScrollY = 0 }) =>
     raw.document
-      ? samplePaint({ layers: raw.layers, document: raw.document, screens, late })
-      : { paint: [], revealedRoots: [] }
+      ? samplePaint({ layers: raw.layers, document: raw.document, screens, late, lateScrollY })
+      : { paint: [], revealedRoots: [], unmaskedRoots: [] }
   const deriveFrom = ({
     paint = sampled({}).paint,
     revealed = null,
@@ -238,8 +241,27 @@ const run = async (
   }
 
   const scrollTo = (fn, extra) => step(readDocument(fn, extra))
+  const indicesWith = trait => raw.layers.flatMap((layer, index) => (layer[trait] ? [index] : []))
+  const masked = indicesWith('masked')
+  const wiped = indicesWith('wiped')
+  const dormant = indicesWith('dormant')
+  const roots = indicesWith('root')
+  const measure = extra => scrollTo(measureScreen, { ...extra, masked, wiped })
+  const clock = createClock(page, { present: dormant.length > 0 })
+  cleanups.push(clock.resume)
+  await step(clock.start())
 
   const indicesOf = screen => (screen ? screen.rects.map(([index]) => index) : [])
+  const measureAfterJump = async (top, previous) => {
+    const { before, tracked } = await measure({
+      top,
+      track: indicesOf(previous),
+      readsScreen: false
+    })
+    await step(clock.advance())
+    const screen = await measure({ top, settled: true })
+    return { ...screen, before, tracked }
+  }
   const captureScreens = async () => {
     const screens = []
     for (let index = 0; index < MAX_SCREENS && raw.document; index++) {
@@ -248,11 +270,11 @@ const run = async (
         break
       }
       const previous = screens.at(-1)
-      const screen = await scrollTo(measureScreen, {
-        top: index * viewport.height,
-        track: indicesOf(previous)
-      })
-      if (previous) previous.after = screen.tracked
+      const top = index * viewport.height
+      const screen = clock.isPresent()
+        ? await measureAfterJump(top, previous)
+        : await measure({ top, track: indicesOf(previous) })
+      if (previous) Object.assign(previous, { after: screen.tracked, afterScrollY: screen.before })
       if (previous && (screen.before !== previous.scrollY || screen.scrollY <= previous.scrollY)) {
         break
       }
@@ -263,12 +285,11 @@ const run = async (
     }
     const last = screens.at(-1)
     if (last && !last.after) {
-      last.after = (await scrollTo(measureScreen, { top: null, track: indicesOf(last) })).tracked
+      const { tracked, before } = await measure({ top: null, track: indicesOf(last) })
+      Object.assign(last, { after: tracked, afterScrollY: before })
     }
     return screens
   }
-  const dormant = raw.layers.flatMap((layer, index) => (layer.dormant ? [index] : []))
-  const roots = raw.layers.flatMap((layer, index) => (layer.root ? [index] : []))
   let screensEndedAt = 0
   const pause = async milliseconds => {
     const until = Date.now() + milliseconds
@@ -280,23 +301,27 @@ const run = async (
   }
   const finish = async ({ screens, ...parts }) => {
     if (!screens.length) return deriveFrom(parts)
-    if (awaitsReveal({ layers: raw.layers, screens })) {
+    if (clock.isPresent() && !pastShare(FINISH_DEADLINE_SHARE)) await step(clock.advance())
+    if (!clock.isPresent() && awaitsReveal({ layers: raw.layers, screens })) {
       await pause(screensEndedAt + LATE_REVEAL_MS - Date.now())
     }
-    const { tracked: late } = await step(
-      untilShare(
-        () => scrollTo(measureScreen, { top: null, track: dormant }),
-        FINISH_DEADLINE_SHARE,
-        {
-          tracked: []
-        }
-      )
+    const { tracked: late, before: lateScrollY } = await step(
+      untilShare(() => measure({ top: null, track: dormant }), FINISH_DEADLINE_SHARE, {
+        tracked: [],
+        before: 0
+      })
     )
-    const { paint, revealedRoots } = sampled({ screens, late })
+    const { paint, revealedRoots, unmaskedRoots } = sampled({ screens, late, lateScrollY })
     const revealed = revealedRoots.length
       ? await step(
         untilShare(
-          () => readDocument(collect, { scope: 'revealed', revealed: revealedRoots, roots }),
+          () =>
+            readDocument(collect, {
+              scope: 'revealed',
+              revealed: revealedRoots,
+              unmasked: unmaskedRoots,
+              roots
+            }),
           FINISH_DEADLINE_SHARE,
           null
         )
@@ -307,6 +332,7 @@ const run = async (
   const screens = withColors ? await step(unlessCutShort(captureScreens(), [])) : []
   screensEndedAt = Date.now()
   if (!withStylesheets && !withComponents) return finish({ screens })
+  await step(clock.resume())
 
   const enabled = settleWithin(
     enableDomains(session, frameId),
@@ -384,7 +410,9 @@ const onceCrashed = page => {
   return { promise, happened: () => happened, stop: () => page.off('error', onError) }
 }
 
-const runCleanups = cleanups => Promise.allSettled(cleanups.map(cleanup => cleanup()))
+const finishWithin = promise => pTimeout(promise, { milliseconds: CLEANUP_TIMEOUT }).catch(noop)
+
+const runCleanups = cleanups => Promise.allSettled(cleanups.map(async cleanup => cleanup()))
 
 const extract = async (page, { groups = {}, logoColors, timeout = DEFAULT_TIMEOUT } = {}) => {
   let abandoned = false
@@ -409,7 +437,6 @@ const extract = async (page, { groups = {}, logoColors, timeout = DEFAULT_TIMEOU
       sessionReady.then(opened => opened?.detach(), noop),
       pTimeout(runCleanups(cleanups), { milliseconds: TEARDOWN_TIMEOUT }).catch(noop)
     ])
-  const finishWithin = promise => pTimeout(promise, { milliseconds: CLEANUP_TIMEOUT }).catch(noop)
   try {
     const result = await pTimeout(running, {
       milliseconds: timeout,
@@ -442,9 +469,14 @@ module.exports = ({ goto, ...gotoOpts } = {}) => {
 
   const brand =
     page =>
-      async (url, { groups, logoColors, extractTimeout, ...opts } = {}) => {
-        await capture.prepare(page, url, prepareOpts(opts), {})
-        return extract(page, { groups, logoColors, timeout: extractTimeout })
+      async (url, { groups, logoColors, extractTimeout, clock = false, ...opts } = {}) => {
+        const uninstallClock = clock ? await installClock(page) : async () => {}
+        try {
+          await capture.prepare(page, url, prepareOpts(opts), {})
+          return await extract(page, { groups, logoColors, timeout: extractTimeout })
+        } finally {
+          await finishWithin(uninstallClock())
+        }
       }
 
   brand.extract = extract
@@ -452,5 +484,6 @@ module.exports = ({ goto, ...gotoOpts } = {}) => {
 }
 
 module.exports.extract = extract
+module.exports.installClock = installClock
 module.exports.derive = derive
 module.exports.MAX_SESSION_BYTES = MAX_SESSION_BYTES

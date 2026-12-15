@@ -13,6 +13,8 @@ const NEAR_TOLERANCE = 24
 const MIN_SHOWN_WEIGHT = 0.05
 const MIN_JUDGED_POINTS = 3
 const MIN_REVEALED_OPACITY = 0.05
+const MIN_UNMASKED_SHARE = 0.5
+const SHARE_NOISE = 0.01
 const SETTLED_ALPHA_TOLERANCE = 0.02
 
 const createGrid = ({ width, height }) => {
@@ -126,29 +128,91 @@ const entriesOf = (painted, samples) =>
     .slice(0, MAX_TALLY_ENTRIES)
     .map(([hex, weight]) => [hex, weight / samples])
 
-const observeReveals = (layers, screens, late) => {
+const boxAt = (scrollY, left, top, right, bottom) => ({
+  left,
+  right,
+  top: top + scrollY,
+  bottom: bottom + scrollY
+})
+
+const bestBoxes = () => {
+  const boxes = new Map()
+  const shares = new Map()
+  const offer = (index, share, box) => {
+    const best = shares.get(index) ?? 0
+    if (share < best - SHARE_NOISE) return
+    shares.set(index, Math.max(best, share))
+    boxes.set(index, box)
+  }
+  return { boxes, offer }
+}
+
+const afterScrollYOf = screen => screen.afterScrollY ?? screen.scrollY
+
+const isCheckedAfterCapture = screen =>
+  Boolean(screen.after) && afterScrollYOf(screen) === screen.scrollY
+
+const observeReveals = (layers, screens, late, lateScrollY = 0) => {
   const opacities = layers.map(() => 0)
+  const seen = bestBoxes()
   const judged = new Set()
-  const observe = (index, opacity) => {
+  const observe = (index, opacity, share, box, opacityThere = opacity) => {
+    if (layers[index].masked && share < MIN_UNMASKED_SHARE) return
     opacities[index] = Math.max(opacities[index], opacity)
+    if (isRevealedTo(opacityThere)) seen.offer(index, share, box)
   }
   for (const screen of screens) {
-    for (const [index, , , , , , opacity, endOpacity] of screen.rects) {
+    for (const [
+      index,
+      left,
+      top,
+      right,
+      bottom,
+      ,
+      opacity,
+      endOpacity,
+      share,
+      ...end
+    ] of screen.rects) {
       judged.add(index)
-      observe(index, Math.max(opacity, endOpacity))
+      const shown = Math.max(opacity, endOpacity)
+      observe(index, shown, share, boxAt(screen.scrollY, left, top, right, bottom), opacity)
+      if (end.length) {
+        const [endLeft, endTop, endRight, endBottom, endShare, seekedOpacity = shown] = end
+        observe(
+          index,
+          Math.max(seekedOpacity, endOpacity),
+          endShare,
+          boxAt(screen.scrollY, endLeft, endTop, endRight, endBottom)
+        )
+      }
     }
-    for (const [index, , , , , opacity] of screen.after ?? []) observe(index, opacity)
+    for (const [index, left, top, right, bottom, opacity, share] of screen.after ?? []) {
+      observe(index, opacity, share, boxAt(afterScrollYOf(screen), left, top, right, bottom))
+    }
   }
-  for (const [index, , , , , opacity] of late) observe(index, opacity)
+  for (const [index, left, top, right, bottom, opacity, share] of late) {
+    observe(index, opacity, share, boxAt(lateScrollY, left, top, right, bottom))
+  }
   const revealed = new Set(
     layers
       .filter(layer => layer.dormant && isRevealedTo(opacities[layer.index]))
       .map(({ index }) => index)
   )
-  return { opacities, judged, revealed }
+  return { opacities, judged, revealed, seenBoxes: seen.boxes }
 }
 
 const isRevealedTo = opacity => opacity >= MIN_REVEALED_OPACITY
+
+const movedBoxesOf = screens => {
+  const best = bestBoxes()
+  for (const { scrollY, moved = [] } of screens) {
+    for (const [index, left, top, right, bottom, share] of moved) {
+      best.offer(index, share, boxAt(scrollY, left, top, right, bottom))
+    }
+  }
+  return best.boxes
+}
 
 const isPaintless = layer => layer.root && layer.hex === null
 
@@ -163,16 +227,28 @@ const clipLive = ({ clipped }, box) => {
   }
 }
 
-const revealedByKind = (layers, { judged, revealed }) => {
+const intersect = (a, b) => ({
+  left: Math.max(a.left, b.left),
+  top: Math.max(a.top, b.top),
+  right: Math.min(a.right, b.right),
+  bottom: Math.min(a.bottom, b.bottom)
+})
+
+const lastScreenBottom = screens =>
+  screens.length ? Math.max(...screens.map(({ scrollY, height }) => scrollY + height)) : 0
+
+const revealedByKind = (layers, { judged, revealed }, screens) => {
   const shownKinds = new Set()
   const hiddenKinds = new Set()
   for (const { index, dormant, kind } of layers) {
     if (!dormant || !judged.has(index)) continue
     ;(revealed.has(index) ? shownKinds : hiddenKinds).add(kind)
   }
+  const screensEnd = lastScreenBottom(screens)
   return layer =>
     layer.dormant &&
     !judged.has(layer.index) &&
+    (!layer.masked || layer.top >= screensEnd) &&
     shownKinds.has(layer.kind) &&
     !hiddenKinds.has(layer.kind)
 }
@@ -180,13 +256,32 @@ const revealedByKind = (layers, { judged, revealed }) => {
 const settledAlphaOf = (layer, opacity) =>
   layer.hex ? Math.max(layer.alpha, alphaOfHex(layer.hex) * Math.min(1, opacity)) : layer.alpha
 
-const judgeScreens = (layers, page, screens, late) => {
+const BOX_EDGES = 4
+const MOVED_TOLERANCE_PX = 2
+
+const maskedMovedBetween = (layers, rects, after) => {
+  const afterBoxes = new Map(after.map(([index, ...box]) => [index, box]))
+  return rects
+    .filter(([index, ...box]) => {
+      if (!layers[index].masked) return false
+      const afterBox = afterBoxes.get(index)
+      return (
+        afterBox !== undefined &&
+        box
+          .slice(0, BOX_EDGES)
+          .some((edge, side) => Math.abs(edge - afterBox[side]) > MOVED_TOLERANCE_PX)
+      )
+    })
+    .map(([index]) => index)
+}
+
+const judgeScreens = (layers, page, screens, late, lateScrollY) => {
   const grid = createGrid(page)
   const canvasRgb = toRgb(page.canvas)
   const seen = new Array(layers.length).fill(0)
   const missed = new Array(layers.length).fill(0)
-  const reveals = observeReveals(layers, screens, late)
-  const isRevealedLikeItsKind = revealedByKind(layers, reveals)
+  const reveals = observeReveals(layers, screens, late, lateScrollY)
+  const isRevealedLikeItsKind = revealedByKind(layers, reveals, screens)
   const alphas = layers.map(layer => settledAlphaOf(layer, reveals.opacities[layer.index]))
 
   const judgeAt = (stack, pixel) => {
@@ -210,14 +305,24 @@ const judgeScreens = (layers, page, screens, late) => {
     Math.abs(live.alpha - alphas[index]) > SETTLED_ALPHA_TOLERANCE
 
   for (const screen of screens) {
-    if (!screen.after) continue
+    if (!isCheckedAfterCapture(screen)) continue
+    const movedOnScreen = new Map(
+      (screen.moved ?? []).map(([index, left, top, right, bottom]) => [
+        index,
+        boxAt(screen.scrollY, left, top, right, bottom)
+      ])
+    )
+    const shownPart = (index, box) => {
+      const moved = movedOnScreen.get(index)
+      return moved ? intersect(box, moved) : clipLive(layers[index], box)
+    }
     const placedBoxes = (observed, extraOf = () => ({})) =>
       observed
         .filter(([index]) => !isPaintless(layers[index]))
         .map(([index, left, top, right, bottom, ...rest]) => ({
           index,
           ...extraOf(index, rest),
-          ...clipLive(layers[index], {
+          ...shownPart(index, {
             left,
             top: top + screen.scrollY,
             right,
@@ -225,7 +330,10 @@ const judgeScreens = (layers, page, screens, late) => {
           })
         }))
     const afterAt = createIndex(placedBoxes(screen.after), rowSpan(grid, page.height))
-    const unsettled = new Set(screen.unsettled)
+    const unsettled = new Set([
+      ...(screen.unsettled ?? []),
+      ...maskedMovedBetween(layers, screen.rects, screen.after)
+    ])
     const stackAt = createIndex(
       placedBoxes(screen.rects, (index, [hex, alpha]) => ({
         layer: layers[index],
@@ -254,8 +362,9 @@ const judgeScreens = (layers, page, screens, late) => {
     }
   }
 
+  const isRevealed = layer => reveals.revealed.has(layer.index) || isRevealedLikeItsKind(layer)
   const isShown = layer =>
-    !layer.dormant || reveals.revealed.has(layer.index) || isRevealedLikeItsKind(layer)
+    !layer.dormant || isRevealed(layer) || (layer.masked === true && Boolean(layer.peek))
   const judged = layers.map(layer => {
     const { index } = layer
     if (!isShown(layer)) return { share: 0, alpha: alphas[index] }
@@ -265,35 +374,64 @@ const judgeScreens = (layers, page, screens, late) => {
   const revealedRoots = layers
     .filter(layer => layer.root && isShown(layer))
     .map(({ index }) => index)
-  return { judged, revealedRoots }
+  const unmaskedRoots = revealedRoots.filter(
+    index => layers[index].masked && reveals.revealed.has(index)
+  )
+  const movedBoxes = movedBoxesOf(screens)
+  const seenAt = layer => {
+    if (!layer.masked) return movedBoxes.get(layer.index) ?? null
+    if (isRevealed(layer)) return reveals.seenBoxes.get(layer.index) ?? null
+    return layer.peek ?? null
+  }
+  return { judged, revealedRoots, unmaskedRoots, seenAt }
 }
 
-const samplePaint = ({ layers: rawLayers = [], document: page, screens = [], late = [] }) => {
-  const layers = toLayers(rawLayers)
-  const grid = createGrid(page)
-  const { judged, revealedRoots } = judgeScreens(layers, page, screens, late)
+const lowestBottom = (height, box) => (box ? Math.max(height, box.bottom) : height)
+
+const samplePaint = ({
+  layers: rawLayers = [],
+  document: page,
+  screens = [],
+  late = [],
+  lateScrollY = 0
+}) => {
+  const declared = toLayers(rawLayers)
+  const { judged, revealedRoots, unmaskedRoots, seenAt } = judgeScreens(
+    declared,
+    page,
+    screens,
+    late,
+    lateScrollY
+  )
+  const sharedAlpha = ({ layer }) => judged[layer.index].alpha * judged[layer.index].share
+  const paints = layer => !layer.veil && !isPaintless(layer) && sharedAlpha({ layer }) > 0
+  const painting = declared.filter(paints)
+  const seenBoxes = painting.map(seenAt)
+  const extent = { ...page, height: seenBoxes.reduce(lowestBottom, page.height) }
+  const grid = createGrid(extent)
   const painted = new Map()
   const add = (hex, weight) => {
     if (weight > 0) painted.set(hex, (painted.get(hex) ?? 0) + weight)
   }
   const stackAt = createIndex(
-    layers.filter(layer => !layer.veil && !isPaintless(layer)).map(layer => ({ ...layer, layer })),
-    rowSpan(grid, page.height)
+    painting.map((layer, position) => ({ ...layer, ...seenBoxes[position], layer })),
+    rowSpan(grid, extent.height)
   )
-  const sharedAlpha = ({ layer }) => judged[layer.index].alpha * judged[layer.index].share
   for (let row = 0; row < grid.rows; row++) {
     for (let column = 0; column < SAMPLE_COLUMNS; column++) {
       modelWeights(stackAt(row, grid.x(column), grid.y(row)), page.canvas, add, sharedAlpha)
     }
   }
-  return { paint: entriesOf(painted, grid.samples), revealedRoots }
+  return { paint: entriesOf(painted, grid.samples), revealedRoots, unmaskedRoots }
 }
 
 const MIN_REVEAL_BLOCK_HEIGHT = 40
 
 const viewportTopsOf = (screens, index) =>
   screens.flatMap(({ rects }) =>
-    rects.filter(([seen]) => seen === index).map(([, , top]) => Math.round(top))
+    rects
+      .filter(([seen, left, top, right, bottom]) => seen === index && right > left && bottom > top)
+      .map(([, , top]) => Math.round(top))
   )
 
 const isPinned = (screens, index) => {
@@ -309,6 +447,7 @@ const awaitsReveal = ({ layers = [], screens = [] }) => {
   const reached = new Set(screens.flatMap(({ rects }) => rects.map(([index]) => index)))
   const isScrolledTo = (layer, index) =>
     layer.dormant &&
+    (!layer.masked || layer.wiped) &&
     reached.has(index) &&
     layer.bottom > firstScreenBottom &&
     !isPinned(screens, index)

@@ -20,10 +20,14 @@ const createBrand = require('..')
 const { serveFixture, servePage, serveRoutes, LOREM } = require('./_fixture')
 const { findScrollingLayers } = require('../src/page/scrolling-layers')
 
+const WITH_CLOCK = process.env.BRAND_CLOCK !== 'off'
+const clockTest = WITH_CLOCK ? test : test.skip
+
 const openPage = async t => {
   const browserless = await getBrowserContext(t)
   const page = await browserless.page()
   t.teardown(() => page.isClosed() || page.close())
+  if (WITH_CLOCK) await createBrand.installClock(page)
   return { page, brand: createBrand({ goto: browserless.goto }) }
 }
 
@@ -2861,6 +2865,13 @@ const REVEALS = {
       const sections = [...document.querySelectorAll('.panel')]
       window.addEventListener('scroll', () => sections.forEach(section => section.getBoundingClientRect().top < window.innerHeight && section.classList.add('in')))
     </script>`,
+  'a clip-path a timer wipes in after they scroll into view': `<style>.panel { clip-path: inset(0 0 100% 0); transition: clip-path 400ms } .panel.in { clip-path: inset(0) }</style>${REVEAL_SECTIONS}
+    <script>
+      const observer = new IntersectionObserver(entries => entries.forEach(({ isIntersecting, target }) => {
+        if (isIntersecting) setTimeout(() => target.classList.add('in'), 300)
+      }))
+      document.querySelectorAll('.panel').forEach(section => observer.observe(section))
+    </script>`,
   'a script animating opacity frame by frame': `<style>.panel { opacity: 0 }</style>${REVEAL_SECTIONS}
     <script>
       const observer = new IntersectionObserver(entries => entries.forEach(({ isIntersecting, target }) => {
@@ -2877,6 +2888,20 @@ const REVEALS = {
       document.querySelectorAll('.panel').forEach(section => observer.observe(section))
     </script>`
 }
+
+test('sections whose clip-path never opens count for nothing', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      `<!doctype html><body style="margin:0"><div style="height:900px"></div><style>.panel { clip-path: inset(0 0 100% 0) }</style>${REVEAL_SECTIONS}</body>`
+    )
+  )
+  const { colors } = await createBrand.extract(page)
+  const hexes = colors.palette.map(({ hex }) => hex)
+  t.false(hexes.includes('#7C3AED'), JSON.stringify(colors.palette))
+  t.false(hexes.includes('#059669'), JSON.stringify(colors.palette))
+})
 
 for (const [name, reveal] of Object.entries(REVEALS)) {
   test(`sections revealed on scroll by ${name} are read once revealed`, async t => {
@@ -4116,3 +4141,1095 @@ test('a page that snaps its own scroll is left where it was even when the motion
   await createBrand.extract(page)
   t.is(await page.evaluate(() => window.scrollY), 0)
 })
+
+const MOVED_COLOR = '#7C3AED'
+const MOVED_FILL = '#0EA5E9'
+
+const onScrolledInto = (selector, reveal) => `<script>
+  const observer = new IntersectionObserver(entries => entries.forEach(entry => {
+    if (!entry.isIntersecting) return
+    observer.unobserve(entry.target)
+    ;(${reveal})(entry.target)
+  }))
+  document.querySelectorAll('${selector}').forEach(target => observer.observe(target))
+</script>`
+
+const maskedLinesPage = ({
+  raised
+}) => `<!doctype html><body style="margin:0;background:#FFFFFF;font:16px Helvetica,sans-serif;color:#111111">
+  <style>.mask { display: block; overflow: hidden } .line { display: block; transform: translateY(110%); transition: transform 500ms }</style>
+  <p>${LOREM}</p><div style="height:100vh"></div>
+  <section class="split" style="color:${MOVED_COLOR};padding:40px">
+    <h2 style="font:700 64px Georgia,serif;margin:0">${Array.from(
+      { length: 4 },
+      (_, index) =>
+        `<span class="mask"><span class="line">Raised line ${index} of the story</span></span>`
+    ).join('')}</h2>
+    <p><span class="mask"><span class="line">${LOREM.repeat(3)}</span></span></p>
+  </section>
+  <div style="height:100vh"></div>
+  ${
+    raised
+      ? onScrolledInto(
+        '.split',
+        "section => section.querySelectorAll('.line').forEach((line, index) => setTimeout(() => { line.style.transform = 'none' }, index * 80))"
+      )
+      : ''
+  }
+</body>`
+
+for (const raised of [true, false]) {
+  ;(raised ? clockTest : test)(
+    `lines ${
+      raised
+        ? 'raised out of their masks on scroll count'
+        : 'that stay inside their masks paint no text, though their heading keeps its style'
+    }`,
+    async t => {
+      const { page } = await openPage(t)
+      await page.goto(await servePage(t, maskedLinesPage({ raised })))
+      const { colors, typography } = await createBrand.extract(page)
+      t.is(typography.scale.h2?.size, 64, JSON.stringify(typography.scale))
+      t.is(colors.text, raised ? MOVED_COLOR : '#111111')
+    }
+  )
+}
+
+const PANEL = `<div style="flex:0 0 100vw;background:${MOVED_FILL};color:${MOVED_COLOR}"><h2 style="font:700 56px Georgia,serif">Next panel</h2><p>${LOREM.repeat(
+  8
+)}</p>
+  <a href="#" style="display:inline-block;padding:12px 24px;background:${MOVED_COLOR};color:#FFFFFF;border-radius:8px">Book a demo</a></div>`
+
+const PLAIN_PANEL = `<div style="flex:0 0 100vw;background:#FFFFFF"><p>${LOREM}</p></div>`
+
+const pinnedPanelsPage =
+  panels => `<!doctype html><body style="margin:0;background:#FFFFFF;font:16px Helvetica,sans-serif;color:#111111">
+  <p>${LOREM}</p><div style="height:100vh"></div>
+  <section class="pinned" style="height:${panels * 100}vh;position:relative">
+    <div style="position:sticky;top:0;height:100vh;overflow:hidden">
+      <div class="track" style="display:flex;width:${panels * 100}vw;height:100%">
+        ${PLAIN_PANEL}${PANEL.repeat(panels - 2)}${PLAIN_PANEL}
+      </div>
+    </div>
+  </section>
+  <div style="height:100vh"></div>
+  <script>
+    const section = document.querySelector('.pinned')
+    const track = document.querySelector('.track')
+    const move = () => {
+      const progress = Math.min(1, Math.max(0, (window.scrollY - section.offsetTop) / (section.offsetHeight - window.innerHeight)))
+      track.style.transform = 'translateX(' + (-progress * ${(panels - 1) * 100}) + 'vw)'
+    }
+    window.addEventListener('scroll', move, { passive: true })
+    move()
+  </script>
+</body>`
+
+for (const panels of [3, 5]) {
+  test(`panels a pinned section slides in sideways while the page scrolls count (${panels} panels)`, async t => {
+    const { page } = await openPage(t)
+    await page.goto(await servePage(t, pinnedPanelsPage(panels)))
+    const { colors, components, typography } = await createBrand.extract(page)
+    t.true(
+      colors.palette.some(({ hex }) => hex === MOVED_FILL),
+      JSON.stringify(colors.palette)
+    )
+    t.is(colors.primary, MOVED_COLOR)
+    t.is(components.button.primary?.background, MOVED_COLOR, JSON.stringify(components.button))
+    t.is(typography.scale.h2?.size, 56)
+  })
+}
+
+const grownClipPage = ({
+  grown
+}) => `<!doctype html><body style="margin:0;background:#FFFFFF;font:16px Helvetica,sans-serif;color:#111111">
+  <p>${LOREM}</p><div style="height:100vh"></div>
+  <div class="wipe" style="width:0;overflow:hidden;transition:width 500ms">
+    <div style="width:100vw;height:70vh;background:${MOVED_FILL};color:${MOVED_COLOR}"><p>${LOREM.repeat(
+  10
+)}</p></div>
+  </div>
+  <div style="height:100vh"></div>
+  ${grown ? onScrolledInto('.wipe', "wipe => { wipe.style.width = '100%' }") : ''}
+</body>`
+
+for (const grown of [true, false]) {
+  test(`content ${
+    grown
+      ? 'uncovered by a clipping box that grows on scroll counts'
+      : 'inside a clipping box that never grows does not count'
+  }`, async t => {
+    const { page } = await openPage(t)
+    await page.goto(await servePage(t, grownClipPage({ grown })))
+    const { colors } = await createBrand.extract(page)
+    t.is(
+      colors.palette.some(({ hex }) => hex === MOVED_FILL),
+      grown,
+      JSON.stringify(colors.palette)
+    )
+    t.is(colors.text === MOVED_COLOR, grown)
+  })
+}
+
+test('a drawer moved off the canvas that a scroll never opens does not count', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      html(
+        `<div style="height:200vh"></div><aside style="position:absolute;top:0;left:0;width:320px;height:100vh;transform:translateX(-100%);background:${MOVED_FILL};color:${MOVED_COLOR}">${PINK_BUTTONS}<p>${LOREM.repeat(
+          8
+        )}</p></aside><div style="position:fixed;top:0;right:0;width:320px;height:100vh;transform:translateX(100%);background:${MOVED_FILL};color:${MOVED_COLOR}">${PINK_BUTTONS}<p>${LOREM.repeat(
+          8
+        )}</p></div>`
+      )
+    )
+  )
+  const { colors, components } = await createBrand.extract(page)
+  t.false(
+    colors.palette.some(({ hex }) => hex === MOVED_FILL),
+    JSON.stringify(colors.palette)
+  )
+  t.is(colors.text, '#111111')
+  t.not(components.button?.primary?.background, '#E91E63')
+})
+
+test('a header that slides down once the page is scrolled counts', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      html(
+        `<header class="bar" style="position:fixed;top:0;left:0;right:0;height:80px;background:#0F766E;transform:translateY(-100%);transition:transform 600ms">
+          <a href="#" style="display:inline-block;margin:16px;padding:12px 24px;background:${MOVED_COLOR};color:#FFFFFF;border-radius:8px">Sign up</a></header>
+        <div style="height:300vh"></div>
+        <script>window.addEventListener('scroll', () => { document.querySelector('.bar').style.transform = window.scrollY > 200 ? 'none' : 'translateY(-100%)' }, { passive: true })</script>`
+      )
+    )
+  )
+  const { colors, components } = await createBrand.extract(page)
+  t.true(
+    colors.palette.some(({ hex }) => hex === '#0F766E'),
+    JSON.stringify(colors.palette)
+  )
+  t.is(components.button.primary?.background, MOVED_COLOR, JSON.stringify(components.button))
+})
+
+const ESCAPED_PATHS = {
+  'through a collapsed box': inner => `<div style="width:0;overflow:hidden">${inner}</div>`,
+  directly: inner => inner,
+  'through an empty box': inner => `<div>${inner}</div>`
+}
+
+for (const [path, wrap] of Object.entries(ESCAPED_PATHS)) {
+  test(`text positioned out of a raised line to a box around it counts once (${path})`, async t => {
+    const { page } = await openPage(t)
+    await page.goto(
+      await servePage(
+        t,
+        `<!doctype html><body style="margin:0;background:#FFFFFF;font:16px Helvetica,sans-serif;color:#111111">
+        <p>${LOREM.repeat(3)}</p><div style="height:100vh"></div>
+        <div class="frame" style="position:relative;padding-top:400px">
+          <div style="overflow:hidden;height:40px"><div class="line" style="margin-top:60px;height:40px;transition:margin-top 300ms;color:${MOVED_COLOR}">Raised
+            ${wrap(
+              `<p style="position:absolute;top:0;left:0;margin:0;color:#B91C1C">${LOREM.repeat(
+                2
+              )}</p>`
+            )}
+          </div></div>
+        </div>
+        <div style="height:100vh"></div>
+        ${onScrolledInto(
+          '.frame',
+          "frame => { frame.querySelector('.line').style.marginTop = '0px' }"
+        )}
+        </body>`
+      )
+    )
+    const { colors } = await createBrand.extract(page)
+    t.is(colors.text, '#111111')
+  })
+}
+
+const staggeredLinesPage = ({
+  padded
+}) => `<!doctype html><body style="margin:0;background:#FFFFFF;font:16px Helvetica,sans-serif;color:#111111">
+  <style>.mask { display: block; overflow: hidden; padding-bottom: ${
+    padded ? '0.12em' : '0'
+  } } .line { display: block; transform: translateY(${
+  padded ? 100 : 110
+}%); transition: transform 1000ms cubic-bezier(0.22, 1, 0.36, 1); background: ${MOVED_FILL} }</style>
+  <p>${LOREM.repeat(3)}</p><div style="height:100vh"></div>
+  <section class="split" style="color:${MOVED_COLOR};padding:40px">
+    <h2 style="font:700 28px Georgia,serif;margin:0">${Array.from(
+      { length: 8 },
+      (_, index) =>
+        `<span class="mask"><span class="line">Staggered line ${index} of the story</span></span>`
+    ).join('')}</h2>
+  </section>
+  <div style="height:100vh"></div>
+  ${onScrolledInto(
+    '.split',
+    "section => section.querySelectorAll('.line').forEach((line, index) => setTimeout(() => { line.style.transform = 'none' }, index * 150))"
+  )}
+</body>`
+
+for (const padded of [false, true]) {
+  clockTest(
+    `every line of a slow staggered reveal counts, small lines${
+      padded ? ' peeking out of padded masks' : ''
+    } included`,
+    async t => {
+      const { page } = await openPage(t)
+      await page.goto(await servePage(t, staggeredLinesPage({ padded })))
+      const { colors, typography } = await createBrand.extract(page)
+      const fill = colors.palette.find(({ hex }) => hex === MOVED_FILL)?.usage ?? 0
+      t.true(fill > 0.03, JSON.stringify(colors.palette))
+      t.is(typography.scale.h2?.size, 28, JSON.stringify(typography.scale))
+    }
+  )
+}
+
+test('a card that slides in slowly from off the canvas counts', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      `<!doctype html><body style="margin:0;background:#FFFFFF;overflow-x:hidden;font:16px Helvetica,sans-serif;color:#111111">
+      <p>${LOREM.repeat(3)}</p><div style="height:100vh"></div>
+      <section class="slide"><div class="card" style="margin:40px;height:60vh;background:${MOVED_FILL};color:${MOVED_COLOR};transform:translateX(110vw);transition:transform 700ms ease-out">
+        <h3 style="font:700 44px Georgia,serif">Sliding card</h3></div></section>
+      <div style="height:100vh"></div>
+      ${onScrolledInto(
+        '.slide',
+        "section => { section.querySelector('.card').style.transform = 'none' }"
+      )}
+      </body>`
+    )
+  )
+  const { colors, typography } = await createBrand.extract(page)
+  t.true(
+    colors.palette.some(({ hex }) => hex === MOVED_FILL),
+    JSON.stringify(colors.palette)
+  )
+  t.is(typography.scale.h3?.size, 44)
+})
+
+test('text of a line already in view before it is raised counts once', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      `<!doctype html><body style="margin:0;background:#FFFFFF;font:16px Helvetica,sans-serif;color:#111111">
+      <p>${LOREM.repeat(3)}</p><div style="height:100vh"></div>
+      <section class="reveal" style="padding:40px"><div style="overflow:hidden;height:300px"><div class="line" style="height:300px;transform:translateY(100%);transition:transform 600ms">
+        <span style="position:relative;top:-260px;display:block;color:#0A7D5A">${LOREM.repeat(
+          2
+        )}</span></div></div></section>
+      <div style="height:100vh"></div>
+      ${onScrolledInto(
+        '.reveal',
+        "section => { section.querySelector('.line').style.transform = 'none' }"
+      )}
+      </body>`
+    )
+  )
+  const { colors } = await createBrand.extract(page)
+  t.is(colors.text, '#111111')
+})
+
+test('text positioned out of a collapsed box into view while its line waits off the canvas counts once', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      `<!doctype html><body style="margin:0;background:#FFFFFF;font:16px Helvetica,sans-serif;color:#111111">
+      <p>${LOREM.repeat(3)}</p><div style="height:100vh"></div>
+      <section class="reveal" style="position:relative;height:400px">
+        <div class="line" style="position:absolute;top:0;left:-3000px;width:600px;height:300px;transition:left 300ms;color:${MOVED_COLOR}">Raised
+          <div style="width:0;height:300px;overflow:hidden"><div style="height:300px"><p style="position:absolute;top:0;left:3000px;width:600px;margin:0;color:#B91C1C">${LOREM.repeat(
+            2
+          )}</p></div></div>
+        </div>
+      </section>
+      <div style="height:100vh"></div>
+      ${onScrolledInto(
+        '.reveal',
+        "section => { section.querySelector('.line').style.left = '0px' }"
+      )}
+      </body>`
+    )
+  )
+  const { colors } = await createBrand.extract(page)
+  t.is(colors.text, '#111111')
+})
+
+const SHOWN_IN_HIDDEN = {
+  directly: text => `<p style="visibility:visible;margin:0;color:#B91C1C">${text}</p>`,
+  'out of a collapsed box': text =>
+    `<div style="width:0;height:400px;overflow:hidden"><p style="position:absolute;top:0;left:0;width:600px;visibility:visible;margin:0;color:#B91C1C">${text}</p></div>`
+}
+
+for (const [path, shown] of Object.entries(SHOWN_IN_HIDDEN)) {
+  test(`text shown inside a section hidden until it is scrolled to counts once (${path})`, async t => {
+    const { page } = await openPage(t)
+    await page.goto(
+      await servePage(
+        t,
+        `<!doctype html><body style="margin:0;background:#FFFFFF;font:16px Helvetica,sans-serif;color:#111111">
+        <p>${LOREM.repeat(3)}</p><div style="height:100vh"></div>
+        <section class="reveal" style="position:relative;visibility:hidden;height:400px;background:${MOVED_FILL}">${shown(
+          LOREM.repeat(2)
+        )}</section>
+        <div style="height:100vh"></div>
+        ${onScrolledInto('.reveal', "section => { section.style.visibility = 'visible' }")}
+        </body>`
+      )
+    )
+    const { colors } = await createBrand.extract(page)
+    t.is(colors.text, '#111111')
+  })
+}
+
+test('text a fixed chat panel has scrolled above the top of the page does not count', async t => {
+  const url = await servePage(
+    t,
+    html(
+      `<div id="chat" style="position:fixed;right:20px;bottom:20px;width:320px;height:480px;overflow-y:auto">${`<p style="color:#C0392B">${LOREM}</p>`.repeat(
+        40
+      )}${'<p>Latest reply.</p>'.repeat(
+        20
+      )}</div><script>const chat = document.getElementById('chat'); chat.scrollTop = chat.scrollHeight</script>`
+    )
+  )
+  const { colors } = await extract(t, url)
+  t.is(colors.text, '#111111')
+})
+
+const TWEEN_SCRIPT = `<script>
+  const tween = (element, { delay = 0, duration = 800 }) => {
+    const startsAt = performance.now() + delay
+    const place = progress => { element.style.transform = 'translateY(' + 100 * (1 - progress) + '%)' }
+    const frame = now => {
+      const progress = Math.min(1, Math.max(0, (now - startsAt) / duration))
+      place(1 - Math.pow(1 - progress, 3))
+      if (progress < 1) requestAnimationFrame(frame)
+    }
+    requestAnimationFrame(frame)
+  }
+</script>`
+
+const risingBandPage = ({
+  reveal,
+  after = ''
+}) => `<!doctype html><body style="margin:0;background:#FFFFFF;font:16px Helvetica,sans-serif;color:#111111">
+  ${TWEEN_SCRIPT}
+  <p>${LOREM.repeat(3)}</p><div style="height:100vh"></div>
+  <section class="reveal"><div style="overflow:hidden"><div class="band" style="height:60vh;background:${MOVED_FILL};transform:translateY(100%);transition:transform 800ms 300ms">
+    <a href="#" style="display:inline-block;margin:40px;padding:12px 24px;background:${MOVED_COLOR};color:#FFFFFF;border-radius:8px">Start now</a></div></div></section>
+  ${after}
+  ${onScrolledInto('.reveal', reveal)}
+</body>`
+
+const DELAYED_REVEALS = {
+  'a transition delay': "section => { section.querySelector('.band').style.transform = 'none' }",
+  'a script tween that waits':
+    "section => { const band = section.querySelector('.band'); band.style.transition = 'none'; tween(band, { delay: 500 }) }"
+}
+
+for (const [delay, reveal] of Object.entries(DELAYED_REVEALS)) {
+  ;(reveal.includes('tween(') ? clockTest : test)(
+    `a band that rises after ${delay} at the end of the page counts`,
+    async t => {
+      const { page } = await openPage(t)
+      await page.goto(await servePage(t, risingBandPage({ reveal })))
+      const { colors } = await createBrand.extract(page)
+      t.true(
+        colors.palette.some(({ hex }) => hex === MOVED_FILL),
+        JSON.stringify(colors.palette)
+      )
+    }
+  )
+}
+
+clockTest('a band a script tween leaves mid-move when the next screen is taken counts', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      risingBandPage({
+        reveal:
+          "section => { const band = section.querySelector('.band'); band.style.transition = 'none'; tween(band, { duration: 1200 }) }",
+        after: `<div style="height:200vh"><p>${LOREM.repeat(4)}</p></div>`
+      })
+    )
+  )
+  const { colors } = await createBrand.extract(page)
+  t.true(
+    colors.palette.some(({ hex }) => hex === MOVED_FILL),
+    JSON.stringify(colors.palette)
+  )
+})
+
+test('a reveal that drops back once it leaves the viewport counts', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      risingBandPage({
+        reveal: "section => { section.querySelector('.band').style.transform = 'none' }",
+        after: `<div style="height:200vh"><p>${LOREM.repeat(4)}</p></div>
+        <script>new IntersectionObserver(([entry]) => { if (!entry.isIntersecting) entry.target.querySelector('.band').style.transform = 'translateY(100%)' }).observe(document.querySelector('.reveal'))</script>`
+      })
+    )
+  )
+  const { colors } = await createBrand.extract(page)
+  t.true(
+    colors.palette.some(({ hex }) => hex === MOVED_FILL),
+    JSON.stringify(colors.palette)
+  )
+})
+
+test('a fixed nav that slides down once the page loads counts', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      html(
+        `<nav style="position:fixed;top:0;left:0;right:0;height:72px;background:#1E3A8A;transform:translateY(-100%);transition:transform 800ms 300ms">
+          <a href="#" style="display:inline-block;margin:16px;padding:12px 24px;background:#F59E0B;color:#FFFFFF;border-radius:8px">Sign up</a></nav>
+        <div style="height:150vh"></div>
+        <script>addEventListener('load', () => requestAnimationFrame(() => { document.querySelector('nav').style.transform = 'none' }))</script>`
+      )
+    )
+  )
+  const { colors } = await createBrand.extract(page)
+  t.true(
+    colors.palette.some(({ hex }) => hex === '#1E3A8A'),
+    JSON.stringify(colors.palette)
+  )
+})
+
+const carouselPage =
+  script => `<!doctype html><body style="margin:0;background:#FFFFFF;font:16px Helvetica,sans-serif;color:#111111">
+  <div class="frame" style="overflow:hidden;height:300px"><div class="track" style="display:flex;height:100%">
+    ${['#2563EB', '#C0392B', '#16A34A']
+      .map(fill => `<div style="flex:0 0 100%;background:${fill}"></div>`)
+      .join('')}</div></div>
+  ${`<p>${LOREM.repeat(6)}</p>`.repeat(12)}
+  <script>const track = document.querySelector('.track'); const step = () => { track.style.transform = 'translateX(-100%)' }; ${script}</script>
+</body>`
+
+const CAROUSEL_STEPS = {
+  'it steps to its next slide as it is scrolled into view below the first screen': `const frame = document.querySelector('.frame')
+    frame.style.marginTop = '120vh'
+    track.style.transition = 'transform 600ms'
+    new IntersectionObserver(([entry]) => { if (entry.isIntersecting) step() }).observe(frame)`,
+  'its timer moves it once its screen is gone':
+    "new IntersectionObserver(([entry]) => { if (!entry.isIntersecting) step() }).observe(document.querySelector('.frame'))",
+  'its slides are stepping when its screen is taken': `const slides = [...track.children]
+    track.style.position = 'relative'
+    slides.forEach((slide, index) => Object.assign(slide.style, { position: 'absolute', inset: '0', transform: 'translateX(' + index * 100 + '%)', transition: 'transform 2s linear' }))
+    addEventListener('load', () => requestAnimationFrame(() => slides.forEach((slide, index) => { slide.style.transform = 'translateX(' + (index - 1) * 100 + '%)' })))`
+}
+
+for (const [moment, script] of Object.entries(CAROUSEL_STEPS)) {
+  test(`a carousel is read as its screen showed it when ${moment}`, async t => {
+    const { page } = await openPage(t)
+    await page.goto(await servePage(t, carouselPage(script)))
+    const { colors } = await createBrand.extract(page)
+    const usageOf = hex => colors.palette.find(palette => palette.hex === hex)?.usage ?? 0
+    t.true(usageOf('#2563EB') > usageOf('#C0392B'), JSON.stringify(colors.palette))
+  })
+}
+
+test('a headline whose lines rise after a preloader keeps its heading', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      `<!doctype html><body style="margin:0;background:#FFFFFF;font:16px Helvetica,sans-serif;color:#111111">
+      ${TWEEN_SCRIPT}
+      <h1 style="font:700 72px Georgia,serif;margin:0">${['Brand design', 'line by line']
+        .map(
+          line =>
+            `<span style="display:block;overflow:hidden"><span class="line" style="display:block;transform:translateY(100%)">${line}</span></span>`
+        )
+        .join('')}</h1>
+      <p>${LOREM.repeat(4)}</p>
+      <script>setTimeout(() => document.querySelectorAll('.line').forEach((line, index) => tween(line, { delay: index * 120 })), 2000)</script>
+      </body>`
+    )
+  )
+  const { typography } = await createBrand.extract(page)
+  t.is(typography.scale.h1?.size, 72, JSON.stringify(typography.scale))
+})
+
+const risingHeadingPage = ({
+  before = '',
+  line
+}) => `<!doctype html><body style="margin:0;background:#FFFFFF;font:16px Helvetica,sans-serif;color:#111111">
+  ${before}<p>${LOREM.repeat(3)}</p><div style="height:100vh"></div>
+  <div class="reveal" style="overflow:hidden"><h2 style="font:700 48px Georgia,serif;margin:0"><span style="display:block;overflow:hidden"><span class="line" style="display:block;transform:translateY(110%);transition:transform 300ms">${line}</span></span></h2></div>
+  <div style="height:100vh"></div>
+  ${onScrolledInto('.reveal', "frame => { frame.querySelector('.line').style.transform = 'none' }")}
+</body>`
+
+const RISING_HEADINGS = {
+  'keeps its heading': { line: 'Brand design', size: 48 },
+  'leaves the heading read before it': {
+    before: '<h2 style="font:700 32px Georgia,serif">Read first</h2>',
+    line: 'Brand design',
+    size: 32
+  },
+  'with no text sets no heading': {
+    line: '<span style="display:block;height:48px;width:200px;background:#0EA5E9"></span>',
+    size: undefined
+  }
+}
+
+for (const [name, { before, line, size }] of Object.entries(RISING_HEADINGS)) {
+  test(`a heading whose only line rises into a frame clipped tight around it ${name}`, async t => {
+    const { page } = await openPage(t)
+    await page.goto(await servePage(t, risingHeadingPage({ before, line })))
+    const { typography } = await createBrand.extract(page)
+    t.is(typography.scale.h2?.size, size, JSON.stringify(typography.scale))
+  })
+}
+
+test('collapsed answers below the last screen of a long page of rising cards do not count', async t => {
+  const { page } = await openPage(t)
+  const sections = Array.from(
+    { length: 22 },
+    (_, index) =>
+      `<section class="reveal"><div class="mask"><div class="card">Feature ${index}</div></div><p>Feature copy ${index}.</p></section>`
+  ).join('')
+  const answers = Array.from(
+    { length: 4 },
+    (_, index) =>
+      `<div class="question">Question ${index}?</div><div class="answer"><div class="inner">Collapsed answer ${index}, never opened.</div></div>`
+  ).join('')
+  await page.goto(
+    await servePage(
+      t,
+      `<!doctype html><style>body{margin:0;font-family:Arial,sans-serif;color:#111111;background:#FFFFFF}section{min-height:100vh;padding:80px 60px;box-sizing:border-box}p{font-size:18px;line-height:1.6;max-width:700px}
+      .mask{overflow:hidden}.card{height:220px;background:#1E3A8A;color:#FFFFFF;font-size:22px;padding:24px;box-sizing:border-box;transform:translateY(100%);transition:transform .3s}.in .card{transform:none}
+      .faq{padding:40px 60px}.question{font-size:20px;margin:24px 0 8px;font-weight:700}.answer{max-height:0;overflow:hidden}.inner{background:#FEF3C7;color:#78350F;padding:24px;font-size:18px}</style>
+      <body>${sections}<div class="faq">${answers}</div>
+      <script>const observer = new IntersectionObserver(entries => entries.forEach(entry => { if (entry.isIntersecting) { entry.target.classList.add('in'); observer.unobserve(entry.target) } }), { threshold: 0.1 }); document.querySelectorAll('.reveal').forEach(section => observer.observe(section))</script>
+      </body>`
+    )
+  )
+  const { colors } = await createBrand.extract(page)
+  t.true(
+    colors.palette.some(({ hex }) => hex === '#1E3A8A'),
+    JSON.stringify(colors.palette)
+  )
+  t.false(
+    colors.palette.some(({ hex }) => hex === '#FEF3C7'),
+    JSON.stringify(colors.palette)
+  )
+})
+
+const tickerPage = ({
+  ticker
+}) => `<!doctype html><body style="margin:0;background:#FFFFFF;font:16px Helvetica,sans-serif;color:#111111">
+  <p>${LOREM.repeat(3)}</p><div style="height:100vh"></div>
+  <div style="overflow:hidden"><div class="track" style="display:flex;width:400vw">
+    ${Array.from(
+      { length: 8 },
+      () => '<div style="flex:0 0 50vw;height:80px;background:#F59E0B"></div>'
+    ).join('')}</div></div>
+  <div style="height:50vh"></div>
+  ${
+    ticker
+      ? "<script>const track = document.querySelector('.track'); new IntersectionObserver(([entry], observer) => { if (!entry.isIntersecting) return; observer.disconnect(); let x = 0; let last = performance.now(); const frame = now => { x -= (now - last) * 0.5; last = now; track.style.transform = 'translateX(' + (x % 1280) + 'px)'; requestAnimationFrame(frame) }; requestAnimationFrame(frame) }).observe(track)</script>"
+      : ''
+  }
+</body>`
+
+test('a ticker that starts looping once scrolled into view adds no wait', async t => {
+  const timeOf = async ticker => {
+    const { page } = await openPage(t)
+    await page.goto(await servePage(t, tickerPage({ ticker })))
+    const startedAt = Date.now()
+    await createBrand.extract(page)
+    return Date.now() - startedAt
+  }
+  const still = await timeOf(false)
+  const looping = await timeOf(true)
+  t.true(looping - still < 1000, `${looping}ms against ${still}ms`)
+})
+
+test('a band wiped in by a clip path on scroll counts', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      `<!doctype html><body style="margin:0;background:#FFFFFF;font:16px Helvetica,sans-serif;color:#111111">
+      <p>${LOREM.repeat(3)}</p><div style="height:100vh"></div>
+      <section class="reveal"><div class="wipe" style="clip-path:inset(0 100% 0 0);transition:clip-path 1s 300ms"><div style="height:40vh;background:${MOVED_FILL}"></div></div></section>
+      ${onScrolledInto(
+        '.reveal',
+        "section => { section.querySelector('.wipe').style.clipPath = 'inset(0)' }"
+      )}
+      </body>`
+    )
+  )
+  const { colors } = await createBrand.extract(page)
+  t.true(
+    colors.palette.some(({ hex }) => hex === MOVED_FILL),
+    JSON.stringify(colors.palette)
+  )
+})
+
+const growingClipPage =
+  height => `<!doctype html><body style="margin:0;background:#FFFFFF;font:16px Helvetica,sans-serif;color:#111111">
+  <p>${LOREM.repeat(3)}</p><div style="height:100vh"></div>
+  <section class="reveal"><div class="grow" style="overflow:hidden;height:${height}px;transition:height 4s linear"><div style="height:400px;background:${MOVED_FILL}"></div></div></section>
+  ${onScrolledInto(
+    '.reveal',
+    "section => { section.querySelector('.grow').style.height = '400px' }"
+  )}
+</body>`
+
+test('content a clipping box uncovers as it slowly grows taller on scroll counts where it ends', async t => {
+  const atRest = await usageIn(t, growingClipPage(400), MOVED_FILL)
+  const grown = await usageIn(t, growingClipPage(20), MOVED_FILL)
+  t.true(atRest > 0)
+  t.true(grown >= atRest * 0.9, `${grown} against ${atRest} at rest`)
+})
+
+test('a popup set to slide in long after the page loads does not count', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      html(
+        `<div class="popup" style="position:fixed;right:20px;bottom:20px;width:360px;height:240px;background:#DB2777;transform:translateY(150%);transition:transform 600ms 30s"></div>
+        <div style="height:150vh"></div>
+        <script>addEventListener('load', () => requestAnimationFrame(() => { document.querySelector('.popup').style.transform = 'none' }))</script>`
+      )
+    )
+  )
+  const { colors } = await createBrand.extract(page)
+  t.false(
+    colors.palette.some(({ hex }) => hex === '#DB2777'),
+    JSON.stringify(colors.palette)
+  )
+})
+
+const extractionTime = async (t, body) => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, body))
+  const startedAt = Date.now()
+  await createBrand.extract(page)
+  return Date.now() - startedAt
+}
+
+const belowTheFold =
+  content => `<!doctype html><body style="margin:0;background:#FFFFFF;font:16px Helvetica,sans-serif;color:#111111">
+  <p>${LOREM.repeat(
+    3
+  )}</p><div style="height:100vh"></div>${content}<div style="height:50vh"></div></body>`
+
+const STILL_CONTENT = {
+  'a clip that holds thousands of rows': `<div style="overflow:hidden;height:400px">${'<div style="height:40px;background:#E0E7FF;border-bottom:1px solid #FFFFFF"></div>'.repeat(
+    3000
+  )}</div>`,
+  'a carousel whose track holds loop clones': `<div style="overflow:hidden"><div style="display:flex;transform:translate3d(-100%,0,0)">${[
+    '#DC2626',
+    '#2563EB',
+    '#DC2626',
+    '#2563EB'
+  ]
+    .map(fill => `<div style="flex:0 0 100%;height:320px;background:${fill}"></div>`)
+    .join('')}</div></div>`,
+  'tab panels stacked in one grid cell': `<div style="overflow:hidden;display:grid">${[
+    '#FFFFFF',
+    '#DC2626',
+    '#2563EB'
+  ]
+    .map(
+      (fill, index) =>
+        `<div style="grid-area:1/1;height:300px;background:${fill};transform:translateX(${
+          index ? 100 : 0
+        }%)"><p>${LOREM}</p></div>`
+    )
+    .join('')}</div>`,
+  'captions waiting for hover over grid cards': `<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:20px">${Array.from(
+    { length: 6 },
+    () =>
+      '<div style="overflow:hidden;height:300px;display:grid"><div style="grid-area:1/1;background:#CBD5E1"></div><div style="grid-area:1/1;align-self:end;height:120px;background:#0F172A;transform:translateY(100%)"></div></div>'
+  ).join('')}</div>`
+}
+
+for (const [name, content] of Object.entries(STILL_CONTENT)) {
+  test(`no wait is added for ${name}`, async t => {
+    const plain = await extractionTime(t, belowTheFold(''))
+    const still = await extractionTime(t, belowTheFold(content))
+    t.true(still - plain < 450, `${still}ms against ${plain}ms`)
+  })
+}
+
+const STYLE_TWEEN_SCRIPT = `<script>
+  const tweenStyle = (element, styleAt, { delay = 0, duration = 800, linear = false } = {}) => {
+    const startsAt = performance.now() + delay
+    const frame = now => {
+      const progress = Math.min(1, Math.max(0, (now - startsAt) / duration))
+      Object.assign(element.style, styleAt(linear ? progress : 1 - Math.pow(1 - progress, 3)))
+      if (progress < 1) requestAnimationFrame(frame)
+    }
+    requestAnimationFrame(frame)
+  }
+</script>`
+
+const lastScreenPage = (
+  content,
+  script = ''
+) => `<!doctype html><body style="margin:0;background:#FFFFFF;font:16px Helvetica,sans-serif;color:#111111">
+  ${STYLE_TWEEN_SCRIPT}<p>${LOREM.repeat(3)}</p><div style="height:100vh"></div>
+  <section class="reveal" style="padding:40px">${content}</section>
+  ${script ? onScrolledInto('.reveal', script) : ''}
+</body>`
+
+const usageIn = async (t, body, hex) => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, body))
+  const { colors } = await createBrand.extract(page)
+  return colors.palette.find(palette => palette.hex === hex)?.usage ?? 0
+}
+
+const WIPED = '#2563EB'
+
+const midPageWipePage = `<!doctype html><body style="margin:0;background:#FFFFFF;font:16px Helvetica,sans-serif;color:#111111">
+  ${STYLE_TWEEN_SCRIPT}<p>${LOREM.repeat(3)}</p><div style="height:100vh"></div>
+  <section class="reveal" style="padding:40px"><div class="band" style="height:300px;background:${WIPED};clip-path:inset(0 100% 0 0)"></div></section>
+  <div style="height:200vh"></div>
+  ${onScrolledInto(
+    '.reveal',
+    "section => tweenStyle(section.querySelector('.band'), progress => ({ clipPath: 'inset(0 ' + 100 * (1 - progress) + '% 0 0)' }), { delay: 400, duration: 1000 })"
+  )}
+</body>`
+
+test('a band a script wipes in through its clip path in the middle of the page counts once the screens have passed it', async t => {
+  const usage = await usageIn(t, midPageWipePage, WIPED)
+  t.true(usage > 0, String(usage))
+})
+
+const delayedWipePage =
+  delay => `<!doctype html><body style="margin:0;background:#FFFFFF;font:16px Helvetica,sans-serif;color:#111111">
+  <style>.wipe { clip-path: inset(0 100% 0 0) } .wipe.in { animation: open 1s ${delay} forwards } @keyframes open { to { clip-path: inset(0) } }</style>
+  <p>${LOREM.repeat(3)}</p><div style="height:100vh"></div>
+  <section class="reveal" style="padding:40px"><div class="wipe" style="height:60vh;padding:40px;background:${WIPED}">
+    <h2 style="font:700 48px Georgia,serif;margin:0 0 24px;color:#FFFFFF">Wiped in late</h2>
+    <a href="#start" style="display:inline-block;padding:12px 24px;text-decoration:none;background:#F59E0B;color:#111111;border-radius:8px">Start now</a>
+  </div></section>
+  <div style="height:50vh"></div>
+  ${onScrolledInto('.reveal', "section => section.querySelector('.wipe').classList.add('in')")}
+</body>`
+
+for (const delay of ['0s', '3s']) {
+  test(`the heading and controls of a section a CSS animation wipes in ${delay} after it is scrolled to count`, async t => {
+    const { page } = await openPage(t)
+    await page.goto(await servePage(t, delayedWipePage(delay)))
+    const { colors, typography, components } = await createBrand.extract(page)
+    t.true(
+      colors.palette.some(({ hex }) => hex === WIPED),
+      JSON.stringify(colors.palette)
+    )
+    t.is(typography.scale.h2?.size, 48, JSON.stringify(typography.scale))
+    t.true(JSON.stringify(components).includes('#F59E0B'), JSON.stringify(components))
+  })
+}
+
+const WIPED_CONTENT = {
+  directly: `<div style="height:300px;background:${WIPED}"></div>`,
+  'under a transparent box': `<div><div style="height:300px;background:${WIPED}"></div></div>`
+}
+
+for (const [path, content] of Object.entries(WIPED_CONTENT)) {
+  test(`a band inside a transparent box a script wipes in through its clip path once the screens have passed it counts (${path})`, async t => {
+    const usage = await usageIn(
+      t,
+      `<!doctype html><body style="margin:0;background:#FFFFFF;font:16px Helvetica,sans-serif;color:#111111">
+      ${STYLE_TWEEN_SCRIPT}<p>${LOREM.repeat(3)}</p><div style="height:100vh"></div>
+      <section class="reveal" style="padding:40px"><div class="wipe" style="clip-path:inset(0 100% 0 0)">${content}</div></section>
+      <div style="height:200vh"></div>
+      ${onScrolledInto(
+        '.reveal',
+        "section => tweenStyle(section.querySelector('.wipe'), progress => ({ clipPath: 'inset(0 ' + 100 * (1 - progress) + '% 0 0)' }), { delay: 400, duration: 1000 })"
+      )}
+      </body>`,
+      WIPED
+    )
+    t.true(usage > 0, String(usage))
+  })
+}
+
+const SCRIPT_REVEALS = {
+  'split lines set solid, with glyphs taller than their line box': {
+    hex: '#0F766E',
+    content: hidden =>
+      Array.from(
+        { length: 3 },
+        () =>
+          `<div style="overflow:hidden;font:700 72px/1 Georgia,serif"><div class="line" style="background:#0F766E;color:#FFFFFF;${
+            hidden ? 'transform:translateY(100%)' : ''
+          }">Gyp display</div></div>`
+      ).join(''),
+    script:
+      "section => section.querySelectorAll('.line').forEach((line, index) => tweenStyle(line, progress => ({ transform: 'translateY(' + 100 * (1 - progress) + '%)' }), { delay: 200 + index * 100 }))"
+  },
+  'a band a script wipes in through its clip path after a delay': {
+    hex: '#2563EB',
+    content: hidden =>
+      `<div class="band" style="height:50vh;background:#2563EB;${
+        hidden ? 'clip-path:inset(0 100% 0 0)' : ''
+      }"></div>`,
+    script:
+      "section => tweenStyle(section.querySelector('.band'), progress => ({ clipPath: 'inset(0 ' + 100 * (1 - progress) + '% 0 0)' }), { delay: 400, duration: 1000 })"
+  },
+  'cards a script slides in from off the canvas after a delay': {
+    hex: '#7C3AED',
+    content: hidden =>
+      `<div style="overflow:hidden;display:flex;gap:20px">${Array.from(
+        { length: 3 },
+        () =>
+          `<div class="card" style="flex:1;height:240px;background:#7C3AED;${
+            hidden ? 'transform:translateX(-120vw)' : ''
+          }"></div>`
+      ).join('')}</div>`,
+    script:
+      "section => section.querySelectorAll('.card').forEach((card, index) => tweenStyle(card, progress => ({ transform: 'translateX(' + -120 * (1 - progress) + 'vw)' }), { delay: 400 + index * 200, duration: 900 }))"
+  },
+  'a panel a script slides in at a linear pace': {
+    hex: '#7C3AED',
+    content: hidden =>
+      `<div style="overflow:hidden"><div class="panel" style="height:240px;background:#7C3AED;${
+        hidden ? 'transform:translateX(120vw)' : ''
+      }"></div></div>`,
+    script:
+      "section => tweenStyle(section.querySelector('.panel'), progress => ({ transform: 'translateX(' + 120 * (1 - progress) + 'vw)' }), { delay: 200, duration: 1500, linear: true })"
+  },
+  'a panel a script eases in under the same clip as a ticker': {
+    hex: '#EA580C',
+    content: hidden =>
+      `<div style="overflow:hidden"><div class="strip" style="position:relative;height:120px">${Array.from(
+        { length: 8 },
+        (_, index) =>
+          `<div class="item" style="position:absolute;top:0;left:0;width:360px;height:120px;background:#4F46E5;transform:translateX(${
+            index * 384
+          }px)"></div>`
+      ).join('')}</div><div class="panel" style="margin-top:20px;height:240px;background:#EA580C;${
+        hidden ? 'transform:translateX(120vw)' : ''
+      }"></div></div>
+      <script>
+        const items = [...document.querySelectorAll('.item')]
+        const span = 384 * items.length
+        const offsets = items.map((_, index) => index * 384)
+        let last = performance.now()
+        const frame = now => {
+          items.forEach((item, index) => {
+            offsets[index] -= (now - last) * 0.15
+            if (offsets[index] < -384) offsets[index] += span
+            item.style.transform = 'translateX(' + offsets[index] + 'px)'
+          })
+          last = now
+          requestAnimationFrame(frame)
+        }
+        requestAnimationFrame(frame)
+      </script>`,
+    script:
+      "section => tweenStyle(section.querySelector('.panel'), progress => ({ transform: 'translateX(' + 120 * (1 - progress) + 'vw)' }), { delay: 200, duration: 1500 })"
+  },
+  'lines a script rolls in as the lines before them roll out': {
+    hex: '#1D4ED8',
+    content: hidden =>
+      Array.from(
+        { length: 3 },
+        () =>
+          `<div class="mask" style="overflow:hidden;position:relative;width:max-content;font:700 56px/1.1 Helvetica,sans-serif;color:#FFFFFF"><div class="out" style="padding:0 8px;background:#B91C1C;${
+            hidden ? '' : 'transform:translateY(-100%)'
+          }">We design products</div><div class="in" style="position:absolute;left:0;top:0;padding:0 8px;background:#1D4ED8;${
+            hidden ? 'transform:translateY(100%)' : ''
+          }">We design products</div></div>`
+      ).join(''),
+    script:
+      "section => section.querySelectorAll('.mask').forEach((mask, index) => { tweenStyle(mask.querySelector('.out'), progress => ({ transform: 'translateY(' + -100 * progress + '%)' }), { delay: index * 100, duration: 900 }); tweenStyle(mask.querySelector('.in'), progress => ({ transform: 'translateY(' + 100 * (1 - progress) + '%)' }), { delay: index * 100, duration: 900 }) })"
+  },
+  'a three-per-view carousel a script steps by one slide': {
+    hex: '#7C3AED',
+    content: hidden =>
+      `<div style="overflow:hidden;position:relative;width:880px;height:220px">${[
+        '#B91C1C',
+        '#0F766E',
+        '#B45309',
+        '#7C3AED'
+      ]
+        .map(
+          (color, index) =>
+            `<div class="slide" style="position:absolute;top:0;left:0;width:280px;height:220px;background:${color};transform:translateX(${
+              (index - (hidden ? 0 : 1)) * 300
+            }px)"></div>`
+        )
+        .join('')}</div>`,
+    script:
+      "section => section.querySelectorAll('.slide').forEach((slide, index) => tweenStyle(slide, progress => ({ transform: 'translateX(' + (index - progress) * 300 + 'px)' }), { duration: 900 }))"
+  },
+  'sixteen tiles a long CSS stagger raises': {
+    hex: '#0D9488',
+    content: hidden =>
+      `<div style="display:grid;grid-template-columns:repeat(8,1fr);gap:16px">${Array.from(
+        { length: 16 },
+        (_, index) =>
+          `<div style="overflow:hidden"><div class="tile" style="height:120px;background:#0D9488;transition:transform 800ms ${
+            index * 200
+          }ms;${hidden ? 'transform:translateY(100%)' : ''}"></div></div>`
+      ).join('')}</div>`,
+    script:
+      "section => section.querySelectorAll('.tile').forEach(tile => { tile.style.transform = 'none' })"
+  }
+}
+
+for (const [name, { hex, content, script }] of Object.entries(SCRIPT_REVEALS)) {
+  ;(script.includes('tweenStyle(') ? clockTest : test)(
+    `${name} on the last screen count as much as the same content at rest`,
+    async t => {
+      const atRest = await usageIn(t, lastScreenPage(content(false)), hex)
+      const revealed = await usageIn(t, lastScreenPage(content(true), script), hex)
+      t.true(atRest > 0)
+      t.true(revealed >= atRest * 0.9, `${revealed} against ${atRest} at rest`)
+    }
+  )
+}
+
+const itemTickerPage = ({
+  moving,
+  speed = 0.04,
+  width = 260,
+  item = 'background:#F59E0B',
+  wrapped = false
+}) => `<!doctype html><body style="margin:0;background:#FFFFFF;font:16px Helvetica,sans-serif;color:#111111">
+  <p>${LOREM.repeat(3)}</p><div style="height:100vh"></div>
+  <div class="ticker" style="overflow:hidden;position:relative;height:40px">${Array.from(
+    { length: 8 },
+    (_, index) =>
+      (wrapped ? '<div class="slot">' : '') +
+      `<div class="item" style="position:absolute;left:0;top:0;width:${width}px;height:40px;${item};transform:translateX(${
+        index * 400
+      }px)">Breaking news ${index}</div>` +
+      (wrapped ? '</div>' : '')
+  ).join('')}</div><div style="height:100vh"></div>
+  ${
+    moving
+      ? `<script>
+    const items = [...document.querySelectorAll('.item')]
+    const span = items.length * 400
+    let offset = 0
+    let last = performance.now()
+    const frame = now => {
+      offset = (offset + (now - last) * ${speed}) % span
+      last = now
+      items.forEach((item, index) => { item.style.transform = 'translateX(' + (((index * 400 - offset) % span + span) % span - 400) + 'px)' })
+      requestAnimationFrame(frame)
+    }
+    requestAnimationFrame(frame)
+  </script>`
+      : ''
+  }
+</body>`
+
+const LOOP_FOLLOW_BUDGET_MS = 1400
+
+const ITEM_TICKERS = {
+  'a crawl': { speed: 0.04 },
+  'a brisk pace': { speed: 0.15, width: 360 },
+  'a fast pace': { speed: 0.3, width: 360 },
+  'a brisk pace, with each item wrapped one level deeper': {
+    speed: 0.15,
+    width: 360,
+    wrapped: true
+  },
+  'a brisk pace, with text alone for items': {
+    speed: 0.15,
+    width: 360,
+    item: 'font:800 32px Helvetica,sans-serif;color:#4F46E5;white-space:nowrap'
+  }
+}
+
+for (const [pace, ticker] of Object.entries(ITEM_TICKERS)) {
+  test(`a ticker whose items each move and wrap on their own at ${pace} is followed for one second at most`, async t => {
+    const still = await extractionTime(t, itemTickerPage({ ...ticker, moving: false }))
+    const moving = await extractionTime(t, itemTickerPage({ ...ticker, moving: true }))
+    t.true(moving - still < LOOP_FOLLOW_BUDGET_MS, `${moving}ms against ${still}ms`)
+  })
+}
+
+const servicesPage =
+  sliding => `<!doctype html><style>body{margin:0;font-family:Arial,sans-serif;color:#111111;background:#FFFFFF}section{min-height:100vh;padding:80px 60px;box-sizing:border-box}
+  .clip{overflow:hidden}.row{display:flex;gap:24px}.card{width:300px;height:260px;background:#7C3AED;color:#FFFFFF;padding:20px;box-sizing:border-box${
+    sliding ? ';transform:translateX(-120vw)' : ''
+  }}</style>
+  <body>${STYLE_TWEEN_SCRIPT}<section><p>${LOREM.repeat(3)}</p></section><section></section>
+  <section class="clip reveal"><h2>Our services</h2><div class="row">${[1, 2, 3]
+    .map(index => `<div class="card">Card ${index}</div>`)
+    .join('')}</div></section>
+  ${
+    sliding
+      ? onScrolledInto(
+        '.reveal',
+        "section => section.querySelectorAll('.card').forEach((card, index) => tweenStyle(card, progress => ({ transform: 'translateX(' + -120 * (1 - progress) + 'vw)' }), { delay: index * 150, duration: 900 }))"
+      )
+      : ''
+  }
+</body>`
+
+clockTest(
+  'cards a script slides in one after another are painted where they land, not where they first showed in full',
+  async t => {
+    const atRest = await usageIn(t, servicesPage(false), '#7C3AED')
+    const revealed = await usageIn(t, servicesPage(true), '#7C3AED')
+    t.true(atRest > 0)
+    t.true(revealed >= atRest * 0.95, `${revealed} against ${atRest} at rest`)
+  }
+)
+
+const scrubbedLinesPage =
+  easing => `<!doctype html><style>body{margin:0;font-family:Arial,sans-serif;color:#111111;background:#FFFFFF}section{min-height:100vh;padding:80px 60px;box-sizing:border-box}
+  .mask{overflow:hidden}.line{font-size:64px;line-height:1.1;color:#FFFFFF;background:#0F766E;width:max-content;font-weight:700${
+    easing ? ';transform:translateY(100%)' : ''
+  }}</style>
+  <body><section><p>${LOREM.repeat(3)}</p></section><section></section><section></section>
+  <section class="scrubbed">${['one', 'two']
+    .map(word => `<div class="mask"><div class="line">Scrubbed heading ${word}</div></div>`)
+    .join('')}</section><section></section>
+  ${
+    easing
+      ? `<script>
+    const lines = [...document.querySelectorAll('.line')]
+    let current = 100
+    const target = () => {
+      const { top } = document.querySelector('.scrubbed').getBoundingClientRect()
+      return 100 * (1 - Math.min(1, Math.max(0, (innerHeight - top) / (innerHeight * 0.8))))
+    }
+    const frame = () => {
+      current += (target() - current) * ${easing}
+      lines.forEach(line => { line.style.transform = 'translateY(' + current + '%)' })
+      requestAnimationFrame(frame)
+    }
+    requestAnimationFrame(frame)
+  </script>`
+      : ''
+  }
+</body>`
+
+clockTest(
+  'lines a script eases in behind the scroll count as much as the same lines at rest',
+  async t => {
+    const atRest = await usageIn(t, scrubbedLinesPage(0), '#0F766E')
+    const eased = await usageIn(t, scrubbedLinesPage(0.1), '#0F766E')
+    t.true(atRest > 0)
+    t.true(eased >= atRest * 0.9, `${eased} against ${atRest} at rest`)
+  }
+)

@@ -151,7 +151,7 @@ When `type` is `'mp4'`, Chromium must support MP4 MediaRecorder output. For scre
 
 ## Development
 
-`timeweb` is pinned to an exact version. The `frames` mode patches its source, and requiring `@browserless/capture/frames` throws when a patch no longer matches exactly once. Upgrade `timeweb` together with `src/frames/timeweb.js`.
+`timeweb` is pinned to an exact version in `@browserless/goto`, which patches its source in `packages/goto/src/timeweb.js` for the `frames` mode here and for the clock of `@browserless/brand`, which patches it further in `packages/brand/src/clock.js`. Reading `timeweb` from `@browserless/goto` throws when a patch no longer matches exactly once, and so does requiring `@browserless/brand`. Upgrade `timeweb` together with both files.
 
 ## License
 

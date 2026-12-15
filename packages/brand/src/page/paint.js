@@ -113,7 +113,8 @@ module.exports = function createPaint () {
   const UNCLIPPED_INSET = /^inset\(0(?:px|%)?(?: 0(?:px|%)?){0,3}(?: round [^)]*)?\)$/
   const ZERO_RADIUS_SHAPE = /^(?:circle|ellipse)\((?:0(?:px|%)?\b(?!\.))/
   const INSET_SHAPE = /^inset\((.*?)(?:\s+round\b.*)?\)$/
-  const HIDDEN_RECT_CLIP = /^rect\(0px,? 0px,? 0px,? 0px\)$/
+  const LEGACY_CLIP_RECT = /^rect\(([^,\s]+),?\s*([^,\s]+),?\s*([^,\s]+),?\s*([^,\s]+)\)$/
+  const MIN_CLIP_SPAN = 1
   const FILTER_OPACITY = /opacity\(([\d.]+)(%?)\)/g
   const TRANSPARENT_COLOR = /^(?:transparent|rgba\([^)]*,\s*0\)|#[\da-f]{6}00)$/i
   const PERCENT = 100
@@ -154,12 +155,20 @@ module.exports = function createPaint () {
     )
   }
 
+  const clipSpan = (from, to) => parseFloat(to) - parseFloat(from)
+
+  const isLegacyClippedToNothing = style => {
+    if (style.position !== 'absolute' && style.position !== 'fixed') return false
+    const edges = LEGACY_CLIP_RECT.exec(style.clip)
+    if (!edges) return false
+    const [, top, right, bottom, left] = edges
+    return clipSpan(left, right) < MIN_CLIP_SPAN || clipSpan(top, bottom) < MIN_CLIP_SPAN
+  }
+
   const isClippedToNothing = (style, width, height) =>
     ZERO_RADIUS_SHAPE.test(style.clipPath) ||
     isInsetToNothing(style.clipPath, width, height) ||
-    (style.position === 'absolute' || style.position === 'fixed'
-      ? HIDDEN_RECT_CLIP.test(style.clip)
-      : false)
+    isLegacyClippedToNothing(style)
 
   const filterOpacity = filter => {
     let opacity = 1
@@ -180,9 +189,11 @@ module.exports = function createPaint () {
     )
   }
 
+  const isFilteredOut = style => filterOpacity(style.filter) < MIN_PSEUDO_OPACITY
+
   const removesPaint = (style, width, height) =>
     isClippedToNothing(style, width, height) ||
-    filterOpacity(style.filter) < MIN_PSEUDO_OPACITY ||
+    isFilteredOut(style) ||
     isMaskedOut(style.maskImage ?? style.webkitMaskImage ?? 'none')
 
   const isPainted = style =>
@@ -504,6 +515,44 @@ module.exports = function createPaint () {
     ...openShadowRoots(element).flatMap(root => root.getAnimations())
   ]
 
+  const ANIMATION_END_MARGIN_MS = 1
+  const ANIMATION_END_MARGIN_SHARE = 0.01
+  const MAX_SEEK_AHEAD_MS = 5000
+
+  const activeEndOf = ({ delay, activeDuration, endTime }) =>
+    Math.min(delay + activeDuration, endTime)
+
+  const endsSoon = animation => {
+    const remaining =
+      activeEndOf(animation.effect.getComputedTiming()) - (animation.currentTime ?? 0)
+    return remaining / animation.playbackRate <= MAX_SEEK_AHEAD_MS
+  }
+
+  const lastActiveTimeOf = animation => {
+    const timing = animation.effect.getComputedTiming()
+    const activeEnd = activeEndOf(timing)
+    const activeInterval = activeEnd - timing.delay
+    return (
+      activeEnd - Math.min(ANIMATION_END_MARGIN_MS, activeInterval * ANIMATION_END_MARGIN_SHARE)
+    )
+  }
+
+  const isSeekable = animation =>
+    animation.playState === 'running' &&
+    animation.timeline === document.timeline &&
+    animation.playbackRate > 0 &&
+    animation.effect?.target instanceof window.Element &&
+    endsSoon(animation)
+
+  const seekToEnd = animations => {
+    const saved = animations.map(animation => animation.currentTime)
+    for (const animation of animations) animation.currentTime = lastActiveTimeOf(animation)
+    return () =>
+      animations.forEach((animation, position) => {
+        animation.currentTime = saved[position]
+      })
+  }
+
   const animatesColor = animation =>
     animation.effect?.getKeyframes().some(keyframe => 'color' in keyframe)
 
@@ -676,11 +725,17 @@ module.exports = function createPaint () {
     coveringChild,
     removesPaint,
     filterOpacity,
+    isMaskedOut,
+    isFilteredOut,
+    isLegacyClippedToNothing,
     lengthIn,
     lengthTokens,
     parentOf,
+    flatChildrenOf,
     pageAnimations,
     animationsUnder,
+    isSeekable,
+    seekToEnd,
     textPaint,
     textStyleOf,
     isBoxless,

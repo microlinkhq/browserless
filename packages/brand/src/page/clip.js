@@ -1,10 +1,13 @@
 'use strict'
 
 module.exports = (
-  { documentKey },
+  { documentKey, unmasked = new Set() },
   { ownTextNodes, ownTextLength, lengthIn, lengthTokens, parentOf, isBoxless }
 ) => {
   const MIN_PAINTED_SHARE = 0.5
+  const MAX_PAINTED_TEXT_NODES = 50
+  const MAX_SCANNED_TEXT_NODES = 500
+  const UNBOUNDED = { left: -Infinity, top: -Infinity, right: Infinity, bottom: Infinity }
 
   const CLIPPING = new Set(['hidden', 'clip'])
   const SCROLLING = new Set(['auto', 'scroll'])
@@ -69,12 +72,34 @@ module.exports = (
   const isPositionedOut = style =>
     !isBoxless(style) && (style.position === 'fixed' || style.position === 'absolute')
 
+  const clippingParentOf = (element, style) =>
+    isPositionedOut(style) ? containingBlockOf(element, style.position) : parentOf(element)
+
   const clipAround = (element, style) => {
-    if (!isPositionedOut(style)) return clipRectOf(parentOf(element))
-    const containingBlock = containingBlockOf(element, style.position)
-    return containingBlock === null && style.position === 'fixed'
+    if (unmasked.has(element)) return UNBOUNDED
+    const clippingParent = clippingParentOf(element, style)
+    return clippingParent === null && style.position === 'fixed'
       ? viewportRect()
-      : clipRectOf(containingBlock)
+      : clipRectOf(clippingParent)
+  }
+
+  const clipsThrough = (element, ancestor) => {
+    let node = element
+    while (node) {
+      if (node === ancestor) return true
+      node = clippingParentOf(node, window.getComputedStyle(node))
+    }
+    return false
+  }
+
+  const clipperOf = element => {
+    let node = clippingParentOf(element, window.getComputedStyle(element))
+    while (node && node !== document.documentElement) {
+      const style = window.getComputedStyle(node)
+      if (ownClip(node, style, node.getBoundingClientRect())) return node
+      node = clippingParentOf(node, style)
+    }
+    return null
   }
 
   const scrollingLayers = globalThis[`${documentKey}:scrolling-layers`]
@@ -165,6 +190,7 @@ module.exports = (
   }
 
   const clipRects = new Map()
+  const forgetClipRects = () => clipRects.clear()
   const remember = (element, clip) => {
     clipRects.set(element, clip)
     return clip
@@ -179,6 +205,27 @@ module.exports = (
     if (isPageScroller(element, style, rect)) return remember(element, scrolledClip(outer, box))
     const own = ownClip(element, style, box)
     return remember(element, own ? intersect(outer, own) : outer)
+  }
+
+  const PLACE_STEP = 2
+  const SHARE_STEP = 100
+  const offsetIn = (edge, clipEdge) => (Number.isFinite(clipEdge) ? edge - clipEdge : 0)
+  const step = (value, size) => Math.round(value * size) / size
+
+  const placeOf = (element, style, rect) => {
+    const clip = clipAround(element, style)
+    const box = intersect(paintBoxOf(style, rect), clip)
+    const area = rect.width * rect.height
+    const share = area > 0 ? visibleArea(box) / area : 0
+    return {
+      box,
+      share,
+      offset: [
+        step(offsetIn(rect.left, clip.left), PLACE_STEP),
+        step(offsetIn(rect.top, clip.top), PLACE_STEP),
+        step(share, SHARE_STEP)
+      ]
+    }
   }
 
   const isClippedOut = (element, style, rect) => {
@@ -203,12 +250,6 @@ module.exports = (
     return total ? shown / total : 0
   }
 
-  const contentsOf = element => {
-    const range = document.createRange()
-    range.selectNodeContents(element)
-    return range
-  }
-
   const paintedTextLength = element => {
     const nodes = ownTextNodes(element)
     if (!nodes.length) return 0
@@ -218,18 +259,45 @@ module.exports = (
     return Math.round(ownTextLength(element) * canvasShare(range, element))
   }
 
-  const hasPaintedText = element => canvasShare(contentsOf(element), element) >= MIN_PAINTED_SHARE
+  const hasPaintedText = element => {
+    const clip = clipRectOf(element)
+    const walker = document.createTreeWalker(element, window.NodeFilter.SHOW_TEXT)
+    const range = document.createRange()
+    let total = 0
+    let shown = 0
+    let measured = 0
+    for (
+      let node = walker.nextNode(), scanned = 1;
+      node && measured < MAX_PAINTED_TEXT_NODES && scanned <= MAX_SCANNED_TEXT_NODES;
+      node = walker.nextNode(), scanned++
+    ) {
+      if (!node.nodeValue.trim()) continue
+      range.selectNodeContents(node)
+      let area = 0
+      for (const line of range.getClientRects()) {
+        area += line.width * line.height
+        shown += visibleArea(intersect(line, clip))
+      }
+      if (area > 0) measured++
+      total += area
+    }
+    return total > 0 && shown / total >= MIN_PAINTED_SHARE
+  }
 
   return {
     CLIPPING,
     canvasWidth,
     clipAround,
+    clipperOf,
+    clipsThrough,
     containingBlockOf,
+    forgetClipRects,
     hasPaintedText,
     intersect,
     isClippedOut,
     paintBoxOf,
     paintedTextLength,
+    placeOf,
     visibleArea
   }
 }
