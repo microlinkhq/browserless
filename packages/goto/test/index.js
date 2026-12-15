@@ -242,6 +242,29 @@ test('waitUntil auto does not pollute browser history', async t => {
   t.is(withAuto, withoutAuto)
 })
 
+test('`click` reaches a control inside a shadow root with a slotted label', async t => {
+  const browserless = await getBrowserContext(t)
+  const url = await runServer(t, ({ res }) => {
+    res.setHeader('content-type', 'text/html')
+    res.end(`<x-button>Sign in</x-button><script>
+      customElements.define('x-button', class extends HTMLElement {
+        constructor () {
+          super()
+          this.attachShadow({ mode: 'open' }).innerHTML =
+            '<button onclick="window.__clicked = true"><slot></slot></button>'
+        }
+      })
+    </script>`)
+  })
+
+  const run = browserless.withPage((page, goto) => async () => {
+    await goto(page, { url, click: 'x-button >>> button', adblock: false })
+    return page.evaluate(() => window.__clicked === true)
+  })
+
+  t.true(await run())
+})
+
 test('handle page.goto hanging', async t => {
   const browserless = await getBrowserContext(t)
 

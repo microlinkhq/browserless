@@ -68,6 +68,7 @@ const METRICS_OVERRIDE = 'Emulation.setDeviceMetricsOverride'
 const screensByConnection = new WeakMap()
 
 const INTERCEPTION_DISABLED = 'disabled'
+const SKIP_COVERAGE_CHECK = { checkCoverage: false }
 
 const pageRequestRoutes = new WeakMap()
 
@@ -694,7 +695,7 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
       if (click) {
         for (const selector of castArray(click)) {
           await run({
-            fn: page.click(selector),
+            fn: page.click(selector, SKIP_COVERAGE_CHECK),
             timeout: actionTimeout,
             debug: { click: selector }
           })
