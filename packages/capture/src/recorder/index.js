@@ -5,6 +5,8 @@ const { getOutputArgs, spawnFfmpeg } = require('./ffmpeg')
 const openRecordingWindow = require('../recording-window')
 const { DEFAULT, DEFAULT_QUALITY, ENCODE_FLUSH_MS, NOOP } = require('../constants')
 
+const ENCODER_EXIT_GRACE_MS = 1000
+
 // vp8/h264 require even dimensions.
 const even = value => Math.round(value) & ~1
 
@@ -122,14 +124,20 @@ const openEncoder = ({
   timeout,
   pageColors
 }) => {
-  const { stdin, output } = spawnFfmpeg({
+  const { stdin, output, kill } = spawnFfmpeg({
     ffmpegPath,
     args: getOutputArgs({ type, width, height, fps, encoder, pageColors }),
     timeout
   })
   const muxer = createFrameMuxer({ stdin, fps, durationMs: duration })
   stdin.write(writeHeader(width, height))
-  return { muxer, output, end: () => stdin.end() }
+  const end = () => stdin.end()
+  const abandon = () => {
+    end()
+    const grace = setTimeout(kill, ENCODER_EXIT_GRACE_MS)
+    output.finally(() => clearTimeout(grace)).catch(NOOP)
+  }
+  return { muxer, output, end, abandon }
 }
 
 const record = async (page, opts, viewport, { onStarted, getSize, startSource }) => {
@@ -143,7 +151,7 @@ const record = async (page, opts, viewport, { onStarted, getSize, startSource })
   } = opts
   const { width, height } = getSize(viewport)
 
-  const { muxer, output, end } = openEncoder({
+  const { muxer, output, end, abandon } = openEncoder({
     type,
     width,
     height,
@@ -174,6 +182,7 @@ const record = async (page, opts, viewport, { onStarted, getSize, startSource })
     }
   })
 
+  if (recording.failure()) abandon()
   let buffer
   try {
     buffer = await output

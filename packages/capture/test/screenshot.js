@@ -93,6 +93,34 @@ test('a frame interval longer than a timer can hold takes one frame and waits', 
   t.is(shots, 1)
 })
 
+test('a failed navigation does not wait for an encoder that does not exit', async t => {
+  const hang = path.join(path.dirname(test.ffmpegPath), 'hang')
+  await fs.writeFile(hang, '#!/bin/sh\nexec sleep 30\n', { mode: 0o755 })
+  const goto = createGoto(() => {
+    throw new Error('navigation failed')
+  })
+  const startedAt = Date.now()
+  await t.throwsAsync(
+    createScreenshotCapture({ goto })(createShootingPage(() => FRAME))(URL, {
+      duration: 100,
+      fps: 20,
+      ffmpegPath: hang
+    }),
+    { message: 'navigation failed' }
+  )
+  t.true(Date.now() - startedAt < 2000)
+})
+
+test('an encoder that takes over a second to finish still delivers the video', async t => {
+  const lingering = path.join(path.dirname(test.ffmpegPath), 'lingering')
+  await fs.writeFile(lingering, '#!/bin/sh\ncat\nexec sleep 1.2\n', { mode: 0o755 })
+  const video = await capture(
+    createShootingPage(() => FRAME),
+    { ffmpegPath: lingering }
+  )
+  t.true(video.includes(FRAME))
+})
+
 test('a fractional quality is rounded, as chrome only takes an integer', async t => {
   const requests = []
   const page = createShootingPage((call, params) => {

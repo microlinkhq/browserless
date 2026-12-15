@@ -118,7 +118,7 @@ const spawnFfmpeg = ({ ffmpegPath = FFMPEG_PATH, args, timeout }) => {
     })
   })
 
-  return { stdin: ffmpeg.stdin, output }
+  return { stdin: ffmpeg.stdin, output, kill: () => ffmpeg.kill('SIGKILL') }
 }
 
 module.exports = {

@@ -25,10 +25,10 @@ const rejectIfRunning = (work, ms) => {
   return Promise.race([work, expired]).finally(() => clearTimeout(watchdog))
 }
 
-const fireTimersLongerThan = (t, ms) => {
+const speedUpTimersLongerThan = (t, ms, speedup = 1000) => {
   const { setTimeout: realSetTimeout } = globalThis
   globalThis.setTimeout = (fn, delay, ...args) =>
-    realSetTimeout(fn, delay > ms ? 0 : delay, ...args)
+    realSetTimeout(fn, delay > ms ? delay / speedup : delay, ...args)
   t.teardown(() => {
     globalThis.setTimeout = realSetTimeout
   })
@@ -547,20 +547,67 @@ test('`timeout` bounds navigation, not the encoder', async t => {
   t.deepEqual(result, expectedStream({ frames: 2, fps: 50 }))
 })
 
-test('an encoder that does not exit is killed once every frame had its frame timeout', async t => {
-  const hang = path.join(path.dirname(test.ffmpegPath), 'hang')
-  await fs.writeFile(hang, '#!/bin/sh\nsleep 30\n', { mode: 0o755 })
-  fireTimersLongerThan(t, ENCODE_FLUSH_MS)
+for (const [frameTimeout, budget] of [
+  [undefined, 115000],
+  [10, 115000],
+  [6000, 136000]
+]) {
+  test(`an encoder that does not exit is killed after ${budget}ms with ${
+    frameTimeout === undefined ? 'the default' : `a ${frameTimeout}ms`
+  } frame timeout`, async t => {
+    const hang = path.join(path.dirname(test.ffmpegPath), 'hang')
+    await fs.writeFile(hang, '#!/bin/sh\nexec sleep 30\n', { mode: 0o755 })
+    speedUpTimersLongerThan(t, ENCODE_FLUSH_MS)
+    const capture = createFramesCapture({ goto: createGoto() })
+    await t.throwsAsync(
+      () =>
+        capture(createPage())('https://example.com', {
+          duration: 20,
+          fps: 50,
+          frameTimeout,
+          ffmpegPath: hang
+        }),
+      { message: `ffmpeg did not finish within ${budget}ms` }
+    )
+  })
+}
+
+test('a frame timeout shorter than the encode does not kill a healthy encoder', async t => {
+  const slow = path.join(path.dirname(test.ffmpegPath), 'slow-encode')
+  await fs.writeFile(slow, '#!/bin/sh\nsleep 0.4\nexec cat\n', { mode: 0o755 })
+  speedUpTimersLongerThan(t, ENCODE_FLUSH_MS, 100)
+  const capture = createFramesCapture({ goto: createGoto() })
+  const result = await capture(createPage())('https://example.com', {
+    duration: 20,
+    fps: 50,
+    frameTimeout: 10,
+    ffmpegPath: slow
+  })
+  t.deepEqual(result, expectedStream({ frames: 1, fps: 50 }))
+})
+
+test('an aborted capture does not wait for an encoder that does not exit', async t => {
+  const hang = path.join(path.dirname(test.ffmpegPath), 'hang-abort')
+  await fs.writeFile(hang, '#!/bin/sh\nexec sleep 30\n', { mode: 0o755 })
+  const controller = new AbortController()
+  const page = createPage({
+    onFrame: frame => {
+      if (frame === 1) controller.abort(new Error('caller gave up'))
+    }
+  })
   const capture = createFramesCapture({ goto: createGoto() })
   await t.throwsAsync(
     () =>
-      capture(createPage())('https://example.com', {
-        duration: 20,
-        fps: 50,
-        frameTimeout: 10,
-        ffmpegPath: hang
-      }),
-    { message: 'ffmpeg did not finish within 10210ms' }
+      rejectIfRunning(
+        capture(page)('https://example.com', {
+          duration: 100,
+          fps: 50,
+          signal: controller.signal,
+          ffmpegPath: hang
+        }),
+        2000
+      ),
+    { message: 'caller gave up' }
   )
 })
 
@@ -1007,6 +1054,22 @@ test('time spent navigating to another document does not count', async t => {
   const beforeRedirect = accepted.find(({ index }) => index === 1)
   const afterRedirect = accepted.find(({ index }) => index > 2)
   t.true(afterRedirect.virtual - beforeRedirect.virtual < 40)
+})
+
+test('an encoder that exits on its own after an abort leaves no timer behind', async t => {
+  const controller = new AbortController()
+  const page = createPage({ onFrame: () => controller.abort(new Error('over budget')) })
+  const capture = createFramesCapture({ goto: createGoto() })
+  const before = pendingTimeouts()
+  await t.throwsAsync(() =>
+    capture(page)('https://example.com', {
+      duration: 1,
+      fps: 30,
+      signal: controller.signal,
+      ffmpegPath: test.ffmpegPath
+    })
+  )
+  t.is(pendingTimeouts(), before)
 })
 
 test('an abort during the only frame rejects before the frame is written', async t => {

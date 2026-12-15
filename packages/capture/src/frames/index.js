@@ -202,7 +202,8 @@ const renderFrame = async ({ page, client, quality, timing, busyFrames, mark }, 
 }
 
 const encoderTimeout = ({ frames, frameTimeout }) =>
-  (frames + MAX_NAVIGATIONS * NAVIGATION_FRAME_WAITS) * frameTimeout + ENCODE_FLUSH_MS
+  (frames + MAX_NAVIGATIONS * NAVIGATION_FRAME_WAITS) * Math.max(frameTimeout, FRAME_TIMEOUT) +
+  ENCODE_FLUSH_MS
 
 const averagePerFrame = (timing, frames) => ({
   advanceMs: Math.round(timing.advanceMs / frames),
@@ -332,7 +333,7 @@ const runFrames = async (page, opts, viewport, { onStarted }) => {
 
     const frames = frameCount({ duration, fps })
     const { width, height } = getDeviceSize(viewport)
-    const { muxer, output, end } = openEncoder({
+    const { muxer, output, end, abandon } = openEncoder({
       type,
       width,
       height,
@@ -364,7 +365,7 @@ const runFrames = async (page, opts, viewport, { onStarted }) => {
     try {
       await stepFrames({ takeFrame, muxer, frames, signal })
     } catch (error) {
-      end()
+      abandon()
       await output.catch(NOOP)
       throw error
     }

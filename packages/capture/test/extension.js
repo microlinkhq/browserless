@@ -168,6 +168,7 @@ test('a duration whose safety margin is longer than a timer can hold does not ti
 test('leaves no timer behind once the recording ends', async t => {
   const pendingTimeouts = () =>
     process.getActiveResourcesInfo().filter(name => name === 'Timeout').length
+  await new Promise(resolve => setTimeout(resolve, DURATION * 2))
   const before = pendingTimeouts()
   await record(createPage({ browser: createBrowser({ closeAfter: DURATION }) }), {
     duration: 30_000
