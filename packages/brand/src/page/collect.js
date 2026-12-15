@@ -27,6 +27,7 @@ module.exports = (
   const CARD_MIN_WIDTH = 160
   const CARD_MIN_HEIGHT = 80
   const MIN_READABLE_SIZE = 3
+  const MAX_READABLE_TEXT_SCAN = 500
   const CONTROL_HEIGHT = [20, 120]
   const CONTROL_WIDTH = [32, 800]
   const CONTROL_MIN_PADDING_X = 8
@@ -158,6 +159,20 @@ module.exports = (
     shownOpacity(element) < MIN_OPACITY
 
   const isReadable = rect => rect.width >= MIN_READABLE_SIZE && rect.height >= MIN_READABLE_SIZE
+
+  const hasReadableText = element => {
+    const walker = document.createTreeWalker(element, window.NodeFilter.SHOW_TEXT)
+    const range = document.createRange()
+    for (
+      let node = walker.nextNode(), scanned = 1;
+      node && scanned <= MAX_READABLE_TEXT_SCAN;
+      node = walker.nextNode(), scanned++
+    ) {
+      range.selectNodeContents(node)
+      if (Array.prototype.some.call(range.getClientRects(), isReadable)) return true
+    }
+    return false
+  }
 
   const tally = () => new Map()
   const add = (map, key, weight = 1) => {
@@ -722,7 +737,7 @@ module.exports = (
       ),
       share: clip.placeOf(element, style, rect).share,
       clippedOut: clip.isClippedOut(element, style, rect),
-      readable: isReadable(rect)
+      readable: isReadable(rect) || hasReadableText(element)
     }
   }
 

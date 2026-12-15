@@ -917,6 +917,76 @@ for (const [ending, style, from, to, size] of [
   })
 }
 
+test('a faded section holding only a control with no text inside, revealed under a box that shrinks it past reading, is read as it shows', async t => {
+  const revealed = await readAfterReveal(
+    t,
+    `<div class="wrapper">
+      <div class="faded" style="opacity:0;height:200px">
+        <button aria-label="Buy" style="${BUTTON};width:120px;height:40px"></button>
+      </div>
+    </div>`,
+    ({ LATER_STEP }) => {
+      document.querySelector('.faded').style.opacity = '1'
+      document
+        .querySelector('.wrapper')
+        .animate([{ transform: 'scale(1)' }, { transform: 'scale(0.005)' }], LATER_STEP)
+    },
+    { LATER_STEP }
+  )
+  t.deepEqual(controlFills(revealed), ['#E11D48'])
+})
+
+test('a faded section whose own animation ends with no height, its text overflowing it, revealed under a box that shrinks to nothing as it grows its font size is read as it shows', async t => {
+  const revealed = await readAfterReveal(
+    t,
+    `<div class="wrapper" style="font-size:16px">
+      <div class="faded" style="opacity:0;height:200px;background:#0EA5E9">
+        <h2 style="font-weight:700;font-family:Georgia,serif;font-size:inherit;margin:0">Faded in</h2>
+      </div>
+    </div>`,
+    ({ LATER_STEP }) => {
+      const faded = document.querySelector('.faded')
+      faded.style.opacity = '1'
+      faded.animate([{ height: '200px' }, { height: '0px' }], LATER_STEP)
+      document.querySelector('.wrapper').animate(
+        [
+          { transform: 'scale(1)', fontSize: '16px' },
+          { transform: 'scale(0)', fontSize: '48px' }
+        ],
+        LATER_STEP
+      )
+    },
+    { LATER_STEP }
+  )
+  t.is(revealed.headings.H2?.size, 16)
+})
+
+test('a faded section whose own animation ends with no height is judged by its box alone once its readable text sits past the text scan limit', async t => {
+  const revealed = await readAfterReveal(
+    t,
+    `<div class="wrapper" style="font-size:16px">
+      <div class="faded" style="opacity:0;height:200px;background:#0EA5E9">
+        <div style="font-size:1px;line-height:1px">${'<span>x</span>'.repeat(600)}</div>
+        <h2 style="font-weight:700;font-family:Georgia,serif;font-size:inherit;margin:0">Faded in</h2>
+      </div>
+    </div>`,
+    ({ LATER_STEP }) => {
+      const faded = document.querySelector('.faded')
+      faded.style.opacity = '1'
+      faded.animate([{ height: '200px' }, { height: '0px' }], LATER_STEP)
+      document.querySelector('.wrapper').animate(
+        [
+          { transform: 'scale(1)', fontSize: '16px' },
+          { transform: 'scale(0)', fontSize: '48px' }
+        ],
+        LATER_STEP
+      )
+    },
+    { LATER_STEP }
+  )
+  t.is(revealed.headings.H2, undefined)
+})
+
 test('a faded section whose own animation ends with no height, its text overflowing it, revealed under a box that grows its font size is read at that end', async t => {
   const revealed = await readAfterReveal(
     t,
