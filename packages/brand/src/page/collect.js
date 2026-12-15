@@ -91,6 +91,7 @@ module.exports = (
     filterOpacity,
     isMaskedOut,
     isFilteredOut,
+    isLegacyClippedToNothing,
     opacityChain,
     parentOf,
     shownOpacity: shownThrough
@@ -700,7 +701,11 @@ module.exports = (
 
   const fadedOpacity = style => {
     if (isBoxless(style)) return 1
-    if (isMaskedOut(style.maskImage ?? style.webkitMaskImage ?? 'none') || isFilteredOut(style)) {
+    if (
+      isMaskedOut(style.maskImage ?? style.webkitMaskImage ?? 'none') ||
+      isFilteredOut(style) ||
+      isLegacyClippedToNothing(style)
+    ) {
       return 0
     }
     return parseFloat(style.opacity) * filterOpacity(style.filter)

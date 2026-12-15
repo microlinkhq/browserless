@@ -848,6 +848,13 @@ for (const [ending, style, from, to, size] of [
     { maskImage: 'linear-gradient(transparent, transparent)' },
     16
   ],
+  [
+    'clips it away with a legacy clip',
+    'position:absolute;width:400px',
+    { clip: 'rect(0px, 400px, 200px, 0px)' },
+    { clip: 'rect(0px, 0px, 0px, 0px)' },
+    16
+  ],
   ['fades out with no box of its own', 'display:contents', { opacity: 1 }, { opacity: 0 }, 48]
 ]) {
   test(`a faded section revealed under a box that ${ending} as it grows its font size is read at ${size}px`, async t => {

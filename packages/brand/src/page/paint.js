@@ -154,12 +154,14 @@ module.exports = function createPaint () {
     )
   }
 
+  const isLegacyClippedToNothing = style =>
+    (style.position === 'absolute' || style.position === 'fixed') &&
+    HIDDEN_RECT_CLIP.test(style.clip)
+
   const isClippedToNothing = (style, width, height) =>
     ZERO_RADIUS_SHAPE.test(style.clipPath) ||
     isInsetToNothing(style.clipPath, width, height) ||
-    (style.position === 'absolute' || style.position === 'fixed'
-      ? HIDDEN_RECT_CLIP.test(style.clip)
-      : false)
+    isLegacyClippedToNothing(style)
 
   const filterOpacity = filter => {
     let opacity = 1
@@ -718,6 +720,7 @@ module.exports = function createPaint () {
     filterOpacity,
     isMaskedOut,
     isFilteredOut,
+    isLegacyClippedToNothing,
     lengthIn,
     lengthTokens,
     parentOf,
