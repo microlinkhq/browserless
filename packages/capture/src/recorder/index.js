@@ -129,6 +129,7 @@ const openEncoder = ({
     args: getOutputArgs({ type, width, height, fps, encoder, pageColors }),
     timeout
   })
+  output.catch(NOOP)
   const muxer = createFrameMuxer({ stdin, fps, durationMs: duration })
   stdin.write(writeHeader(width, height))
   const end = () => stdin.end()
@@ -168,6 +169,7 @@ const record = async (page, opts, viewport, { onStarted, getSize, startSource })
   const recording = await openRecordingWindow({
     duration,
     onStarted,
+    onFailure: abandon,
     start: async () => {
       stopSource = await startSource({ page, muxer, width, height, fps, quality })
     },
@@ -181,7 +183,6 @@ const record = async (page, opts, viewport, { onStarted, getSize, startSource })
     }
   })
 
-  if (recording.failure()) abandon()
   let buffer
   try {
     buffer = await output

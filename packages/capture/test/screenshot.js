@@ -3,6 +3,8 @@
 const fs = require('fs/promises')
 const os = require('os')
 const path = require('path')
+const { spawn } = require('child_process')
+const { once } = require('events')
 const { default: test } = require('ava')
 
 const createScreenshotCapture = require('../src/screenshot')
@@ -119,6 +121,82 @@ test('an encoder that takes over a second to finish still delivers the video', a
     { ffmpegPath: lingering }
   )
   t.true(video.includes(FRAME))
+})
+
+const LARGE_FRAME = Buffer.alloc(512 * 1024)
+
+const writeHangingEncoder = async name => {
+  const hang = path.join(path.dirname(test.ffmpegPath), name)
+  await fs.writeFile(hang, '#!/bin/sh\nexec sleep 30\n', { mode: 0o755 })
+  return hang
+}
+
+const settlesWithin = async (work, ms) => {
+  const startedAt = Date.now()
+  await work.catch(error => error)
+  return Date.now() - startedAt < ms
+}
+
+test('an encoder that stops reading fails the capture instead of crashing the process', async t => {
+  const hang = await writeHangingEncoder('hang-reading')
+  const script = `
+    const realSetTimeout = globalThis.setTimeout
+    globalThis.setTimeout = (fn, ms, ...args) => realSetTimeout(fn, ms > 5000 ? ms / 1000 : ms, ...args)
+    const createScreenshotCapture = require(${JSON.stringify(
+      path.join(__dirname, '..', 'src', 'screenshot')
+    )})
+    const { createGoto, createPage } = require(${JSON.stringify(
+      path.join(__dirname, 'helpers', 'capture')
+    )})
+    const page = createPage()
+    const data = Buffer.alloc(${LARGE_FRAME.length}).toString('base64')
+    page._client = () => ({ send: async () => ({ data }) })
+    createScreenshotCapture({ goto: createGoto() })(page)('${URL}', {
+      duration: 300,
+      fps: 20,
+      ffmpegPath: ${JSON.stringify(hang)}
+    }).catch(error => console.log(error.message))
+  `
+  const child = spawn(process.execPath, ['-e', script], { stdio: ['ignore', 'pipe', 'inherit'] })
+  let stdout = ''
+  child.stdout.on('data', chunk => (stdout += chunk))
+  const [code] = await once(child, 'exit')
+  t.is(code, 0)
+  t.is(stdout.trim(), 'ffmpeg did not finish within 10600ms')
+})
+
+test('a screenshot that never answers does not hold the end of a long-interval capture', async t => {
+  const page = createShootingPage(() => new Promise(() => {}))
+  const work = capture(page, { fps: 1000 / (MAX_TIMER_MS + 1) / 4 })
+  t.true(await settlesWithin(work, 2000))
+})
+
+test('a navigation that fails after the recording does not wait for an encoder that does not exit', async t => {
+  const hang = await writeHangingEncoder('hang-late')
+  const goto = createGoto(
+    () => new Promise((_resolve, reject) => setTimeout(reject, 300, new Error('navigation failed')))
+  )
+  const work = createScreenshotCapture({ goto })(createShootingPage(() => FRAME))(URL, {
+    duration: 100,
+    fps: 20,
+    ffmpegPath: hang
+  })
+  t.true(await settlesWithin(work, 2500))
+  await t.throwsAsync(work, { message: 'navigation failed' })
+})
+
+test('a failed navigation does not wait for a flush the encoder does not read', async t => {
+  const hang = await writeHangingEncoder('hang-flush')
+  const goto = createGoto(() => {
+    throw new Error('navigation failed')
+  })
+  const work = createScreenshotCapture({ goto })(createShootingPage(() => LARGE_FRAME))(URL, {
+    duration: 100,
+    fps: 20,
+    ffmpegPath: hang
+  })
+  t.true(await settlesWithin(work, 2500))
+  await t.throwsAsync(work, { message: 'navigation failed' })
 })
 
 test('a fractional quality is rounded, as chrome only takes an integer', async t => {

@@ -11,6 +11,7 @@ const createFramesCapture = require('../src/frames')
 const { createFrameMuxer } = require('../src/recorder')
 const { EMPTY_VIDEO_MESSAGE, ENCODE_FLUSH_MS, MAX_TIMER_MS } = require('../src/constants')
 const { writeHeader, writeClusterHeader } = require('../src/recorder/ebml')
+const { speedUpTimersLongerThan } = require('./helpers/capture')
 
 const VIEWPORT = { width: 640, height: 400, deviceScaleFactor: 1 }
 
@@ -23,15 +24,6 @@ const rejectIfRunning = (work, ms) => {
     watchdog = setTimeout(() => reject(new Error('still running')), ms)
   })
   return Promise.race([work, expired]).finally(() => clearTimeout(watchdog))
-}
-
-const speedUpTimersLongerThan = (t, ms, speedup = 1000) => {
-  const { setTimeout: realSetTimeout } = globalThis
-  globalThis.setTimeout = (fn, delay, ...args) =>
-    realSetTimeout(fn, delay > ms ? delay / speedup : delay, ...args)
-  t.teardown(() => {
-    globalThis.setTimeout = realSetTimeout
-  })
 }
 
 const createGoto = (onCall, fallback = VIEWPORT) => {
@@ -630,6 +622,55 @@ test('a frame timeout longer than a timer can hold never expires', async t => {
     ffmpegPath: test.ffmpegPath
   })
   t.deepEqual(result, expectedStream({ frames: 2, fps: 50 }))
+})
+
+test('an abort during a frame write the encoder does not read rejects without waiting for it', async t => {
+  const hang = path.join(path.dirname(test.ffmpegPath), 'hang-write')
+  await fs.writeFile(hang, '#!/bin/sh\nexec sleep 30\n', { mode: 0o755 })
+  const controller = new AbortController()
+  const largeFrame = { data: Buffer.alloc(512 * 1024).toString('base64') }
+  const page = createPage({
+    renders: () => {
+      setTimeout(() => controller.abort(new Error('caller gave up')), 100)
+      return Promise.resolve(largeFrame)
+    }
+  })
+  const capture = createFramesCapture({ goto: createGoto() })
+  await t.throwsAsync(
+    () =>
+      rejectIfRunning(
+        capture(page)('https://example.com', {
+          duration: 100,
+          fps: 50,
+          signal: controller.signal,
+          ffmpegPath: hang
+        }),
+        2500
+      ),
+    { message: 'caller gave up' }
+  )
+})
+
+test('an abort while the encoder flushes rejects the capture', async t => {
+  const lingering = path.join(path.dirname(test.ffmpegPath), 'lingering')
+  await fs.writeFile(lingering, '#!/bin/sh\ncat\nexec sleep 0.5\n', { mode: 0o755 })
+  const controller = new AbortController()
+  const page = createPage({
+    onFrame: frame => {
+      if (frame === 1) setTimeout(() => controller.abort(new Error('caller gave up')), 100)
+    }
+  })
+  const capture = createFramesCapture({ goto: createGoto() })
+  await t.throwsAsync(
+    () =>
+      capture(page)('https://example.com', {
+        duration: 40,
+        fps: 50,
+        signal: controller.signal,
+        ffmpegPath: lingering
+      }),
+    { message: 'caller gave up' }
+  )
 })
 
 test('an encoder that writes nothing fails the capture', async t => {

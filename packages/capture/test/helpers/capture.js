@@ -117,6 +117,23 @@ const createPage = ({ browser = createBrowser(), targetId = 'target-1' } = {}) =
   }
 }
 
+const speedUpTimersLongerThan = (t, ms, speedup = 1000) => {
+  const { setTimeout: realSetTimeout } = globalThis
+  globalThis.setTimeout = (fn, delay, ...args) =>
+    realSetTimeout(fn, delay > ms ? delay / speedup : delay, ...args)
+  t.teardown(() => {
+    globalThis.setTimeout = realSetTimeout
+  })
+}
+
 const deferred = () => Promise.withResolvers()
 
-module.exports = { DEFAULT_DEVICE, VIEWPORT, createBrowser, createGoto, createPage, deferred }
+module.exports = {
+  DEFAULT_DEVICE,
+  VIEWPORT,
+  createBrowser,
+  createGoto,
+  createPage,
+  deferred,
+  speedUpTimersLongerThan
+}

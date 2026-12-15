@@ -291,6 +291,15 @@ test('spawnFfmpeg keeps a timeout longer than a timer can hold from firing at on
   t.deepEqual(await output, Buffer.alloc(0))
 })
 
+test('kill settles the output even when a helper keeps the pipes open', async t => {
+  const { output, kill } = spawnFfmpeg({
+    ffmpegPath: 'sh',
+    args: ['-c', 'sleep 3 & exec sleep 30']
+  })
+  kill()
+  await t.throwsAsync(() => output, { message: 'ffmpeg was killed' })
+})
+
 test('a missing ffmpeg names every mode that needs it', async t => {
   const { output } = spawnFfmpeg({ ffmpegPath: '/no/such/ffmpeg', args: [] })
   const error = await t.throwsAsync(() => output)

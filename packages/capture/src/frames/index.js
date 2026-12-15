@@ -316,6 +316,7 @@ const runFrames = async (page, opts, viewport, { onStarted }) => {
   const { aborted, stop } = watchAbort(signal)
   const dismissDialog = createDialogDismisser(page)
   page.on('dialog', dismissDialog)
+  let abandonEncoder = NOOP
   try {
     const navigation = Promise.resolve(onStarted?.())
     const busyFrames = new Set()
@@ -344,6 +345,8 @@ const runFrames = async (page, opts, viewport, { onStarted }) => {
       timeout: encoderTimeout({ frames, frameTimeout }),
       pageColors: true
     })
+    abandonEncoder = abandon
+    signal?.addEventListener('abort', abandonEncoder, { once: true })
     const encoderFailed = new Promise((_resolve, reject) => {
       output.catch(reject)
     })
@@ -370,7 +373,7 @@ const runFrames = async (page, opts, viewport, { onStarted }) => {
       throw error
     }
     end()
-    const buffer = await output
+    const buffer = await Promise.race([output, aborted])
     debug('frames', {
       frames,
       frameMs: Math.round((Date.now() - startedAt) / frames),
@@ -380,6 +383,7 @@ const runFrames = async (page, opts, viewport, { onStarted }) => {
     return buffer
   } finally {
     stop()
+    signal?.removeEventListener('abort', abandonEncoder)
     page.off('dialog', dismissDialog)
     const removed = page.removeScriptToEvaluateOnNewDocument(identifier).catch(NOOP)
     await settledWithin(removed, CLEANUP_TIMEOUT)
