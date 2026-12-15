@@ -86,10 +86,10 @@ test('a frame interval longer than a timer can hold takes one frame and waits', 
   let shots = 0
   const page = createShootingPage(() => {
     shots++
-    return delayed(20, FRAME)
+    return delayed(20, SLOW_FRAME)
   })
   const video = await capture(page, { fps: 1000 / (MAX_TIMER_MS + 1) / 4 })
-  t.true(video.length > 0)
+  t.true(video.includes(SLOW_FRAME))
   t.is(shots, 1)
 })
 
