@@ -172,11 +172,18 @@ module.exports = (
     }
   }
 
+  const isTextShown = node =>
+    (node.parentElement ?? node.parentNode.host).checkVisibility({
+      visibilityProperty: true,
+      opacityProperty: true
+    })
+
   const hasReadableText = element => {
     const range = document.createRange()
     let scanned = 0
     for (const node of textNodesOf(element)) {
       if (++scanned > MAX_READABLE_TEXT_SCAN) return false
+      if (!isTextShown(node)) continue
       range.selectNodeContents(node)
       if (Array.prototype.some.call(range.getClientRects(), isReadable)) return true
     }
