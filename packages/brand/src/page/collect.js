@@ -731,7 +731,9 @@ module.exports = (
 
   const hidesMore = (after, before) =>
     isHidden(after) &&
-    (after.opacity < before.opacity - SHOWN_EPSILON || after.share < before.share - SHOWN_EPSILON)
+    (after.opacity < before.opacity - SHOWN_EPSILON ||
+      after.share < before.share - SHOWN_EPSILON ||
+      !after.readable)
 
   const seekAboveWhileShown = root => {
     const restores = []
