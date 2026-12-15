@@ -22,6 +22,7 @@ const FRAME_TIMEOUT = 5000
 const CHILD_FRAME_TIMEOUT = 1000
 const CLEANUP_TIMEOUT = 1000
 const MAX_NAVIGATIONS = 10
+const NAVIGATION_FRAME_WAITS = 2
 const NAVIGATED = Symbol('navigated')
 const CLOCK_INTERVAL = 16
 const MAX_CLOCK_STEP = 1000 / 30
@@ -199,8 +200,6 @@ const renderFrame = async ({ page, client, quality, timing, busyFrames, mark }, 
   timing.bytes += screenshot.length
   return screenshot
 }
-
-const NAVIGATION_FRAME_WAITS = 2
 
 const encoderTimeout = ({ frames, frameTimeout }) =>
   (frames + MAX_NAVIGATIONS * NAVIGATION_FRAME_WAITS) * frameTimeout + ENCODE_FLUSH_MS
