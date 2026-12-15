@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [16.1.3](https://github.com/microlinkhq/browserless/compare/v16.1.2...v16.1.3) (2026-12-15)
+
+### Bug Fixes
+
+* **capture:** one device-pixel size, and frames bounds its own encoder ([#1132](https://github.com/microlinkhq/browserless/issues/1132)) ([75285d5](https://github.com/microlinkhq/browserless/commit/75285d5c41a13e6221cf7100e3651580a220f5dd)), closes [#1084](https://github.com/microlinkhq/browserless/issues/1084)
+
 ## [16.1.2](https://github.com/microlinkhq/browserless/compare/v16.1.1...v16.1.2) (2026-12-15)
 
 **Note:** Version bump only for package @browserless/capture
