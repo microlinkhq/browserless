@@ -22,10 +22,10 @@ module.exports = async (page, selector) => {
   try {
     await page.click(selector)
   } catch (error) {
-    const element = await page.$(selector).catch(() => null)
+    const element = await page.$(selector)
     if (!element) throw error
     try {
-      if (!(await isHitOnOwnShadowHost(element).catch(() => false))) throw error
+      if (!(await isHitOnOwnShadowHost(element))) throw error
       await element.click(SKIP_COVERAGE_CHECK)
     } finally {
       await element.dispose()
