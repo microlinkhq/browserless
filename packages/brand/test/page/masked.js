@@ -812,6 +812,26 @@ test('a faded section revealed under a box that half fades as it grows its font 
   t.is(revealed.headings.H2?.size, 48)
 })
 
+test('a faded section revealed under a box whose CSS animation fades it out as it grows its font size is read as it shows, not at that end', async t => {
+  const revealed = await readAfterReveal(
+    t,
+    `<style>
+      @keyframes leave { from { opacity: 1; font-size: 16px } to { opacity: 0; font-size: 48px } }
+      .wrapper.leaving { animation: leave 1s step-start 3s forwards }
+    </style>
+    <div class="wrapper" style="font-size:16px">
+      <div class="faded" style="opacity:0;height:200px;background:#0EA5E9">
+        <h2 style="font-weight:700;font-family:Georgia,serif;font-size:inherit;margin:0">Faded in</h2>
+      </div>
+    </div>`,
+    () => {
+      document.querySelector('.faded').style.opacity = '1'
+      document.querySelector('.wrapper').classList.add('leaving')
+    }
+  )
+  t.is(revealed.headings.H2?.size, 16)
+})
+
 test('a panel a track carries in, read as if nothing around it clipped it, is read with a wipe that closes around it by its end at its end, the font size it inherits included', async t => {
   const { page, run } = await openDocument(
     t,

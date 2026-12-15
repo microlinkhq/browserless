@@ -695,12 +695,15 @@ module.exports = (
     return animations
   }
 
+  const opacityAtEnd = (element, style) =>
+    isWipedAway(element) ? 1 : paintedOpacity(element, style)
+
   const shownStateOf = element => {
     const style = window.getComputedStyle(element)
     const rect = element.getBoundingClientRect()
     const clip = createClip({ documentKey, unmasked: unmaskedRoots }, paint)
     return {
-      opacity: shownThrough(opacityChain(ownOpacity), element),
+      opacity: shownThrough(opacityChain(opacityAtEnd), element),
       share: clip.placeOf(element, style, rect).share,
       clippedOut: clip.isClippedOut(element, style, rect)
     }
