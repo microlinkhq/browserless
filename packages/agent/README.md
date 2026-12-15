@@ -553,7 +553,9 @@ only pages you may disclose to them.
    still hold keyboard focus. A discarded stale decision is reported to the
    next decision request as `stale`, so it is not mistaken for executed input.
 4. Puppeteer clicks/selects or inserts generated text, or scrolls/waits, then
-   collects a new observation. Three unchanged actions stop the loop.
+   collects a new observation. A click lands on the exact point that passed
+   hit-testing, so an overlay over another part of the target never takes it.
+   Three unchanged actions stop the loop.
 
 There is no confidence threshold in v0. A finite action space prevents arbitrary
 model-emitted code, but does NOT ensure that the chosen action is correct or
