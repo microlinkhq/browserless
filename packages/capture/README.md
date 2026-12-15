@@ -92,7 +92,7 @@ The capture mode is selected by [entry point](#modes), not by an option.
 | `path` | `string` | `undefined` | Write the captured media to disk. |
 | `duration` | `number` | `5000` | Capture duration in milliseconds. |
 | `fps` | `number` | `60` | Frames per second of the output. |
-| `timeout` | `number` | `undefined` | `frames` mode only. Kill ffmpeg after this many milliseconds. Every capture option also reaches `goto`, where `timeout` bounds the navigation. |
+| `timeout` | `number` | `undefined` | Navigation timeout, passed to `goto`. It never stops ffmpeg: the ffmpeg modes kill it on their own, after `duration × 2 + 10s` (`screencast`, `screenshot`) or `(frames + 20) × frameTimeout + 10s` (`frames`, where `frames` is `duration × fps / 1000`). |
 | `encoder` | `string` | `'h264-veryfast'` for `mp4`, `'vp8'` for `webm` | ffmpeg modes only. One of `capture.ENCODERS`. An unknown encoder, or one that cannot mux into `type`, falls back to the default for `type`. |
 | `quality` | `number` | `90` | ffmpeg modes only. JPEG quality of each frame fed to ffmpeg. |
 | `ffmpegPath` | `string` | `process.env.FFMPEG_PATH \|\| 'ffmpeg'` | ffmpeg modes only. Path to the `ffmpeg` binary. |

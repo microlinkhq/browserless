@@ -84,6 +84,8 @@ const getOutputArgs = ({ type, width, height, fps, encoder, pageColors = false }
   ]
 }
 
+const MAX_TIMER_MS = 2 ** 31 - 1
+
 const spawnFfmpeg = ({ ffmpegPath = FFMPEG_PATH, args, timeout }) => {
   const ffmpeg = spawn(ffmpegPath, args, { stdio: ['pipe', 'pipe', 'pipe'] })
 
@@ -98,7 +100,7 @@ const spawnFfmpeg = ({ ffmpegPath = FFMPEG_PATH, args, timeout }) => {
       ? setTimeout(() => {
         ffmpeg.kill('SIGKILL')
         reject(new Error(`ffmpeg did not finish within ${timeout}ms`))
-      }, timeout)
+      }, Math.min(timeout, MAX_TIMER_MS))
       : null
     timer?.unref()
 

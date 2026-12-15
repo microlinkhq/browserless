@@ -3,14 +3,14 @@
 const { writeHeader, writeClusterHeader } = require('./ebml')
 const { getOutputArgs, spawnFfmpeg } = require('./ffmpeg')
 const openRecordingWindow = require('../recording-window')
-const { DEFAULT, DEFAULT_QUALITY, NOOP } = require('../constants')
+const { DEFAULT, DEFAULT_QUALITY, ENCODE_FLUSH_MS, NOOP } = require('../constants')
 
 // vp8/h264 require even dimensions.
 const even = value => Math.round(value) & ~1
 
-const getDeviceSize = viewport => {
-  const dpr = Math.max(Number(viewport.deviceScaleFactor) || 1, 1)
-  return { width: even(viewport.width * dpr), height: even(viewport.height * dpr) }
+const getDeviceSize = ({ width, height, deviceScaleFactor }) => {
+  const scale = deviceScaleFactor > 0 ? deviceScaleFactor : 1
+  return { width: even(width * scale), height: even(height * scale) }
 }
 
 const waitForWritable = stdin =>
@@ -154,7 +154,7 @@ const record = async (page, opts, viewport, { onStarted, getSize, startSource })
     // Bound the whole process so a stuck ffmpeg can't hang the capture: the
     // recording window (`duration`) plus generous headroom for the post-
     // `stdin.end()` encode flush (slower than realtime for heavy encoders).
-    timeout: Math.ceil(duration * 2) + 10_000
+    timeout: Math.ceil(duration * 2) + ENCODE_FLUSH_MS
   })
 
   let stopSource = NOOP

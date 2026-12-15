@@ -24,6 +24,7 @@ module.exports = {
     mp4: 'avc1.640028'
   }),
   DEFAULT_QUALITY: 90,
+  ENCODE_FLUSH_MS: 10_000,
   EMPTY_VIDEO_MESSAGE:
     'No video data was captured. Increase `duration` or verify the page renders.',
   EXTENSION_ID: deriveExtensionId(key),

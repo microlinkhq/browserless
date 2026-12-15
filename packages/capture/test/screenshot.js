@@ -7,6 +7,7 @@ const { default: test } = require('ava')
 
 const createScreenshotCapture = require('../src/screenshot')
 const { createGoto, createPage } = require('./helpers/capture')
+const { writeHeader } = require('../src/recorder/ebml')
 
 const URL = 'https://example.com'
 const FRAME = Buffer.from('jpeg')
@@ -58,6 +59,25 @@ test('frames are jpeg screenshots taken for speed at the requested quality', asy
   await capture(page, { quality: 42 })
   t.deepEqual(requests[0], { format: 'jpeg', quality: 42, optimizeForSpeed: true })
 })
+
+for (const [deviceScaleFactor, size] of [
+  [0.5, [640, 400]],
+  [1, [1280, 800]],
+  [2, [2560, 1600]]
+]) {
+  test(`sizes the video at device pixels at ${deviceScaleFactor}x`, async t => {
+    const viewport = { width: 1280, height: 800, deviceScaleFactor }
+    const goto = createGoto(undefined, { device: { viewport } })
+    const page = createShootingPage(() => FRAME)
+    const video = await createScreenshotCapture({ goto })(page)(URL, {
+      duration: 100,
+      fps: 20,
+      ffmpegPath: test.ffmpegPath
+    })
+    const header = writeHeader(...size)
+    t.true(video.subarray(0, header.length).equals(header))
+  })
+}
 
 test('a fractional quality is rounded, as chrome only takes an integer', async t => {
   const requests = []

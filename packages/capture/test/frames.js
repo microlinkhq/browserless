@@ -9,6 +9,7 @@ const { default: test } = require('ava')
 
 const createFramesCapture = require('../src/frames')
 const { createFrameMuxer } = require('../src/recorder')
+const { EMPTY_VIDEO_MESSAGE } = require('../src/constants')
 const { writeHeader, writeClusterHeader } = require('../src/recorder/ebml')
 
 const VIEWPORT = { width: 640, height: 400, deviceScaleFactor: 1 }
@@ -524,20 +525,47 @@ test('a screenshot that fails after the frame timeout does not reject twice', as
   await new Promise(resolve => setTimeout(resolve, 120))
 })
 
-test('`timeout` kills ffmpeg when the encoder does not exit', async t => {
+test('`timeout` bounds navigation, not the encoder', async t => {
+  const slow = path.join(path.dirname(test.ffmpegPath), 'slow')
+  await fs.writeFile(slow, '#!/bin/sh\nsleep 0.2\nexec cat\n', { mode: 0o755 })
+  const capture = createFramesCapture({ goto: createGoto() })
+  const result = await capture(createPage())('https://example.com', {
+    duration: 40,
+    fps: 50,
+    timeout: 50,
+    ffmpegPath: slow
+  })
+  t.deepEqual(result, expectedStream({ frames: 2, fps: 50 }))
+})
+
+test('an encoder that does not exit is killed once every frame had its frame timeout', async t => {
   const hang = path.join(path.dirname(test.ffmpegPath), 'hang')
   await fs.writeFile(hang, '#!/bin/sh\nsleep 30\n', { mode: 0o755 })
-  const page = createPage()
   const capture = createFramesCapture({ goto: createGoto() })
   await t.throwsAsync(
     () =>
-      capture(page)('https://example.com', {
-        duration: 40,
+      capture(createPage())('https://example.com', {
+        duration: 20,
         fps: 50,
-        timeout: 50,
+        frameTimeout: 10,
         ffmpegPath: hang
       }),
-    { message: /did not finish within 50ms/ }
+    { message: 'ffmpeg did not finish within 10210ms' }
+  )
+})
+
+test('an encoder that writes nothing fails the capture', async t => {
+  const silent = path.join(path.dirname(test.ffmpegPath), 'silent')
+  await fs.writeFile(silent, '#!/bin/sh\ncat >/dev/null\n', { mode: 0o755 })
+  const capture = createFramesCapture({ goto: createGoto() })
+  await t.throwsAsync(
+    () =>
+      capture(createPage())('https://example.com', {
+        duration: 40,
+        fps: 50,
+        ffmpegPath: silent
+      }),
+    { message: EMPTY_VIDEO_MESSAGE }
   )
 })
 
@@ -1408,8 +1436,8 @@ test('an error in a child frame does not fail the capture', async t => {
 })
 
 test('ffmpeg dying mid-capture rejects with the encoder error', async t => {
-  const hang = path.join(path.dirname(test.ffmpegPath), 'hang-mid')
-  await fs.writeFile(hang, '#!/bin/sh\nsleep 30\n', { mode: 0o755 })
+  const dying = path.join(path.dirname(test.ffmpegPath), 'dying')
+  await fs.writeFile(dying, '#!/bin/sh\nexit 1\n', { mode: 0o755 })
   const page = createPage({ renders: () => false })
   const capture = createFramesCapture({ goto: createGoto() })
   await t.throwsAsync(
@@ -1417,11 +1445,10 @@ test('ffmpeg dying mid-capture rejects with the encoder error', async t => {
       capture(page)('https://example.com', {
         duration: 100,
         fps: 30,
-        timeout: 50,
         frameTimeout: 400,
-        ffmpegPath: hang
+        ffmpegPath: dying
       }),
-    { message: /did not finish within 50ms/ }
+    { message: /ffmpeg exited 1/ }
   )
 })
 

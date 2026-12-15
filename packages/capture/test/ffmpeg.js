@@ -286,6 +286,11 @@ test('spawnFfmpeg kills the process and rejects when it exceeds the timeout', as
   await t.throwsAsync(() => output, { message: /did not finish within 100ms/ })
 })
 
+test('spawnFfmpeg keeps a timeout longer than a timer can hold from firing at once', async t => {
+  const { output } = spawnFfmpeg({ ffmpegPath: 'sleep', args: ['0.2'], timeout: 2 ** 40 })
+  t.deepEqual(await output, Buffer.alloc(0))
+})
+
 test('a missing ffmpeg names every mode that needs it', async t => {
   const { output } = spawnFfmpeg({ ffmpegPath: '/no/such/ffmpeg', args: [] })
   const error = await t.throwsAsync(() => output)

@@ -5,8 +5,14 @@ const { setTimeout: delay } = require('timers/promises')
 const debug = require('debug-logfmt')('browserless:capture')
 
 const createCapture = require('../create-capture')
-const { even, openEncoder } = require('../recorder')
-const { DEFAULT, DEFAULT_QUALITY, NOOP } = require('../constants')
+const { getDeviceSize, openEncoder } = require('../recorder')
+const {
+  DEFAULT,
+  DEFAULT_QUALITY,
+  EMPTY_VIDEO_MESSAGE,
+  ENCODE_FLUSH_MS,
+  NOOP
+} = require('../constants')
 const captureScreenshot = require('../capture-screenshot')
 const { isFrameGone } = require('@browserless/errors')
 const { TIMEWEB } = require('@browserless/goto').timeweb
@@ -191,10 +197,10 @@ const renderFrame = async ({ page, client, quality, timing, busyFrames, mark }, 
   return screenshot
 }
 
-const getScreenshotSize = ({ width, height, deviceScaleFactor }) => {
-  const scale = deviceScaleFactor > 0 ? deviceScaleFactor : 1
-  return { width: even(width * scale), height: even(height * scale) }
-}
+const NAVIGATION_FRAME_WAITS = 2
+
+const encoderTimeout = ({ frames, frameTimeout }) =>
+  (frames + MAX_NAVIGATIONS * NAVIGATION_FRAME_WAITS) * frameTimeout + ENCODE_FLUSH_MS
 
 const averagePerFrame = (timing, frames) => ({
   advanceMs: Math.round(timing.advanceMs / frames),
@@ -299,7 +305,6 @@ const runFrames = async (page, opts, viewport, { onStarted }) => {
     encoder,
     quality = DEFAULT_QUALITY,
     ffmpegPath,
-    timeout,
     frameTimeout = FRAME_TIMEOUT,
     signal
   } = opts
@@ -323,7 +328,8 @@ const runFrames = async (page, opts, viewport, { onStarted }) => {
       interrupted: [aborted]
     })
 
-    const { width, height } = getScreenshotSize(viewport)
+    const frames = frameCount({ duration, fps })
+    const { width, height } = getDeviceSize(viewport)
     const { muxer, output, end } = openEncoder({
       type,
       width,
@@ -332,7 +338,7 @@ const runFrames = async (page, opts, viewport, { onStarted }) => {
       duration,
       encoder,
       ffmpegPath,
-      timeout,
+      timeout: encoderTimeout({ frames, frameTimeout }),
       pageColors: true
     })
     const encoderFailed = new Promise((_resolve, reject) => {
@@ -340,7 +346,6 @@ const runFrames = async (page, opts, viewport, { onStarted }) => {
     })
     encoderFailed.catch(NOOP)
 
-    const frames = frameCount({ duration, fps })
     const startedAt = Date.now()
     const timing = { advanceMs: 0, captureMs: 0, bytes: 0 }
     const takeFrame = createFrameTaker({
@@ -378,5 +383,10 @@ const runFrames = async (page, opts, viewport, { onStarted }) => {
   }
 }
 
-module.exports = createCapture({ mode: 'frames', run: runFrames, videoOnly: true })
+module.exports = createCapture({
+  mode: 'frames',
+  run: runFrames,
+  videoOnly: true,
+  emptyBufferMessage: EMPTY_VIDEO_MESSAGE
+})
 module.exports.frameCount = frameCount
