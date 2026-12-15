@@ -2,22 +2,33 @@
 
 const SKIP_COVERAGE_CHECK = { checkCoverage: false }
 
-const isHitOnOwnShadowHost = element => {
-  const root = element.getRootNode()
-  const { x, y, width, height } = element.getBoundingClientRect()
-  const hit = root.elementFromPoint(x + width / 2, y + height / 2)
-  for (let host = root.host; host; host = host.getRootNode().host) {
-    if (host === hit) return true
-  }
-  return false
+const isHitOnOwnShadowHost = async element => {
+  const { x, y } = await element.clickablePoint()
+  return element.evaluate(
+    (element, x, y) => {
+      const root = element.getRootNode()
+      const hit = root.elementFromPoint(x, y)
+      for (let host = root.host; host; host = host.getRootNode().host) {
+        if (host === hit) return true
+      }
+      return false
+    },
+    x,
+    y
+  )
 }
 
 module.exports = async (page, selector) => {
   try {
     await page.click(selector)
   } catch (error) {
-    const hitsSlottedContent = await page.$eval(selector, isHitOnOwnShadowHost).catch(() => false)
-    if (!hitsSlottedContent) throw error
-    await page.click(selector, SKIP_COVERAGE_CHECK)
+    const element = await page.$(selector).catch(() => null)
+    if (!element) throw error
+    try {
+      if (!(await isHitOnOwnShadowHost(element).catch(() => false))) throw error
+      await element.click(SKIP_COVERAGE_CHECK)
+    } finally {
+      await element.dispose()
+    }
   }
 }

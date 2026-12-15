@@ -18,6 +18,7 @@ const SHADOW_COMPONENTS = `<script>
     })
   define('x-button', '<button onclick="${COUNT_CLICKS}"><slot></slot></button>')
   define('x-outer', '<x-button><slot></slot></x-button>')
+  define('x-link', '<p style="width:12em;line-height:4em">Read the full <a href="#" onclick="${COUNT_CLICKS}"><slot></slot></a></p>')
   define('x-covered', '<button onclick="${COUNT_CLICKS}">Hidden</button><div style="position:fixed;inset:0"></div>')
 </script>`
 
@@ -61,6 +62,13 @@ test('clicks a shadow button whose label is slotted through an outer shadow host
   })
 })
 
+test('clicks a shadow link whose slotted label wraps onto a second line', async t => {
+  t.deepEqual(await click(t, '<x-link>terms and conditions of service</x-link>', 'x-link >>> a'), {
+    error: null,
+    clicks: 1
+  })
+})
+
 test('does not click a button covered by an overlay', async t => {
   const { error, clicks } = await click(
     t,
@@ -81,4 +89,20 @@ test('rejects a missing selector with the original click error', async t => {
   const { error, clicks } = await click(t, '', '#missing')
   t.is(clicks, 0)
   t.is(error, 'No element found for selector: #missing')
+})
+
+test('rejects a hidden button with the original click error', async t => {
+  const { error, clicks } = await click(
+    t,
+    `<button style="display:none" onclick="${COUNT_CLICKS}">Go</button>`,
+    'button'
+  )
+  t.is(clicks, 0)
+  t.is(error, 'Node is either not clickable or not an Element')
+})
+
+test('rejects an invalid selector with the original click error', async t => {
+  const { error, clicks } = await click(t, '', 'button[')
+  t.is(clicks, 0)
+  t.regex(error, /button\[/)
 })
