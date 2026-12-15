@@ -5,7 +5,7 @@ const { default: test } = require('ava')
 
 const { spawnFfmpeg } = require('../src/recorder/ffmpeg')
 const { ENCODERS } = require('../src/recorder/encoders')
-const { getDeviceSize, openEncoder } = require('../src/recorder')
+const { even, getDeviceSize, openEncoder } = require('../src/recorder')
 const { hasEncoder, isFfmpegAvailable } = require('./helpers/ffmpeg')
 
 if (!isFfmpegAvailable && process.env.CI) {
@@ -298,6 +298,25 @@ test('kill settles the output even when a helper keeps the pipes open', async t 
   })
   kill()
   await t.throwsAsync(() => output, { message: 'ffmpeg was killed' })
+})
+
+for (const [value, side] of [
+  [0.4, 2],
+  [1, 2],
+  [2, 2],
+  [3, 2],
+  [641, 640]
+]) {
+  test(`even sizes ${value} to ${side}`, t => {
+    t.is(even(value), side)
+  })
+}
+
+test('a viewport scaled below a pixel still gets a side the encoder takes', t => {
+  t.deepEqual(getDeviceSize({ width: 2, height: 2, deviceScaleFactor: 0.5 }), {
+    width: 2,
+    height: 2
+  })
 })
 
 test('a missing ffmpeg names every mode that needs it', async t => {

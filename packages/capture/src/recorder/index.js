@@ -7,8 +7,10 @@ const { DEFAULT, DEFAULT_QUALITY, ENCODE_FLUSH_MS, NOOP } = require('../constant
 
 const ENCODER_EXIT_GRACE_MS = 1000
 
+const MIN_SIDE = 2
+
 // vp8/h264 require even dimensions.
-const even = value => Math.round(value) & ~1
+const even = value => Math.max(MIN_SIDE, Math.round(value) & ~1)
 
 const getDeviceSize = ({ width, height, deviceScaleFactor }) => {
   const scale = deviceScaleFactor > 0 ? deviceScaleFactor : 1
