@@ -11,7 +11,8 @@ const {
   DEFAULT_QUALITY,
   EMPTY_VIDEO_MESSAGE,
   ENCODE_FLUSH_MS,
-  NOOP
+  NOOP,
+  toTimerDelay
 } = require('../constants')
 const captureScreenshot = require('../capture-screenshot')
 const { isFrameGone } = require('@browserless/errors')
@@ -99,9 +100,11 @@ const watchAbort = signal => {
 
 const settleStep = (stepDone, signal, frameTimeout) => {
   const timer = new AbortController()
-  const expired = delay(frameTimeout, undefined, { signal: timer.signal }).then(() => {
-    throw new Error(`The clock did not advance within ${frameTimeout}ms.`)
-  })
+  const expired = delay(toTimerDelay(frameTimeout), undefined, { signal: timer.signal }).then(
+    () => {
+      throw new Error(`The clock did not advance within ${frameTimeout}ms.`)
+    }
+  )
   expired.catch(NOOP)
   const { aborted, stop } = watchAbort(signal)
   return Promise.race([stepDone, aborted, expired]).finally(() => {
@@ -180,7 +183,7 @@ const withFrameTimeout = (work, { frame, frameTimeout, interrupted }) => {
   const expired = new Promise((resolve, reject) => {
     timer = setTimeout(
       () => reject(new StuckPageError(`Frame ${frame} did not render within ${frameTimeout}ms.`)),
-      frameTimeout
+      toTimerDelay(frameTimeout)
     )
   })
   return Promise.race([work, expired, ...interrupted]).finally(() => clearTimeout(timer))

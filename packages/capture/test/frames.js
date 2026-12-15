@@ -9,7 +9,7 @@ const { default: test } = require('ava')
 
 const createFramesCapture = require('../src/frames')
 const { createFrameMuxer } = require('../src/recorder')
-const { EMPTY_VIDEO_MESSAGE } = require('../src/constants')
+const { EMPTY_VIDEO_MESSAGE, ENCODE_FLUSH_MS, MAX_TIMER_MS } = require('../src/constants')
 const { writeHeader, writeClusterHeader } = require('../src/recorder/ebml')
 
 const VIEWPORT = { width: 640, height: 400, deviceScaleFactor: 1 }
@@ -23,6 +23,15 @@ const rejectIfRunning = (work, ms) => {
     watchdog = setTimeout(() => reject(new Error('still running')), ms)
   })
   return Promise.race([work, expired]).finally(() => clearTimeout(watchdog))
+}
+
+const fireTimersLongerThan = (t, ms) => {
+  const { setTimeout: realSetTimeout } = globalThis
+  globalThis.setTimeout = (fn, delay, ...args) =>
+    realSetTimeout(fn, delay > ms ? 0 : delay, ...args)
+  t.teardown(() => {
+    globalThis.setTimeout = realSetTimeout
+  })
 }
 
 const createGoto = (onCall, fallback = VIEWPORT) => {
@@ -541,6 +550,7 @@ test('`timeout` bounds navigation, not the encoder', async t => {
 test('an encoder that does not exit is killed once every frame had its frame timeout', async t => {
   const hang = path.join(path.dirname(test.ffmpegPath), 'hang')
   await fs.writeFile(hang, '#!/bin/sh\nsleep 30\n', { mode: 0o755 })
+  fireTimersLongerThan(t, ENCODE_FLUSH_MS)
   const capture = createFramesCapture({ goto: createGoto() })
   await t.throwsAsync(
     () =>
@@ -552,6 +562,27 @@ test('an encoder that does not exit is killed once every frame had its frame tim
       }),
     { message: 'ffmpeg did not finish within 10210ms' }
   )
+})
+
+test('a frame timeout longer than a timer can hold never expires', async t => {
+  let release
+  const gate = new Promise(resolve => {
+    release = resolve
+  })
+  const page = createPage({
+    onFrame: async () => {
+      release()
+      await new Promise(resolve => setTimeout(resolve, 20))
+    }
+  })
+  const capture = createFramesCapture({ goto: createGoto(() => gate) })
+  const result = await capture(page)('https://example.com', {
+    duration: 40,
+    fps: 50,
+    frameTimeout: MAX_TIMER_MS + 1,
+    ffmpegPath: test.ffmpegPath
+  })
+  t.deepEqual(result, expectedStream({ frames: 2, fps: 50 }))
 })
 
 test('an encoder that writes nothing fails the capture', async t => {

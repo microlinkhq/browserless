@@ -15,6 +15,10 @@ const deriveExtensionId = publicKey =>
     .slice(0, EXTENSION_ID_LENGTH)
     .replace(/./g, hexDigit => HEX_TO_ID_ALPHABET[parseInt(hexDigit, 16)])
 
+const MAX_TIMER_MS = 2 ** 31 - 1
+
+const toTimerDelay = ms => Math.min(ms, MAX_TIMER_MS)
+
 const normalizeType = type => String(type).trim().toLowerCase().replace(/^\./, '')
 
 module.exports = {
@@ -29,7 +33,9 @@ module.exports = {
     'No video data was captured. Increase `duration` or verify the page renders.',
   EXTENSION_ID: deriveExtensionId(key),
   EXTENSION_PATH: path.join(__dirname, '..', 'extension'),
+  MAX_TIMER_MS,
   TYPES: Object.freeze(['webm', 'mp4']),
   NOOP: () => {},
-  normalizeType
+  normalizeType,
+  toTimerDelay
 }

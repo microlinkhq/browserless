@@ -8,6 +8,7 @@ const { default: test } = require('ava')
 const createScreenshotCapture = require('../src/screenshot')
 const { createGoto, createPage } = require('./helpers/capture')
 const { writeHeader } = require('../src/recorder/ebml')
+const { MAX_TIMER_MS } = require('../src/constants')
 
 const URL = 'https://example.com'
 const FRAME = Buffer.from('jpeg')
@@ -61,6 +62,8 @@ test('frames are jpeg screenshots taken for speed at the requested quality', asy
 })
 
 for (const [deviceScaleFactor, size] of [
+  [undefined, [1280, 800]],
+  [0, [1280, 800]],
   [0.5, [640, 400]],
   [1, [1280, 800]],
   [2, [2560, 1600]]
@@ -78,6 +81,17 @@ for (const [deviceScaleFactor, size] of [
     t.true(video.subarray(0, header.length).equals(header))
   })
 }
+
+test('a frame interval longer than a timer can hold takes one frame and waits', async t => {
+  let shots = 0
+  const page = createShootingPage(() => {
+    shots++
+    return delayed(20, FRAME)
+  })
+  const video = await capture(page, { fps: 1000 / (MAX_TIMER_MS + 1) / 4 })
+  t.true(video.length > 0)
+  t.is(shots, 1)
+})
 
 test('a fractional quality is rounded, as chrome only takes an integer', async t => {
   const requests = []

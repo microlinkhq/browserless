@@ -14,7 +14,7 @@
 const { setTimeout: delay } = require('timers/promises')
 const { getDeviceSize, record } = require('../recorder')
 const createCapture = require('../create-capture')
-const { EMPTY_VIDEO_MESSAGE, NOOP } = require('../constants')
+const { EMPTY_VIDEO_MESSAGE, NOOP, toTimerDelay } = require('../constants')
 const captureScreenshot = require('../capture-screenshot')
 const { isFrameGone } = require('@browserless/errors')
 
@@ -26,7 +26,7 @@ class FrameStalledError extends Error {}
 const shootWithin = (page, quality, ms) => {
   let timer
   const stalled = new Promise((_resolve, reject) => {
-    timer = setTimeout(() => reject(new FrameStalledError()), ms)
+    timer = setTimeout(() => reject(new FrameStalledError()), toTimerDelay(ms))
   })
   return Promise.race([captureScreenshot(page._client(), quality), stalled]).finally(() =>
     clearTimeout(timer)
@@ -50,7 +50,9 @@ const startSource = ({ page, muxer, fps, quality }) => {
         if (!isSkippableFrameError(error)) throw error
       }
       const remaining = intervalMs - (Date.now() - startedAt)
-      if (remaining > 0) await delay(remaining, undefined, { signal: capture.signal }).catch(NOOP)
+      if (remaining > 0) {
+        await delay(toTimerDelay(remaining), undefined, { signal: capture.signal }).catch(NOOP)
+      }
     }
   })()
   polling.catch(NOOP)

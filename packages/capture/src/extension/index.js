@@ -8,7 +8,7 @@ const extension = require('./runtime')
 const createCapture = require('../create-capture')
 const { getMimeType, getOpts, getVideoBitrate, getVideoConstraints } = require('./options')
 
-const { DEFAULT, NOOP } = require('../constants')
+const { DEFAULT, NOOP, toTimerDelay } = require('../constants')
 
 let currentIndex = 0
 
@@ -151,7 +151,7 @@ const runExtension = async (page, opts, viewport, { onStarted }) => {
             index,
             port,
             tabId,
-            duration,
+            duration: toTimerDelay(duration),
             video: videoOpts.enabled,
             audio: audioOpts.enabled,
             mimeType: streamMimeType,
@@ -179,13 +179,14 @@ const runExtension = async (page, opts, viewport, { onStarted }) => {
   } finally {
     try {
       if (recordingPromise && isRecordingStarted && !captureError) {
-        const safetyTimeoutMs = Math.ceil(duration * 1.5)
+        const safetyTimeoutMs = toTimerDelay(Math.ceil(duration * 1.5))
+        const safetyTimer = new AbortController()
         const recordingWithTimeout = Promise.race([
           recordingPromise,
-          setTimeout(safetyTimeoutMs).then(() => {
+          setTimeout(safetyTimeoutMs, undefined, { signal: safetyTimer.signal }).then(() => {
             throw new Error('Recording timed out')
           })
-        ])
+        ]).finally(() => safetyTimer.abort())
         buffer = await runWithDuration('recordingPromise', () => recordingWithTimeout)
       } else if (recordingPromise) {
         recordingPromise.catch(NOOP)

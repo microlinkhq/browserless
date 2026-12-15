@@ -8,6 +8,7 @@ const { WebSocket } = require('ws')
 const { default: test } = require('ava')
 
 const createCapture = require('..')
+const { MAX_TIMER_MS } = require('../src/constants')
 const {
   DEFAULT_DEVICE,
   createBrowser,
@@ -147,6 +148,31 @@ test('surfaces a navigation failure without waiting for the full duration', asyn
     message: 'navigation failed'
   })
   t.is(browser.stops.length, 1)
+})
+
+test('a duration longer than a timer can hold reaches the extension as the longest timer', async t => {
+  const { duration } = await recordWithSettings(
+    { duration: MAX_TIMER_MS + 1 },
+    { closeAfter: DURATION }
+  )
+  t.is(duration, MAX_TIMER_MS)
+})
+
+test('a duration whose safety margin is longer than a timer can hold does not time out', async t => {
+  const buffer = await record(createPage({ browser: createBrowser({ closeAfter: DURATION }) }), {
+    duration: MAX_TIMER_MS
+  })
+  t.true(buffer.length > 0)
+})
+
+test('leaves no timer behind once the recording ends', async t => {
+  const pendingTimeouts = () =>
+    process.getActiveResourcesInfo().filter(name => name === 'Timeout').length
+  const before = pendingTimeouts()
+  await record(createPage({ browser: createBrowser({ closeAfter: DURATION }) }), {
+    duration: 30_000
+  })
+  t.is(pendingTimeouts(), before)
 })
 
 test('streams the audio and video options as track constraints', async t => {

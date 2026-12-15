@@ -3,6 +3,7 @@
 const { default: test } = require('ava')
 
 const openRecordingWindow = require('../src/recording-window')
+const { MAX_TIMER_MS } = require('../src/constants')
 
 const LONG_WINDOW_MS = 10000
 
@@ -68,5 +69,18 @@ test('the first failure wins over a later stop failure', async t => {
     }
   })
 
+  t.is(window.failure(), navigationError)
+})
+
+test('a window longer than a timer can hold does not end at once', async t => {
+  const navigationError = new Error('navigation failed')
+  const startedAt = Date.now()
+
+  const window = await recordingWindow({
+    duration: MAX_TIMER_MS + 1,
+    onStarted: () => new Promise((_resolve, reject) => setTimeout(reject, 50, navigationError))
+  })
+
+  t.true(Date.now() - startedAt >= 40)
   t.is(window.failure(), navigationError)
 })
