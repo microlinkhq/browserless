@@ -917,6 +917,27 @@ for (const [ending, style, from, to, size] of [
   })
 }
 
+test('a faded section whose own animation ends with no height, its text overflowing it, revealed under a box that grows its font size is read at that end', async t => {
+  const revealed = await readAfterReveal(
+    t,
+    `<div class="wrapper" style="font-size:16px">
+      <div class="faded" style="opacity:0;height:200px;background:#0EA5E9">
+        <h2 style="font-weight:700;font-family:Georgia,serif;font-size:inherit;margin:0">Faded in</h2>
+      </div>
+    </div>`,
+    ({ LATER_STEP }) => {
+      const faded = document.querySelector('.faded')
+      faded.style.opacity = '1'
+      faded.animate([{ height: '200px' }, { height: '0px' }], LATER_STEP)
+      document
+        .querySelector('.wrapper')
+        .animate([{ fontSize: '16px' }, { fontSize: '48px' }], LATER_STEP)
+    },
+    { LATER_STEP }
+  )
+  t.is(revealed.headings.H2?.size, 48)
+})
+
 test('a faded section revealed under a box whose legacy clip closes linearly as it grows its font size is read at 16px, the clip nearly closed where the read stops it', async t => {
   const revealed = await readAfterReveal(
     t,
