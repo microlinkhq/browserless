@@ -160,14 +160,23 @@ module.exports = (
 
   const isReadable = rect => rect.width >= MIN_READABLE_SIZE && rect.height >= MIN_READABLE_SIZE
 
+  function * textNodesOf (root) {
+    if (root.shadowRoot) yield * textNodesOf(root.shadowRoot)
+    const walker = document.createTreeWalker(
+      root,
+      window.NodeFilter.SHOW_ELEMENT | window.NodeFilter.SHOW_TEXT
+    )
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (node.nodeType === window.Node.TEXT_NODE) yield node
+      else if (node.shadowRoot) yield * textNodesOf(node.shadowRoot)
+    }
+  }
+
   const hasReadableText = element => {
-    const walker = document.createTreeWalker(element, window.NodeFilter.SHOW_TEXT)
     const range = document.createRange()
-    for (
-      let node = walker.nextNode(), scanned = 1;
-      node && scanned <= MAX_READABLE_TEXT_SCAN;
-      node = walker.nextNode(), scanned++
-    ) {
+    let scanned = 0
+    for (const node of textNodesOf(element)) {
+      if (++scanned > MAX_READABLE_TEXT_SCAN) return false
       range.selectNodeContents(node)
       if (Array.prototype.some.call(range.getClientRects(), isReadable)) return true
     }

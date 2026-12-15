@@ -961,6 +961,38 @@ test('a faded section whose own animation ends with no height, its text overflow
   t.is(revealed.headings.H2?.size, 16)
 })
 
+for (const [where, inside, host] of [
+  ['a box inside it hosts', '<div class="host"></div>', '.host'],
+  ['it hosts itself', '', '.faded']
+]) {
+  test(`a faded section whose own animation ends with no height, its text in an open shadow tree ${where}, revealed under a box that shrinks to nothing as it grows its font size is read as it shows`, async t => {
+    const revealed = await readAfterReveal(
+      t,
+      `<div class="wrapper" style="font-size:16px">
+        <div class="faded" style="opacity:0;height:200px;background:#0EA5E9">${inside}</div>
+      </div>
+      <script>
+        document.querySelector('${host}').attachShadow({ mode: 'open' }).innerHTML =
+          '<h2 style="font-weight:700;font-family:Georgia,serif;font-size:inherit;margin:0">Faded in</h2>'
+      </script>`,
+      ({ LATER_STEP }) => {
+        const faded = document.querySelector('.faded')
+        faded.style.opacity = '1'
+        faded.animate([{ height: '200px' }, { height: '0px' }], LATER_STEP)
+        document.querySelector('.wrapper').animate(
+          [
+            { transform: 'scale(1)', fontSize: '16px' },
+            { transform: 'scale(0)', fontSize: '48px' }
+          ],
+          LATER_STEP
+        )
+      },
+      { LATER_STEP }
+    )
+    t.is(revealed.headings.H2?.size, 16)
+  })
+}
+
 test('a faded section whose own animation ends with no height is judged by its box alone once its readable text sits past the text scan limit', async t => {
   const revealed = await readAfterReveal(
     t,
