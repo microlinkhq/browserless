@@ -721,11 +721,13 @@ module.exports = (
         element
       ),
       share: clip.placeOf(element, style, rect).share,
-      clippedOut: clip.isClippedOut(element, style, rect)
+      clippedOut: clip.isClippedOut(element, style, rect),
+      readable: isReadable(rect)
     }
   }
 
-  const isHidden = ({ opacity, clippedOut }) => opacity < MIN_OPACITY || clippedOut
+  const isHidden = ({ opacity, clippedOut, readable }) =>
+    opacity < MIN_OPACITY || clippedOut || !readable
 
   const hidesMore = (after, before) =>
     isHidden(after) &&

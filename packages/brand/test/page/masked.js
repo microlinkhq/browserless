@@ -855,6 +855,7 @@ for (const [ending, style, from, to, size] of [
     { clip: 'rect(0px, 0px, 0px, 0px)' },
     16
   ],
+  ['shrinks it to nothing', '', { transform: 'scale(1)' }, { transform: 'scale(0)' }, 16],
   ['fades out with no box of its own', 'display:contents', { opacity: 1 }, { opacity: 0 }, 48]
 ]) {
   test(`a faded section revealed under a box that ${ending} as it grows its font size is read at ${size}px`, async t => {
