@@ -25,6 +25,8 @@ const driver = require('./driver')
 // timeout on every context, and each wait holds a pool slot.
 const CREATE_CONTEXT_TIMEOUT = 10_000
 
+const MAX_TIMER_DELAY = 2 ** 31 - 1
+
 const closeLateContext = pending => pending.then(context => context.close()).catch(() => {})
 
 const isUnresponsiveBrowser = error =>
@@ -194,6 +196,7 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
           let isRetained = false
 
           const startCloseTimeout = () => {
+            if (timeout > MAX_TIMER_DELAY) return
             const timer = setTimeout(() => {
               closePage(page, name).catch(error => {
                 const { message, code, name } = ensureError(error)

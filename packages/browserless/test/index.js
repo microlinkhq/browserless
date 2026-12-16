@@ -538,6 +538,39 @@ test('a zero evaluate `timeout` rejects a stuck evaluation instead of using the 
   t.is(error.message, 'EBRWSRTIMEOUT, Promise timed out after 0 milliseconds')
 })
 
+for (const [label, timeout] of [
+  ['an infinite', Infinity],
+  ['a past-the-timer-range', 2 ** 31]
+]) {
+  test(`${label} context \`timeout\` leaves the page open while the evaluation runs`, async t => {
+    const { browser } = createFakeBrowser(t, { timeout: 30000 })
+    const browserless = await browser.createContext({ retry: 0, timeout })
+    const isClosed = await browserless.withPage(page => async () => {
+      await setTimeout(50)
+      return page.isClosed()
+    })()
+
+    t.false(isClosed)
+  })
+}
+
+test('a finite context `timeout` closes a page the evaluation still holds', async t => {
+  const { browser } = createFakeBrowser(t, { timeout: 30000 })
+  const browserless = await browser.createContext({ retry: 0, timeout: 20 })
+  let heldPage
+  const error = await browserless
+    .withPage(page => async () => {
+      heldPage = page
+      await setTimeout(100)
+    })()
+    .catch(err => err)
+
+  await setTimeout(50)
+
+  t.is(error.code, 'EBRWSRTIMEOUT')
+  t.true(heldPage.isClosed())
+})
+
 test('respawn when createBrowserContext hits the protocol timeout', async t => {
   const protocolTimeout = new Error(
     "Protocol error (Target.createBrowserContext): Target.createBrowserContext timed out. Increase the 'protocolTimeout' setting in launch/connect calls for a higher timeout if needed."
