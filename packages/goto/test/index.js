@@ -385,6 +385,76 @@ test('abortTypes is scoped per goto call on the same page', async t => {
   t.is(listenersAfterThird, listenersBefore)
 })
 
+const PIXEL_PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEUlEQVR4AWP8DwQMQMDEAAUAPfgEADYYS7QAAAAASUVORK5CYII=',
+  'base64'
+)
+
+const pagesServer = (t, onImage = () => {}) =>
+  runServer(t, ({ req, res }) => {
+    if (req.url === '/pixel.png') {
+      onImage()
+      res.setHeader('content-type', 'image/png')
+      return res.end(PIXEL_PNG)
+    }
+    res.setHeader('content-type', 'text/html')
+    res.end('<html><body><img src="/pixel.png"/><h1>ok</h1></body></html>')
+  })
+
+test('abortTypes turns off request interception the caller enabled', async t => {
+  const browserless = await getBrowserContext(t)
+  const url = await pagesServer(t)
+  const nextUrl = new URL('/next', url).href
+
+  const run = browserless.withPage((page, goto) => async () => {
+    await page.setRequestInterception(true)
+    const outcomes = new Map()
+    page.on('request', req =>
+      req.continue().then(
+        () => outcomes.set(req.url(), 'continued'),
+        error => outcomes.set(req.url(), error.message)
+      )
+    )
+
+    await goto(page, { url, waitUntil: 'load', abortTypes: ['image'], adblock: false })
+    await page.goto(nextUrl, { waitUntil: 'load' })
+    return outcomes.get(nextUrl)
+  })
+
+  t.is(await run(), 'Request Interception is not enabled!')
+})
+
+test('onPageRequest keeps routing requests after an abortTypes navigation', async t => {
+  const browserless = await getBrowserContext(t)
+  let imageRequests = 0
+  const url = await pagesServer(t, () => (imageRequests += 1))
+  const nextUrl = new URL('/next', url).href
+
+  const run = browserless.withPage((page, goto) => async () => {
+    const routed = []
+    const onPageRequest = req => {
+      routed.push(req.url())
+      return req.continue(
+        req.continueRequestOverrides(),
+        puppeteer.DEFAULT_INTERCEPT_RESOLUTION_PRIORITY
+      )
+    }
+
+    await goto(page, {
+      url,
+      waitUntil: 'load',
+      abortTypes: ['image'],
+      adblock: false,
+      onPageRequest
+    })
+    const imagesDuringGoto = imageRequests
+    const response = await page.goto(nextUrl, { waitUntil: 'load' })
+    return { imagesDuringGoto, routedNext: routed.includes(nextUrl), status: response.status() }
+  })
+
+  t.deepEqual(await run(), { imagesDuringGoto: 0, routedNext: true, status: 200 })
+})
+
 const createPreloadedRoute = async (t, { crossOrigin = '' } = {}) => {
   const requests = []
 
