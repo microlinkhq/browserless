@@ -11,13 +11,21 @@ const { localHeader, centralHeader, endRecord } = require('./zip')
 const { cacheRoot, chromeSupport, hasFile } = require('./find-dir')
 const runAi = require('./run-ai')
 
+const runTeardown = async teardown => {
+  try {
+    await teardown()
+  } catch (error) {
+    debug('teardown:error', { message: error?.message })
+  }
+}
+
 const withContext = async (getBrowserless, fn) => {
   let teardown
   const browserless = await getBrowserless(done => (teardown = done))
   try {
     return await fn(browserless)
   } finally {
-    if (teardown) await teardown()
+    if (teardown) await runTeardown(teardown)
   }
 }
 

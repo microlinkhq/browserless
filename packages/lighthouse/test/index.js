@@ -83,3 +83,24 @@ test('an unknown preset rejects before a browser is started', async t => {
   })
   t.false(started)
 })
+
+const withFailingTeardown = withPage =>
+  createLighthouse(async done => {
+    done(async () => {
+      throw new Error('the context never opened')
+    })
+    return { withPage: () => withPage }
+  })
+
+test('a failed teardown keeps the report', async t => {
+  const report = await withFailingTeardown(async () => 'report')('https://example.com')
+  t.is(report, 'report')
+})
+
+test('a failed teardown keeps the error the run threw', async t => {
+  const error = new Error('lighthouse failed')
+  const run = withFailingTeardown(async () => {
+    throw error
+  })
+  t.is(await t.throwsAsync(run('https://example.com')), error)
+})
