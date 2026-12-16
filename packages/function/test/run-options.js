@@ -3,6 +3,8 @@
 const { spawnSync } = require('child_process')
 const { default: test } = require('ava')
 
+const browserlessFunction = require('..')()
+
 const PAGE_URL = 'data:text/html,<title>default path</title>'
 const SPAWN_TIMEOUT = 60000
 
@@ -102,4 +104,27 @@ test('timeout extends the run on the default path, above the browserless timeout
     }),
     { attempts: 1, value: 'late' }
   )
+})
+
+const noBrowser = {
+  getBrowserless: () => {
+    throw new Error('the browser was asked for')
+  }
+}
+
+test('timeout rejects a function that never needs the browser', async t => {
+  const fn = browserlessFunction(() => new Promise(resolve => setTimeout(resolve, 3000)), {
+    ...noBrowser,
+    timeout: 500
+  })
+  await t.throwsAsync(fn(PAGE_URL), { code: 'EBRWSRTIMEOUT' })
+})
+
+test('a function that never needs the browser resolves within its timeout', async t => {
+  const fn = browserlessFunction(
+    () => new Promise(resolve => setTimeout(() => resolve('late'), 200)),
+    { ...noBrowser, timeout: 10000 }
+  )
+  const { isFulfilled, value } = await fn(PAGE_URL)
+  t.deepEqual({ isFulfilled, value }, { isFulfilled: true, value: 'late' })
 })

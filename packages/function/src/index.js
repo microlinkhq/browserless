@@ -252,8 +252,8 @@ module.exports = ({ tmpdir } = {}) => {
         .finally(() => browserless.destroyContext())
     }
 
-    const runWithoutBrowser = async (url, { callOpts, args }) => {
-      const result = await runFunction(
+    const runWithoutBrowser = (url, { callOpts, args }) => {
+      const run = runFunction(
         withPrebuiltSource(
           {
             url,
@@ -267,8 +267,10 @@ module.exports = ({ tmpdir } = {}) => {
           },
           false
         )
-      )
-      return settle(result)
+      ).then(settle)
+      return withTimeout(run, timeout, () => {
+        throw browserTimeout({ timeout })
+      })
     }
 
     return async (url, fnOpts = {}) => {

@@ -197,7 +197,8 @@ const myFn = createFunction(code, {
   // browser context. The `getPage` path retries on the page `getPage` gives.
   retry: 2,
   
-  // Execution timeout in milliseconds
+  // Milliseconds before the call rejects with `EBRWSRTIMEOUT`, retries
+  // included, whether or not the function starts a browser.
   timeout: 30000,
   
   // Extra methods on `page`. JSON values become async getters; functions
