@@ -444,9 +444,15 @@ const gotoWithAbortTypes = async (t, onPageRequest) => {
       adblock: false,
       onPageRequest: routeRequest
     })
-    const imagesDuringGoto = imageRequests
+    const imagesFromServer = imageRequests
+    const imageWidth = await page.$eval('img', img => img.naturalWidth)
     const response = await page.goto(nextUrl, { waitUntil: 'load' })
-    return { imagesDuringGoto, routedNext: routed.includes(nextUrl), status: response.status() }
+    return {
+      imagesFromServer,
+      imageWidth,
+      routedNext: routed.includes(nextUrl),
+      status: response.status()
+    }
   })
 
   return run()
@@ -457,15 +463,20 @@ test('onPageRequest keeps routing requests after an abortTypes navigation', asyn
     req.continue(req.continueRequestOverrides(), puppeteer.DEFAULT_INTERCEPT_RESOLUTION_PRIORITY)
 
   t.deepEqual(await gotoWithAbortTypes(t, continueWithPriority), {
-    imagesDuringGoto: 0,
+    imagesFromServer: 0,
+    imageWidth: 0,
     routedNext: true,
     status: 200
   })
 })
 
 test('onPageRequest that continues without a priority resolves requests before abortTypes', async t => {
-  const { imagesDuringGoto } = await gotoWithAbortTypes(t, req => req.continue())
-  t.true(imagesDuringGoto > 0)
+  t.deepEqual(await gotoWithAbortTypes(t, req => req.continue()), {
+    imagesFromServer: 1,
+    imageWidth: 2,
+    routedNext: true,
+    status: 200
+  })
 })
 
 test('onPageRequest that responds without a priority resolves requests before abortTypes', async t => {
@@ -473,25 +484,13 @@ test('onPageRequest that responds without a priority resolves requests before ab
     req.resourceType() === 'image'
       ? req.respond({ status: 200, contentType: 'image/png', body: PIXEL_PNG })
       : req.continue()
-  const browserless = await getBrowserContext(t)
-  const url = await pagesServer(t)
 
-  const run = browserless.withPage((page, goto) => async () => {
-    const images = []
-    page.on('requestfinished', req => {
-      if (req.resourceType() === 'image') images.push(req.url())
-    })
-    await goto(page, {
-      url,
-      waitUntil: 'load',
-      abortTypes: ['image'],
-      adblock: false,
-      onPageRequest: respondWithImage
-    })
-    return images.length
+  t.deepEqual(await gotoWithAbortTypes(t, respondWithImage), {
+    imagesFromServer: 0,
+    imageWidth: 2,
+    routedNext: true,
+    status: 200
   })
-
-  t.true((await run()) > 0)
 })
 
 const createPreloadedRoute = async (t, { crossOrigin = '' } = {}) => {
