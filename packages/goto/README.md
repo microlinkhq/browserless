@@ -185,7 +185,7 @@ await goto(page, {
 })
 ```
 
-A handler that calls `request.continue()` without a priority resolves the request at once, before `abortTypes` can abort it.
+A handler that calls `request.continue()` or `request.respond()` without a priority resolves the request at once, before `abortTypes` can abort it.
 
 ### Device emulation
 

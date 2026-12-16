@@ -424,7 +424,7 @@ test('abortTypes turns off request interception the caller enabled', async t => 
   t.is(await run(), 'Request Interception is not enabled!')
 })
 
-test('onPageRequest keeps routing requests after an abortTypes navigation', async t => {
+const gotoWithAbortTypes = async (t, onPageRequest) => {
   const browserless = await getBrowserContext(t)
   let imageRequests = 0
   const url = await pagesServer(t, () => (imageRequests += 1))
@@ -432,12 +432,9 @@ test('onPageRequest keeps routing requests after an abortTypes navigation', asyn
 
   const run = browserless.withPage((page, goto) => async () => {
     const routed = []
-    const onPageRequest = req => {
+    const routeRequest = req => {
       routed.push(req.url())
-      return req.continue(
-        req.continueRequestOverrides(),
-        puppeteer.DEFAULT_INTERCEPT_RESOLUTION_PRIORITY
-      )
+      return onPageRequest(req)
     }
 
     await goto(page, {
@@ -445,14 +442,56 @@ test('onPageRequest keeps routing requests after an abortTypes navigation', asyn
       waitUntil: 'load',
       abortTypes: ['image'],
       adblock: false,
-      onPageRequest
+      onPageRequest: routeRequest
     })
     const imagesDuringGoto = imageRequests
     const response = await page.goto(nextUrl, { waitUntil: 'load' })
     return { imagesDuringGoto, routedNext: routed.includes(nextUrl), status: response.status() }
   })
 
-  t.deepEqual(await run(), { imagesDuringGoto: 0, routedNext: true, status: 200 })
+  return run()
+}
+
+test('onPageRequest keeps routing requests after an abortTypes navigation', async t => {
+  const continueWithPriority = req =>
+    req.continue(req.continueRequestOverrides(), puppeteer.DEFAULT_INTERCEPT_RESOLUTION_PRIORITY)
+
+  t.deepEqual(await gotoWithAbortTypes(t, continueWithPriority), {
+    imagesDuringGoto: 0,
+    routedNext: true,
+    status: 200
+  })
+})
+
+test('onPageRequest that continues without a priority resolves requests before abortTypes', async t => {
+  const { imagesDuringGoto } = await gotoWithAbortTypes(t, req => req.continue())
+  t.true(imagesDuringGoto > 0)
+})
+
+test('onPageRequest that responds without a priority resolves requests before abortTypes', async t => {
+  const respondWithImage = req =>
+    req.resourceType() === 'image'
+      ? req.respond({ status: 200, contentType: 'image/png', body: PIXEL_PNG })
+      : req.continue()
+  const browserless = await getBrowserContext(t)
+  const url = await pagesServer(t)
+
+  const run = browserless.withPage((page, goto) => async () => {
+    const images = []
+    page.on('requestfinished', req => {
+      if (req.resourceType() === 'image') images.push(req.url())
+    })
+    await goto(page, {
+      url,
+      waitUntil: 'load',
+      abortTypes: ['image'],
+      adblock: false,
+      onPageRequest: respondWithImage
+    })
+    return images.length
+  })
+
+  t.true((await run()) > 0)
 })
 
 const createPreloadedRoute = async (t, { crossOrigin = '' } = {}) => {
