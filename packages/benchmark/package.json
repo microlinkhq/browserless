@@ -46,9 +46,6 @@
   "engines": {
     "node": ">= 24"
   },
-  "files": [
-    "src"
-  ],
   "scripts": {
     "test": "node --test"
   },
