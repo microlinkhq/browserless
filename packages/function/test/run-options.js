@@ -51,7 +51,7 @@ const runDefaultPath = ({ attempt, fnOpts = {}, browserOpts = {} }) => {
       .then(result => ({ value: result.value }), error => ({ code: error.code }))
       .then(async outcome => {
         await browser.close()
-        process.stdout.write(JSON.stringify({ attempts, ...outcome }))
+        process.stdout.write(JSON.stringify({ attempts, ...outcome }), () => process.exit())
       })
   `
   const { status, stdout, stderr, error } = spawnSync(process.execPath, ['-e', script], {
@@ -106,6 +106,15 @@ test('timeout extends the run on the default path, above the browserless timeout
   )
 })
 
+test('a zero timeout rejects at once on the default path, ignoring the browserless timeout', t => {
+  const { code } = runDefaultPath({
+    attempt: resolveAfter(2000),
+    fnOpts: { timeout: 0 },
+    browserOpts: { timeout: 4000 }
+  })
+  t.is(code, 'EBRWSRTIMEOUT')
+})
+
 const noBrowser = {
   getBrowserless: () => {
     throw new Error('the browser was asked for')
@@ -127,4 +136,12 @@ test('a function that never needs the browser resolves within its timeout', asyn
   )
   const { isFulfilled, value } = await fn(PAGE_URL)
   t.deepEqual({ isFulfilled, value }, { isFulfilled: true, value: 'late' })
+})
+
+test('a zero timeout rejects at once a function that never needs the browser', async t => {
+  const fn = browserlessFunction(() => new Promise(resolve => setTimeout(resolve, 3000)), {
+    ...noBrowser,
+    timeout: 0
+  })
+  await t.throwsAsync(fn(PAGE_URL), { code: 'EBRWSRTIMEOUT' })
 })

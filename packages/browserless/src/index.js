@@ -239,7 +239,7 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
             }
           })
 
-        const timeout = evaluateTimeout || contextTimeout || globalTimeout
+        const timeout = evaluateTimeout ?? contextTimeout ?? globalTimeout
 
         return withTimeout(task(), timeout, () => {
           isRejected = true
