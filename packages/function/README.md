@@ -199,8 +199,9 @@ const myFn = createFunction(code, {
   retry: 2,
   
   // Milliseconds the run may take, retries included, before the call rejects
-  // with `EBRWSRTIMEOUT`, whether or not it needs a browser. Launching the
-  // browser and closing its context are not counted. `0` is a 1ms budget.
+  // with `EBRWSRTIMEOUT`, whether or not it needs a browser. Waiting on an
+  // async `getBrowserless` and closing the browser context are not counted;
+  // Chromium still starting up is. `0` is a 1ms budget.
   // Left unset, the default path keeps the browserless instance's timeout.
   // The isolate keeps running after the rejection; `vmOpts.timeout` stops it.
   timeout: 30000,
