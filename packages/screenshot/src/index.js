@@ -6,7 +6,7 @@ const { imageSize } = require('@browserless/errors')
 const { extname } = require('node:path')
 const pReflect = require('p-reflect').default
 
-const isTransientContextLoss = require('./is-transient-context-loss')
+const captureWithNavigationRetry = require('./capture-with-navigation-retry')
 const isWhiteScreenshot = require('./is-white-screenshot')
 const createSettle = require('./settle')
 const { waitForViewportImages } = require('./viewport-images')
@@ -16,32 +16,12 @@ const timeSpan = require('./time-span')
 const overlay = require('./overlay')
 const {
   expandOverflow,
-  waitForDomStability,
-  scrollFullPageToLoadContent,
   prepareFullDocument,
   resolveScrollTimeout,
   tryHydrateScroll
 } = require('./prepare-full-document')
 
 const ELEMENT_CLIP_ATTEMPTS = 2
-
-// No pacing on purpose: on a live page `waitUntilAuto` costs at least its
-// idle window. The runaway case was retrying a page that was gone, where the
-// wait returns instantly, so that case is classified instead.
-const captureWithNavigationRetry = async (capture, { page, goto, timeout }) => {
-  const elapsed = timeSpan()
-  const remaining = () => timeout - elapsed()
-  while (true) {
-    try {
-      return await capture()
-    } catch (error) {
-      if (!isTransientContextLoss(page, error) || remaining() <= 0) throw error
-      debug('captureWithNavigationRetry', { error: error.message })
-      await goto.waitUntilAuto(page, { timeout: remaining(), credit: false })
-      if (remaining() <= 0) throw error
-    }
-  }
-}
 
 const readPageMeta = () => ({
   title: document.title || '',
@@ -578,16 +558,5 @@ module.exports = ({ goto, ...gotoOpts }) => {
 }
 
 module.exports.createCapture = createCapture
-module.exports.createPrepare = createPrepare
-module.exports.dismissDialogs = dismissDialogs
-module.exports.captureWithNavigationRetry = captureWithNavigationRetry
 module.exports.isWhiteScreenshot = isWhiteScreenshot
-module.exports.waitForDomStability = waitForDomStability
-module.exports.scrollFullPageToLoadContent = scrollFullPageToLoadContent
-module.exports.expandOverflow = expandOverflow
-module.exports.getPageMeta = getPageMeta
-module.exports.checkPageReady = checkPageReady
-module.exports.tryHydrateScroll = tryHydrateScroll
-module.exports.resolveScrollTimeout = resolveScrollTimeout
-module.exports.prepareFullDocument = prepareFullDocument
 module.exports.SCREENSHOT_DEFAULT_OPTS = SCREENSHOT_DEFAULT_OPTS

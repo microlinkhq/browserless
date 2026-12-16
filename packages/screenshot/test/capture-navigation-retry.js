@@ -3,7 +3,7 @@
 const { setTimeout: sleep } = require('node:timers/promises')
 const { default: test } = require('ava')
 
-const { captureWithNavigationRetry } = require('../src/index.js')
+const captureWithNavigationRetry = require('../src/capture-with-navigation-retry')
 
 // Puppeteer raises `TargetCloseError` (a `ProtocolError`) from `CdpSession.send`
 // once the session is detached. Reproduce the name, not just the message.

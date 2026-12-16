@@ -396,4 +396,3 @@ module.exports = createCapture({
   videoOnly: true,
   emptyBufferMessage: EMPTY_VIDEO_MESSAGE
 })
-module.exports.frameCount = frameCount
