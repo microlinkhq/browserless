@@ -3,6 +3,7 @@
   "description": "Performance benchmarking tool for headless browser automation. Measure CPU, adblock, and screenshot performance across configurations.",
   "homepage": "https://browserless.js.org/#/?id=benchmark",
   "version": "16.1.5",
+  "private": true,
   "main": "src/index.js",
   "author": {
     "email": "josefrancisco.verdu@gmail.com",
@@ -44,12 +45,6 @@
   },
   "engines": {
     "node": ">= 24"
-  },
-  "files": [
-    "src"
-  ],
-  "publishConfig": {
-    "access": "public"
   },
   "scripts": {
     "test": "node --test"

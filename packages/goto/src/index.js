@@ -735,9 +735,6 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
 
   goto.getDevice = getDevice
   goto.defaultDevice = defaultDevice
-  goto.devices = getDevice.devices
-  goto.findDevice = getDevice.findDevice
-  goto.deviceDescriptors = getDevice.deviceDescriptors
   goto.defaultViewport = defaultViewport
   goto.waitUntilAuto = waitUntilNetworkIdle
   goto.waitForConsent = (page, { timeout, detectFor } = {}) =>

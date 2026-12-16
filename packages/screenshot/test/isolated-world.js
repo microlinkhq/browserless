@@ -95,7 +95,7 @@ test('isPageReady page metadata is read invisibly to page hooks', async t => {
 
 test('an isolated world observes DOM mutations made by the page', async t => {
   const { evaluateIsolated } = require('../src/evaluate-isolated')
-  const { waitForDomStability } = require('..')
+  const { waitForDomStability } = require('../src/prepare-full-document')
   const browserless = await getBrowserContext(t)
   const url = await serve(t)
 

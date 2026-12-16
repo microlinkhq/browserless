@@ -8,6 +8,7 @@ const {
 } = require('@browserless/errors')
 const createIsolatedFunction = require('isolated-function')
 const requireOneOf = require('require-one-of')
+const { isHttpResponse, serializeResponse } = require('./response')
 const withTimeout = require('./with-timeout')
 const pReflect = require('p-reflect').default
 const pRetry = require('p-retry')
@@ -59,8 +60,6 @@ const readDevice = async page => {
   return userAgent && viewport ? { userAgent, viewport } : undefined
 }
 
-const isHttpResponse = response => response != null && typeof response.status === 'function'
-
 const isPageNotFound = error => error?.message === template.PAGE_NOT_FOUND
 
 const wsEndpointOf = page => {
@@ -79,18 +78,6 @@ const assertArgs = args => {
     throw new TypeError('Expected `args` to be a plain object')
   }
 }
-
-const serializeResponse = response => ({
-  status: response.status(),
-  statusText: response.statusText(),
-  url: response.url(),
-  ok: response.ok(),
-  headers: response.headers(),
-  remoteAddress: response.remoteAddress(),
-  timing: response.timing(),
-  fromCache: response.fromCache(),
-  fromServiceWorker: response.fromServiceWorker()
-})
 
 module.exports = ({ tmpdir } = {}) => {
   const isolatedFunction = createIsolatedFunction({ tmpdir, nodePaths })
@@ -289,7 +276,5 @@ module.exports = ({ tmpdir } = {}) => {
   return createFunction
 }
 
-module.exports.isHttpResponse = isHttpResponse
-module.exports.serializeResponse = serializeResponse
 module.exports.inspect = template.inspect
 module.exports.pageAccessOf = template.pageAccessOf

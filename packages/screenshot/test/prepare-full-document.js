@@ -4,7 +4,7 @@ const vm = require('vm')
 const { default: test } = require('ava')
 
 const { prepareFullDocument } = require('../src/prepare-full-document')
-const { tryHydrateScroll } = require('..')
+const { tryHydrateScroll } = require('../src/prepare-full-document')
 const { CONTEXT_DESTROYED, createGoto, createPage } = require('@browserless/test/fake')
 
 test('prepareFullDocument tolerates navigation during the scroll', async t => {

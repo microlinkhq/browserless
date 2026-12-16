@@ -107,10 +107,10 @@ test('a full page screenshot ignores an element that never appears', async t => 
   t.is(page.screenshots.length, 1)
 })
 
-test('createPrepare hands an element capture its clip as a viewport capture', async t => {
-  const prepare = createScreenshot.createPrepare(createGoto())
+test('capture.prepare hands an element capture its clip as a viewport capture', async t => {
+  const capture = createScreenshot.createCapture(createGoto())
 
-  const { captureOpts } = await prepare(createPage([BOX]), 'https://example.com', {
+  const { captureOpts } = await capture.prepare(createPage([BOX]), 'https://example.com', {
     waitUntil: 'load',
     element: '#card'
   })

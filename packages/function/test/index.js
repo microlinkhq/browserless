@@ -1030,7 +1030,7 @@ test('concurrent page functions return the correct page for each request', async
 })
 
 test('isHttpResponse rejects non-response values', t => {
-  const { isHttpResponse } = require('..')
+  const { isHttpResponse } = require('../src/response')
 
   // a real puppeteer HTTPResponse exposes `status` as a method
   t.true(isHttpResponse({ status: () => 200 }))

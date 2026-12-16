@@ -79,7 +79,7 @@ test('aligns Chrome user agents with the installed Puppeteer', t => {
 })
 
 test('the desktop user agent follows the host operating system', t => {
-  const { desktopUserAgent, hostDesktopPlatform } = createGetDevice
+  const { desktopUserAgent, hostDesktopPlatform } = require('../src/user-agent')
   const chromeVersion = '152.0.7977.83'
 
   t.is(hostDesktopPlatform('darwin'), MAC_UA_TOKEN)
