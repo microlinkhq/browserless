@@ -3,6 +3,37 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [17.0.0](https://github.com/microlinkhq/browserless/compare/v16.1.5...v17.0.0) (2026-12-16)
+
+### ⚠ BREAKING CHANGES
+
+* these exports are gone. None has a user in this
+  repository or in the Microlink API.
+
+  - @browserless/screenshot: createPrepare, dismissDialogs,
+    captureWithNavigationRetry, waitForDomStability,
+    scrollFullPageToLoadContent, expandOverflow, getPageMeta,
+    checkPageReady, tryHydrateScroll, resolveScrollTimeout and
+    prepareFullDocument. Use createCapture(goto) and its prepare and
+    output steps instead of createPrepare.
+  - @browserless/goto: goto.devices, goto.findDevice and
+    goto.deviceDescriptors. Read them from goto.getDevice.
+  - @browserless/devices: the syncChromeVersion, desktopUserAgent and
+    hostDesktopPlatform statics.
+  - @browserless/function: isHttpResponse and serializeResponse.
+  - @browserless/capture/frames: frameCount.
+
+  @browserless/benchmark is now private and stops publishing.
+
+  Kept because something uses them: isWhiteScreenshot and
+  SCREENSHOT_DEFAULT_OPTS (screenshot), DEFAULT_OPTS (pdf), inspect and
+  pageAccessOf (function), goto.run, and a public @browserless/test,
+  which html-get's tests install from npm.
+
+### Code Refactoring
+
+* remove unused public exports ([#1137](https://github.com/microlinkhq/browserless/issues/1137)) ([5e5e943](https://github.com/microlinkhq/browserless/commit/5e5e94351614fe17c27050f7b1481fbdc91da1f5))
+
 ## [16.1.5](https://github.com/microlinkhq/browserless/compare/v16.1.4...v16.1.5) (2026-12-16)
 
 **Note:** Version bump only for package @browserless/screenshot
