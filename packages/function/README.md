@@ -192,9 +192,9 @@ const myFn = createFunction(code, {
   // Browserless instance factory
   getBrowserless: () => require('browserless')(),
   
-  // Attempts on the `getPage` path, where there is no context to replace and
-  // this is the only retry. The default path takes its retry count from the
-  // browserless context instead.
+  // Retries after a failed attempt, so `retry: 0` runs the function once.
+  // The default path hands it to `createContext`, which retries on a fresh
+  // browser context. The `getPage` path retries on the page `getPage` gives.
   retry: 2,
   
   // Execution timeout in milliseconds
