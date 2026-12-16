@@ -195,6 +195,7 @@ const myFn = createFunction(code, {
   // Retries after a failed attempt, so `retry: 0` runs the function once.
   // The default path hands it to `createContext`, which retries on a fresh
   // browser context. The `getPage` path retries on the page `getPage` gives.
+  // A function that needs no browser runs once.
   retry: 2,
   
   // Milliseconds the run may take, retries included, before the call rejects
