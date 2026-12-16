@@ -631,6 +631,8 @@ default: `[]`
 
 Sets the ability to abort requests based on the [ResourceType](https://github.com/puppeteer/puppeteer/blob/3db7d55d261b1e1fead7228a7ebf9825a0bcbe72/packages/puppeteer-core/src/common/HTTPRequest.ts#L68).
 
+It owns request interception for the call: when the call ends, interception is turned off unless adblock or an [onPageRequest](#onpagerequest) handler still uses it, including interception you enabled with `page.setRequestInterception(true)`. See [request interception](https://github.com/microlinkhq/browserless/tree/master/packages/goto#request-interception).
+
 ##### adblock
 
 type: `boolean`<br/>
@@ -738,7 +740,7 @@ const buffer = await browserless.screenshot(url.toString(), {
 
 type:`function`
 
-Associates a handler for every request in the page.
+Associates a handler for every request in the page. The handler must resolve every request it gets, with a priority so [abortTypes](#aborttypes) and [adblock](#adblock) still apply, and skip requests already resolved. See [request interception](https://github.com/microlinkhq/browserless/tree/master/packages/goto#request-interception).
 
 ##### scripts
 

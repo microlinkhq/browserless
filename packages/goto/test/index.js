@@ -505,7 +505,7 @@ test('onPageRequest that responds without a priority resolves requests before ab
 
 const AD_SCRIPT_URL = 'https://securepubads.g.doubleclick.net/tag/js/gpt.js'
 
-const resolveAfterAdblock = async (t, onPageRequest) => {
+test('onPageRequest from the README skips requests adblock already resolved', async t => {
   const browserless = await getBrowserContext(t)
   const url = await runServer(t, ({ res }) => {
     res.setHeader('content-type', 'text/html')
@@ -515,7 +515,7 @@ const resolveAfterAdblock = async (t, onPageRequest) => {
   const run = browserless.withPage((page, goto) => async () => {
     const outcomes = []
     const recordOutcome = req => {
-      const resolution = Promise.resolve(onPageRequest(req))
+      const resolution = Promise.resolve(continueUnlessHandled(req))
       outcomes.push(
         resolution.then(
           () => ({ url: req.url(), error: null }),
@@ -524,6 +524,7 @@ const resolveAfterAdblock = async (t, onPageRequest) => {
       )
       return resolution.catch(() => {})
     }
+
     await goto(page, { url: new URL('/first', url).href })
     await goto(page, {
       url: new URL('/second', url).href,
@@ -537,14 +538,7 @@ const resolveAfterAdblock = async (t, onPageRequest) => {
     }
   })
 
-  return run()
-}
-
-test('onPageRequest from the README skips requests adblock already resolved', async t => {
-  t.deepEqual(await resolveAfterAdblock(t, continueUnlessHandled), {
-    routedAdScript: true,
-    errors: []
-  })
+  t.deepEqual(await run(), { routedAdScript: true, errors: [] })
 })
 
 const createPreloadedRoute = async (t, { crossOrigin = '' } = {}) => {
