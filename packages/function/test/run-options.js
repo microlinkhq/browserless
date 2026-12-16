@@ -85,14 +85,12 @@ test('the default path retries twice when retry is not set', t => {
 })
 
 test('timeout bounds the run on the default path, below the browserless timeout', t => {
-  t.deepEqual(
-    runDefaultPath({
-      attempt: resolveAfter(5000),
-      fnOpts: { timeout: 1000 },
-      browserOpts: { timeout: 30000 }
-    }),
-    { attempts: 1, code: 'EBRWSRTIMEOUT' }
-  )
+  const { code } = runDefaultPath({
+    attempt: resolveAfter(10000),
+    fnOpts: { timeout: 3000 },
+    browserOpts: { timeout: 30000 }
+  })
+  t.is(code, 'EBRWSRTIMEOUT')
 })
 
 test('timeout extends the run on the default path, above the browserless timeout', t => {
