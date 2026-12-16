@@ -2,6 +2,7 @@
 
 const { spawnSync } = require('child_process')
 const { default: test } = require('ava')
+const { browserTimeout } = require('@browserless/errors')
 
 const browserlessFunction = require('..')()
 
@@ -119,6 +120,30 @@ test('a zero timeout rejects at once on the default path, ignoring the browserle
     browserOpts: { timeout: 4000 }
   })
   t.is(code, 'EBRWSRTIMEOUT')
+})
+
+const withFailingCleanup = withPage =>
+  browserlessFunction(({ page }) => page.title(), {
+    getBrowserless: async () => ({
+      createContext: async () => ({
+        withPage: () => withPage,
+        destroyContext: async () => {
+          throw new Error('the context never opened')
+        }
+      })
+    })
+  })
+
+test('a failed context cleanup keeps the timeout of the default path', async t => {
+  const fn = withFailingCleanup(async () => {
+    throw browserTimeout({ timeout: 10 })
+  })
+  await t.throwsAsync(fn(PAGE_URL), { code: 'EBRWSRTIMEOUT' })
+})
+
+test('a failed context cleanup keeps the result of the default path', async t => {
+  const fn = withFailingCleanup(async () => ({ isFulfilled: true, value: 'done' }))
+  t.deepEqual(await fn(PAGE_URL), { isFulfilled: true, value: 'done' })
 })
 
 const noBrowser = {

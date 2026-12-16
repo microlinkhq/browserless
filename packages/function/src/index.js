@@ -252,7 +252,7 @@ module.exports = ({ tmpdir } = {}) => {
             await runFunction(await buildRunOpts({ page, device, response, url, call }))
           )
         })()
-        .finally(() => browserless.destroyContext())
+        .finally(() => pReflect(browserless.destroyContext()))
     }
 
     const runWithoutBrowser = (url, { callOpts, args }) => {
