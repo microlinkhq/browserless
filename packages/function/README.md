@@ -200,7 +200,9 @@ const myFn = createFunction(code, {
   
   // Milliseconds the run may take, retries included, before the call rejects
   // with `EBRWSRTIMEOUT`, whether or not it needs a browser. Launching the
-  // browser is not counted. `0` rejects at once.
+  // browser and closing its context are not counted. `0` rejects at once.
+  // Left unset, the default path keeps the browserless instance's timeout.
+  // The isolate keeps running after the rejection; `vmOpts.timeout` stops it.
   timeout: 30000,
   
   // Extra methods on `page`. JSON values become async getters; functions

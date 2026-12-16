@@ -104,6 +104,14 @@ test('timeout extends the run on the default path, above the browserless timeout
   )
 })
 
+test('an omitted timeout on the default path keeps the browserless timeout', t => {
+  const { code } = runDefaultPath({
+    attempt: resolveAfter(10000),
+    browserOpts: { timeout: 3000 }
+  })
+  t.is(code, 'EBRWSRTIMEOUT')
+})
+
 test('a zero timeout rejects at once on the default path, ignoring the browserless timeout', t => {
   const { code } = runDefaultPath({
     attempt: resolveAfter(2000),
