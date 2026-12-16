@@ -86,7 +86,7 @@ const { response, device, error } = await goto(page, {
 | `waitForSelector` | `string` | — | Wait for selector to appear |
 | `waitForFunction` | `string` | — | Wait for function to return truthy |
 | `waitForTimeout` | `number` | — | Wait for specified milliseconds |
-| `onPageRequest` | `function` | — | Request interception handler |
+| `onPageRequest` | `function` | — | Request handler that resolves every intercepted request on the page. See [Request interception](#request-interception) |
 
 ### Smart waiting with `waitUntil: 'auto'`
 
@@ -164,12 +164,29 @@ Abort specific resource types to speed up navigation:
 ```js
 await goto(page, {
   url: 'https://example.com',
+  abortTypes: ['image', 'stylesheet', 'font', 'media']
+})
+```
+
+`abortTypes` owns request interception for the call. When the call ends, goto turns interception off unless adblock or an `onPageRequest` handler still uses it. That includes interception you turned on with `page.setRequestInterception(true)`: goto cannot see it, so your own `request` handler stops receiving interceptable requests.
+
+To route requests yourself, pass `onPageRequest`. goto turns interception on, keeps it on after the call, and sends each request on the page to your handler, so the handler must resolve every request it gets. Resolve with a priority, so `abortTypes` and adblock still apply to the same request:
+
+```js
+const { DEFAULT_INTERCEPT_RESOLUTION_PRIORITY } = require('puppeteer')
+
+await goto(page, {
+  url: 'https://example.com',
   abortTypes: ['image', 'stylesheet', 'font', 'media'],
-  onPageRequest: (request, page) => {
+  onPageRequest: request => {
     console.log('Request:', request.url())
+    if (request.isInterceptResolutionHandled()) return
+    return request.continue(request.continueRequestOverrides(), DEFAULT_INTERCEPT_RESOLUTION_PRIORITY)
   }
 })
 ```
+
+A handler that calls `request.continue()` or `request.respond()` without a priority resolves the request at once, before `abortTypes` can abort it. Skip a request that `request.isInterceptResolutionHandled()` reports as resolved: adblock enabled by an earlier goto resolves the requests it blocks before your handler runs, and resolving one again rejects with `Request is already handled!`.
 
 ### Device emulation
 

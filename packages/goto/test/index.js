@@ -385,6 +385,162 @@ test('abortTypes is scoped per goto call on the same page', async t => {
   t.is(listenersAfterThird, listenersBefore)
 })
 
+const PIXEL_PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEUlEQVR4AWP8DwQMQMDEAAUAPfgEADYYS7QAAAAASUVORK5CYII=',
+  'base64'
+)
+
+const pagesServer = (t, onImage = () => {}) =>
+  runServer(t, ({ req, res }) => {
+    if (req.url === '/pixel.png') {
+      onImage()
+      res.setHeader('content-type', 'image/png')
+      return res.end(PIXEL_PNG)
+    }
+    res.setHeader('content-type', 'text/html')
+    res.end('<html><body><img src="/pixel.png"/><h1>ok</h1></body></html>')
+  })
+
+test('abortTypes turns off request interception the caller enabled', async t => {
+  const browserless = await getBrowserContext(t)
+  const url = await pagesServer(t)
+  const nextUrl = new URL('/next', url).href
+
+  const run = browserless.withPage((page, goto) => async () => {
+    await page.setRequestInterception(true)
+    const outcomes = new Map()
+    page.on('request', req =>
+      req.continue().then(
+        () => outcomes.set(req.url(), 'continued'),
+        error => outcomes.set(req.url(), error.message)
+      )
+    )
+
+    await goto(page, { url, waitUntil: 'load', abortTypes: ['image'], adblock: false })
+    await page.goto(nextUrl, { waitUntil: 'load' })
+    return outcomes.get(nextUrl)
+  })
+
+  t.is(await run(), 'Request Interception is not enabled!')
+})
+
+const continueUnlessHandled = req => {
+  if (req.isInterceptResolutionHandled()) return
+  return req.continue(
+    req.continueRequestOverrides(),
+    puppeteer.DEFAULT_INTERCEPT_RESOLUTION_PRIORITY
+  )
+}
+
+const gotoWithAbortTypes = async (t, onPageRequest) => {
+  const browserless = await getBrowserContext(t)
+  let imageRequests = 0
+  const url = await pagesServer(t, () => (imageRequests += 1))
+  const nextUrl = new URL('/next', url).href
+
+  const run = browserless.withPage((page, goto) => async () => {
+    const routed = []
+    const routeRequest = req => {
+      routed.push(req.url())
+      return onPageRequest(req)
+    }
+
+    await goto(page, {
+      url,
+      waitUntil: 'load',
+      abortTypes: ['image'],
+      adblock: false,
+      onPageRequest: routeRequest
+    })
+    const imagesFromServer = imageRequests
+    const documentType = await page.evaluate(() => document.contentType)
+    const imageWidth = await page.$eval('img', img => img.naturalWidth)
+    const response = await page.goto(nextUrl, { waitUntil: 'load' })
+    return {
+      documentType,
+      imagesFromServer,
+      imageWidth,
+      routedNext: routed.includes(nextUrl),
+      status: response.status()
+    }
+  })
+
+  return run()
+}
+
+test('onPageRequest keeps routing requests after an abortTypes navigation', async t => {
+  t.deepEqual(await gotoWithAbortTypes(t, continueUnlessHandled), {
+    documentType: 'text/html',
+    imagesFromServer: 0,
+    imageWidth: 0,
+    routedNext: true,
+    status: 200
+  })
+})
+
+test('onPageRequest that continues without a priority resolves requests before abortTypes', async t => {
+  t.deepEqual(await gotoWithAbortTypes(t, req => req.continue()), {
+    documentType: 'text/html',
+    imagesFromServer: 1,
+    imageWidth: 2,
+    routedNext: true,
+    status: 200
+  })
+})
+
+test('onPageRequest that responds without a priority resolves requests before abortTypes', async t => {
+  const respondWithImage = req =>
+    req.resourceType() === 'image'
+      ? req.respond({ status: 200, contentType: 'image/png', body: PIXEL_PNG })
+      : req.continue()
+
+  t.deepEqual(await gotoWithAbortTypes(t, respondWithImage), {
+    documentType: 'text/html',
+    imagesFromServer: 0,
+    imageWidth: 2,
+    routedNext: true,
+    status: 200
+  })
+})
+
+const AD_SCRIPT_URL = 'https://securepubads.g.doubleclick.net/tag/js/gpt.js'
+
+test('onPageRequest from the README skips requests adblock already resolved', async t => {
+  const browserless = await getBrowserContext(t)
+  const url = await runServer(t, ({ res }) => {
+    res.setHeader('content-type', 'text/html')
+    res.end(`<html><body><script src="${AD_SCRIPT_URL}"></script><h1>ok</h1></body></html>`)
+  })
+
+  const run = browserless.withPage((page, goto) => async () => {
+    const outcomes = []
+    const recordOutcome = req => {
+      const resolution = Promise.resolve(continueUnlessHandled(req))
+      outcomes.push(
+        resolution.then(
+          () => ({ url: req.url(), error: null }),
+          error => ({ url: req.url(), error: error.message })
+        )
+      )
+      return resolution.catch(() => {})
+    }
+
+    await goto(page, { url: new URL('/first', url).href })
+    await goto(page, {
+      url: new URL('/second', url).href,
+      waitUntil: 'load',
+      onPageRequest: recordOutcome
+    })
+    const settled = await Promise.all(outcomes)
+    return {
+      routedAdScript: settled.some(({ url }) => url === AD_SCRIPT_URL),
+      errors: settled.filter(({ error }) => error).map(({ error }) => error)
+    }
+  })
+
+  t.deepEqual(await run(), { routedAdScript: true, errors: [] })
+})
+
 const createPreloadedRoute = async (t, { crossOrigin = '' } = {}) => {
   const requests = []
 
