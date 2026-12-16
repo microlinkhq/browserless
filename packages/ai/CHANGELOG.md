@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [16.1.4](https://github.com/microlinkhq/browserless/compare/v16.1.3...v16.1.4) (2026-12-16)
+
+### Bug Fixes
+
+* **function:** apply retry on the default path ([#1135](https://github.com/microlinkhq/browserless/issues/1135)) ([d1f4422](https://github.com/microlinkhq/browserless/commit/d1f4422f51895041115eed5a1d77aee769da6aa9))
+
 ## [16.1.3](https://github.com/microlinkhq/browserless/compare/v16.1.2...v16.1.3) (2026-12-15)
 
 **Note:** Version bump only for package @browserless/ai
