@@ -201,7 +201,8 @@ const myFn = createFunction(code, {
   // Milliseconds the run may take, retries included, before the call rejects
   // with `EBRWSRTIMEOUT`, whether or not it needs a browser. Waiting on an
   // async `getBrowserless` and closing the browser context are not counted;
-  // Chromium still starting up is. `0` is a 1ms budget.
+  // Chromium still starting up is. `0` is a 1ms budget, and anything above
+  // `2 ** 31 - 1`, `Infinity` included, sets no deadline.
   // Left unset, the default path keeps the browserless instance's timeout.
   // The isolate keeps running after the rejection; `vmOpts.timeout` stops it.
   timeout: 30000,
@@ -322,7 +323,8 @@ Retaining a page restarts its close watchdog. The new window is the
 page before that window ends. A later `getPage` call has its own timeout; the
 watchdog still closes the page when the evaluate window ends, including while
 that call is in progress. Set the evaluate timeout long enough to cover the
-follow-up work.
+follow-up work. An evaluate timeout above `2 ** 31 - 1` sets no window: the
+watchdog is skipped and the retained page stays open until you close it.
 
 ### Examples
 
