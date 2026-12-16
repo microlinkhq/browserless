@@ -35,6 +35,8 @@ const nodePaths = [
   ...new Set([nodeModulesOf(require.resolve('@cloudflare/puppeteer')), ...module.paths])
 ]
 
+const DEFAULT_TIMEOUT = 30000
+
 const stringify = fn => fn.toString().trim().replace(/;$/, '')
 
 const getTargetId = async page => {
@@ -107,7 +109,7 @@ module.exports = ({ tmpdir } = {}) => {
     {
       getBrowserless = requireOneOf(['browserless']),
       retry = 2,
-      timeout = 30000,
+      timeout: requestedTimeout,
       gotoOpts,
       extendPage,
       hostPage,
@@ -121,6 +123,7 @@ module.exports = ({ tmpdir } = {}) => {
     } = {}
   ) => {
     assertArgs(baseArgs)
+    const timeout = requestedTimeout ?? DEFAULT_TIMEOUT
     const code = stringify(fn)
     const usesPage = usesPageOverride ?? pageAccess?.usesPage ?? template.isUsingPage(code)
     const stubs = { ...extendPage, ...hostPage }
@@ -240,7 +243,7 @@ module.exports = ({ tmpdir } = {}) => {
 
     const runWithBrowser = async (url, call) => {
       const browser = await getBrowser()
-      const browserless = await browser.createContext()
+      const browserless = await browser.createContext({ retry, timeout: requestedTimeout })
 
       return browserless
         .withPage((page, goto) => async () => {
@@ -249,11 +252,11 @@ module.exports = ({ tmpdir } = {}) => {
             await runFunction(await buildRunOpts({ page, device, response, url, call }))
           )
         })()
-        .finally(() => browserless.destroyContext())
+        .finally(() => pReflect(browserless.destroyContext()))
     }
 
-    const runWithoutBrowser = async (url, { callOpts, args }) => {
-      const result = await runFunction(
+    const runWithoutBrowser = (url, { callOpts, args }) => {
+      const run = runFunction(
         withPrebuiltSource(
           {
             url,
@@ -267,8 +270,10 @@ module.exports = ({ tmpdir } = {}) => {
           },
           false
         )
-      )
-      return settle(result)
+      ).then(settle)
+      return withTimeout(run, timeout, () => {
+        throw browserTimeout({ timeout })
+      })
     }
 
     return async (url, fnOpts = {}) => {

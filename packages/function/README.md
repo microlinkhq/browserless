@@ -192,12 +192,21 @@ const myFn = createFunction(code, {
   // Browserless instance factory
   getBrowserless: () => require('browserless')(),
   
-  // Attempts on the `getPage` path, where there is no context to replace and
-  // this is the only retry. The default path takes its retry count from the
-  // browserless context instead.
+  // Retries after a failed attempt, so `retry: 0` runs the function once.
+  // The default path hands it to `createContext`, which retries on a fresh
+  // browser context. The `getPage` path retries on the page `getPage` gives.
+  // A function that needs no browser runs once.
   retry: 2,
   
-  // Execution timeout in milliseconds
+  // Milliseconds the run may take, retries included, before the call rejects
+  // with `EBRWSRTIMEOUT`, whether or not it needs a browser. Waiting on an
+  // async `getBrowserless` and closing the browser context are not counted;
+  // Chromium still starting up is. `0` is a 1ms budget, and anything above
+  // `2 ** 31 - 1`, `Infinity` included, sets no deadline on the call.
+  // Navigation still needs a finite budget, so pair it with a finite
+  // `gotoOpts.timeout`.
+  // Left unset, the default path keeps the browserless instance's timeout.
+  // The isolate keeps running after the rejection; `vmOpts.timeout` stops it.
   timeout: 30000,
   
   // Extra methods on `page`. JSON values become async getters; functions
@@ -316,7 +325,9 @@ Retaining a page restarts its close watchdog. The new window is the
 page before that window ends. A later `getPage` call has its own timeout; the
 watchdog still closes the page when the evaluate window ends, including while
 that call is in progress. Set the evaluate timeout long enough to cover the
-follow-up work.
+follow-up work. An evaluate timeout above `2 ** 31 - 1` sets no window: the
+watchdog is skipped and the retained page stays open until you close it or its
+browser context closes.
 
 ### Examples
 

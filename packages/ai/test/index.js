@@ -189,3 +189,24 @@ test('translate requires sourceLanguage and targetLanguage', async t => {
   t.is(typeof result, 'string')
   t.true(result.length > 0)
 })
+
+const withFailingTeardown = evaluate =>
+  createAi(async done => {
+    done(async () => {
+      throw new Error('the context never opened')
+    })
+    return { evaluate: () => evaluate }
+  })
+
+test('a failed teardown keeps the answer', async t => {
+  const answer = await withFailingTeardown(async () => 'answer').prompt('https://example.com')
+  t.is(answer, 'answer')
+})
+
+test('a failed teardown keeps the error the run threw', async t => {
+  const error = new Error('prompt failed')
+  const methods = withFailingTeardown(async () => {
+    throw error
+  })
+  t.is(await t.throwsAsync(methods.prompt('https://example.com')), error)
+})
