@@ -445,9 +445,11 @@ const gotoWithAbortTypes = async (t, onPageRequest) => {
       onPageRequest: routeRequest
     })
     const imagesFromServer = imageRequests
+    const documentType = await page.evaluate(() => document.contentType)
     const imageWidth = await page.$eval('img', img => img.naturalWidth)
     const response = await page.goto(nextUrl, { waitUntil: 'load' })
     return {
+      documentType,
       imagesFromServer,
       imageWidth,
       routedNext: routed.includes(nextUrl),
@@ -463,6 +465,7 @@ test('onPageRequest keeps routing requests after an abortTypes navigation', asyn
     req.continue(req.continueRequestOverrides(), puppeteer.DEFAULT_INTERCEPT_RESOLUTION_PRIORITY)
 
   t.deepEqual(await gotoWithAbortTypes(t, continueWithPriority), {
+    documentType: 'text/html',
     imagesFromServer: 0,
     imageWidth: 0,
     routedNext: true,
@@ -472,6 +475,7 @@ test('onPageRequest keeps routing requests after an abortTypes navigation', asyn
 
 test('onPageRequest that continues without a priority resolves requests before abortTypes', async t => {
   t.deepEqual(await gotoWithAbortTypes(t, req => req.continue()), {
+    documentType: 'text/html',
     imagesFromServer: 1,
     imageWidth: 2,
     routedNext: true,
@@ -486,6 +490,7 @@ test('onPageRequest that responds without a priority resolves requests before ab
       : req.continue()
 
   t.deepEqual(await gotoWithAbortTypes(t, respondWithImage), {
+    documentType: 'text/html',
     imagesFromServer: 0,
     imageWidth: 2,
     routedNext: true,
