@@ -180,12 +180,13 @@ await goto(page, {
   abortTypes: ['image', 'stylesheet', 'font', 'media'],
   onPageRequest: request => {
     console.log('Request:', request.url())
+    if (request.isInterceptResolutionHandled()) return
     return request.continue(request.continueRequestOverrides(), DEFAULT_INTERCEPT_RESOLUTION_PRIORITY)
   }
 })
 ```
 
-A handler that calls `request.continue()` or `request.respond()` without a priority resolves the request at once, before `abortTypes` can abort it.
+A handler that calls `request.continue()` or `request.respond()` without a priority resolves the request at once, before `abortTypes` can abort it. Skip a request that `request.isInterceptResolutionHandled()` reports as resolved: adblock enabled by an earlier goto resolves the requests it blocks before your handler runs, and resolving one again rejects with `Request is already handled!`.
 
 ### Device emulation
 

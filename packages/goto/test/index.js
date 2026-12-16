@@ -424,6 +424,14 @@ test('abortTypes turns off request interception the caller enabled', async t => 
   t.is(await run(), 'Request Interception is not enabled!')
 })
 
+const continueUnlessHandled = req => {
+  if (req.isInterceptResolutionHandled()) return
+  return req.continue(
+    req.continueRequestOverrides(),
+    puppeteer.DEFAULT_INTERCEPT_RESOLUTION_PRIORITY
+  )
+}
+
 const gotoWithAbortTypes = async (t, onPageRequest) => {
   const browserless = await getBrowserContext(t)
   let imageRequests = 0
@@ -461,10 +469,7 @@ const gotoWithAbortTypes = async (t, onPageRequest) => {
 }
 
 test('onPageRequest keeps routing requests after an abortTypes navigation', async t => {
-  const continueWithPriority = req =>
-    req.continue(req.continueRequestOverrides(), puppeteer.DEFAULT_INTERCEPT_RESOLUTION_PRIORITY)
-
-  t.deepEqual(await gotoWithAbortTypes(t, continueWithPriority), {
+  t.deepEqual(await gotoWithAbortTypes(t, continueUnlessHandled), {
     documentType: 'text/html',
     imagesFromServer: 0,
     imageWidth: 0,
@@ -495,6 +500,50 @@ test('onPageRequest that responds without a priority resolves requests before ab
     imageWidth: 2,
     routedNext: true,
     status: 200
+  })
+})
+
+const AD_SCRIPT_URL = 'https://securepubads.g.doubleclick.net/tag/js/gpt.js'
+
+const resolveAfterAdblock = async (t, onPageRequest) => {
+  const browserless = await getBrowserContext(t)
+  const url = await runServer(t, ({ res }) => {
+    res.setHeader('content-type', 'text/html')
+    res.end(`<html><body><script src="${AD_SCRIPT_URL}"></script><h1>ok</h1></body></html>`)
+  })
+
+  const run = browserless.withPage((page, goto) => async () => {
+    const outcomes = []
+    const recordOutcome = req => {
+      const resolution = Promise.resolve(onPageRequest(req))
+      outcomes.push(
+        resolution.then(
+          () => ({ url: req.url(), error: null }),
+          error => ({ url: req.url(), error: error.message })
+        )
+      )
+      return resolution.catch(() => {})
+    }
+    await goto(page, { url: new URL('/first', url).href })
+    await goto(page, {
+      url: new URL('/second', url).href,
+      waitUntil: 'load',
+      onPageRequest: recordOutcome
+    })
+    const settled = await Promise.all(outcomes)
+    return {
+      routedAdScript: settled.some(({ url }) => url === AD_SCRIPT_URL),
+      errors: settled.filter(({ error }) => error).map(({ error }) => error)
+    }
+  })
+
+  return run()
+}
+
+test('onPageRequest from the README skips requests adblock already resolved', async t => {
+  t.deepEqual(await resolveAfterAdblock(t, continueUnlessHandled), {
+    routedAdScript: true,
+    errors: []
   })
 })
 
