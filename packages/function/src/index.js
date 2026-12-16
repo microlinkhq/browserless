@@ -240,7 +240,7 @@ module.exports = ({ tmpdir } = {}) => {
 
     const runWithBrowser = async (url, call) => {
       const browser = await getBrowser()
-      const browserless = await browser.createContext({ retry })
+      const browserless = await browser.createContext({ retry, timeout })
 
       return browserless
         .withPage((page, goto) => async () => {
