@@ -15,7 +15,7 @@ const waitForPrism = require('./pretty')
 const timeSpan = require('./time-span')
 const overlay = require('./overlay')
 const paintOffscreenFrames = require('./paint-offscreen-frames')
-const { placeRefusedFrames } = paintOffscreenFrames
+const { placeSnapshots } = paintOffscreenFrames
 const {
   expandOverflow,
   prepareFullDocument,
@@ -506,13 +506,13 @@ const createCapture = goto => {
               omitBackground: opts.omitBackground
             })
           )
-          const refused = Array.isArray(painted.value) ? painted.value : []
+          const snapshots = Array.isArray(painted.value) ? painted.value : []
           const shot = await take()
-          if (refused.length === 0) return shot
+          if (snapshots.length === 0) return shot
           const dpr = deviceScaleFactor(page)
           const size = await readDocumentSize(page)
           const scale = size ? fullPageScale(size.width, size.height, dpr) : 1
-          return placeRefusedFrames(shot, refused, { dpr, scale })
+          return placeSnapshots(shot, snapshots, { dpr, scale })
         }
         return take()
       },

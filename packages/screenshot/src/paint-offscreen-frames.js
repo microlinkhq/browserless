@@ -58,21 +58,16 @@ const nextPaint = () =>
     window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve(true)))
   )
 
-const showAsBackground = (el, image) =>
-  new Promise(resolve => {
-    const url = `data:image/png;base64,${image}`
-    const probe = new window.Image()
-    probe.onload = () => resolve(true)
-    probe.onerror = () => resolve(false)
-    el.style.setProperty(
-      'background',
-      `url(${url}) 0 0 / 100% 100% no-repeat content-box`,
-      'important'
-    )
-    probe.src = url
-  })
-
 const scrollToTop = () => window.scrollTo({ top: 0, left: 0, behavior: 'instant' })
+
+const clampClip = clip => {
+  const x = Math.max(0, clip.x)
+  const y = Math.max(0, clip.y)
+  const width = clip.x + clip.width - x
+  const height = clip.y + clip.height - y
+  if (width < 1 || height < 1) return null
+  return { x, y, width, height }
+}
 
 const paintFrame = async (page, element, { bounded, omitBackground }) => {
   const target = await bounded(element.evaluate(readContentBox))
@@ -83,19 +78,19 @@ const paintFrame = async (page, element, { bounded, omitBackground }) => {
     frame && (await bounded(frame.isolatedRealm().evaluate(nextPaint), MAX_FRAME_PAINT_MS))
   if (!isPainted) return null
   const clip = await bounded(element.evaluate(readContentBox))
-  if (!clip) return null
+  const visible = clip && clampClip(clip)
+  if (!visible) return null
   const image = await bounded(
     page.screenshot({
       captureBeyondViewport: true,
-      clip,
+      clip: visible,
       encoding: 'base64',
       omitBackground,
       type: 'png'
     })
   )
   if (!image) return null
-  const shown = (await bounded(element.evaluate(showAsBackground, image))) === true
-  return shown ? null : { image, clip }
+  return { image, clip: visible }
 }
 
 const paintOffscreenFrames = async (page, { goto, timeout, omitBackground }) => {
@@ -111,23 +106,23 @@ const paintOffscreenFrames = async (page, { goto, timeout, omitBackground }) => 
   const handles = properties ? [...properties.values()] : []
   const elements = handles.map(handle => handle.asElement()).filter(Boolean)
 
-  const refused = []
+  const snapshots = []
   try {
     for (const element of elements) {
       if (remaining() <= 0) break
       const frame = await paintFrame(page, element, { bounded, omitBackground })
-      if (frame) refused.push(frame)
+      if (frame) snapshots.push(frame)
     }
-    return refused
+    return snapshots
   } finally {
     if (elements.length > 0) {
       await Promise.resolve()
-        .then(() => goto.run({ fn: evaluateIsolated(page, scrollToTop), timeout }))
-        .then(() => goto.run({ fn: evaluateIsolated(page, nextPaint), timeout }))
+        .then(() => goto.run({ fn: evaluateIsolated(page, scrollToTop), timeout: budget }))
+        .then(() => goto.run({ fn: evaluateIsolated(page, nextPaint), timeout: budget }))
         .catch(() => {})
       debug('paintOffscreenFrames', {
         frames: elements.length,
-        refused: refused.length,
+        snapshots: snapshots.length,
         duration: duration()
       })
     }
@@ -158,7 +153,7 @@ const frameOverlay = async (frame, { dpr, scale, width, height }) => {
   return { input, left, top }
 }
 
-const placeRefusedFrames = async (shot, frames, { dpr, scale }) => {
+const placeSnapshots = async (shot, frames, { dpr, scale }) => {
   const { width, height } = await sharp(shot).metadata()
   const overlays = []
   for (const frame of frames) {
@@ -170,4 +165,5 @@ const placeRefusedFrames = async (shot, frames, { dpr, scale }) => {
 }
 
 module.exports = paintOffscreenFrames
-module.exports.placeRefusedFrames = placeRefusedFrames
+module.exports.findOffscreenFrames = findOffscreenFrames
+module.exports.placeSnapshots = placeSnapshots

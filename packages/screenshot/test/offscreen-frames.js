@@ -5,6 +5,7 @@ const sharp = require('sharp')
 const { default: test } = require('ava')
 
 const createScreenshot = require('..')
+const { findOffscreenFrames } = require('../src/paint-offscreen-frames')
 
 const VIEWPORT = { width: 800, height: 600, deviceScaleFactor: 1 }
 const BORDER = 10
@@ -46,7 +47,7 @@ const pixelAt = async (png, x, y) => {
   return [...data]
 }
 
-const shoot = async (t, body, opts, { sameOrigin = false, csp } = {}) => {
+const shoot = async (t, body, opts, { sameOrigin = false, csp, inspect } = {}) => {
   const browserless = await getBrowserContext(t)
   const url = await runServer(t, async ({ req, res }) => {
     if (req.url === '/pixel.png') {
@@ -78,7 +79,8 @@ const shoot = async (t, body, opts, { sameOrigin = false, csp } = {}) => {
         window.getComputedStyle(el).backgroundImage.includes('data:image')
       )
     ])
-    return { png, scrollY, innerHeight, innerWidth, backgrounds }
+    const extra = inspect ? await inspect(page) : undefined
+    return { png, scrollY, innerHeight, innerWidth, backgrounds, extra }
   })()
 }
 
@@ -182,7 +184,7 @@ test('a frame that starts in the viewport and runs below it is painted', async t
       })}<script>document.querySelector('iframe').style.top = (window.innerHeight - 1) + 'px'</script><div style="height:${GAP}px"></div>`,
     { waitUntil: 'load' }
   )
-  t.deepEqual(backgrounds, [true])
+  t.deepEqual(backgrounds, [false])
   t.deepEqual(await pixelAt(png, BORDER + 1, innerHeight - 1 + BORDER + 390), RED)
 })
 
@@ -199,7 +201,7 @@ test('a frame that starts on the viewport edge is painted', async t => {
       }px"></div>`,
     { waitUntil: 'load' }
   )
-  t.deepEqual(backgrounds, [true])
+  t.deepEqual(backgrounds, [false])
   t.deepEqual(await pixelAt(png, BORDER + 1, innerHeight + BORDER + 1), RED)
 })
 
@@ -215,13 +217,17 @@ test('hidden, transparent, and hairline frames are not painted', async t => {
       frameTag({ src, height: 80 }),
     { waitUntil: 'load' }
   )
-  t.deepEqual(backgrounds, [false, false, false, true, true])
-  const top = GAP + (40 + BORDER * 2) * 2 + 20 + 20 + BORDER
+  t.deepEqual(backgrounds, [false, false, false, false, false])
+  const width1Top = GAP + (40 + BORDER * 2) * 2
+  t.notDeepEqual(await pixelAt(png, 0, width1Top + 10), RED)
+  const width2Top = width1Top + 20
+  t.deepEqual(await pixelAt(png, 0, width2Top + 1), RED)
+  const top = width2Top + 20 + BORDER
   t.deepEqual(await pixelAt(png, BORDER + 1, top + 1), RED)
 })
 
 test('a frame is painted only when its box crosses the viewport', async t => {
-  const { backgrounds } = await shoot(
+  const { png, backgrounds, innerWidth, extra } = await shoot(
     t,
     src =>
       `<div style="height:${GAP * 2}px"></div>` +
@@ -246,9 +252,24 @@ test('a frame is painted only when its box crosses the viewport', async t => {
         place('off-right', width)
         place('just-right', width - 1)
       </script>`,
-    { waitUntil: 'load' }
+    { waitUntil: 'load' },
+    {
+      inspect: async page => {
+        const handle = await page.evaluateHandle(findOffscreenFrames)
+        try {
+          return await page.evaluate(list => list.map(el => el.id), handle)
+        } finally {
+          await handle.dispose()
+        }
+      }
+    }
   )
-  t.deepEqual(backgrounds, [false, true, true, true])
+  t.deepEqual(backgrounds, [false, false, false, false])
+  t.deepEqual(extra, ['just-left', 'off-right', 'just-right'])
+  t.deepEqual(await pixelAt(png, 0, 910), RED)
+  t.deepEqual(await pixelAt(png, 1, 910), WHITE)
+  t.deepEqual(await pixelAt(png, innerWidth - 1, 910), RED)
+  t.deepEqual(await pixelAt(png, innerWidth + 19, 910), RED)
 })
 
 test('a frame past the viewport is red when the capture is wide enough to include it', async t => {
@@ -268,7 +289,7 @@ test('a frame past the viewport is red when the capture is wide enough to includ
   const { width } = await sharp(png).metadata()
   const frameX = innerWidth + 100
   t.true(width > frameX + BORDER + 1, `capture width ${width}, frame at ${frameX}`)
-  t.deepEqual(backgrounds, [true])
+  t.deepEqual(backgrounds, [false])
   t.deepEqual(await pixelAt(png, frameX + BORDER + 1, 900 + BORDER + 1), RED)
 })
 
@@ -286,7 +307,7 @@ test('a page that refuses data images still shows the painted frame', async t =>
       csp: "default-src * 'unsafe-inline' data:; img-src 'self'; style-src 'unsafe-inline'; frame-src *"
     }
   )
-  t.deepEqual(backgrounds, [true])
+  t.deepEqual(backgrounds, [false])
   t.deepEqual(await pixelAt(png, BORDER + 1, GAP + BORDER + 1), RED)
   t.notDeepEqual(await pixelAt(png, 1, 1), RED)
 })

@@ -6,7 +6,7 @@ const { default: test } = require('ava')
 const sharp = require('sharp')
 
 const paintOffscreenFrames = require('../src/paint-offscreen-frames')
-const { placeRefusedFrames } = paintOffscreenFrames
+const { placeSnapshots } = paintOffscreenFrames
 
 const contentBox = { x: 10, y: 800, width: 100, height: 80 }
 
@@ -22,7 +22,6 @@ const createElement = () => ({
   evaluate: async fn => {
     if (fn.name === 'readContentBox') return contentBox
     if (fn.name === 'scrollToFirstRow') return true
-    if (fn.name === 'showAsBackground') return true
     throw new Error(`unexpected evaluate ${fn.name}`)
   },
   contentFrame: async () => ({
@@ -85,7 +84,11 @@ test('a paint disposes every handle, restores scroll, and copies the clip', asyn
       timeout: 5000,
       omitBackground: true
     }),
-    []
+    [
+      { image: 'aW1n', clip: contentBox },
+      { image: 'aW1n', clip: contentBox },
+      { image: 'aW1n', clip: contentBox }
+    ]
   )
   t.is(shots.length, 3)
   t.true(shots.every(opts => opts.omitBackground === true))
@@ -102,26 +105,38 @@ test('a paint disposes every handle, restores scroll, and copies the clip', asyn
   t.true(handles.slice(0, 3).every(handle => handle.asElement().disposed === 1))
 })
 
-test('a frame whose image is refused is returned for the capture', async t => {
-  const { page, bypass, handles } = createPage({
-    frames: [0],
-    screenshot: async () => 'aW1n'
+test('a frame that crosses the page edge is stamped on the visible part', async t => {
+  const shots = []
+  const { page, handles } = createPage({
+    frames: [0, 1, 2],
+    screenshot: async opts => {
+      shots.push(opts.clip)
+      return 'aW1n'
+    }
   })
-  handles[0].asElement().evaluate = async fn => {
-    if (fn.name === 'readContentBox') return contentBox
-    if (fn.name === 'scrollToFirstRow') return true
-    if (fn.name === 'showAsBackground') return false
-    throw new Error(`unexpected evaluate ${fn.name}`)
-  }
+  const boxes = [
+    { x: -19, y: 900, width: 20, height: 40 },
+    { x: -20, y: 900, width: 20, height: 40 },
+    { x: 4, y: -5, width: 6, height: 20 }
+  ]
+  handles.slice(0, 3).forEach((handle, index) => {
+    handle.asElement().evaluate = async fn => {
+      if (fn.name === 'readContentBox') return boxes[index]
+      if (fn.name === 'scrollToFirstRow') return true
+      throw new Error(`unexpected evaluate ${fn.name}`)
+    }
+  })
   t.deepEqual(
-    await paintOffscreenFrames(page, {
-      goto: createGoto(),
-      timeout: 5000,
-      omitBackground: false
-    }),
-    [{ image: 'aW1n', clip: contentBox }]
+    await paintOffscreenFrames(page, { goto: createGoto(), timeout: 5000, omitBackground: false }),
+    [
+      { image: 'aW1n', clip: { x: 0, y: 900, width: 1, height: 40 } },
+      { image: 'aW1n', clip: { x: 4, y: 0, width: 6, height: 15 } }
+    ]
   )
-  t.deepEqual(bypass, [])
+  t.deepEqual(shots, [
+    { x: 0, y: 900, width: 1, height: 40 },
+    { x: 4, y: 0, width: 6, height: 15 }
+  ])
 })
 
 test('a paint stops once the time budget is spent', async t => {
@@ -151,8 +166,16 @@ test('a paint does not run past five seconds', async t => {
       return 'aW1n'
     }
   })
-  await paintOffscreenFrames(page, { goto: createGoto(), timeout: 20000, omitBackground: false })
+  const goto = createGoto()
+  const timeouts = []
+  const run = goto.run
+  goto.run = options => {
+    timeouts.push(options.timeout)
+    return run(options)
+  }
+  await paintOffscreenFrames(page, { goto, timeout: 20000, omitBackground: false })
   t.is(shots, 2)
+  t.true(timeouts.length > 0 && timeouts.every(value => value <= 5000))
 })
 
 test('a frame that never paints does not spend the whole budget', async t => {
@@ -220,7 +243,7 @@ const pixel = async (png, x, y) => {
 test('a refused frame is drawn inside the capture at its scaled box', async t => {
   const page = await solid(20, 20, { r: 255, g: 255, b: 255 })
   const red = (await solid(4, 4, { r: 255, g: 0, b: 0 })).toString('base64')
-  const placed = await placeRefusedFrames(
+  const placed = await placeSnapshots(
     page,
     [{ image: red, clip: { x: 2, y: 3, width: 4, height: 4 } }],
     { dpr: 1, scale: 1 }
@@ -228,7 +251,7 @@ test('a refused frame is drawn inside the capture at its scaled box', async t =>
   t.deepEqual(await pixel(placed, 2, 3), [255, 0, 0])
   t.deepEqual(await pixel(placed, 1, 3), [255, 255, 255])
 
-  const cropped = await placeRefusedFrames(
+  const cropped = await placeSnapshots(
     page,
     [{ image: red, clip: { x: -2, y: 0, width: 4, height: 4 } }],
     { dpr: 1, scale: 1 }
@@ -236,7 +259,7 @@ test('a refused frame is drawn inside the capture at its scaled box', async t =>
   t.deepEqual(await pixel(cropped, 0, 0), [255, 0, 0])
   t.deepEqual(await pixel(cropped, 2, 0), [255, 255, 255])
 
-  const croppedTop = await placeRefusedFrames(
+  const croppedTop = await placeSnapshots(
     page,
     [{ image: red, clip: { x: 0, y: -2, width: 4, height: 4 } }],
     { dpr: 1, scale: 1 }
@@ -244,14 +267,14 @@ test('a refused frame is drawn inside the capture at its scaled box', async t =>
   t.deepEqual(await pixel(croppedTop, 0, 0), [255, 0, 0])
   t.deepEqual(await pixel(croppedTop, 0, 2), [255, 255, 255])
 
-  const missed = await placeRefusedFrames(
+  const missed = await placeSnapshots(
     page,
     [{ image: red, clip: { x: 20, y: 0, width: 4, height: 4 } }],
     { dpr: 1, scale: 1 }
   )
   t.is(missed, page)
 
-  const scaled = await placeRefusedFrames(
+  const scaled = await placeSnapshots(
     page,
     [{ image: red, clip: { x: 1, y: 1, width: 2, height: 2 } }],
     { dpr: 2, scale: 1 }
@@ -264,7 +287,7 @@ test('a refused frame is drawn inside the capture at its scaled box', async t =>
   t.deepEqual(await pixel(scaled, 6, 2), [255, 255, 255])
   t.deepEqual(await pixel(scaled, 2, 6), [255, 255, 255])
 
-  const shrunk = await placeRefusedFrames(
+  const shrunk = await placeSnapshots(
     page,
     [{ image: red, clip: { x: 4, y: 4, width: 4, height: 4 } }],
     { dpr: 1, scale: 0.5 }

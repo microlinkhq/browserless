@@ -178,7 +178,6 @@ test('a refused frame is placed with the same scale as the full page capture', a
     evaluate: async fn => {
       if (fn.name === 'readContentBox') return box
       if (fn.name === 'scrollToFirstRow') return true
-      if (fn.name === 'showAsBackground') return false
       throw new Error(`unexpected evaluate ${fn.name}`)
     },
     contentFrame: async () => ({
