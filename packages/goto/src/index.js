@@ -88,10 +88,13 @@ const routePageRequests = (page, onPageRequest) => {
   route.onPageRequest = onPageRequest
 }
 
-const abortTypesInterception = new WeakSet()
+const abortTypesGotos = new WeakMap()
+
+const countAbortTypesGoto = (page, change) =>
+  abortTypesGotos.set(page, (abortTypesGotos.get(page) ?? 0) + change)
 
 const keepsRequestInterception = page =>
-  abortTypesInterception.has(page) || adblock.isBlockingInPage(page) || pageRequestRoutes.has(page)
+  abortTypesGotos.get(page) > 0 || adblock.isBlockingInPage(page) || pageRequestRoutes.has(page)
 
 const releaseRequestInterception = page =>
   keepsRequestInterception(page) ? undefined : pReflect(page.setRequestInterception(false))
@@ -495,7 +498,7 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
       }
 
       page.on('request', abortTypesHandler)
-      abortTypesInterception.add(page)
+      countAbortTypesGoto(page, 1)
     }
 
     if (onPageRequest || abortTypesHandler) {
@@ -736,7 +739,7 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
     } finally {
       if (abortTypesHandler) {
         page.off('request', abortTypesHandler)
-        abortTypesInterception.delete(page)
+        countAbortTypesGoto(page, -1)
       }
       if (interceptionEnabledForAbortTypes) await releaseRequestInterception(page)
     }
