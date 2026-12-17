@@ -363,3 +363,29 @@ test('a translucent snapshot replaces the pixels under it', async t => {
   t.deepEqual(kept.slice(0, 3), [0, 0, 255])
   t.true(kept[3] < 160)
 })
+
+test('a jpeg keeps the page where the snapshot is transparent', async t => {
+  const base = await sharp({
+    create: { width: 32, height: 16, channels: 3, background: { r: 0, g: 0, b: 255 } }
+  })
+    .jpeg({ quality: 100 })
+    .toBuffer()
+  const red = await sharp({
+    create: { width: 16, height: 16, channels: 4, background: { r: 255, g: 0, b: 0, alpha: 1 } }
+  })
+    .png()
+    .toBuffer()
+  const overlay = await sharp({
+    create: { width: 32, height: 16, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } }
+  })
+    .composite([{ input: red, left: 0, top: 0 }])
+    .png()
+    .toBuffer()
+  const placed = await placeSnapshots(
+    base,
+    [{ image: overlay.toString('base64'), clip: { x: 0, y: 0, width: 32, height: 16 } }],
+    { dpr: 1, scale: 1, quality: 100 }
+  )
+  t.deepEqual(await pixel(placed, 4, 8), [254, 0, 0])
+  t.deepEqual(await pixel(placed, 24, 8), [0, 0, 254])
+})

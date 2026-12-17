@@ -162,22 +162,24 @@ const frameOverlay = async (frame, { dpr, scale, width, height }) => {
 }
 
 const placeSnapshots = async (shot, frames, { dpr, scale, quality }) => {
-  const { width, height, format } = await sharp(shot).metadata()
+  const { width, height, format, hasAlpha } = await sharp(shot).metadata()
   const overlays = []
   for (const frame of frames) {
     const overlay = await frameOverlay(frame, { dpr, scale, width, height })
     if (!overlay) continue
-    const hole = await sharp({
-      create: {
-        width: overlay.width,
-        height: overlay.height,
-        channels: 4,
-        background: { r: 0, g: 0, b: 0, alpha: 1 }
-      }
-    })
-      .png()
-      .toBuffer()
-    overlays.push({ input: hole, left: overlay.left, top: overlay.top, blend: 'dest-out' })
+    if (hasAlpha) {
+      const hole = await sharp({
+        create: {
+          width: overlay.width,
+          height: overlay.height,
+          channels: 4,
+          background: { r: 0, g: 0, b: 0, alpha: 1 }
+        }
+      })
+        .png()
+        .toBuffer()
+      overlays.push({ input: hole, left: overlay.left, top: overlay.top, blend: 'dest-out' })
+    }
     overlays.push({ input: overlay.input, left: overlay.left, top: overlay.top })
   }
   if (overlays.length === 0) return shot
