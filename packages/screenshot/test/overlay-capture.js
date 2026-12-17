@@ -86,3 +86,25 @@ test('a framed full page past the pixel budget draws the bar at the captured sca
   const height = Math.round(20000 * 2 * scale)
   t.deepEqual(size(meta), framed({ width, height, scale: (2 * width) / (1280 * 2) }))
 })
+
+test('a framed capture without a viewport draws the bar at 1x', async t => {
+  const browserless = await getBrowserContext(t)
+  const url = await runServer(t, ({ res }) => {
+    res.setHeader('content-type', 'text/html')
+    res.end(page())
+  })
+  const [raw, framedShot] = await browserless.withPage((browserPage, goto) => async () => {
+    await browserPage.setViewport(null)
+    const screenshot = createScreenshot({ goto })(browserPage)
+    const opts = { adblock: false, timeout: 10000, waitUntil: 'load' }
+    return [
+      await screenshot(url, opts),
+      await screenshot(url, { ...opts, overlay: { browser: 'light', background: '#c1c1c1' } })
+    ]
+  })()
+  const capture = await sharp(raw).metadata()
+  t.deepEqual(
+    size(await sharp(framedShot).metadata()),
+    framed({ width: capture.width, height: capture.height, scale: 1 })
+  )
+})
