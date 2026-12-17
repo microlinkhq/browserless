@@ -401,6 +401,55 @@ const pagesServer = (t, onImage = () => {}) =>
     res.end('<html><body><img src="/pixel.png"/><h1>ok</h1></body></html>')
   })
 
+const abortTypesAfterSetupThrows = test.macro(async (t, rejectedGoto) => {
+  const browserless = await getBrowserContext(t)
+  let imageRequests = 0
+  const url = await pagesServer(t, () => (imageRequests += 1))
+
+  const run = browserless.withPage((page, goto) => async () => {
+    const setupError = await goto(page, {
+      ...rejectedGoto(url),
+      abortTypes: ['image'],
+      adblock: false
+    }).then(
+      () => undefined,
+      error => error
+    )
+    const interception = new Map()
+    page.on('request', req => interception.set(req.url(), req.interceptResolutionState().action))
+    imageRequests = 0
+    await goto(page, { url, waitUntil: 'load', adblock: false })
+    return {
+      setupError: setupError?.message,
+      imagesLoaded: imageRequests,
+      documentInterception: interception.get(url)
+    }
+  })
+
+  const { setupError, imagesLoaded, documentInterception } = await run()
+  t.truthy(setupError)
+  t.is(imagesLoaded, 1)
+  t.is(documentInterception, 'disabled')
+})
+
+test(
+  'a goto with null headers stops aborting and intercepting after it rejects',
+  abortTypesAfterSetupThrows,
+  url => ({ url, headers: null })
+)
+
+test(
+  'a goto whose cookie header has no url to parse against stops aborting and intercepting after it rejects',
+  abortTypesAfterSetupThrows,
+  () => ({ html: '<p>no url</p>', headers: { cookie: 'session=1' } })
+)
+
+test(
+  'a goto with an unparseable cookie header stops aborting and intercepting after it rejects',
+  abortTypesAfterSetupThrows,
+  url => ({ url, headers: { cookie: '=;;' } })
+)
+
 test('abortTypes turns off request interception the caller enabled', async t => {
   const browserless = await getBrowserContext(t)
   const url = await pagesServer(t)
