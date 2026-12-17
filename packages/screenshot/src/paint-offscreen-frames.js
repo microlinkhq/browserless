@@ -98,11 +98,6 @@ const paintFrame = async (page, element, { bounded, omitBackground }) => {
   return shown ? null : { image, clip }
 }
 
-/**
- * Gives every cross-origin iframe outside the viewport a picture of itself as its
- * background, which is what a full page capture shows where Chromium left the
- * frame unrendered.
- */
 const paintOffscreenFrames = async (page, { goto, timeout, omitBackground }) => {
   const duration = timeSpan()
   const budget = Math.min(MAX_PAINT_MS, timeout)
@@ -118,7 +113,6 @@ const paintOffscreenFrames = async (page, { goto, timeout, omitBackground }) => 
 
   const refused = []
   try {
-    if (elements.length === 0) return []
     for (const element of elements) {
       if (remaining() <= 0) break
       const frame = await paintFrame(page, element, { bounded, omitBackground })

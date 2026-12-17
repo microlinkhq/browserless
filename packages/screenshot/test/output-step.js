@@ -150,6 +150,27 @@ const pixel = async (png, x, y) => {
   return [...data]
 }
 
+test('a paint that throws still returns the capture', async t => {
+  const { red } = await images()
+  const page = createPage({ screenshot: async () => red })
+  const evaluate = page.mainFrame().isolatedRealm().evaluate
+  page.mainFrame = () => ({
+    isolatedRealm: () => ({
+      evaluate,
+      evaluateHandle () {
+        throw new Error('paint failed')
+      }
+    })
+  })
+  const goto = createGoto({ action: ACTION_BUDGET })
+  const shot = await createScreenshot({ goto })(page)('https://example.com', {
+    codeScheme: false,
+    fullPage: true,
+    waitUntil: 'load'
+  })
+  t.deepEqual(shot, red)
+})
+
 test('a refused frame is placed with the same scale as the full page capture', async t => {
   const { red, white } = await images()
   const box = { x: 4, y: 0, width: 4, height: 4 }
