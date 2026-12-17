@@ -88,8 +88,16 @@ const routePageRequests = (page, onPageRequest) => {
   route.onPageRequest = onPageRequest
 }
 
+const abortTypesGotos = new WeakMap()
+
+const countAbortTypesGoto = (page, change) =>
+  abortTypesGotos.set(page, (abortTypesGotos.get(page) ?? 0) + change)
+
 const keepsRequestInterception = page =>
-  adblock.isBlockingInPage(page) || pageRequestRoutes.has(page)
+  abortTypesGotos.get(page) > 0 || adblock.isBlockingInPage(page) || pageRequestRoutes.has(page)
+
+const releaseRequestInterception = page =>
+  keepsRequestInterception(page) ? undefined : pReflect(page.setRequestInterception(false))
 
 const screenFor = (screen, params) =>
   screen && screen.width >= params.width ? screen : getScreen(params)
@@ -466,7 +474,14 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
     const abortTypesSet = abortTypes.length > 0 ? new Set(abortTypes) : null
 
     let abortTypesHandler
-    let interceptionEnabledForAbortTypes = false
+
+    const stopAbortTypes = () => {
+      if (!abortTypesHandler) return
+      page.off('request', abortTypesHandler)
+      abortTypesHandler = undefined
+      countAbortTypesGoto(page, -1)
+      return releaseRequestInterception(page)
+    }
 
     if (onPageRequest) routePageRequests(page, onPageRequest)
 
@@ -490,6 +505,7 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
       }
 
       page.on('request', abortTypesHandler)
+      countAbortTypesGoto(page, 1)
     }
 
     if (onPageRequest || abortTypesHandler) {
@@ -497,19 +513,16 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
         run({
           fn: page.setRequestInterception(true),
           debug: 'enableInterception'
-        }).then(result => {
-          if (result.isRejected) {
-            if (abortTypesHandler) page.off('request', abortTypesHandler)
-          } else if (abortTypesHandler) {
-            interceptionEnabledForAbortTypes = true
-          }
-          return result
+        }).then(({ isRejected }) => {
+          if (isRejected) return stopAbortTypes()
         })
       )
     }
 
     if (withAdblock) {
-      const { autoconsent, engine } = adblock.enableBlockingInPage(page, actionTimeout)
+      const { autoconsent, engine } = adblock.enableBlockingInPage(page, actionTimeout, () =>
+        releaseRequestInterception(page)
+      )
       prePromises.push(
         run({ fn: autoconsent, timeout: actionTimeout, debug: 'autoconsent:setup' }),
         run({ fn: engine, timeout: actionTimeout, debug: 'adblock' })
@@ -726,10 +739,7 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
 
       return { response, device, error }
     } finally {
-      if (abortTypesHandler) page.off('request', abortTypesHandler)
-      if (interceptionEnabledForAbortTypes && !keepsRequestInterception(page)) {
-        await pReflect(page.setRequestInterception(false))
-      }
+      await stopAbortTypes()
     }
   }
 
