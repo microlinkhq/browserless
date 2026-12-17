@@ -107,36 +107,46 @@ test('a paint disposes every handle, restores scroll, and copies the clip', asyn
 
 test('a frame that crosses the page edge is stamped on the visible part', async t => {
   const shots = []
+  const cases = [
+    {
+      box: { x: -19, y: 900, width: 20, height: 40 },
+      clip: { x: 0, y: 900, width: 1, height: 40 }
+    },
+    { box: { x: -20, y: 900, width: 20, height: 40 } },
+    { box: { x: 4, y: -5, width: 6, height: 20 }, clip: { x: 4, y: 0, width: 6, height: 15 } },
+    { box: { x: 8, y: 10, width: 0, height: 4 } },
+    { box: { x: 8, y: 10, width: 4, height: 0 } },
+    { box: { x: 8, y: 10, width: 1, height: 1 }, clip: { x: 8, y: 10, width: 1, height: 1 } },
+    { box: { x: 4, y: -20, width: 6, height: 20 } },
+    { box: { x: 4, y: -0.5, width: 2, height: 1.5 }, clip: { x: 4, y: 0, width: 2, height: 1 } },
+    { box: { x: 12, y: 10, width: 4, height: 4 }, dropSecondRead: true }
+  ]
   const { page, handles } = createPage({
-    frames: [0, 1, 2],
+    frames: cases.map((_, index) => index),
     screenshot: async opts => {
       shots.push(opts.clip)
       return 'aW1n'
     }
   })
-  const boxes = [
-    { x: -19, y: 900, width: 20, height: 40 },
-    { x: -20, y: 900, width: 20, height: 40 },
-    { x: 4, y: -5, width: 6, height: 20 }
-  ]
-  handles.slice(0, 3).forEach((handle, index) => {
+  handles.slice(0, cases.length).forEach((handle, index) => {
+    const item = cases[index]
+    let reads = 0
     handle.asElement().evaluate = async fn => {
-      if (fn.name === 'readContentBox') return boxes[index]
+      if (fn.name === 'readContentBox') {
+        reads += 1
+        if (item.dropSecondRead && reads > 1) return null
+        return item.box
+      }
       if (fn.name === 'scrollToFirstRow') return true
       throw new Error(`unexpected evaluate ${fn.name}`)
     }
   })
+  const clips = cases.filter(item => item.clip).map(item => item.clip)
   t.deepEqual(
     await paintOffscreenFrames(page, { goto: createGoto(), timeout: 5000, omitBackground: false }),
-    [
-      { image: 'aW1n', clip: { x: 0, y: 900, width: 1, height: 40 } },
-      { image: 'aW1n', clip: { x: 4, y: 0, width: 6, height: 15 } }
-    ]
+    clips.map(clip => ({ image: 'aW1n', clip }))
   )
-  t.deepEqual(shots, [
-    { x: 0, y: 900, width: 1, height: 40 },
-    { x: 4, y: 0, width: 6, height: 15 }
-  ])
+  t.deepEqual(shots, clips)
 })
 
 test('a paint stops once the time budget is spent', async t => {

@@ -7,6 +7,15 @@ const { default: test } = require('ava')
 const createScreenshot = require('..')
 const { findOffscreenFrames } = require('../src/paint-offscreen-frames')
 
+const frameIds = async page => {
+  const handle = await page.evaluateHandle(findOffscreenFrames)
+  try {
+    return await page.evaluate(list => list.map(el => el.id), handle)
+  } finally {
+    await handle.dispose()
+  }
+}
+
 const VIEWPORT = { width: 800, height: 600, deviceScaleFactor: 1 }
 const BORDER = 10
 const FRAME_WIDTH = 300
@@ -153,13 +162,14 @@ test('a frame clipped by its container does not cost the others their paint', as
 })
 
 test('a same-origin iframe below the viewport is the frame itself', async t => {
-  const { png, scrollY, backgrounds } = await shoot(
+  const { png, scrollY, backgrounds, extra } = await shoot(
     t,
     src => `<div style="height:${GAP}px"></div>${frameTag({ src, height: 100 })}`,
     { waitUntil: 'load' },
-    { sameOrigin: true }
+    { sameOrigin: true, inspect: frameIds }
   )
   t.is(scrollY, 0)
+  t.deepEqual(extra, [])
   t.deepEqual(backgrounds, [false])
   t.deepEqual(await pixelAt(png, BORDER + 1, GAP + BORDER + 1), RED)
 })
@@ -206,18 +216,20 @@ test('a frame that starts on the viewport edge is painted', async t => {
 })
 
 test('hidden, transparent, and hairline frames are not painted', async t => {
-  const { png, backgrounds } = await shoot(
+  const { png, backgrounds, extra } = await shoot(
     t,
     src =>
       `<div style="height:${GAP}px"></div>` +
-      frameTag({ src, height: 40, style: 'opacity:0' }) +
-      frameTag({ src, height: 40, style: 'visibility:hidden' }) +
-      frameTag({ src, height: 20, width: 1, border: 0 }) +
-      frameTag({ src, height: 20, width: 2, border: 0 }) +
-      frameTag({ src, height: 80 }),
-    { waitUntil: 'load' }
+      frameTag({ src, id: 'fade', height: 40, style: 'opacity:0' }) +
+      frameTag({ src, id: 'hidden', height: 40, style: 'visibility:hidden' }) +
+      frameTag({ src, id: 'thin', height: 20, width: 1, border: 0 }) +
+      frameTag({ src, id: 'narrow', height: 20, width: 2, border: 0 }) +
+      frameTag({ src, id: 'body', height: 80 }),
+    { waitUntil: 'load' },
+    { inspect: frameIds }
   )
   t.deepEqual(backgrounds, [false, false, false, false, false])
+  t.deepEqual(extra, ['narrow', 'body'])
   const width1Top = GAP + (40 + BORDER * 2) * 2
   t.notDeepEqual(await pixelAt(png, 0, width1Top + 10), RED)
   const width2Top = width1Top + 20
@@ -243,29 +255,47 @@ test('a frame is painted only when its box crosses the viewport', async t => {
           })
         )
         .join('') +
+      frameTag({
+        src,
+        id: 'past-bottom',
+        height: 2,
+        width: 20,
+        border: 0,
+        style: 'position:absolute;left:40px;top:0'
+      }) +
+      frameTag({
+        src,
+        id: 'on-bottom',
+        height: 2,
+        width: 20,
+        border: 0,
+        style: 'position:absolute;left:80px;top:0'
+      }) +
+      frameTag({
+        src,
+        id: 'hair',
+        height: 1,
+        width: 20,
+        border: 0,
+        style: 'position:absolute;left:120px;top:900px'
+      }) +
       `<script>
         const width = window.innerWidth
+        const height = window.innerHeight
         const place = (id, left) => { document.getElementById(id).style.left = left + 'px' }
         const box = document.getElementById('off-left')
         place('off-left', -box.offsetWidth)
         place('just-left', -box.offsetWidth + 1)
         place('off-right', width)
         place('just-right', width - 1)
+        document.getElementById('past-bottom').style.top = (height - 1) + 'px'
+        document.getElementById('on-bottom').style.top = (height - 2) + 'px'
       </script>`,
     { waitUntil: 'load' },
-    {
-      inspect: async page => {
-        const handle = await page.evaluateHandle(findOffscreenFrames)
-        try {
-          return await page.evaluate(list => list.map(el => el.id), handle)
-        } finally {
-          await handle.dispose()
-        }
-      }
-    }
+    { inspect: frameIds }
   )
-  t.deepEqual(backgrounds, [false, false, false, false])
-  t.deepEqual(extra, ['just-left', 'off-right', 'just-right'])
+  t.deepEqual(backgrounds, [false, false, false, false, false, false, false])
+  t.deepEqual(extra, ['just-left', 'off-right', 'just-right', 'past-bottom'])
   t.deepEqual(await pixelAt(png, 0, 910), RED)
   t.deepEqual(await pixelAt(png, 1, 910), WHITE)
   t.deepEqual(await pixelAt(png, innerWidth - 1, 910), RED)

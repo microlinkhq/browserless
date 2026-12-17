@@ -169,6 +169,7 @@ test('a paint that throws still returns the capture', async t => {
     waitUntil: 'load'
   })
   t.deepEqual(shot, red)
+  t.is(page.evaluated.filter(name => name === 'readDocumentScrollSize').length, 1)
 })
 
 test('a refused frame is placed with the same scale as the full page capture', async t => {
@@ -214,4 +215,72 @@ test('a refused frame is placed with the same scale as the full page capture', a
   })
   t.deepEqual(await pixel(shot, 2, 0), [255, 0, 0])
   t.deepEqual(await pixel(shot, 4, 0), [255, 255, 255])
+})
+
+test('a snapshot stays at scale 1 when the document size is missing', async t => {
+  const { red, white } = await images()
+  const box = { x: 4, y: 0, width: 4, height: 4 }
+  const element = {
+    evaluate: async fn => {
+      if (fn.name === 'readContentBox') return box
+      if (fn.name === 'scrollToFirstRow') return true
+      throw new Error(`unexpected evaluate ${fn.name}`)
+    },
+    contentFrame: async () => ({
+      isolatedRealm: () => ({
+        evaluate: async fn => fn.name === 'nextPaint'
+      })
+    })
+  }
+  const page = createPage({
+    screenshot: async opts => (opts.encoding === 'base64' ? red.toString('base64') : white)
+  })
+  const evaluate = page.mainFrame().isolatedRealm().evaluate
+  page.mainFrame = () => ({
+    isolatedRealm: () => ({
+      evaluate,
+      evaluateHandle: async () => ({
+        getProperties: async () =>
+          new Map([['0', { asElement: () => element, dispose: async () => {} }]]),
+        dispose: async () => {}
+      })
+    })
+  })
+  const goto = createGoto({ action: ACTION_BUDGET })
+  const shot = await createScreenshot({ goto })(page)('https://example.com', {
+    codeScheme: false,
+    fullPage: true,
+    waitUntil: 'load'
+  })
+  t.deepEqual(await pixel(shot, 4, 0), [255, 0, 0])
+  t.deepEqual(await pixel(shot, 2, 0), [255, 255, 255])
+})
+
+test('offscreen paint uses the post-navigation budget', async t => {
+  const page = createPage()
+  const goto = createGoto({ action: ACTION_BUDGET })
+  const timeouts = []
+  const run = goto.run
+  let painting = false
+  const evaluate = page.mainFrame().isolatedRealm().evaluate
+  page.mainFrame = () => ({
+    isolatedRealm: () => ({
+      evaluate,
+      evaluateHandle: async () => {
+        painting = true
+        return { getProperties: async () => new Map(), dispose: async () => {} }
+      }
+    })
+  })
+  goto.run = options => {
+    if (painting) timeouts.push(options.timeout)
+    return run(options)
+  }
+  await createScreenshot({ goto })(page)('https://example.com', {
+    codeScheme: false,
+    fullPage: true,
+    timeout: 20000,
+    waitUntil: 'load'
+  })
+  t.true(timeouts.length > 0 && timeouts.every(value => value <= ACTION_BUDGET))
 })
