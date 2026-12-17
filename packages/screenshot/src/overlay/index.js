@@ -44,8 +44,10 @@ const BROWSER_THEMES = {
 
 const MIN_ENCODER_QUALITY = 1
 
-const outputFormat = ({ type, path }) =>
-  (type ?? (path ? extname(path).slice(1) : 'png')).toLowerCase()
+const outputFormat = ({ type, path }) => {
+  const extension = extname(path ?? '').slice(1)
+  return (type ?? (extension || 'png')).toLowerCase()
+}
 
 const encoderQuality = quality => {
   if (quality === undefined) return undefined

@@ -1,6 +1,6 @@
 'use strict'
 
-const { rm } = require('node:fs/promises')
+const { readFile, rm } = require('node:fs/promises')
 const { tmpdir } = require('node:os')
 const { join } = require('node:path')
 const { default: test } = require('ava')
@@ -73,6 +73,14 @@ test('a webp overlay quality of 0 encodes at the encoder floor', async t => {
   const floor = await encode(shot, { quality: 0, type: 'webp' })
   t.true(isWebp(floor))
   t.deepEqual(floor, await encode(shot, { quality: 1, type: 'webp' }))
+})
+
+test('an overlay path with no extension is a png file', async t => {
+  const filepath = join(tmpdir(), `overlay-encode-${process.pid}`)
+  t.teardown(() => rm(filepath, { force: true }))
+  const info = await encode(await screenshot(), { path: filepath })
+  t.is(info.format, 'png')
+  t.deepEqual((await readFile(filepath)).subarray(0, 4), Buffer.from([0x89, 0x50, 0x4e, 0x47]))
 })
 
 test('a .WEBP overlay path past the side limit fails with EIMAGESIZE', async t => {
