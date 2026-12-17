@@ -161,6 +161,25 @@ test('a frame clipped by its container does not cost the others their paint', as
   t.deepEqual(await pixelAt(png, 100, GAP + 8 * 50 + BORDER + 50), RED)
 })
 
+test('a cross-origin iframe in an open shadow root below the viewport is painted', async t => {
+  const { png, backgrounds } = await shoot(
+    t,
+    src =>
+      `<div style="height:${GAP}px"></div><div id="host"></div><script>
+        const root = document.getElementById('host').attachShadow({ mode: 'open' })
+        const frame = document.createElement('iframe')
+        frame.src = '${src}'
+        frame.style.cssText = 'display:block;border:${BORDER}px solid ${color(
+        GREEN
+      )};width:${FRAME_WIDTH}px;height:80px'
+        root.appendChild(frame)
+      </script>`,
+    { waitUntil: 'load' }
+  )
+  t.deepEqual(backgrounds, [])
+  t.deepEqual(await pixelAt(png, BORDER + 1, GAP + BORDER + 1), RED)
+})
+
 test('a same-origin iframe below the viewport is the frame itself', async t => {
   const { png, scrollY, backgrounds, extra } = await shoot(
     t,

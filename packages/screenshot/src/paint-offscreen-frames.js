@@ -11,8 +11,15 @@ const MAX_FRAME_PAINT_MS = 1000
 
 // Chromium does not render the part of a cross-origin iframe that falls
 // outside the viewport, and a full page capture does not count as inside it.
-const findOffscreenFrames = () =>
-  Array.from(document.querySelectorAll('iframe')).filter(el => {
+const findOffscreenFrames = () => {
+  const collectIframes = root => {
+    const frames = Array.from(root.querySelectorAll('iframe'))
+    for (const el of root.querySelectorAll('*')) {
+      if (el.shadowRoot) frames.push(...collectIframes(el.shadowRoot))
+    }
+    return frames
+  }
+  return collectIframes(document).filter(el => {
     if (el.contentDocument !== null) return false
     const { right, bottom, width, height } = el.getBoundingClientRect()
     return (
@@ -23,6 +30,7 @@ const findOffscreenFrames = () =>
       el.checkVisibility({ opacityProperty: true, visibilityProperty: true })
     )
   })
+}
 
 const readContentBox = el => {
   const { top, left, width, height } = el.getBoundingClientRect()
