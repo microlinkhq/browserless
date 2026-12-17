@@ -50,7 +50,7 @@ const outputFormat = ({ type, path }) => {
 }
 
 const encoderQuality = quality => {
-  if (quality === undefined) return undefined
+  if (quality === undefined || quality === null) return undefined
   const rounded = Math.round(quality)
   if (rounded < MIN_ENCODER_QUALITY) return MIN_ENCODER_QUALITY
   return rounded

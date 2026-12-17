@@ -36,11 +36,11 @@ const encode = (shot, opts) =>
 const isWebp = buf =>
   buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP'
 
-test('a null overlay quality encodes at the encoder floor', async t => {
+test('a null overlay quality is omitted', async t => {
   const shot = await screenshot()
   t.deepEqual(
     await encode(shot, { quality: null, type: 'jpeg' }),
-    await encode(shot, { quality: 1, type: 'jpeg' })
+    await encode(shot, { type: 'jpeg' })
   )
 })
 
