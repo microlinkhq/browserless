@@ -28,20 +28,19 @@ const colorFill = (background, { width, height }) =>
     { width: `${width}px`, height: `${height}px` }
   )
 
-const compose = async ({ background = 'transparent', canvas, frame, screenshot, left, top }) => {
+const compose = async ({ background, canvas, frame, screenshot, left, top }) => {
   const framing = frame ? frame.markup({ left, top }) : {}
   const shot = { input: screenshot, left, top: top + (frame ? frame.barHeight : 0) }
 
   if (!isHttpUrl(background)) {
-    const body = colorFill(background, canvas) + (framing.body ?? '')
+    const body = colorFill(background || 'transparent', canvas) + (framing.body ?? '')
     return sharp(svgDocument(canvas, { defs: framing.defs, body })).composite([shot])
   }
 
-  const image = sharp(await got(background).buffer()).resize(canvas.width, canvas.height, {
-    fit: 'cover'
-  })
   const layers = frame ? [{ input: svgDocument(canvas, framing) }, shot] : [shot]
-  return sharp(await image.toBuffer()).composite(layers)
+  return sharp(await got(background).buffer())
+    .resize(canvas.width, canvas.height, { fit: 'cover' })
+    .composite(layers)
 }
 
 const layout = ({ width, height, margin }) => {

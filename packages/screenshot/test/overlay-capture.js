@@ -62,3 +62,8 @@ test('a framed element capture fits the element', async t => {
   const meta = await shoot(t, { viewport, element: '#card' })
   t.deepEqual(size(meta), framed({ width: 600, height: 200, scale: 2 }))
 })
+
+test('a framed capture at deviceScaleFactor 0 draws the bar at the rendered scale', async t => {
+  const viewport = { width: 1024, height: 640, deviceScaleFactor: 0 }
+  t.deepEqual(size(await shoot(t, { viewport })), framed({ width: 1024, height: 640, scale: 1 }))
+})

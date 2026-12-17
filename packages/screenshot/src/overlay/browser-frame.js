@@ -40,7 +40,6 @@ const LIGHTS = [
 const LIGHT_RADIUS = 6
 const LIGHTS_END = 72
 const TOOLBAR_LEFT = { back: 78, forward: 104, sidebar: 140, end: 177 }
-const TOOLBAR_RIGHT_WIDTH = NEW_TAB_WIDTH + NEW_TAB_GAP + BUTTON_WIDTH + BUTTON_GAP + BUTTON_WIDTH
 const MIN_TOOLBAR_WIDTH = 560
 const ADDRESS_BAR_SHARE = 0.4
 const SHADOW = { blur: 20, offsetY: 16, opacity: 0.35, stops: 9 }
@@ -88,12 +87,12 @@ const rightToolbar = (width, colors) => {
 }
 
 const addressBar = (width, colors, hasToolbar) => {
-  const left = hasToolbar ? TOOLBAR_LEFT.end + GAP : LIGHTS_END + GAP / 2
-  const right = width - (hasToolbar ? TOOLBAR_RIGHT_WIDTH + GAP : GAP)
-  const available = Math.max(right - left, 0)
-  const barWidth = hasToolbar ? Math.min(width * ADDRESS_BAR_SHARE, available) : available
-  const x = Math.min(Math.max(width / 2 - barWidth / 2, left), right - barWidth)
-  return control(x, barWidth, colors)
+  if (!hasToolbar) {
+    const left = LIGHTS_END + GAP / 2
+    return control(left, Math.max(width - GAP - left, 0), colors)
+  }
+  const barWidth = width * ADDRESS_BAR_SHARE
+  return control(Math.max((width - barWidth) / 2, TOOLBAR_LEFT.end + GAP), barWidth, colors)
 }
 
 const titleBar = (width, colors) => {

@@ -4,6 +4,7 @@ const { runServer } = require('@browserless/test')
 const { default: test } = require('ava')
 const sharp = require('sharp')
 
+const browserFrame = require('../src/overlay/browser-frame')
 const overlay = require('../src/overlay')
 
 const SHOT_COLOR = { r: 200, g: 40, b: 40 }
@@ -144,6 +145,11 @@ test('a background image smaller than the canvas covers it', async t => {
   )
   t.true(near(at(1, 1), { r: 20, g: 160, b: 60 }))
   t.true(near(at(info.width - 2, info.height - 2), { r: 20, g: 160, b: 60 }))
+  t.true(
+    near(at(expected.left + RED_LIGHT.x * 2, expected.top + RED_LIGHT.y * 2), RED_LIGHT.color, 24),
+    'the frame is drawn over the image'
+  )
+  t.true(near(at(expected.left + 1, expected.top + expected.barHeight + 1), SHOT_COLOR))
 })
 
 test('a frame narrower than its window controls keeps them inside the window', async t => {
@@ -169,4 +175,120 @@ test('an unknown browser theme frames nothing', async t => {
   const out = await overlay(await solid(1280, 800), { browser: 'safari', background: BACKGROUND })
   const { info } = await pixelReader(out)
   t.deepEqual({ width: info.width, height: info.height }, { width: 1408, height: 960 })
+})
+
+const DARK = { control: { r: 0x62, g: 0x62, b: 0x63 }, newTab: { r: 0x23, g: 0x23, b: 0x26 } }
+
+const darkFrame = async (width, opts) => {
+  const out = await overlay(await solid(width, 100), {
+    browser: 'dark',
+    background: BACKGROUND,
+    deviceScaleFactor: 1,
+    ...opts
+  })
+  const { left, top } = framedLayout({ width, height: 100, scale: 1 })
+  const { at } = await pixelReader(out)
+  return { at: (x, y) => at(left + x, top + y) }
+}
+
+const isControl = pixel => near(pixel, DARK.control, 6)
+
+test('a frame 560 CSS pixels wide draws the toolbar buttons', async t => {
+  const { at } = await darkFrame(560)
+  t.false(isControl(at(134, 18)), 'the gap between forward and sidebar shows the bar')
+  t.true(near(at(560 - 6, 25), DARK.newTab, 6), 'the new tab button is drawn')
+})
+
+test('a frame 559 CSS pixels wide drops the toolbar for the address bar', async t => {
+  const { at } = await darkFrame(559)
+  t.true(isControl(at(134, 18)), 'the address bar starts next to the window controls')
+  t.true(isControl(at(559 - 16, 18)), 'the address bar reaches the right gap')
+  t.false(isControl(at(559 - 8, 18)), 'the address bar stops before the edge')
+  t.false(near(at(559 - 6, 25), DARK.newTab, 6), 'the new tab button is dropped')
+})
+
+test('a wide frame centers an address bar 40% of its width', async t => {
+  const { at } = await darkFrame(1280)
+  t.false(isControl(at(380, 18)))
+  t.true(isControl(at(388, 18)))
+  t.true(isControl(at(892, 18)))
+  t.false(isControl(at(900, 18)))
+})
+
+test('a frame near the toolbar width keeps the address bar clear of the left buttons', async t => {
+  const { at } = await darkFrame(600)
+  t.false(isControl(at(185, 18)))
+  t.true(isControl(at(193, 18)))
+  t.true(isControl(at(425, 18)))
+  t.false(isControl(at(433, 18)))
+})
+
+test('a frame without a deviceScaleFactor draws the bar at 1x', async t => {
+  const out = await overlay(await solid(1280, 800), { browser: 'dark', margin: 0 })
+  const { info } = await pixelReader(out)
+  t.deepEqual(
+    { width: info.width, height: info.height },
+    { width: 1280, height: 800 + BAR_CSS_HEIGHT }
+  )
+})
+
+for (const margin of ['50%', '0.5', 0.5]) {
+  test(`a margin of ${JSON.stringify(margin)} is a ratio of the framed capture`, async t => {
+    const out = await overlay(await solid(1280, 800), {
+      browser: 'dark',
+      background: BACKGROUND,
+      margin,
+      deviceScaleFactor: 1
+    })
+    const { info } = await pixelReader(out)
+    const expected = framedLayout({ width: 1280, height: 800, scale: 1, margin: 0.5 })
+    t.deepEqual(
+      { width: info.width, height: info.height },
+      { width: expected.width, height: expected.height }
+    )
+  })
+}
+
+test('a gradient background is drawn as a gradient', async t => {
+  const out = await overlay(await solid(200, 100), {
+    background: 'linear-gradient(90deg, #ff0000 0%, #0000ff 100%)'
+  })
+  const { info, at } = await pixelReader(out)
+  t.true(near(at(1, info.height / 2), { r: 255, g: 0, b: 0 }, 24))
+  t.true(near(at(info.width - 2, info.height / 2), { r: 0, g: 0, b: 255 }, 24))
+})
+
+for (const background of ['', null, undefined]) {
+  test(`a ${JSON.stringify(background) ?? 'missing'} background is transparent`, async t => {
+    const out = await overlay(await solid(200, 100), { background })
+    const { data, info } = await sharp(out).raw().toBuffer({ resolveWithObject: true })
+    t.is(info.channels, 4)
+    t.is(data[3], 0)
+  })
+}
+
+test('a background image without a browser theme centers the capture', async t => {
+  const image = await solid(64, 64, { r: 20, g: 160, b: 60 })
+  const url = await runServer(t, ({ res }) => {
+    res.setHeader('content-type', 'image/png')
+    res.end(image)
+  })
+  const out = await overlay(await solid(1000, 500), { background: url })
+  const { info, at } = await pixelReader(out)
+  t.deepEqual({ width: info.width, height: info.height }, { width: 1100, height: 600 })
+  t.true(near(at(49, 300), { r: 20, g: 160, b: 60 }))
+  t.true(near(at(51, 51), SHOT_COLOR))
+})
+
+test('a frame never draws a negative size, however small the window', t => {
+  const negativeSize = /(?:width|height|r)="-/
+  for (let width = 1; width <= 120; width++) {
+    for (const height of [1, 10, 60]) {
+      const { defs, body } = browserFrame('dark', { width, height, scale: 1 }).markup({
+        left: 0,
+        top: 0
+      })
+      t.false(negativeSize.test(defs + body), `${width}x${height}`)
+    }
+  }
 })

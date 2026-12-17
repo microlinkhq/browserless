@@ -541,7 +541,7 @@ module.exports = ({ goto, ...gotoOpts }) => {
             : await overlay(screenshot, {
               ...opts,
               ...overlayOpts,
-              deviceScaleFactor: page.viewport()?.deviceScaleFactor
+              deviceScaleFactor: deviceScaleFactor(page)
             })
         return encodeScreenshot(image, encoding)
       }
