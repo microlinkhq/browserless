@@ -60,17 +60,11 @@ const findOffscreenFrames = () => {
     while (node && node.nodeType === 1) {
       if (window.getComputedStyle(node).position === 'fixed') {
         let ancestor = nextNode(node)
-        let block = null
         while (ancestor && ancestor.nodeType === 1) {
-          if (containingBlock(window.getComputedStyle(ancestor))) {
-            block = ancestor
-            break
-          }
+          if (containingBlock(window.getComputedStyle(ancestor))) return true
           ancestor = nextNode(ancestor)
         }
-        if (!block) return false
-        node = block
-        continue
+        return false
       }
       node = nextNode(node)
       if (!node) return true
@@ -79,7 +73,9 @@ const findOffscreenFrames = () => {
   }
   const pinned = el => {
     for (let node = el; node && node.nodeType === 1; node = nextNode(node)) {
-      if (window.getComputedStyle(node).position === 'fixed' && !movesWithDocument(node)) { return true }
+      if (window.getComputedStyle(node).position === 'fixed' && !movesWithDocument(node)) {
+        return true
+      }
     }
     return false
   }
