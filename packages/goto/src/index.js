@@ -485,159 +485,162 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
 
     if (onPageRequest) routePageRequests(page, onPageRequest)
 
-    if (abortTypes.length > 0) {
-      abortTypesHandler = req => {
-        if (req.isInterceptResolutionHandled()) return
-        const resourceType = req.resourceType()
-        const url = truncate(req.url())
+    try {
+      if (abortTypes.length > 0) {
+        abortTypesHandler = req => {
+          if (req.isInterceptResolutionHandled()) return
+          const resourceType = req.resourceType()
+          const url = truncate(req.url())
 
-        if (!abortTypesSet.has(resourceType)) {
-          debug.continue({ url, resourceType })
-          return req.continue(req.continueRequestOverrides(), DEFAULT_INTERCEPT_RESOLUTION_PRIORITY)
-        }
-        if (stubStylesheets && resourceType === 'stylesheet') {
-          debug.stub({ url, resourceType })
-          return req.respond(emptyStylesheet(req), DEFAULT_INTERCEPT_RESOLUTION_PRIORITY)
+          if (!abortTypesSet.has(resourceType)) {
+            debug.continue({ url, resourceType })
+            return req.continue(
+              req.continueRequestOverrides(),
+              DEFAULT_INTERCEPT_RESOLUTION_PRIORITY
+            )
+          }
+          if (stubStylesheets && resourceType === 'stylesheet') {
+            debug.stub({ url, resourceType })
+            return req.respond(emptyStylesheet(req), DEFAULT_INTERCEPT_RESOLUTION_PRIORITY)
+          }
+
+          debug.abort({ url, resourceType })
+          return req.abort('blockedbyclient', DEFAULT_INTERCEPT_RESOLUTION_PRIORITY)
         }
 
-        debug.abort({ url, resourceType })
-        return req.abort('blockedbyclient', DEFAULT_INTERCEPT_RESOLUTION_PRIORITY)
+        page.on('request', abortTypesHandler)
+        countAbortTypesGoto(page, 1)
       }
 
-      page.on('request', abortTypesHandler)
-      countAbortTypesGoto(page, 1)
-    }
+      if (onPageRequest || abortTypesHandler) {
+        prePromises.push(
+          run({
+            fn: page.setRequestInterception(true),
+            debug: 'enableInterception'
+          }).then(({ isRejected }) => {
+            if (isRejected) return stopAbortTypes()
+          })
+        )
+      }
 
-    if (onPageRequest || abortTypesHandler) {
+      if (withAdblock) {
+        const { autoconsent, engine } = adblock.enableBlockingInPage(page, actionTimeout, () =>
+          releaseRequestInterception(page)
+        )
+        prePromises.push(
+          run({ fn: autoconsent, timeout: actionTimeout, debug: 'autoconsent:setup' }),
+          run({ fn: engine, timeout: actionTimeout, debug: 'adblock' })
+        )
+        prePromises.push(
+          run({
+            fn: dismiss.setup(page),
+            timeout: actionTimeout,
+            debug: 'dismiss:setup'
+          })
+        )
+      }
+
+      if (javascript === false) {
+        prePromises.push(
+          run({
+            fn: page.setJavaScriptEnabled(false),
+            timeout: actionTimeout,
+            debug: { javascript }
+          })
+        )
+      }
+
       prePromises.push(
         run({
-          fn: page.setRequestInterception(true),
-          debug: 'enableInterception'
-        }).then(({ isRejected }) => {
-          if (isRejected) return stopAbortTypes()
-        })
-      )
-    }
-
-    if (withAdblock) {
-      const { autoconsent, engine } = adblock.enableBlockingInPage(page, actionTimeout, () =>
-        releaseRequestInterception(page)
-      )
-      prePromises.push(
-        run({ fn: autoconsent, timeout: actionTimeout, debug: 'autoconsent:setup' }),
-        run({ fn: engine, timeout: actionTimeout, debug: 'adblock' })
-      )
-      prePromises.push(
-        run({
-          fn: dismiss.setup(page),
+          fn: permissions.setNotifications(page, notifications),
           timeout: actionTimeout,
-          debug: 'dismiss:setup'
+          debug: { notifications }
         })
       )
-    }
 
-    if (javascript === false) {
-      prePromises.push(
-        run({
-          fn: page.setJavaScriptEnabled(false),
-          timeout: actionTimeout,
-          debug: { javascript }
-        })
-      )
-    }
+      const deviceArgs = {
+        headers: rawHeaders,
+        device: args.device ?? defaultDevice,
+        viewport: args.viewport
+      }
 
-    prePromises.push(
-      run({
-        fn: permissions.setNotifications(page, notifications),
-        timeout: actionTimeout,
-        debug: { notifications }
+      const unsyncedDevice = getDevice(deviceArgs)
+      const chromeVersion = await chromeVersionFor(page, {
+        deviceUserAgent: unsyncedDevice.userAgent,
+        ownUserAgent: rawHeaders['user-agent'],
+        actionTimeout
       })
-    )
 
-    const deviceArgs = {
-      headers: rawHeaders,
-      device: args.device ?? defaultDevice,
-      viewport: args.viewport
-    }
+      const device = chromeVersion ? getDevice(deviceArgs, { chromeVersion }) : unsyncedDevice
 
-    const unsyncedDevice = getDevice(deviceArgs)
-    const chromeVersion = await chromeVersionFor(page, {
-      deviceUserAgent: unsyncedDevice.userAgent,
-      ownUserAgent: rawHeaders['user-agent'],
-      actionTimeout
-    })
+      if (!isEmpty(device.viewport)) {
+        prePromises.push(
+          run({
+            fn: applyViewport(page, device.viewport),
+            timeout: actionTimeout,
+            debug: 'viewport'
+          })
+        )
+      }
 
-    const device = chromeVersion ? getDevice(deviceArgs, { chromeVersion }) : unsyncedDevice
+      const headers = splitHeaders(rawHeaders, device.userAgent)
 
-    if (!isEmpty(device.viewport)) {
-      prePromises.push(
-        run({
-          fn: applyViewport(page, device.viewport),
-          timeout: actionTimeout,
-          debug: 'viewport'
-        })
-      )
-    }
+      if (headers.cookie) {
+        const cookies = parseCookies(url, headers.cookie)
+        prePromises.push(
+          run({
+            fn: page.setCookie(...cookies),
+            timeout: actionTimeout,
+            debug: ['cookies', ...cookies.map(({ name }) => name)]
+          })
+        )
+      }
 
-    const headers = splitHeaders(rawHeaders, device.userAgent)
+      if (headers.userAgent) {
+        prePromises.push(
+          run({
+            fn: page.setUserAgent({
+              userAgent: headers.userAgent,
+              ...getClientHints(headers.userAgent, chromeVersion)
+            }),
+            timeout: actionTimeout,
+            debug: { 'user-agent': headers.userAgent }
+          })
+        )
+      }
 
-    if (headers.cookie) {
-      const cookies = parseCookies(url, headers.cookie)
-      prePromises.push(
-        run({
-          fn: page.setCookie(...cookies),
-          timeout: actionTimeout,
-          debug: ['cookies', ...cookies.map(({ name }) => name)]
-        })
-      )
-    }
+      if (hasExtraHeaders(headers)) {
+        prePromises.push(
+          run({
+            fn: page.setExtraHTTPHeaders(headers.extra),
+            timeout: actionTimeout,
+            debug: { headers: Object.keys(headers.extra) }
+          })
+        )
+      }
 
-    if (headers.userAgent) {
-      prePromises.push(
-        run({
-          fn: page.setUserAgent({
-            userAgent: headers.userAgent,
-            ...getClientHints(headers.userAgent, chromeVersion)
-          }),
-          timeout: actionTimeout,
-          debug: { 'user-agent': headers.userAgent }
-        })
-      )
-    }
+      if (timezone) {
+        prePromises.push(
+          run({
+            fn: page.emulateTimezone(timezone),
+            timeout: actionTimeout,
+            debug: { timezone }
+          })
+        )
+      }
 
-    if (hasExtraHeaders(headers)) {
-      prePromises.push(
-        run({
-          fn: page.setExtraHTTPHeaders(headers.extra),
-          timeout: actionTimeout,
-          debug: { headers: Object.keys(headers.extra) }
-        })
-      )
-    }
+      const mediaFeatures = getMediaFeatures({ animations, colorScheme })
 
-    if (timezone) {
-      prePromises.push(
-        run({
-          fn: page.emulateTimezone(timezone),
-          timeout: actionTimeout,
-          debug: { timezone }
-        })
-      )
-    }
+      if (mediaFeatures.length > 0) {
+        prePromises.push(
+          run({
+            fn: page.emulateMediaFeatures(mediaFeatures),
+            timeout: actionTimeout,
+            debug: { mediaFeatures: mediaFeatures.map(({ name }) => name) }
+          })
+        )
+      }
 
-    const mediaFeatures = getMediaFeatures({ animations, colorScheme })
-
-    if (mediaFeatures.length > 0) {
-      prePromises.push(
-        run({
-          fn: page.emulateMediaFeatures(mediaFeatures),
-          timeout: actionTimeout,
-          debug: { mediaFeatures: mediaFeatures.map(({ name }) => name) }
-        })
-      )
-    }
-
-    try {
       await Promise.all(prePromises)
 
       let clearStopLoadingTimer = () => {}
