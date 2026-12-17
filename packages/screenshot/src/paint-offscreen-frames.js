@@ -20,21 +20,68 @@ const findOffscreenFrames = () => {
     }
     return frames
   }
+  const changed = value => Boolean(value) && value !== 'none'
+  const willChange = value =>
+    (value || '').split(',').some(part => {
+      const name = part.trim()
+      return (
+        name === 'transform' ||
+        name === 'perspective' ||
+        name === 'filter' ||
+        name === 'backdrop-filter' ||
+        name === 'translate' ||
+        name === 'rotate' ||
+        name === 'scale' ||
+        name === 'contain' ||
+        name === 'offset-path' ||
+        name === 'content-visibility'
+      )
+    })
   const containingBlock = style =>
-    style.transform !== 'none' ||
-    style.perspective !== 'none' ||
-    style.filter !== 'none' ||
-    (style.backdropFilter && style.backdropFilter !== 'none') ||
-    /\b(?:paint|strict|content)\b/.test(style.contain || '') ||
-    /\b(?:transform|perspective|filter)\b/.test(style.willChange || '')
-  const pinned = el => {
-    let fixed = false
-    for (let node = el; node && node.nodeType === 1; node = node.parentElement) {
-      const style = window.getComputedStyle(node)
-      if (node !== el && containingBlock(style)) return false
-      if (style.position === 'fixed') fixed = true
+    changed(style.transform) ||
+    changed(style.translate) ||
+    changed(style.rotate) ||
+    changed(style.scale) ||
+    changed(style.perspective) ||
+    changed(style.filter) ||
+    changed(style.backdropFilter) ||
+    changed(style.offsetPath) ||
+    style.contentVisibility === 'auto' ||
+    /\b(?:paint|strict|content|layout)\b/.test(style.contain || '') ||
+    willChange(style.willChange)
+  const nextNode = node => {
+    if (node.assignedSlot) return node.assignedSlot
+    if (node.parentElement) return node.parentElement
+    const root = node.getRootNode()
+    return root && root.host ? root.host : null
+  }
+  const movesWithDocument = start => {
+    let node = start
+    while (node && node.nodeType === 1) {
+      if (window.getComputedStyle(node).position === 'fixed') {
+        let ancestor = nextNode(node)
+        let block = null
+        while (ancestor && ancestor.nodeType === 1) {
+          if (containingBlock(window.getComputedStyle(ancestor))) {
+            block = ancestor
+            break
+          }
+          ancestor = nextNode(ancestor)
+        }
+        if (!block) return false
+        node = block
+        continue
+      }
+      node = nextNode(node)
+      if (!node) return true
     }
-    return fixed
+    return true
+  }
+  const pinned = el => {
+    for (let node = el; node && node.nodeType === 1; node = nextNode(node)) {
+      if (window.getComputedStyle(node).position === 'fixed' && !movesWithDocument(node)) { return true }
+    }
+    return false
   }
   return collectIframes(document).filter(el => {
     if (el.contentDocument !== null || pinned(el)) return false

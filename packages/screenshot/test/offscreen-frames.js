@@ -282,6 +282,37 @@ test('a fixed iframe inside a scrolling box is painted', async t => {
         box('willPerspective', 'will-change:perspective') +
         box('willFilter', 'will-change:filter') +
         box('willBackdrop', 'will-change:backdrop-filter') +
+        box('translated', 'translate:1px') +
+        box('rotated', 'rotate:1deg') +
+        box('scaled', 'scale:1.01') +
+        box('layout', 'contain:layout') +
+        box('visible', 'content-visibility:auto') +
+        box('motion', "offset-path:path('M 0 0');offset-anchor:0% 0%") +
+        box('willTranslate', 'will-change:translate') +
+        box('willRotate', 'will-change:rotate') +
+        box('willScale', 'will-change:scale') +
+        box('willContain', 'will-change:contain') +
+        box('willOffset', 'will-change:offset-path') +
+        box('willVisibility', 'will-change:content-visibility') +
+        `<div style="transform:translateZ(0)"><div style="position:fixed;top:0;left:0;transform:translateZ(0)">${frameTag(
+          {
+            src,
+            id: 'scrollfixed',
+            height: 40,
+            width: 40,
+            border: 0,
+            style: 'position:fixed;top:1200px;left:0'
+          }
+        )}</div></div>` +
+        box('fixedbox', 'position:fixed;top:0;left:0;transform:translateZ(0)') +
+        `<div style="position:fixed;top:0;left:0"><div style="transform:translateZ(0)">${frameTag({
+          src,
+          id: 'innerfixed',
+          height: 40,
+          width: 40,
+          border: 0,
+          style: 'position:fixed;top:1200px;left:0'
+        })}</div></div>` +
         frameTag({
           src,
           id: 'viewport',
@@ -297,7 +328,25 @@ test('a fixed iframe inside a scrolling box is painted', async t => {
           width: 40,
           border: 0,
           style: 'position:fixed;top:700px;left:400px;transform:translateZ(0)'
-        })
+        }) +
+        box('origin', 'will-change:transform-origin') +
+        box('perspectiveOrigin', 'will-change:perspective-origin') +
+        '<div id="shadowHost" style="transform:translateZ(0)"></div>' +
+        `<div id="slotHost">${frameTag({
+          src,
+          id: 'slotted',
+          height: 40,
+          width: 40,
+          border: 0,
+          style: 'position:fixed;top:1200px;left:0'
+        })}</div>` +
+        `<script>
+          const shadowHost = document.getElementById('shadowHost')
+          shadowHost.attachShadow({ mode: 'open' }).innerHTML =
+            '<iframe id="shadowed" src="${src}" style="display:block;border:0;width:40px;height:40px;position:fixed;top:1200px;left:0"></iframe>'
+          document.getElementById('slotHost').attachShadow({ mode: 'open' }).innerHTML =
+            '<div style="transform:translateZ(0)"><slot></slot></div>'
+        </script>`
       )
     },
     { waitUntil: 'load' },
@@ -314,7 +363,22 @@ test('a fixed iframe inside a scrolling box is painted', async t => {
     'willed',
     'willPerspective',
     'willFilter',
-    'willBackdrop'
+    'willBackdrop',
+    'translated',
+    'rotated',
+    'scaled',
+    'layout',
+    'visible',
+    'motion',
+    'willTranslate',
+    'willRotate',
+    'willScale',
+    'willContain',
+    'willOffset',
+    'willVisibility',
+    'scrollfixed',
+    'slotted',
+    'shadowed'
   ])
 })
 
