@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [17.0.1](https://github.com/microlinkhq/browserless/compare/v17.0.0...v17.0.1) (2026-12-17)
+
+### Bug Fixes
+
+* **goto:** release interception when adblock enable fails late ([#1139](https://github.com/microlinkhq/browserless/issues/1139)) ([0e9b1a8](https://github.com/microlinkhq/browserless/commit/0e9b1a87687782b70d59e4c0112dd4af298b166f)), closes [#1102](https://github.com/microlinkhq/browserless/issues/1102)
+
 ## [17.0.0](https://github.com/microlinkhq/browserless/compare/v16.1.5...v17.0.0) (2026-12-16)
 
 ### ⚠ BREAKING CHANGES
