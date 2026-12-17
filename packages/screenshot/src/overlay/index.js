@@ -15,7 +15,7 @@ const MIN_ENCODER_QUALITY = 1
 const toRatio = input =>
   typeof input === 'string' && input.includes('%') ? input.replace('%', '') / 100 : Number(input)
 
-const svgDocument = ({ width, height }, { defs = '', body = '' }) =>
+const svgDocument = ({ width, height }, { defs, body }) =>
   Buffer.from(
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><defs>${defs}</defs>${body}</svg>`
   )
@@ -28,12 +28,14 @@ const colorFill = (background, { width, height }) =>
     { width: `${width}px`, height: `${height}px` }
   )
 
-const compose = async ({ background, canvas, frame, screenshot, left, top }) => {
-  const framing = frame ? frame.markup({ left, top }) : {}
-  const shot = { input: screenshot, left, top: top + (frame ? frame.barHeight : 0) }
+const NO_FRAMING = { defs: '', body: '' }
+
+const compose = async ({ background, canvas, frame, barHeight, screenshot, left, top }) => {
+  const framing = frame ? frame.markup({ left, top }) : NO_FRAMING
+  const shot = { input: screenshot, left, top: top + barHeight }
 
   if (!isHttpUrl(background)) {
-    const body = colorFill(background || 'transparent', canvas) + (framing.body ?? '')
+    const body = colorFill(background || 'transparent', canvas) + framing.body
     return sharp(svgDocument(canvas, { defs: framing.defs, body })).composite([shot])
   }
 
@@ -85,7 +87,7 @@ module.exports = async (
   const format = outputFormat({ type, path })
   if (format === 'webp') assertWebpSide(canvas)
 
-  const image = await compose({ background, canvas, frame, screenshot, left, top })
+  const image = await compose({ background, canvas, frame, barHeight, screenshot, left, top })
   const encoded = image.toFormat(format, { quality: encoderQuality(quality) })
   return path ? encoded.toFile(path) : encoded.toBuffer()
 }
