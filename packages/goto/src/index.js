@@ -88,8 +88,13 @@ const routePageRequests = (page, onPageRequest) => {
   route.onPageRequest = onPageRequest
 }
 
+const abortTypesInterception = new WeakSet()
+
 const keepsRequestInterception = page =>
-  adblock.isBlockingInPage(page) || pageRequestRoutes.has(page)
+  abortTypesInterception.has(page) || adblock.isBlockingInPage(page) || pageRequestRoutes.has(page)
+
+const releaseRequestInterception = page =>
+  keepsRequestInterception(page) ? undefined : pReflect(page.setRequestInterception(false))
 
 const screenFor = (screen, params) =>
   screen && screen.width >= params.width ? screen : getScreen(params)
@@ -467,6 +472,7 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
 
     let abortTypesHandler
     let interceptionEnabledForAbortTypes = false
+    let adblockEngine
 
     if (onPageRequest) routePageRequests(page, onPageRequest)
 
@@ -502,6 +508,7 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
             if (abortTypesHandler) page.off('request', abortTypesHandler)
           } else if (abortTypesHandler) {
             interceptionEnabledForAbortTypes = true
+            abortTypesInterception.add(page)
           }
           return result
         })
@@ -510,6 +517,7 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
 
     if (withAdblock) {
       const { autoconsent, engine } = adblock.enableBlockingInPage(page, actionTimeout)
+      adblockEngine = engine
       prePromises.push(
         run({ fn: autoconsent, timeout: actionTimeout, debug: 'autoconsent:setup' }),
         run({ fn: engine, timeout: actionTimeout, debug: 'adblock' })
@@ -727,8 +735,10 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
       return { response, device, error }
     } finally {
       if (abortTypesHandler) page.off('request', abortTypesHandler)
-      if (interceptionEnabledForAbortTypes && !keepsRequestInterception(page)) {
-        await pReflect(page.setRequestInterception(false))
+      if (interceptionEnabledForAbortTypes) {
+        abortTypesInterception.delete(page)
+        adblockEngine?.catch(() => releaseRequestInterception(page))
+        await releaseRequestInterception(page)
       }
     }
   }
