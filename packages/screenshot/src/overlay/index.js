@@ -3,8 +3,10 @@
 const svgGradient = require('svg-gradient')
 const isHttpUrl = require('is-url-http')
 const sharp = require('sharp')
-const path = require('path')
+const { extname, resolve } = require('path')
 const got = require('@kikobeats/got')
+
+const { assertWebpSide } = require('../webp-side')
 
 const toPx = str => `${str}px`
 
@@ -36,11 +38,17 @@ const getBackground = async (bg = 'transparent', { margin = 0.2, viewport }) => 
 }
 
 const BROWSER_THEMES = {
-  dark: path.resolve(__dirname, 'dark.png'),
-  light: path.resolve(__dirname, 'light.png')
+  dark: resolve(__dirname, 'dark.png'),
+  light: resolve(__dirname, 'light.png')
 }
 
-module.exports = async (screenshot, { browser: theme, background, margin, path, viewport }) => {
+const outputFormat = ({ type, path }) =>
+  type ?? (path ? extname(path).slice(1).toLowerCase() : 'png')
+
+module.exports = async (
+  screenshot,
+  { browser: theme, background, margin, path, quality, type, viewport }
+) => {
   const browserOverlay = BROWSER_THEMES[theme]
 
   const inputs = browserOverlay
@@ -48,7 +56,10 @@ module.exports = async (screenshot, { browser: theme, background, margin, path, 
     : [{ input: screenshot }]
 
   const bg = await getBackground(background, { margin, viewport })
-  const image = sharp(bg).composite(inputs)
+  const format = outputFormat({ type, path })
+  const image = sharp(bg)
+  if (format === 'webp') assertWebpSide(await image.metadata())
 
-  return path ? image.toFile(path) : image.toBuffer()
+  const encoded = image.composite(inputs).toFormat(format, { quality })
+  return path ? encoded.toFile(path) : encoded.toBuffer()
 }

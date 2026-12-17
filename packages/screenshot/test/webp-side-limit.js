@@ -281,3 +281,23 @@ test('a webp viewport capture with no emulated viewport encodes', async t => {
   )
   t.true(isWebp(data))
 })
+
+test('a webp overlay past the side limit fails with EIMAGESIZE', async t => {
+  const viewport = { deviceScaleFactor: 1, height: 14000, width: 1280 }
+  const error = await rejects(t, page({ height: 800 }), {
+    overlay: { background: '#fff' },
+    type: 'webp',
+    viewport
+  })
+  t.is(error.message, sideLimitMessage(1408, 16800))
+})
+
+test('a png overlay past the webp side limit encodes', async t => {
+  const viewport = { deviceScaleFactor: 1, height: 14000, width: 1280 }
+  const data = await shoot(t, page({ height: 800 }), {
+    overlay: { background: '#fff' },
+    type: 'png',
+    viewport
+  })
+  t.deepEqual(pngSize(data), { width: 1408, height: 16800 })
+})

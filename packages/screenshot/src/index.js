@@ -2,7 +2,6 @@
 
 const debug = require('debug-logfmt')('browserless:screenshot')
 const createGoto = require('@browserless/goto')
-const { imageSize } = require('@browserless/errors')
 const { extname } = require('node:path')
 const pReflect = require('p-reflect').default
 
@@ -14,6 +13,7 @@ const { evaluateIsolated } = require('./evaluate-isolated')
 const waitForPrism = require('./pretty')
 const timeSpan = require('./time-span')
 const overlay = require('./overlay')
+const { assertWebpSide } = require('./webp-side')
 const {
   expandOverflow,
   prepareFullDocument,
@@ -148,18 +148,8 @@ const isLossy = ({ type, path }) =>
 // clip so the PNG stays within this many device pixels.
 const FULL_PAGE_PNG_PIXELS = 40000000
 
-// libwebp refuses an image whose width or height passes 16383 pixels, and
-// Chrome answers `Unable to encode screenshot` every time.
-const WEBP_MAX_SIDE = 16383
-
 const isWebp = ({ type, path }) =>
   type !== undefined ? type === 'webp' : extname(path ?? '').toLowerCase() === '.webp'
-
-const assertWebpSide = ({ width, height }) => {
-  if (Math.max(width, height) > WEBP_MAX_SIDE) {
-    throw imageSize({ width, height, limit: WEBP_MAX_SIDE, type: 'WebP' })
-  }
-}
 
 const deviceScaleFactor = page => page.viewport()?.deviceScaleFactor || 1
 
