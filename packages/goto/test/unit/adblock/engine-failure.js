@@ -30,3 +30,28 @@ test('an abortTypes goto turns interception off when the adblock engine failed t
 
   t.is(await navigate(), 200)
 })
+
+test('an adblock engine that failed to load leaves interception the caller enabled on', async t => {
+  const browserless = await getBrowserContext(t)
+  const url = await runServer(t, ({ res }) => {
+    res.setHeader('content-type', 'text/html')
+    res.end('<html><body><h1>ok</h1></body></html>')
+  })
+  const documentActions = []
+
+  const navigate = browserless.withPage((page, goto) => async () => {
+    await page.setRequestInterception(true)
+    page.on('request', req => {
+      if (req.resourceType() === 'document') {
+        documentActions.push(req.interceptResolutionState().action)
+      }
+      return req.continue(req.continueRequestOverrides(), 0)
+    })
+    await goto(page, { url: new URL('/first', url).href })
+    const { response } = await goto(page, { url: new URL('/second', url).href, adblock: false })
+    return response?.status()
+  })
+
+  t.is(await navigate(), 200)
+  t.deepEqual(documentActions, ['none', 'none'])
+})

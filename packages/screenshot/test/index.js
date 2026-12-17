@@ -144,7 +144,11 @@ test('`encoding: base64` returns the capture as base64', async t => {
     t.deepEqual(Buffer.from(value, 'base64').subarray(0, 3), JPEG_MAGIC, name)
   }
   t.is(typeof overlay, 'string', 'overlay')
-  t.deepEqual(Buffer.from(overlay, 'base64').subarray(0, 4), PNG_MAGIC, 'overlay composites a png')
+  t.deepEqual(
+    Buffer.from(overlay, 'base64').subarray(0, 3),
+    JPEG_MAGIC,
+    'overlay keeps the jpeg type'
+  )
   t.deepEqual(binary.subarray(0, 3), JPEG_MAGIC, 'binary stays binary')
 })
 
