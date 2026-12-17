@@ -14,6 +14,7 @@ const { evaluateIsolated } = require('./evaluate-isolated')
 const waitForPrism = require('./pretty')
 const timeSpan = require('./time-span')
 const overlay = require('./overlay')
+const paintOffscreenFrames = require('./paint-offscreen-frames')
 const {
   expandOverflow,
   prepareFullDocument,
@@ -544,6 +545,15 @@ module.exports = ({ goto, ...gotoOpts }) => {
 
       const render = async (prepared, output) => {
         const step = outputStep(prepared)
+        if (step?.expand) {
+          await pReflect(
+            paintOffscreenFrames(page, {
+              goto,
+              timeout: goto.timeouts.postNavigationStep(opts.timeout),
+              omitBackground: opts.omitBackground
+            })
+          )
+        }
         const screenshot = step === undefined ? prepared.screenshot : await output(step)
         const image =
           Object.keys(overlayOpts).length === 0
