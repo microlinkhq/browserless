@@ -196,7 +196,7 @@ const readDocumentSize = async page => {
   return width > 0 && height > 0 ? size.value : null
 }
 
-const clipsToViewport = ({ captureBeyondViewport }) => !(captureBeyondViewport ?? true)
+const clipsToViewport = ({ captureBeyondViewport }) => captureBeyondViewport === false
 
 const captureArea = async (page, { clip, captureBeyondViewport, fullPage }) => {
   if (!clip) return fullPage ? readDocumentSize(page) : page.viewport()
