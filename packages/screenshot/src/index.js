@@ -538,7 +538,11 @@ module.exports = ({ goto, ...gotoOpts }) => {
         const image =
           Object.keys(overlayOpts).length === 0
             ? screenshot
-            : await overlay(screenshot, { ...opts, ...overlayOpts, viewport: page.viewport() })
+            : await overlay(screenshot, {
+              ...opts,
+              ...overlayOpts,
+              deviceScaleFactor: page.viewport()?.deviceScaleFactor
+            })
         return encodeScreenshot(image, encoding)
       }
 
