@@ -256,14 +256,22 @@ test('a refused frame is drawn inside the capture at its scaled box', async t =>
     [{ image: red, clip: { x: 1, y: 1, width: 2, height: 2 } }],
     { dpr: 2, scale: 1 }
   )
-  t.deepEqual(await pixel(scaled, 1, 1), [255, 255, 255])
+  t.deepEqual(await pixel(scaled, 1, 2), [255, 255, 255])
+  t.deepEqual(await pixel(scaled, 2, 1), [255, 255, 255])
   t.deepEqual(await pixel(scaled, 2, 2), [255, 0, 0])
+  t.deepEqual(await pixel(scaled, 5, 2), [255, 0, 0])
+  t.deepEqual(await pixel(scaled, 2, 5), [255, 0, 0])
+  t.deepEqual(await pixel(scaled, 6, 2), [255, 255, 255])
+  t.deepEqual(await pixel(scaled, 2, 6), [255, 255, 255])
 
   const shrunk = await placeRefusedFrames(
     page,
-    [{ image: red, clip: { x: 4, y: 0, width: 4, height: 4 } }],
+    [{ image: red, clip: { x: 4, y: 4, width: 4, height: 4 } }],
     { dpr: 1, scale: 0.5 }
   )
-  t.deepEqual(await pixel(shrunk, 2, 0), [255, 0, 0])
-  t.deepEqual(await pixel(shrunk, 4, 0), [255, 255, 255])
+  t.deepEqual(await pixel(shrunk, 2, 2), [255, 0, 0])
+  t.deepEqual(await pixel(shrunk, 1, 2), [255, 255, 255])
+  t.deepEqual(await pixel(shrunk, 4, 2), [255, 255, 255])
+  t.deepEqual(await pixel(shrunk, 2, 1), [255, 255, 255])
+  t.deepEqual(await pixel(shrunk, 2, 4), [255, 255, 255])
 })
