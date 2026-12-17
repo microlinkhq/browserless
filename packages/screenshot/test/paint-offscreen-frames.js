@@ -107,6 +107,7 @@ test('a paint disposes every handle, restores scroll, and copies the clip', asyn
 
 test('a frame that crosses the page edge is stamped on the visible part', async t => {
   const shots = []
+  const scrolled = []
   const cases = [
     {
       box: { x: -19, y: 900, width: 20, height: 40 },
@@ -137,7 +138,10 @@ test('a frame that crosses the page edge is stamped on the visible part', async 
         if (item.dropSecondRead && reads > 1) return null
         return item.box
       }
-      if (fn.name === 'scrollToFirstRow') return true
+      if (fn.name === 'scrollToFirstRow') {
+        scrolled.push(index)
+        return true
+      }
       throw new Error(`unexpected evaluate ${fn.name}`)
     }
   })
@@ -147,6 +151,7 @@ test('a frame that crosses the page edge is stamped on the visible part', async 
     clips.map(clip => ({ image: 'aW1n', clip }))
   )
   t.deepEqual(shots, clips)
+  t.deepEqual(scrolled, [0, 1, 2, 5, 6, 7, 8])
 })
 
 test('a paint stops once the time budget is spent', async t => {
