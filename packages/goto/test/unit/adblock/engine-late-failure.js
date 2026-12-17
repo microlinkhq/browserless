@@ -10,12 +10,16 @@ const SETTLE_MARGIN = 500
 
 const enableFailures = []
 
-PuppeteerBlocker.prototype.enableBlockingInPage = function (page) {
-  this.contexts.set(page, { disable: async () => {} })
+const continueRequest = req => req.continue(req.continueRequestOverrides(), 0)
+
+PuppeteerBlocker.prototype.enableBlockingInPage = async function (page) {
+  this.contexts.set(page, { disable: async () => page.off('request', continueRequest) })
   const failure = new Promise((resolve, reject) =>
     setTimeout(() => reject(new Error('enable failed late')), ENABLE_FAILS_AFTER)
   )
   enableFailures.push(failure.catch(() => {}))
+  await page.setRequestInterception(true)
+  page.on('request', continueRequest)
   return failure
 }
 
@@ -82,4 +86,24 @@ test('an adblock enable that fails during a later abortTypes goto keeps that got
 
   t.is(await navigate(), 200)
   t.deepEqual(imageRequests, [])
+})
+
+test('an adblock enable that fails after a goto without abortTypes returned leaves the page navigable', async t => {
+  const browserless = await getBrowserContext(t)
+  const url = await htmlServer(t)
+
+  const navigate = browserless.withPage((page, goto) => async () => {
+    enableFailures.length = 0
+    await goto(page, { url: new URL('/first', url).href, timeout: GOTO_TIMEOUT })
+    await Promise.all(enableFailures)
+    await delay(SETTLE_MARGIN)
+    const { response } = await goto(page, {
+      url: new URL('/second', url).href,
+      adblock: false,
+      timeout: GOTO_TIMEOUT
+    })
+    return response?.status()
+  })
+
+  t.is(await navigate(), 200)
 })

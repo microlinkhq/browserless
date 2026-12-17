@@ -735,9 +735,9 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
       return { response, device, error }
     } finally {
       if (abortTypesHandler) page.off('request', abortTypesHandler)
+      adblockEngine?.catch(() => releaseRequestInterception(page))
       if (interceptionEnabledForAbortTypes) {
         abortTypesInterception.delete(page)
-        adblockEngine?.catch(() => releaseRequestInterception(page))
         await releaseRequestInterception(page)
       }
     }
