@@ -161,11 +161,11 @@ test('a paint stops once the time budget is spent', async t => {
     screenshot: async () => {
       shots += 1
       const start = Date.now()
-      while (Date.now() - start < 12) Date.now()
+      while (Date.now() - start < 40) Date.now()
       return 'aW1n'
     }
   })
-  await paintOffscreenFrames(page, { goto: createGoto(), timeout: 50, omitBackground: false })
+  await paintOffscreenFrames(page, { goto: createGoto(), timeout: 180, omitBackground: false })
   t.is(shots, 2)
   t.deepEqual(scrolls, ['scrollToTop', 'nextPaint'])
 })
