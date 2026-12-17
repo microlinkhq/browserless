@@ -324,6 +324,8 @@ test('a composited lossy image keeps the asked quality', async t => {
     const shot = await encoded[format]({ quality: 100 }).toBuffer()
     const high = await placeSnapshots(shot, frame, { dpr: 1, scale: 1, quality: 100 })
     const low = await placeSnapshots(shot, frame, { dpr: 1, scale: 1, quality: 30 })
+    const zero = await placeSnapshots(shot, frame, { dpr: 1, scale: 1, quality: 0 })
     t.true(high.length > low.length, format)
+    t.true(zero.length > 0, format)
   }
 })
