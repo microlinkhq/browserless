@@ -1,0 +1,219 @@
+'use strict'
+
+const { createGoto } = require('@browserless/test/fake')
+const { default: test } = require('ava')
+
+const sharp = require('sharp')
+
+const paintOffscreenFrames = require('../src/paint-offscreen-frames')
+const { placeRefusedFrames } = paintOffscreenFrames
+
+const contentBox = { x: 10, y: 800, width: 100, height: 80 }
+
+const elementHandle = element => ({
+  asElement: () => element,
+  dispose: async () => {
+    element.disposed += 1
+  }
+})
+
+const createElement = () => ({
+  disposed: 0,
+  evaluate: async fn => {
+    if (fn.name === 'readContentBox') return contentBox
+    if (fn.name === 'scrollToFirstRow') return true
+    if (fn.name === 'showAsBackground') return true
+    throw new Error(`unexpected evaluate ${fn.name}`)
+  },
+  contentFrame: async () => ({
+    isolatedRealm: () => ({
+      evaluate: async fn => fn.name === 'nextPaint'
+    })
+  })
+})
+
+const createPage = ({ frames, screenshot, getProperties }) => {
+  const elements = frames.map(createElement)
+  const handles = elements.map(elementHandle)
+  const length = { disposed: 0 }
+  handles.push({
+    asElement: () => null,
+    dispose: async () => {
+      length.disposed += 1
+    }
+  })
+  const list = {
+    disposed: 0,
+    getProperties:
+      getProperties ||
+      (async () => new Map(handles.map((handle, index) => [String(index), handle]))),
+    dispose: async () => {
+      list.disposed += 1
+    }
+  }
+  const scrolls = []
+  const bypass = []
+  const page = {
+    screenshot,
+    setBypassCSP: async value => {
+      bypass.push(value)
+    },
+    mainFrame: () => ({
+      isolatedRealm: () => ({
+        evaluateHandle: async () => list,
+        evaluate: async fn => {
+          scrolls.push(fn.name)
+        }
+      })
+    })
+  }
+  return { page, list, handles, length, scrolls, bypass }
+}
+
+test('a paint disposes every handle, restores scroll, and copies the clip', async t => {
+  const shots = []
+  const { page, list, handles, length, scrolls, bypass } = createPage({
+    frames: [0, 1, 2],
+    screenshot: async opts => {
+      shots.push(opts)
+      return 'aW1n'
+    }
+  })
+  t.deepEqual(
+    await paintOffscreenFrames(page, {
+      goto: createGoto(),
+      timeout: 5000,
+      omitBackground: true
+    }),
+    []
+  )
+  t.is(shots.length, 3)
+  t.true(shots.every(opts => opts.omitBackground === true))
+  t.true(shots.every(opts => opts.captureBeyondViewport === true))
+  t.true(shots.every(opts => opts.encoding === 'base64' && opts.type === 'png'))
+  t.deepEqual(
+    shots.map(opts => opts.clip),
+    [contentBox, contentBox, contentBox]
+  )
+  t.deepEqual(scrolls, ['scrollToTop', 'nextPaint'])
+  t.deepEqual(bypass, [])
+  t.is(list.disposed, 1)
+  t.is(length.disposed, 1)
+  t.true(handles.slice(0, 3).every(handle => handle.asElement().disposed === 1))
+})
+
+test('a frame whose image is refused is returned for the capture', async t => {
+  const { page, bypass, handles } = createPage({
+    frames: [0],
+    screenshot: async () => 'aW1n'
+  })
+  handles[0].asElement().evaluate = async fn => {
+    if (fn.name === 'readContentBox') return contentBox
+    if (fn.name === 'scrollToFirstRow') return true
+    if (fn.name === 'showAsBackground') return false
+    throw new Error(`unexpected evaluate ${fn.name}`)
+  }
+  t.deepEqual(
+    await paintOffscreenFrames(page, {
+      goto: createGoto(),
+      timeout: 5000,
+      omitBackground: false
+    }),
+    [{ image: 'aW1n', clip: contentBox }]
+  )
+  t.deepEqual(bypass, [])
+})
+
+test('a paint stops once the time budget is spent', async t => {
+  let shots = 0
+  const { page, scrolls } = createPage({
+    frames: [0, 1, 2],
+    screenshot: async () => {
+      shots += 1
+      const start = Date.now()
+      while (Date.now() - start < 40) Date.now()
+      return 'aW1n'
+    }
+  })
+  await paintOffscreenFrames(page, { goto: createGoto(), timeout: 50, omitBackground: false })
+  t.is(shots, 2)
+  t.deepEqual(scrolls, ['scrollToTop', 'nextPaint'])
+})
+
+test('a frame list that times out is disposed and does not reject', async t => {
+  const { page, list, scrolls } = createPage({
+    frames: [],
+    screenshot: async () => {
+      t.fail('screenshot')
+    },
+    getProperties: () => new Promise(() => {})
+  })
+  await paintOffscreenFrames(page, { goto: createGoto(), timeout: 30, omitBackground: false })
+  t.is(list.disposed, 1)
+  t.deepEqual(scrolls, [])
+})
+
+const solid = (width, height, background) =>
+  sharp({ create: { width, height, channels: 3, background } })
+    .png()
+    .toBuffer()
+
+const pixel = async (png, x, y) => {
+  const { data } = await sharp(png)
+    .extract({ left: x, top: y, width: 1, height: 1 })
+    .removeAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true })
+  return [...data]
+}
+
+test('a refused frame is drawn inside the capture at its scaled box', async t => {
+  const page = await solid(20, 20, { r: 255, g: 255, b: 255 })
+  const red = (await solid(4, 4, { r: 255, g: 0, b: 0 })).toString('base64')
+  const placed = await placeRefusedFrames(
+    page,
+    [{ image: red, clip: { x: 2, y: 3, width: 4, height: 4 } }],
+    { dpr: 1, scale: 1 }
+  )
+  t.deepEqual(await pixel(placed, 2, 3), [255, 0, 0])
+  t.deepEqual(await pixel(placed, 1, 3), [255, 255, 255])
+
+  const cropped = await placeRefusedFrames(
+    page,
+    [{ image: red, clip: { x: -2, y: 0, width: 4, height: 4 } }],
+    { dpr: 1, scale: 1 }
+  )
+  t.deepEqual(await pixel(cropped, 0, 0), [255, 0, 0])
+  t.deepEqual(await pixel(cropped, 2, 0), [255, 255, 255])
+
+  const croppedTop = await placeRefusedFrames(
+    page,
+    [{ image: red, clip: { x: 0, y: -2, width: 4, height: 4 } }],
+    { dpr: 1, scale: 1 }
+  )
+  t.deepEqual(await pixel(croppedTop, 0, 0), [255, 0, 0])
+  t.deepEqual(await pixel(croppedTop, 0, 2), [255, 255, 255])
+
+  const missed = await placeRefusedFrames(
+    page,
+    [{ image: red, clip: { x: 20, y: 0, width: 4, height: 4 } }],
+    { dpr: 1, scale: 1 }
+  )
+  t.is(missed, page)
+
+  const scaled = await placeRefusedFrames(
+    page,
+    [{ image: red, clip: { x: 1, y: 1, width: 2, height: 2 } }],
+    { dpr: 2, scale: 1 }
+  )
+  t.deepEqual(await pixel(scaled, 1, 1), [255, 255, 255])
+  t.deepEqual(await pixel(scaled, 2, 2), [255, 0, 0])
+
+  const shrunk = await placeRefusedFrames(
+    page,
+    [{ image: red, clip: { x: 4, y: 0, width: 4, height: 4 } }],
+    { dpr: 1, scale: 0.5 }
+  )
+  t.deepEqual(await pixel(shrunk, 2, 0), [255, 0, 0])
+  t.deepEqual(await pixel(shrunk, 4, 0), [255, 255, 255])
+})

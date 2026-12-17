@@ -66,3 +66,76 @@ test('an auto full page capture retried after a navigation waits inside the scro
   const timeout = await retryBudget({ waitUntil: 'auto', fullPage: true })
   t.true(timeout > ACTION_BUDGET && timeout <= SCROLL_BUDGET, `${timeout}`)
 })
+
+const watchOffscreenPaint = page => {
+  const seen = []
+  const evaluate = page.mainFrame().isolatedRealm().evaluate
+  page.mainFrame = () => ({
+    isolatedRealm: () => ({
+      evaluate,
+      evaluateHandle: async () => {
+        seen.push(page.evaluated.filter(name => name === 'expandTallestScroller').length)
+        return { getProperties: async () => new Map(), dispose: async () => {} }
+      }
+    })
+  })
+  return seen
+}
+
+for (const waitUntil of ['auto', 'load']) {
+  test(`a viewport capture does not paint offscreen frames (${waitUntil})`, async t => {
+    const page = createPage()
+    const seen = watchOffscreenPaint(page)
+    const goto = createGoto({ action: ACTION_BUDGET })
+    await createScreenshot({ goto })(page)('https://example.com', { codeScheme: false, waitUntil })
+    t.deepEqual(seen, [])
+  })
+
+  test(`a full page capture paints offscreen frames after overflow is expanded (${waitUntil})`, async t => {
+    const page = createPage()
+    const seen = watchOffscreenPaint(page)
+    const goto = createGoto({ action: ACTION_BUDGET })
+    await createScreenshot({ goto })(page)('https://example.com', {
+      codeScheme: false,
+      fullPage: true,
+      waitUntil
+    })
+    t.deepEqual(seen, [2])
+  })
+}
+
+test('a full page capture that never became ready does not paint offscreen frames', async t => {
+  const page = createPage()
+  const seen = watchOffscreenPaint(page)
+  const goto = createGoto({ action: ACTION_BUDGET })
+  await createScreenshot({ goto })(page)('https://example.com', {
+    codeScheme: false,
+    fullPage: true,
+    waitUntil: 'auto',
+    isPageReady: () => false
+  })
+  t.deepEqual(seen, [])
+})
+
+test('a full page capture paints offscreen frames again after a navigation retry', async t => {
+  const { red } = await images()
+  let failed = false
+  const page = createPage({
+    screenshot: async () => {
+      if (!failed) {
+        failed = true
+        throw new Error(CONTEXT_DESTROYED)
+      }
+      return red
+    }
+  })
+  const seen = watchOffscreenPaint(page)
+  const goto = createGoto()
+  goto.timeouts = { postNavigationStep: () => ACTION_BUDGET, goto: () => SCROLL_BUDGET }
+  await createScreenshot({ goto })(page)('https://example.com', {
+    codeScheme: false,
+    fullPage: true,
+    waitUntil: 'load'
+  })
+  t.deepEqual(seen, [2, 3])
+})

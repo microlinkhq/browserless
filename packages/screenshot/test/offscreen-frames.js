@@ -20,10 +20,22 @@ const color = ([r, g, b]) => `rgb(${r},${g},${b})`
 
 const FRAME = `<!doctype html><body style="margin:0;background:${color(RED)}"></body>`
 
-const frameTag = ({ src, height, style = '' }) =>
-  `<iframe src="${src}" style="display:block;border:${BORDER}px solid ${color(
+let redPng
+const redPixel = () => {
+  redPng ||= sharp({
+    create: { width: 20, height: 20, channels: 3, background: { r: 255, g: 0, b: 0 } }
+  })
+    .png()
+    .toBuffer()
+  return redPng
+}
+
+const frameTag = ({ src, height, width = FRAME_WIDTH, border = BORDER, id, style = '' }) =>
+  `<iframe${
+    id ? ` id="${id}"` : ''
+  } src="${src}" style="display:block;border:${border}px solid ${color(
     GREEN
-  )};width:${FRAME_WIDTH}px;height:${height}px;${style}"></iframe>`
+  )};width:${width}px;height:${height}px;${style}"></iframe>`
 
 const pixelAt = async (png, x, y) => {
   const { data } = await sharp(png)
@@ -34,12 +46,19 @@ const pixelAt = async (png, x, y) => {
   return [...data]
 }
 
-const shoot = async (t, body, opts) => {
+const shoot = async (t, body, opts, { sameOrigin = false, csp } = {}) => {
   const browserless = await getBrowserContext(t)
-  const url = await runServer(t, ({ req, res }) => {
+  const url = await runServer(t, async ({ req, res }) => {
+    if (req.url === '/pixel.png') {
+      res.setHeader('content-type', 'image/png')
+      res.end(await redPixel())
+      return
+    }
     res.setHeader('content-type', 'text/html')
     if (req.url === '/frame') return res.end(FRAME)
-    const src = `http://localhost:${req.socket.localPort}/frame`
+    if (csp) res.setHeader('content-security-policy', csp)
+    const port = req.socket.localPort
+    const src = sameOrigin ? `http://127.0.0.1:${port}/frame` : `http://localhost:${port}/frame`
     res.end(`<!doctype html><body style="margin:0">${body(src)}</body>`)
   })
   t.not(new URL(url).hostname, 'localhost')
@@ -51,7 +70,15 @@ const shoot = async (t, body, opts) => {
       viewport: VIEWPORT,
       ...opts
     })
-    return { png, scrollY: await page.evaluate(() => window.scrollY) }
+    const [scrollY, innerHeight, innerWidth, backgrounds] = await page.evaluate(() => [
+      window.scrollY,
+      window.innerHeight,
+      window.innerWidth,
+      [...document.querySelectorAll('iframe')].map(el =>
+        window.getComputedStyle(el).backgroundImage.includes('data:image')
+      )
+    ])
+    return { png, scrollY, innerHeight, innerWidth, backgrounds }
   })()
 }
 
@@ -121,4 +148,145 @@ test('a frame clipped by its container does not cost the others their paint', as
     { waitUntil: 'load', timeout: 11000 }
   )
   t.deepEqual(await pixelAt(png, 100, GAP + 8 * 50 + BORDER + 50), RED)
+})
+
+test('a same-origin iframe below the viewport is the frame itself', async t => {
+  const { png, scrollY, backgrounds } = await shoot(
+    t,
+    src => `<div style="height:${GAP}px"></div>${frameTag({ src, height: 100 })}`,
+    { waitUntil: 'load' },
+    { sameOrigin: true }
+  )
+  t.is(scrollY, 0)
+  t.deepEqual(backgrounds, [false])
+  t.deepEqual(await pixelAt(png, BORDER + 1, GAP + BORDER + 1), RED)
+})
+
+test('a cross-origin iframe already in the viewport is the frame itself', async t => {
+  const { png, scrollY, backgrounds } = await shoot(t, src => frameTag({ src, height: 200 }), {
+    waitUntil: 'load'
+  })
+  t.is(scrollY, 0)
+  t.deepEqual(backgrounds, [false])
+  t.deepEqual(await pixelAt(png, BORDER + 1, BORDER + 1), RED)
+})
+
+test('a frame that starts in the viewport and runs below it is painted', async t => {
+  const { png, backgrounds, innerHeight } = await shoot(
+    t,
+    src =>
+      `${frameTag({
+        src,
+        height: 400,
+        style: 'position:absolute;left:0;top:0'
+      })}<script>document.querySelector('iframe').style.top = (window.innerHeight - 1) + 'px'</script><div style="height:${GAP}px"></div>`,
+    { waitUntil: 'load' }
+  )
+  t.deepEqual(backgrounds, [true])
+  t.deepEqual(await pixelAt(png, BORDER + 1, innerHeight - 1 + BORDER + 390), RED)
+})
+
+test('a frame that starts on the viewport edge is painted', async t => {
+  const { png, backgrounds, innerHeight } = await shoot(
+    t,
+    src =>
+      `${frameTag({
+        src,
+        height: 100,
+        style: 'position:absolute;left:0;top:0'
+      })}<script>document.querySelector('iframe').style.top = window.innerHeight + 'px'</script><div style="height:${
+        GAP * 2
+      }px"></div>`,
+    { waitUntil: 'load' }
+  )
+  t.deepEqual(backgrounds, [true])
+  t.deepEqual(await pixelAt(png, BORDER + 1, innerHeight + BORDER + 1), RED)
+})
+
+test('hidden, transparent, and hairline frames are not painted', async t => {
+  const { png, backgrounds } = await shoot(
+    t,
+    src =>
+      `<div style="height:${GAP}px"></div>` +
+      frameTag({ src, height: 40, style: 'opacity:0' }) +
+      frameTag({ src, height: 40, style: 'visibility:hidden' }) +
+      frameTag({ src, height: 20, width: 1, border: 0 }) +
+      frameTag({ src, height: 20, width: 2, border: 0 }) +
+      frameTag({ src, height: 80 }),
+    { waitUntil: 'load' }
+  )
+  t.deepEqual(backgrounds, [false, false, false, true, true])
+  const top = GAP + (40 + BORDER * 2) * 2 + 20 + 20 + BORDER
+  t.deepEqual(await pixelAt(png, BORDER + 1, top + 1), RED)
+})
+
+test('a frame is painted only when its box crosses the viewport', async t => {
+  const { backgrounds } = await shoot(
+    t,
+    src =>
+      `<div style="height:${GAP * 2}px"></div>` +
+      ['off-left', 'just-left', 'off-right', 'just-right']
+        .map(id =>
+          frameTag({
+            src,
+            id,
+            height: 40,
+            border: 0,
+            style: 'position:absolute;top:900px;left:0',
+            width: 20
+          })
+        )
+        .join('') +
+      `<script>
+        const width = window.innerWidth
+        const place = (id, left) => { document.getElementById(id).style.left = left + 'px' }
+        const box = document.getElementById('off-left')
+        place('off-left', -box.offsetWidth)
+        place('just-left', -box.offsetWidth + 1)
+        place('off-right', width)
+        place('just-right', width - 1)
+      </script>`,
+    { waitUntil: 'load' }
+  )
+  t.deepEqual(backgrounds, [false, true, true, true])
+})
+
+test('a frame past the viewport is red when the capture is wide enough to include it', async t => {
+  const { png, backgrounds, innerWidth } = await shoot(
+    t,
+    src =>
+      `<div style="height:${GAP * 2}px"></div>` +
+      frameTag({
+        src,
+        id: 'wide',
+        height: 80,
+        style: 'position:absolute;top:900px;left:0'
+      }) +
+      "<script>document.getElementById('wide').style.left = (window.innerWidth + 100) + 'px'</script>",
+    { waitUntil: 'load' }
+  )
+  const { width } = await sharp(png).metadata()
+  const frameX = innerWidth + 100
+  t.true(width > frameX + BORDER + 1, `capture width ${width}, frame at ${frameX}`)
+  t.deepEqual(backgrounds, [true])
+  t.deepEqual(await pixelAt(png, frameX + BORDER + 1, 900 + BORDER + 1), RED)
+})
+
+test('a page that refuses data images still shows the painted frame', async t => {
+  const { png, backgrounds } = await shoot(
+    t,
+    src =>
+      `<img src="${src.replace(
+        '/frame',
+        '/pixel.png'
+      )}" width="20" height="20" style="position:absolute;left:0;top:0">` +
+      `<div style="height:${GAP}px"></div>${frameTag({ src, height: 100 })}`,
+    { waitUntil: 'load' },
+    {
+      csp: "default-src * 'unsafe-inline' data:; img-src 'self'; style-src 'unsafe-inline'; frame-src *"
+    }
+  )
+  t.deepEqual(backgrounds, [true])
+  t.deepEqual(await pixelAt(png, BORDER + 1, GAP + BORDER + 1), RED)
+  t.notDeepEqual(await pixelAt(png, 1, 1), RED)
 })

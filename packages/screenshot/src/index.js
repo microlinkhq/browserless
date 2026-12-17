@@ -15,6 +15,7 @@ const waitForPrism = require('./pretty')
 const timeSpan = require('./time-span')
 const overlay = require('./overlay')
 const paintOffscreenFrames = require('./paint-offscreen-frames')
+const { placeRefusedFrames } = paintOffscreenFrames
 const {
   expandOverflow,
   prepareFullDocument,
@@ -149,6 +150,11 @@ const isLossy = ({ type, path }) =>
 // clip so the PNG stays within this many device pixels.
 const FULL_PAGE_PNG_PIXELS = 40000000
 
+const fullPageScale = (width, height, dpr) => {
+  const pixels = Math.ceil(width * dpr) * Math.ceil(height * dpr)
+  return Math.min(1, Math.sqrt(FULL_PAGE_PNG_PIXELS / pixels))
+}
+
 // libwebp refuses an image whose width or height passes 16383 pixels, and
 // Chrome answers `Unable to encode screenshot` every time.
 const WEBP_MAX_SIDE = 16383
@@ -230,8 +236,7 @@ const fullPageScreenshotOpts = async (page, screenshotOpts) => {
   if (size === null) return screenshotOpts
   const { width, height } = size
   const dpr = deviceScaleFactor(page)
-  const pixels = Math.ceil(width * dpr) * Math.ceil(height * dpr)
-  const scale = Math.min(1, Math.sqrt(FULL_PAGE_PNG_PIXELS / pixels))
+  const scale = fullPageScale(width, height, dpr)
   if (isWebp(screenshotOpts)) assertWebpSide(imageDimensions(size, dpr * scale))
   if (scale === 1) return screenshotOpts
   return {
@@ -489,13 +494,29 @@ const createCapture = goto => {
       readyTimeout: READY_BUDGETS[readyBudget] ?? readyTimeout
     })
 
-  const output = (page, { expand = false, take, budget = 'action' }, { timeout } = {}) =>
+  const output = (page, { expand = false, take, budget = 'action' }, opts = {}) =>
     captureWithNavigationRetry(
       async () => {
-        if (expand) await pReflect(expandOverflow(page))
+        if (expand) {
+          await pReflect(expandOverflow(page))
+          const painted = await pReflect(
+            paintOffscreenFrames(page, {
+              goto,
+              timeout: goto.timeouts.postNavigationStep(opts.timeout),
+              omitBackground: opts.omitBackground
+            })
+          )
+          const refused = Array.isArray(painted.value) ? painted.value : []
+          const shot = await take()
+          if (refused.length === 0) return shot
+          const dpr = deviceScaleFactor(page)
+          const size = await readDocumentSize(page)
+          const scale = size ? fullPageScale(size.width, size.height, dpr) : 1
+          return placeRefusedFrames(shot, refused, { dpr, scale })
+        }
         return take()
       },
-      { page, goto, timeout: OUTPUT_BUDGETS[budget](timeout) }
+      { page, goto, timeout: OUTPUT_BUDGETS[budget](opts.timeout) }
     )
 
   const capture = (page, url, opts, { render, ...control }) =>
@@ -545,15 +566,6 @@ module.exports = ({ goto, ...gotoOpts }) => {
 
       const render = async (prepared, output) => {
         const step = outputStep(prepared)
-        if (step?.expand) {
-          await pReflect(
-            paintOffscreenFrames(page, {
-              goto,
-              timeout: goto.timeouts.postNavigationStep(opts.timeout),
-              omitBackground: opts.omitBackground
-            })
-          )
-        }
         const screenshot = step === undefined ? prepared.screenshot : await output(step)
         const image =
           Object.keys(overlayOpts).length === 0
