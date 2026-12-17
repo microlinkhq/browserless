@@ -210,9 +210,43 @@ test('a paint shorter than three milliseconds still captures and restores', asyn
     timeouts.push(options.timeout)
     return run(options)
   }
-  await paintOffscreenFrames(page, { goto, timeout: 2, omitBackground: false })
+  await paintOffscreenFrames(page, {
+    goto,
+    timeout: 2,
+    omitBackground: false,
+    clock: () => () => 0
+  })
   t.is(shots, 1)
   t.true(timeouts.slice(-2).every(value => value >= 1))
+})
+
+test('a frame does not start another call once under a millisecond remains', async t => {
+  let propertyReads = 0
+  let shots = 0
+  const { page, list } = createPage({
+    frames: [0],
+    screenshot: async () => {
+      shots += 1
+      return 'aW1n'
+    }
+  })
+  const getProperties = list.getProperties
+  list.getProperties = async () => {
+    propertyReads += 1
+    return getProperties()
+  }
+  let reads = 0
+  await paintOffscreenFrames(page, {
+    goto: createGoto(),
+    timeout: 5,
+    omitBackground: false,
+    clock: () => () => {
+      reads += 1
+      return reads === 1 ? 0 : 2.5
+    }
+  })
+  t.is(propertyReads, 0)
+  t.is(shots, 0)
 })
 
 test('a paint keeps the rest of the cap for the frames', async t => {

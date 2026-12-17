@@ -79,17 +79,17 @@ const clampClip = clip => {
 }
 
 const paintFrame = async (page, element, { bounded, omitBackground }) => {
-  const target = await bounded(element.evaluate(readContentBox))
+  const target = await bounded(() => element.evaluate(readContentBox))
   if (!target || target.width < 1 || target.height < 1) return null
-  if (!(await bounded(element.evaluate(scrollToFirstRow, target.x, target.y)))) return null
-  const frame = await bounded(element.contentFrame())
+  if (!(await bounded(() => element.evaluate(scrollToFirstRow, target.x, target.y)))) return null
+  const frame = await bounded(() => element.contentFrame())
   const isPainted =
-    frame && (await bounded(frame.isolatedRealm().evaluate(nextPaint), MAX_FRAME_PAINT_MS))
+    frame && (await bounded(() => frame.isolatedRealm().evaluate(nextPaint), MAX_FRAME_PAINT_MS))
   if (!isPainted) return null
-  const clip = await bounded(element.evaluate(readContentBox))
+  const clip = await bounded(() => element.evaluate(readContentBox))
   const visible = clip && clampClip(clip)
   if (!visible) return null
-  const image = await bounded(
+  const image = await bounded(() =>
     page.screenshot({
       captureBeyondViewport: true,
       clip: visible,
@@ -102,8 +102,8 @@ const paintFrame = async (page, element, { bounded, omitBackground }) => {
   return { image, clip: visible }
 }
 
-const paintOffscreenFrames = async (page, { goto, timeout, omitBackground }) => {
-  const duration = timeSpan()
+const paintOffscreenFrames = async (page, { goto, timeout, omitBackground, clock = timeSpan }) => {
+  const duration = clock()
   const budget = Math.min(MAX_PAINT_MS, timeout)
   const restoreTimeout = Math.min(
     MAX_FRAME_PAINT_MS,
@@ -111,12 +111,17 @@ const paintOffscreenFrames = async (page, { goto, timeout, omitBackground }) => 
   )
   const captureBudget = Math.max(1, budget - RESTORE_CALLS * restoreTimeout)
   const remaining = () => captureBudget - duration()
-  const bounded = async (promise, limit = budget) =>
-    (await goto.run({ fn: promise, timeout: Math.max(1, Math.min(limit, remaining())) })).value
+  const bounded = async (start, limit = budget) => {
+    const slice = Math.min(limit, remaining())
+    if (slice < 1) return
+    return (await goto.run({ fn: Promise.resolve().then(start), timeout: slice })).value
+  }
 
-  const list = await bounded(page.mainFrame().isolatedRealm().evaluateHandle(findOffscreenFrames))
+  const list = await bounded(() =>
+    page.mainFrame().isolatedRealm().evaluateHandle(findOffscreenFrames)
+  )
   if (!list) return []
-  const properties = await bounded(list.getProperties())
+  const properties = await bounded(() => list.getProperties())
   const handles = properties ? [...properties.values()] : []
   const elements = handles.map(handle => handle.asElement()).filter(Boolean)
 
