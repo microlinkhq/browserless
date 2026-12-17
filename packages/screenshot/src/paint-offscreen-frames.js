@@ -8,6 +8,7 @@ const timeSpan = require('./time-span')
 
 const MAX_PAINT_MS = 5000
 const MAX_FRAME_PAINT_MS = 1000
+const RESTORE_CALLS = 2
 
 // Chromium does not render the part of a cross-origin iframe that falls
 // outside the viewport, and a full page capture does not count as inside it.
@@ -104,7 +105,12 @@ const paintFrame = async (page, element, { bounded, omitBackground }) => {
 const paintOffscreenFrames = async (page, { goto, timeout, omitBackground }) => {
   const duration = timeSpan()
   const budget = Math.min(MAX_PAINT_MS, timeout)
-  const remaining = () => budget - duration()
+  const restoreTimeout = Math.min(
+    MAX_FRAME_PAINT_MS,
+    Math.max(1, Math.floor(budget / (RESTORE_CALLS + 1)))
+  )
+  const captureBudget = Math.max(1, budget - RESTORE_CALLS * restoreTimeout)
+  const remaining = () => captureBudget - duration()
   const bounded = async (promise, limit = budget) =>
     (await goto.run({ fn: promise, timeout: Math.max(1, Math.min(limit, remaining())) })).value
 
@@ -125,8 +131,8 @@ const paintOffscreenFrames = async (page, { goto, timeout, omitBackground }) => 
   } finally {
     if (elements.length > 0) {
       await Promise.resolve()
-        .then(() => goto.run({ fn: evaluateIsolated(page, scrollToTop), timeout: budget }))
-        .then(() => goto.run({ fn: evaluateIsolated(page, nextPaint), timeout: budget }))
+        .then(() => goto.run({ fn: evaluateIsolated(page, scrollToTop), timeout: restoreTimeout }))
+        .then(() => goto.run({ fn: evaluateIsolated(page, nextPaint), timeout: restoreTimeout }))
         .catch(() => {})
       debug('paintOffscreenFrames', {
         frames: elements.length,

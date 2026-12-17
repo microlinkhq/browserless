@@ -161,7 +161,7 @@ test('a paint stops once the time budget is spent', async t => {
     screenshot: async () => {
       shots += 1
       const start = Date.now()
-      while (Date.now() - start < 40) Date.now()
+      while (Date.now() - start < 12) Date.now()
       return 'aW1n'
     }
   })
@@ -177,7 +177,7 @@ test('a paint does not run past five seconds', async t => {
     screenshot: async () => {
       shots += 1
       const start = Date.now()
-      while (Date.now() - start < 2600) Date.now()
+      while (Date.now() - start < 1700) Date.now()
       return 'aW1n'
     }
   })
@@ -191,6 +191,28 @@ test('a paint does not run past five seconds', async t => {
   await paintOffscreenFrames(page, { goto, timeout: 20000, omitBackground: false })
   t.is(shots, 2)
   t.true(timeouts.length > 0 && timeouts.every(value => value <= 5000))
+  t.true(timeouts.slice(-2).every(value => value <= 1000))
+})
+
+test('a paint shorter than three milliseconds still captures and restores', async t => {
+  let shots = 0
+  const { page } = createPage({
+    frames: [0],
+    screenshot: async () => {
+      shots += 1
+      return 'aW1n'
+    }
+  })
+  const goto = createGoto()
+  const timeouts = []
+  const run = goto.run
+  goto.run = options => {
+    timeouts.push(options.timeout)
+    return run(options)
+  }
+  await paintOffscreenFrames(page, { goto, timeout: 2, omitBackground: false })
+  t.is(shots, 1)
+  t.true(timeouts.slice(-2).every(value => value >= 1))
 })
 
 test('a frame that never paints does not spend the whole budget', async t => {
