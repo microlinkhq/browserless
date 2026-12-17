@@ -215,6 +215,21 @@ test('a paint shorter than three milliseconds still captures and restores', asyn
   t.true(timeouts.slice(-2).every(value => value >= 1))
 })
 
+test('a paint keeps the rest of the cap for the frames', async t => {
+  let shots = 0
+  const { page } = createPage({
+    frames: [0, 1, 2],
+    screenshot: async () => {
+      shots += 1
+      const start = Date.now()
+      while (Date.now() - start < 1100) Date.now()
+      return 'aW1n'
+    }
+  })
+  await paintOffscreenFrames(page, { goto: createGoto(), timeout: 20000, omitBackground: false })
+  t.is(shots, 3)
+})
+
 test('a frame that never paints does not spend the whole budget', async t => {
   const { page, handles } = createPage({
     frames: [0],
