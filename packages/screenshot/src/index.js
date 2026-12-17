@@ -4,7 +4,6 @@ const debug = require('debug-logfmt')('browserless:screenshot')
 const createGoto = require('@browserless/goto')
 const { extname } = require('node:path')
 const pReflect = require('p-reflect').default
-const sharp = require('sharp')
 
 const captureWithNavigationRetry = require('./capture-with-navigation-retry')
 const isWhiteScreenshot = require('./is-white-screenshot')
@@ -211,12 +210,7 @@ const assertCaptureSide = async (page, screenshotOpts) => {
   assertWebpSide(imageDimensions(area, (area.scale ?? 1) * deviceScaleFactor(page)))
 }
 
-const captureScale = async (page, captureOpts, screenshot) => {
-  const area = await captureArea(page, captureOpts)
-  if (!area?.width) return deviceScaleFactor(page)
-  const { width } = await sharp(screenshot).metadata()
-  return width / area.width
-}
+const clipScale = ({ clip }) => clip?.scale ?? 1
 
 const fullPageScreenshotOpts = async (page, screenshotOpts) => {
   if (!screenshotOpts.fullPage || screenshotOpts.clip) {
@@ -524,8 +518,12 @@ module.exports = ({ goto, ...gotoOpts }) => {
     ) => {
       if (opts.quality !== undefined && !isLossy(opts)) opts.quality = undefined
 
-      const shoot = screenshotOpts => async () =>
-        page.screenshot(await fullPageScreenshotOpts(page, screenshotOpts))
+      let outputClipScale
+      const shoot = screenshotOpts => async () => {
+        const captureOpts = await fullPageScreenshotOpts(page, screenshotOpts)
+        outputClipScale = clipScale(captureOpts)
+        return page.screenshot(captureOpts)
+      }
 
       const outputStep = ({ captureOpts, isReady }) => {
         if (waitUntil !== 'auto') {
@@ -543,13 +541,15 @@ module.exports = ({ goto, ...gotoOpts }) => {
       const render = async (prepared, output) => {
         const step = outputStep(prepared)
         const screenshot = step === undefined ? prepared.screenshot : await output(step)
+        const captureClipScale =
+          step === undefined ? clipScale({ ...opts, ...prepared.captureOpts }) : outputClipScale
         const image =
           Object.keys(overlayOpts).length === 0
             ? screenshot
             : await overlay(screenshot, {
               ...opts,
               ...overlayOpts,
-              scale: await captureScale(page, { ...opts, ...prepared.captureOpts }, screenshot)
+              scale: deviceScaleFactor(page) * captureClipScale
             })
         return encodeScreenshot(image, encoding)
       }

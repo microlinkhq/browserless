@@ -69,15 +69,6 @@ test('a framed capture at deviceScaleFactor 0 draws the bar at the rendered scal
   t.deepEqual(size(await shoot(t, { viewport })), framed({ width: 1024, height: 640, scale: 1 }))
 })
 
-test('a framed clip with a scale draws the bar at the clip scale', async t => {
-  const viewport = { width: 800, height: 600, deviceScaleFactor: 2 }
-  const clip = { x: 0, y: 0, width: 400, height: 200, scale: 0.5 }
-  t.deepEqual(
-    size(await shoot(t, { viewport, clip })),
-    framed({ width: 400, height: 200, scale: 1 })
-  )
-})
-
 test('a framed full page past the pixel budget draws the bar at the captured scale', async t => {
   const viewport = { width: 1280, height: 800, deviceScaleFactor: 2 }
   const meta = await shoot(t, { viewport, fullPage: true }, page({ height: 19900 }))
@@ -108,3 +99,14 @@ test('a framed capture without a viewport draws the bar at 1x', async t => {
     framed({ width: capture.width, height: capture.height, scale: 1 })
   )
 })
+
+for (const waitUntil of ['load', 'auto']) {
+  test(`a framed clip with a scale draws the bar at the clip scale with waitUntil ${waitUntil}`, async t => {
+    const viewport = { width: 800, height: 600, deviceScaleFactor: 2 }
+    const clip = { x: 0, y: 0, width: 400, height: 200, scale: 0.5 }
+    t.deepEqual(
+      size(await shoot(t, { viewport, clip, waitUntil })),
+      framed({ width: 400, height: 200, scale: 1 })
+    )
+  })
+}
