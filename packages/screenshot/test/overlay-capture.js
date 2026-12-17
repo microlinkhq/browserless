@@ -84,7 +84,7 @@ test('a framed full page past the pixel budget draws the bar at the captured sca
   const scale = Math.sqrt(FULL_PAGE_PNG_PIXELS / (1280 * 2 * 20000 * 2))
   const width = Math.round(1280 * 2 * scale)
   const height = Math.round(20000 * 2 * scale)
-  t.deepEqual(size(meta), framed({ width, height, scale: (2 * width) / (1280 * 2) }))
+  t.deepEqual(size(meta), framed({ width, height, scale: width / 1280 }))
 })
 
 test('a framed capture without a viewport draws the bar at 1x', async t => {
