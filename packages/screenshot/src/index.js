@@ -196,10 +196,12 @@ const readDocumentSize = async page => {
   return width > 0 && height > 0 ? size.value : null
 }
 
+const clipsToViewport = ({ captureBeyondViewport }) => !(captureBeyondViewport ?? true)
+
 const captureArea = async (page, { clip, captureBeyondViewport, fullPage }) => {
   if (!clip) return fullPage ? readDocumentSize(page) : page.viewport()
   const rounded = roundClip(clip)
-  if (captureBeyondViewport !== false) return rounded
+  if (!clipsToViewport({ captureBeyondViewport })) return rounded
   return intersectClip(rounded, await evaluateIsolated(page, readVisualViewport))
 }
 
@@ -210,7 +212,7 @@ const assertCaptureSide = async (page, screenshotOpts) => {
   assertWebpSide(imageDimensions(area, (area.scale ?? 1) * deviceScaleFactor(page)))
 }
 
-const clipScale = ({ clip }) => clip?.scale ?? 1
+const clipScale = captureOpts => (clipsToViewport(captureOpts) ? 1 : captureOpts.clip?.scale ?? 1)
 
 const fullPageScreenshotOpts = async (page, screenshotOpts) => {
   if (!screenshotOpts.fullPage || screenshotOpts.clip) {

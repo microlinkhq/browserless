@@ -110,3 +110,16 @@ for (const waitUntil of ['load', 'auto']) {
     )
   })
 }
+
+for (const captureBeyondViewport of [false, null]) {
+  test(`a framed clip with captureBeyondViewport ${captureBeyondViewport} draws the bar at the scale Chrome captured`, async t => {
+    const viewport = { width: 800, height: 600, deviceScaleFactor: 2 }
+    const clip = { x: 0, y: 0, width: 400, height: 200, scale: 0.5 }
+    const meta = await shoot(t, { viewport, clip, captureBeyondViewport })
+    const chromeScale = captureBeyondViewport === null ? 1 : 2
+    t.deepEqual(
+      size(meta),
+      framed({ width: 400 * chromeScale, height: 200 * chromeScale, scale: chromeScale })
+    )
+  })
+}
