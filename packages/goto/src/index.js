@@ -472,7 +472,6 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
 
     let abortTypesHandler
     let interceptionEnabledForAbortTypes = false
-    let adblockEngine
 
     if (onPageRequest) routePageRequests(page, onPageRequest)
 
@@ -496,6 +495,7 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
       }
 
       page.on('request', abortTypesHandler)
+      abortTypesInterception.add(page)
     }
 
     if (onPageRequest || abortTypesHandler) {
@@ -508,7 +508,6 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
             if (abortTypesHandler) page.off('request', abortTypesHandler)
           } else if (abortTypesHandler) {
             interceptionEnabledForAbortTypes = true
-            abortTypesInterception.add(page)
           }
           return result
         })
@@ -516,8 +515,9 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
     }
 
     if (withAdblock) {
-      const { autoconsent, engine } = adblock.enableBlockingInPage(page, actionTimeout)
-      adblockEngine = engine
+      const { autoconsent, engine } = adblock.enableBlockingInPage(page, actionTimeout, () =>
+        releaseRequestInterception(page)
+      )
       prePromises.push(
         run({ fn: autoconsent, timeout: actionTimeout, debug: 'autoconsent:setup' }),
         run({ fn: engine, timeout: actionTimeout, debug: 'adblock' })
@@ -734,12 +734,11 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
 
       return { response, device, error }
     } finally {
-      if (abortTypesHandler) page.off('request', abortTypesHandler)
-      adblockEngine?.catch(() => releaseRequestInterception(page))
-      if (interceptionEnabledForAbortTypes) {
+      if (abortTypesHandler) {
+        page.off('request', abortTypesHandler)
         abortTypesInterception.delete(page)
-        await releaseRequestInterception(page)
       }
+      if (interceptionEnabledForAbortTypes) await releaseRequestInterception(page)
     }
   }
 

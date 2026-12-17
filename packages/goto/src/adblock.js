@@ -561,7 +561,7 @@ const runAutoConsent = async page => {
 
 const isBlockingInPage = page => loadedEngine?.isBlockingEnabled(page) === true
 
-const enableBlockingInPage = (page, timeout) => {
+const enableBlockingInPage = (page, timeout, onEnableFailed) => {
   getAutoconsentRules().catch(() => {})
 
   page.disableAdblock = () =>
@@ -575,6 +575,7 @@ const enableBlockingInPage = (page, timeout) => {
     engine: getEngine().then(engine =>
       engine.enableBlockingInPage(page).catch(async error => {
         await engine.disableBlockingInPage(page, { keepRequestInterception: true }).catch(() => {})
+        await onEnableFailed()
         throw error
       })
     )

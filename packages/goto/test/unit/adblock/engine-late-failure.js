@@ -107,3 +107,43 @@ test('an adblock enable that fails after a goto without abortTypes returned leav
 
   t.is(await navigate(), 200)
 })
+
+test('an adblock enable that fails while a later abortTypes goto turns interception on keeps that goto blocking', async t => {
+  const browserless = await getBrowserContext(t)
+  const imageRequests = []
+  const url = await runServer(t, ({ req, res }) => {
+    if (req.url === '/pixel.png') {
+      imageRequests.push(req.url)
+      res.setHeader('content-type', 'image/png')
+      return res.end()
+    }
+    res.setHeader('content-type', 'text/html')
+    res.end('<html><body><img src="/pixel.png"></body></html>')
+  })
+
+  const navigate = browserless.withPage((page, goto) => async () => {
+    await goto(page, {
+      url: new URL('/first', url).href,
+      abortTypes: ['image'],
+      timeout: GOTO_TIMEOUT
+    })
+    imageRequests.length = 0
+    const setRequestInterception = page.setRequestInterception.bind(page)
+    page.setRequestInterception = async enabled => {
+      await setRequestInterception(enabled)
+      if (!enabled) return
+      await Promise.all(enableFailures)
+      await delay(SETTLE_MARGIN)
+    }
+    const { response } = await goto(page, {
+      url: new URL('/second', url).href,
+      adblock: false,
+      abortTypes: ['image'],
+      timeout: GOTO_TIMEOUT
+    })
+    return response?.status()
+  })
+
+  t.is(await navigate(), 200)
+  t.deepEqual(imageRequests, [])
+})
