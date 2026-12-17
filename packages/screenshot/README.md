@@ -95,7 +95,7 @@ const buffer = await browserless.screenshot(url, {
 })
 ```
 
-The frame is drawn at runtime to fit the capture, so it works at any viewport, `deviceScaleFactor`, `fullPage` or `element` screenshot. The title bar keeps its CSS size (38px tall) and is scaled to the capture's pixel density: `deviceScaleFactor` times any `clip.scale`, including the scale a full page past the pixel budget is captured at. A clip with `captureBeyondViewport: false` is captured without its scale, as Puppeteer does, and so is its frame. Below 560 CSS pixels wide, the toolbar buttons are dropped and the address bar fills the space next to the window controls.
+The frame is drawn at runtime to fit the capture, so it works at any viewport, `deviceScaleFactor`, `fullPage` or `element` screenshot. The title bar keeps its CSS size (38px tall) and is scaled to the capture's pixel density: `deviceScaleFactor` times any `clip.scale`, including the scale a full page past the pixel budget is captured at. A clip with `captureBeyondViewport: false` is captured without its scale, as Puppeteer does, and so is its frame. An `element` capture replaces `clip` with the element's box, so a `clip.scale` passed with it applies to neither the capture nor the frame. Below 560 CSS pixels wide, the toolbar buttons are dropped and the address bar fills the space next to the window controls.
 
 `margin` is a ratio of the framed screenshot's size (`0.2` or `'20%'`): it adds `margin / 4` of the width on each side and `margin / 2` of the height above and below. An image `background` is resized to cover the whole canvas. Without a `background`, or with an empty one, the margin is transparent.
 

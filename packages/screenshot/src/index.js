@@ -383,7 +383,7 @@ const createPrepare = goto => {
       await goto.waitUntilAuto(page, { timeout: idleTimeout, credit: false })
     } while (!isReady)
 
-    return { screenshot, isWhite, isReady, retry, scrolled }
+    return { screenshot, clipScale: clipScale(probeOpts), isWhite, isReady, retry, scrolled }
   }
 
   return async (
@@ -543,8 +543,7 @@ module.exports = ({ goto, ...gotoOpts }) => {
       const render = async (prepared, output) => {
         const step = outputStep(prepared)
         const screenshot = step === undefined ? prepared.screenshot : await output(step)
-        const captureClipScale =
-          step === undefined ? clipScale({ ...opts, ...prepared.captureOpts }) : outputClipScale
+        const captureClipScale = step === undefined ? prepared.clipScale : outputClipScale
         const image =
           Object.keys(overlayOpts).length === 0
             ? screenshot

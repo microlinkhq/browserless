@@ -123,3 +123,10 @@ for (const captureBeyondViewport of [false, null]) {
     )
   })
 }
+
+test('a framed capture from a probe that scales its clip draws the bar at the probe scale', async t => {
+  const viewport = { width: 800, height: 600, deviceScaleFactor: 2 }
+  const clip = { x: 0, y: 0, width: 400, height: 200, scale: 0.5 }
+  const meta = await shoot(t, { viewport, waitUntil: 'auto', probe: opts => ({ ...opts, clip }) })
+  t.deepEqual(size(meta), framed({ width: 400, height: 200, scale: 1 }))
+})
