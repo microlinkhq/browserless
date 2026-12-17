@@ -257,6 +257,67 @@ test('hidden, transparent, and hairline frames are not painted', async t => {
   t.deepEqual(await pixelAt(png, BORDER + 1, top + 1), RED)
 })
 
+test('a fixed iframe inside a scrolling box is painted', async t => {
+  const { extra } = await shoot(
+    t,
+    src => {
+      const box = (id, style) =>
+        `<div style="${style}">${frameTag({
+          src,
+          id,
+          height: 40,
+          width: 40,
+          border: 0,
+          style: 'position:fixed;top:1200px;left:0'
+        })}</div>`
+      return (
+        box('transformed', 'transform:translateZ(0)') +
+        box('filtered', 'filter:opacity(1)') +
+        box('perspective', 'perspective:1px') +
+        box('painted', 'contain:paint') +
+        box('strict', 'contain:strict') +
+        box('content', 'contain:content') +
+        box('backdrop', 'backdrop-filter:blur(1px)') +
+        box('willed', 'will-change:transform') +
+        box('willPerspective', 'will-change:perspective') +
+        box('willFilter', 'will-change:filter') +
+        box('willBackdrop', 'will-change:backdrop-filter') +
+        frameTag({
+          src,
+          id: 'viewport',
+          height: 40,
+          width: 40,
+          border: 0,
+          style: 'position:fixed;top:700px;left:200px'
+        }) +
+        frameTag({
+          src,
+          id: 'self',
+          height: 40,
+          width: 40,
+          border: 0,
+          style: 'position:fixed;top:700px;left:400px;transform:translateZ(0)'
+        })
+      )
+    },
+    { waitUntil: 'load' },
+    { inspect: frameIds }
+  )
+  t.deepEqual(extra, [
+    'transformed',
+    'filtered',
+    'perspective',
+    'painted',
+    'strict',
+    'content',
+    'backdrop',
+    'willed',
+    'willPerspective',
+    'willFilter',
+    'willBackdrop'
+  ])
+})
+
 test('a fixed iframe is left where the viewport shows it', async t => {
   const { extra } = await shoot(
     t,

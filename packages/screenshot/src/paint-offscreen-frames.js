@@ -20,11 +20,21 @@ const findOffscreenFrames = () => {
     }
     return frames
   }
+  const containingBlock = style =>
+    style.transform !== 'none' ||
+    style.perspective !== 'none' ||
+    style.filter !== 'none' ||
+    (style.backdropFilter && style.backdropFilter !== 'none') ||
+    /\b(?:paint|strict|content)\b/.test(style.contain || '') ||
+    /\b(?:transform|perspective|filter)\b/.test(style.willChange || '')
   const pinned = el => {
+    let fixed = false
     for (let node = el; node && node.nodeType === 1; node = node.parentElement) {
-      if (window.getComputedStyle(node).position === 'fixed') return true
+      const style = window.getComputedStyle(node)
+      if (node !== el && containingBlock(style)) return false
+      if (style.position === 'fixed') fixed = true
     }
-    return false
+    return fixed
   }
   return collectIframes(document).filter(el => {
     if (el.contentDocument !== null || pinned(el)) return false
