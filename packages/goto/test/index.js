@@ -998,7 +998,7 @@ test('a goto without abortTypes leaves interception the caller enabled on', asyn
   t.is(documentUrls.length, 2)
 })
 
-test('an abortTypes goto that ends keeps an overlapping abortTypes goto blocking', async t => {
+const overlappingAbortTypesKeepBlocking = test.macro(async (t, { afterFailedSetup }) => {
   const browserless = await getBrowserContext(t)
   const firstEnded = Promise.withResolvers()
   const imageRequests = []
@@ -1015,6 +1015,12 @@ test('an abortTypes goto that ends keeps an overlapping abortTypes goto blocking
 
   const navigate = browserless.withPage((page, goto) => async () => {
     const abortImages = { adblock: false, abortTypes: ['image'], timeout: 5000 }
+    if (afterFailedSetup) {
+      const restoreInterceptionSetup = failInterceptionSetup(page)
+      await goto(page, { url: new URL('/failed', url).href, ...abortImages })
+      restoreInterceptionSetup()
+      imageRequests.length = 0
+    }
     const first = goto(page, { url: new URL('/first', url).href, ...abortImages })
     const second = goto(page, { url: new URL('/second', url).href, ...abortImages })
     await first
@@ -1025,6 +1031,41 @@ test('an abortTypes goto that ends keeps an overlapping abortTypes goto blocking
 
   t.is(await navigate(), 200)
   t.deepEqual(imageRequests, [])
+})
+
+test(
+  'an abortTypes goto that ends keeps an overlapping abortTypes goto blocking',
+  overlappingAbortTypesKeepBlocking,
+  { afterFailedSetup: false }
+)
+
+test(
+  'an abortTypes goto that ends keeps an overlapping abortTypes goto blocking after a failed setup',
+  overlappingAbortTypesKeepBlocking,
+  { afterFailedSetup: true }
+)
+
+test('a failed abortTypes setup does not keep interception on after an overlapping abortTypes goto', async t => {
+  const browserless = await getBrowserContext(t)
+  const url = await htmlServer(t)
+
+  const navigate = browserless.withPage((page, goto) => async () => {
+    const abortImages = { adblock: false, abortTypes: ['image'], timeout: 5000 }
+    const restoreInterceptionSetup = failInterceptionSetup(page)
+    const failed = goto(page, {
+      url: new URL('/first', url).href,
+      waitForTimeout: 3000,
+      ...abortImages
+    })
+    restoreInterceptionSetup()
+    await page.waitForFunction(() => window.location.pathname === '/first')
+    await goto(page, { url: new URL('/second', url).href, ...abortImages })
+    const status = await plainGotoStatus(goto, page, new URL('/third', url).href)
+    await failed
+    return status
+  })
+
+  t.is(await navigate(), 200)
 })
 
 test('a failed interception setup detaches the abortTypes listener before navigating', async t => {

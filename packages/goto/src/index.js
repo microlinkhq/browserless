@@ -474,7 +474,14 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
     const abortTypesSet = abortTypes.length > 0 ? new Set(abortTypes) : null
 
     let abortTypesHandler
-    let interceptionEnabledForAbortTypes = false
+
+    const stopAbortTypes = () => {
+      if (!abortTypesHandler) return
+      page.off('request', abortTypesHandler)
+      abortTypesHandler = undefined
+      countAbortTypesGoto(page, -1)
+      return releaseRequestInterception(page)
+    }
 
     if (onPageRequest) routePageRequests(page, onPageRequest)
 
@@ -506,13 +513,8 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
         run({
           fn: page.setRequestInterception(true),
           debug: 'enableInterception'
-        }).then(result => {
-          if (result.isRejected) {
-            if (abortTypesHandler) page.off('request', abortTypesHandler)
-          } else if (abortTypesHandler) {
-            interceptionEnabledForAbortTypes = true
-          }
-          return result
+        }).then(({ isRejected }) => {
+          if (isRejected) return stopAbortTypes()
         })
       )
     }
@@ -737,11 +739,7 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
 
       return { response, device, error }
     } finally {
-      if (abortTypesHandler) {
-        page.off('request', abortTypesHandler)
-        countAbortTypesGoto(page, -1)
-      }
-      if (interceptionEnabledForAbortTypes) await releaseRequestInterception(page)
+      await stopAbortTypes()
     }
   }
 
