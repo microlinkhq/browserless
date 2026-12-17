@@ -195,10 +195,14 @@ test('a refused frame is placed with the same scale as the full page capture', a
     asElement: () => element,
     dispose: async () => {}
   }
+  let reads = 0
   const page = createPage({
     screenshot: async opts => (opts.encoding === 'base64' ? red.toString('base64') : white),
     pageFunctions: {
-      readDocumentScrollSize: () => ({ width: 4000, height: 40000 })
+      readDocumentScrollSize: () => {
+        reads += 1
+        return reads === 1 ? { width: 4000, height: 40000 } : { width: 800, height: 600 }
+      }
     }
   })
   const evaluate = page.mainFrame().isolatedRealm().evaluate

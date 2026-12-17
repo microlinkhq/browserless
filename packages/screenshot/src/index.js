@@ -499,7 +499,13 @@ const createCapture = goto => {
     captureWithNavigationRetry(
       async () => {
         if (expand) await pReflect(expandOverflow(page))
-        if (!(expand && paint)) return take()
+        const capture = async () => {
+          const taken = await take()
+          return taken !== null && typeof taken === 'object' && taken.scale !== undefined
+            ? taken
+            : { image: taken, scale: 1 }
+        }
+        if (!(expand && paint)) return (await capture()).image
         const painted = await pReflect(
           paintOffscreenFrames(page, {
             goto,
@@ -508,14 +514,11 @@ const createCapture = goto => {
           })
         )
         const snapshots = Array.isArray(painted.value) ? painted.value : []
-        const shot = await take()
-        if (snapshots.length === 0) return shot
-        const dpr = deviceScaleFactor(page)
-        const size = await readDocumentSize(page)
-        const scale = size ? fullPageScale(size.width, size.height, dpr) : 1
-        const placed = await placeSnapshots(shot, snapshots, {
-          dpr,
-          scale,
+        const taken = await capture()
+        if (snapshots.length === 0) return taken.image
+        const placed = await placeSnapshots(taken.image, snapshots, {
+          dpr: deviceScaleFactor(page),
+          scale: taken.scale,
           quality: opts.quality
         })
         if (opts.path) await writeFile(opts.path, placed)
@@ -553,8 +556,13 @@ module.exports = ({ goto, ...gotoOpts }) => {
     ) => {
       if (opts.quality !== undefined && !isLossy(opts)) opts.quality = undefined
 
-      const shoot = screenshotOpts => async () =>
-        page.screenshot(await fullPageScreenshotOpts(page, screenshotOpts))
+      const shoot = screenshotOpts => async () => {
+        const captureOpts = await fullPageScreenshotOpts(page, screenshotOpts)
+        return {
+          image: await page.screenshot(captureOpts),
+          scale: captureOpts.clip?.scale ?? 1
+        }
+      }
 
       const outputStep = ({ captureOpts, isReady }) => {
         if (waitUntil !== 'auto') {

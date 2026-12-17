@@ -158,7 +158,7 @@ const frameOverlay = async (frame, { dpr, scale, width, height }) => {
       .extract({ left: cropLeft, top: cropTop, width: cropWidth, height: cropHeight })
       .toBuffer()
   }
-  return { input, left, top }
+  return { input, left, top, width: cropWidth, height: cropHeight }
 }
 
 const placeSnapshots = async (shot, frames, { dpr, scale, quality }) => {
@@ -166,7 +166,19 @@ const placeSnapshots = async (shot, frames, { dpr, scale, quality }) => {
   const overlays = []
   for (const frame of frames) {
     const overlay = await frameOverlay(frame, { dpr, scale, width, height })
-    if (overlay) overlays.push(overlay)
+    if (!overlay) continue
+    const hole = await sharp({
+      create: {
+        width: overlay.width,
+        height: overlay.height,
+        channels: 4,
+        background: { r: 0, g: 0, b: 0, alpha: 1 }
+      }
+    })
+      .png()
+      .toBuffer()
+    overlays.push({ input: hole, left: overlay.left, top: overlay.top, blend: 'dest-out' })
+    overlays.push({ input: overlay.input, left: overlay.left, top: overlay.top })
   }
   if (overlays.length === 0) return shot
   const pipeline = sharp(shot).composite(overlays)

@@ -331,3 +331,35 @@ test('a composited lossy image keeps the asked quality', async t => {
     t.true(omitted.length > 0, format)
   }
 })
+
+test('a translucent snapshot replaces the pixels under it', async t => {
+  const base = await sharp({
+    create: { width: 4, height: 2, channels: 4, background: { r: 0, g: 0, b: 255, alpha: 0.5 } }
+  })
+    .png()
+    .toBuffer()
+  const overlay = await sharp({
+    create: { width: 2, height: 2, channels: 4, background: { r: 255, g: 0, b: 0, alpha: 0.5 } }
+  })
+    .png()
+    .toBuffer()
+  const placed = await placeSnapshots(
+    base,
+    [{ image: overlay.toString('base64'), clip: { x: 0, y: 0, width: 2, height: 2 } }],
+    { dpr: 1, scale: 1 }
+  )
+  const { data, info } = await sharp(placed)
+    .ensureAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true })
+  const at = (x, y) => {
+    const i = (y * info.width + x) * info.channels
+    return [...data.subarray(i, i + 4)]
+  }
+  const stamped = at(0, 0)
+  const kept = at(3, 0)
+  t.deepEqual(stamped.slice(0, 3), [255, 0, 0])
+  t.true(stamped[3] < 160)
+  t.deepEqual(kept.slice(0, 3), [0, 0, 255])
+  t.true(kept[3] < 160)
+})
