@@ -313,3 +313,17 @@ test('a refused frame is drawn inside the capture at its scaled box', async t =>
   t.deepEqual(await pixel(shrunk, 2, 1), [255, 255, 255])
   t.deepEqual(await pixel(shrunk, 2, 4), [255, 255, 255])
 })
+
+test('a composited lossy image keeps the asked quality', async t => {
+  const noisy = Buffer.alloc(20 * 20 * 3)
+  for (let i = 0; i < noisy.length; i++) noisy[i] = (i * 17) % 256
+  const red = (await solid(4, 4, { r: 255, g: 0, b: 0 })).toString('base64')
+  const frame = [{ image: red, clip: { x: 2, y: 2, width: 4, height: 4 } }]
+  for (const format of ['jpeg', 'webp']) {
+    const encoded = sharp(noisy, { raw: { width: 20, height: 20, channels: 3 } })
+    const shot = await encoded[format]({ quality: 100 }).toBuffer()
+    const high = await placeSnapshots(shot, frame, { dpr: 1, scale: 1, quality: 100 })
+    const low = await placeSnapshots(shot, frame, { dpr: 1, scale: 1, quality: 30 })
+    t.true(high.length > low.length, format)
+  }
+})

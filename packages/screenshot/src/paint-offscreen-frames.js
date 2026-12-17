@@ -153,15 +153,18 @@ const frameOverlay = async (frame, { dpr, scale, width, height }) => {
   return { input, left, top }
 }
 
-const placeSnapshots = async (shot, frames, { dpr, scale }) => {
-  const { width, height } = await sharp(shot).metadata()
+const placeSnapshots = async (shot, frames, { dpr, scale, quality }) => {
+  const { width, height, format } = await sharp(shot).metadata()
   const overlays = []
   for (const frame of frames) {
     const overlay = await frameOverlay(frame, { dpr, scale, width, height })
     if (overlay) overlays.push(overlay)
   }
   if (overlays.length === 0) return shot
-  return sharp(shot).composite(overlays).toBuffer()
+  const pipeline = sharp(shot).composite(overlays)
+  if (quality !== undefined && format === 'jpeg') pipeline.jpeg({ quality })
+  if (quality !== undefined && format === 'webp') pipeline.webp({ quality })
+  return pipeline.toBuffer()
 }
 
 module.exports = paintOffscreenFrames

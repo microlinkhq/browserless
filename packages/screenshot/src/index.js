@@ -3,6 +3,7 @@
 const debug = require('debug-logfmt')('browserless:screenshot')
 const createGoto = require('@browserless/goto')
 const { imageSize } = require('@browserless/errors')
+const { writeFile } = require('node:fs/promises')
 const { extname } = require('node:path')
 const pReflect = require('p-reflect').default
 
@@ -494,27 +495,31 @@ const createCapture = goto => {
       readyTimeout: READY_BUDGETS[readyBudget] ?? readyTimeout
     })
 
-  const output = (page, { expand = false, take, budget = 'action' }, opts = {}) =>
+  const output = (page, { expand = false, paint = false, take, budget = 'action' }, opts = {}) =>
     captureWithNavigationRetry(
       async () => {
-        if (expand) {
-          await pReflect(expandOverflow(page))
-          const painted = await pReflect(
-            paintOffscreenFrames(page, {
-              goto,
-              timeout: goto.timeouts.postNavigationStep(opts.timeout),
-              omitBackground: opts.omitBackground
-            })
-          )
-          const snapshots = Array.isArray(painted.value) ? painted.value : []
-          const shot = await take()
-          if (snapshots.length === 0) return shot
-          const dpr = deviceScaleFactor(page)
-          const size = await readDocumentSize(page)
-          const scale = size ? fullPageScale(size.width, size.height, dpr) : 1
-          return placeSnapshots(shot, snapshots, { dpr, scale })
-        }
-        return take()
+        if (expand) await pReflect(expandOverflow(page))
+        if (!(expand && paint)) return take()
+        const painted = await pReflect(
+          paintOffscreenFrames(page, {
+            goto,
+            timeout: goto.timeouts.postNavigationStep(opts.timeout),
+            omitBackground: opts.omitBackground
+          })
+        )
+        const snapshots = Array.isArray(painted.value) ? painted.value : []
+        const shot = await take()
+        if (snapshots.length === 0) return shot
+        const dpr = deviceScaleFactor(page)
+        const size = await readDocumentSize(page)
+        const scale = size ? fullPageScale(size.width, size.height, dpr) : 1
+        const placed = await placeSnapshots(shot, snapshots, {
+          dpr,
+          scale,
+          quality: opts.quality
+        })
+        if (opts.path) await writeFile(opts.path, placed)
+        return placed
       },
       { page, goto, timeout: OUTPUT_BUDGETS[budget](opts.timeout) }
     )
@@ -553,11 +558,12 @@ module.exports = ({ goto, ...gotoOpts }) => {
 
       const outputStep = ({ captureOpts, isReady }) => {
         if (waitUntil !== 'auto') {
-          return { expand: opts.fullPage, take: shoot({ ...opts, ...captureOpts }) }
+          return { expand: opts.fullPage, paint: true, take: shoot({ ...opts, ...captureOpts }) }
         }
         if (opts.fullPage) {
           return {
             expand: isReady,
+            paint: true,
             take: shoot({ ...opts, fullPage: true }),
             budget: 'scroll'
           }

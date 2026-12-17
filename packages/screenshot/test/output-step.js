@@ -1,5 +1,9 @@
 'use strict'
 
+const { readFile } = require('node:fs/promises')
+const { tmpdir } = require('node:os')
+const { join } = require('node:path')
+
 const sharp = require('sharp')
 const { default: test } = require('ava')
 
@@ -283,4 +287,42 @@ test('offscreen paint uses the post-navigation budget', async t => {
     waitUntil: 'load'
   })
   t.true(timeouts.length > 0 && timeouts.every(value => value <= ACTION_BUDGET))
+})
+
+test('a composited full page replaces the file written before the snapshots', async t => {
+  const { red, white } = await images()
+  const box = { x: 4, y: 0, width: 4, height: 4 }
+  const element = {
+    evaluate: async fn => {
+      if (fn.name === 'readContentBox') return box
+      if (fn.name === 'scrollToFirstRow') return true
+      throw new Error(`unexpected evaluate ${fn.name}`)
+    },
+    contentFrame: async () => ({
+      isolatedRealm: () => ({
+        evaluate: async fn => fn.name === 'nextPaint'
+      })
+    })
+  }
+  const page = createPage({
+    screenshot: async opts => (opts.encoding === 'base64' ? red.toString('base64') : white)
+  })
+  const evaluate = page.mainFrame().isolatedRealm().evaluate
+  page.mainFrame = () => ({
+    isolatedRealm: () => ({
+      evaluate,
+      evaluateHandle: async () => ({
+        getProperties: async () =>
+          new Map([['0', { asElement: () => element, dispose: async () => {} }]]),
+        dispose: async () => {}
+      })
+    })
+  })
+  const filepath = join(tmpdir(), `offscreen-${process.pid}.png`)
+  const shot = await createScreenshot({ goto: createGoto({ action: ACTION_BUDGET }) })(page)(
+    'https://example.com',
+    { codeScheme: false, fullPage: true, path: filepath, waitUntil: 'load' }
+  )
+  t.deepEqual(await readFile(filepath), shot)
+  t.deepEqual(await pixel(shot, 4, 0), [255, 0, 0])
 })

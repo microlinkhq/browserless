@@ -328,6 +328,49 @@ test('pdf.prepare and pdf.render still print in two steps', async t => {
   t.false(page.listeners.has('dialog'))
 })
 
+test('a pdf does not snapshot offscreen iframes onto the document', async t => {
+  const { red } = await images()
+  const element = {
+    evaluate: async fn => {
+      if (fn.name === 'readContentBox') return { x: 4, y: 800, width: 4, height: 4 }
+      if (fn.name === 'scrollToFirstRow') return true
+      throw new Error(`unexpected evaluate ${fn.name}`)
+    },
+    contentFrame: async () => ({
+      isolatedRealm: () => ({
+        evaluate: async fn => fn.name === 'nextPaint'
+      })
+    })
+  }
+  let clips = 0
+  const page = createPage({
+    screenshot: async opts => {
+      if (opts.encoding === 'base64') clips += 1
+      return red
+    },
+    pdf: async () => Buffer.from('%PDF-1.4')
+  })
+  const evaluate = page.mainFrame().isolatedRealm().evaluate
+  page.mainFrame = () => ({
+    isolatedRealm: () => ({
+      evaluate,
+      evaluateHandle: async () => ({
+        getProperties: async () =>
+          new Map([['0', { asElement: () => element, dispose: async () => {} }]]),
+        dispose: async () => {}
+      })
+    })
+  })
+  const buffer = await createPdf({ goto: createGoto({ action: 500 }) })(page)(
+    'https://example.com',
+    {
+      timeout: 500
+    }
+  )
+  t.deepEqual(buffer, Buffer.from('%PDF-1.4'))
+  t.is(clips, 0)
+})
+
 test('a page that finishes rendering after load is printed finished', async t => {
   const url = await runServer(t, ({ res }) => {
     res.setHeader('content-type', 'text/html')
