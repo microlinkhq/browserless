@@ -42,8 +42,17 @@ const BROWSER_THEMES = {
   light: resolve(__dirname, 'light.png')
 }
 
+const MIN_ENCODER_QUALITY = 1
+
 const outputFormat = ({ type, path }) =>
-  type ?? (path ? extname(path).slice(1).toLowerCase() : 'png')
+  (type ?? (path ? extname(path).slice(1) : 'png')).toLowerCase()
+
+const encoderQuality = quality => {
+  if (quality === undefined) return undefined
+  const rounded = Math.round(quality)
+  if (rounded < MIN_ENCODER_QUALITY) return MIN_ENCODER_QUALITY
+  return rounded
+}
 
 module.exports = async (
   screenshot,
@@ -60,6 +69,6 @@ module.exports = async (
   const image = sharp(bg)
   if (format === 'webp') assertWebpSide(await image.metadata())
 
-  const encoded = image.composite(inputs).toFormat(format, { quality })
+  const encoded = image.composite(inputs).toFormat(format, { quality: encoderQuality(quality) })
   return path ? encoded.toFile(path) : encoded.toBuffer()
 }
