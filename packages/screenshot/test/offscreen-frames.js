@@ -257,6 +257,33 @@ test('hidden, transparent, and hairline frames are not painted', async t => {
   t.deepEqual(await pixelAt(png, BORDER + 1, top + 1), RED)
 })
 
+test('a fixed iframe is left where the viewport shows it', async t => {
+  const { extra } = await shoot(
+    t,
+    src =>
+      `<div style="height:${GAP}px"></div>` +
+      frameTag({ src, id: 'flow', height: 40, border: 0 }) +
+      frameTag({
+        src,
+        id: 'pin',
+        height: 40,
+        width: 40,
+        border: 0,
+        style: 'position:fixed;top:700px;left:0'
+      }) +
+      `<div style="position:fixed;top:760px;left:0">${frameTag({
+        src,
+        id: 'nested',
+        height: 40,
+        width: 40,
+        border: 0
+      })}</div>`,
+    { waitUntil: 'load' },
+    { inspect: frameIds }
+  )
+  t.deepEqual(extra, ['flow'])
+})
+
 test('a frame is painted only when its box crosses the viewport', async t => {
   const { png, backgrounds, innerWidth, extra } = await shoot(
     t,

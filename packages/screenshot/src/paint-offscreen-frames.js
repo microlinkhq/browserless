@@ -20,8 +20,14 @@ const findOffscreenFrames = () => {
     }
     return frames
   }
+  const pinned = el => {
+    for (let node = el; node && node.nodeType === 1; node = node.parentElement) {
+      if (window.getComputedStyle(node).position === 'fixed') return true
+    }
+    return false
+  }
   return collectIframes(document).filter(el => {
-    if (el.contentDocument !== null) return false
+    if (el.contentDocument !== null || pinned(el)) return false
     const { right, bottom, width, height } = el.getBoundingClientRect()
     return (
       width > 1 &&
