@@ -325,9 +325,11 @@ test('a composited lossy image keeps the asked quality', async t => {
     const high = await placeSnapshots(shot, frame, { dpr: 1, scale: 1, quality: 100 })
     const low = await placeSnapshots(shot, frame, { dpr: 1, scale: 1, quality: 30 })
     const zero = await placeSnapshots(shot, frame, { dpr: 1, scale: 1, quality: 0 })
+    const fractional = await placeSnapshots(shot, frame, { dpr: 1, scale: 1, quality: 80.5 })
     const omitted = await placeSnapshots(shot, frame, { dpr: 1, scale: 1 })
     t.true(high.length > low.length, format)
     t.true(zero.length > 0, format)
+    t.true(fractional.length > 0, format)
     t.true(omitted.length > 0, format)
   }
 })

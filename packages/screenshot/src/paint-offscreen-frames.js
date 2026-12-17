@@ -184,7 +184,7 @@ const placeSnapshots = async (shot, frames, { dpr, scale, quality }) => {
   }
   if (overlays.length === 0) return shot
   const pipeline = sharp(shot).composite(overlays)
-  const lossyQuality = quality === undefined ? undefined : Math.max(1, quality)
+  const lossyQuality = quality === undefined ? undefined : Math.max(1, Math.round(quality))
   if (lossyQuality !== undefined && format === 'jpeg') pipeline.jpeg({ quality: lossyQuality })
   if (lossyQuality !== undefined && format === 'webp') pipeline.webp({ quality: lossyQuality })
   return pipeline.toBuffer()
