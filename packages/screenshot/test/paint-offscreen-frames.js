@@ -153,6 +153,25 @@ test('a frame list that times out is disposed and does not reject', async t => {
   t.deepEqual(scrolls, [])
 })
 
+test('a frame list that never arrives resolves empty', async t => {
+  const { page } = createPage({
+    frames: [],
+    screenshot: async () => {
+      t.fail('screenshot')
+    }
+  })
+  page.mainFrame = () => ({
+    isolatedRealm: () => ({
+      evaluateHandle: () => new Promise(() => {}),
+      evaluate: async () => {}
+    })
+  })
+  t.deepEqual(
+    await paintOffscreenFrames(page, { goto: createGoto(), timeout: 30, omitBackground: false }),
+    []
+  )
+})
+
 const solid = (width, height, background) =>
   sharp({ create: { width, height, channels: 3, background } })
     .png()

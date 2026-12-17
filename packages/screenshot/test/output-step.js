@@ -1,5 +1,6 @@
 'use strict'
 
+const sharp = require('sharp')
 const { default: test } = require('ava')
 
 const createScreenshot = require('..')
@@ -138,4 +139,59 @@ test('a full page capture paints offscreen frames again after a navigation retry
     waitUntil: 'load'
   })
   t.deepEqual(seen, [2, 3])
+})
+
+const pixel = async (png, x, y) => {
+  const { data } = await sharp(png)
+    .extract({ left: x, top: y, width: 1, height: 1 })
+    .removeAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true })
+  return [...data]
+}
+
+test('a refused frame is placed with the same scale as the full page capture', async t => {
+  const { red, white } = await images()
+  const box = { x: 4, y: 0, width: 4, height: 4 }
+  const element = {
+    evaluate: async fn => {
+      if (fn.name === 'readContentBox') return box
+      if (fn.name === 'scrollToFirstRow') return true
+      if (fn.name === 'showAsBackground') return false
+      throw new Error(`unexpected evaluate ${fn.name}`)
+    },
+    contentFrame: async () => ({
+      isolatedRealm: () => ({
+        evaluate: async fn => fn.name === 'nextPaint'
+      })
+    })
+  }
+  const handle = {
+    asElement: () => element,
+    dispose: async () => {}
+  }
+  const page = createPage({
+    screenshot: async opts => (opts.encoding === 'base64' ? red.toString('base64') : white),
+    pageFunctions: {
+      readDocumentScrollSize: () => ({ width: 4000, height: 40000 })
+    }
+  })
+  const evaluate = page.mainFrame().isolatedRealm().evaluate
+  page.mainFrame = () => ({
+    isolatedRealm: () => ({
+      evaluate,
+      evaluateHandle: async () => ({
+        getProperties: async () => new Map([['0', handle]]),
+        dispose: async () => {}
+      })
+    })
+  })
+  const goto = createGoto({ action: ACTION_BUDGET })
+  const shot = await createScreenshot({ goto })(page)('https://example.com', {
+    codeScheme: false,
+    fullPage: true,
+    waitUntil: 'load'
+  })
+  t.deepEqual(await pixel(shot, 2, 0), [255, 0, 0])
+  t.deepEqual(await pixel(shot, 4, 0), [255, 255, 255])
 })
