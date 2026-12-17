@@ -64,7 +64,7 @@ for (const theme of ['dark', 'light']) {
       const out = await overlay(await solid(width, height), {
         browser: theme,
         background: BACKGROUND,
-        deviceScaleFactor: scale
+        scale
       })
       const expected = framedLayout(capture)
       const { info, at } = await pixelReader(out)
@@ -105,7 +105,7 @@ for (const theme of ['dark', 'light']) {
 test('without a browser theme the capture is centered on the background', async t => {
   const out = await overlay(await solid(2560, 9000), {
     background: BACKGROUND,
-    deviceScaleFactor: 2
+    scale: 2
   })
   const { info, at } = await pixelReader(out)
   t.deepEqual({ width: info.width, height: info.height }, { width: 2816, height: 10800 })
@@ -117,7 +117,7 @@ test('a margin of 0 frames the capture edge to edge', async t => {
   const out = await overlay(await solid(1280, 800), {
     browser: 'dark',
     margin: 0,
-    deviceScaleFactor: 1
+    scale: 1
   })
   const { info } = await pixelReader(out)
   t.deepEqual(
@@ -135,7 +135,7 @@ test('a background image smaller than the canvas covers it', async t => {
   const out = await overlay(await solid(2560, 1600), {
     browser: 'light',
     background: url,
-    deviceScaleFactor: 2
+    scale: 2
   })
   const { info, at } = await pixelReader(out)
   const expected = framedLayout({ width: 2560, height: 1600, scale: 2 })
@@ -156,7 +156,7 @@ test('a frame narrower than its window controls keeps them inside the window', a
   const out = await overlay(await solid(40, 30), {
     browser: 'dark',
     background: BACKGROUND,
-    deviceScaleFactor: 1
+    scale: 1
   })
   const { left, top, barHeight } = framedLayout({ width: 40, height: 30, scale: 1 })
   const { at } = await pixelReader(out)
@@ -183,7 +183,7 @@ const darkFrame = async (width, opts) => {
   const out = await overlay(await solid(width, 100), {
     browser: 'dark',
     background: BACKGROUND,
-    deviceScaleFactor: 1,
+    scale: 1,
     ...opts
   })
   const { left, top } = framedLayout({ width, height: 100, scale: 1 })
@@ -223,7 +223,7 @@ test('a frame near the toolbar width keeps the address bar clear of the left but
   t.false(isControl(at(433, 18)))
 })
 
-test('a frame without a deviceScaleFactor draws the bar at 1x', async t => {
+test('a frame without a scale draws the bar at 1x', async t => {
   const out = await overlay(await solid(1280, 800), { browser: 'dark', margin: 0 })
   const { info } = await pixelReader(out)
   t.deepEqual(
@@ -238,7 +238,7 @@ for (const margin of ['50%', '0.5', 0.5]) {
       browser: 'dark',
       background: BACKGROUND,
       margin,
-      deviceScaleFactor: 1
+      scale: 1
     })
     const { info } = await pixelReader(out)
     const expected = framedLayout({ width: 1280, height: 800, scale: 1, margin: 0.5 })
@@ -291,4 +291,10 @@ test('a frame never draws a negative size, however small the window', t => {
       t.false(negativeSize.test(defs + body), `${width}x${height}`)
     }
   }
+})
+
+test('a scale too small for a whole pixel still draws a one pixel bar', async t => {
+  const out = await overlay(await solid(40, 30), { browser: 'dark', margin: 0, scale: 0.01 })
+  const { info } = await pixelReader(out)
+  t.deepEqual({ width: info.width, height: info.height }, { width: 40, height: 31 })
 })

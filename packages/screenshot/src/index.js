@@ -4,6 +4,7 @@ const debug = require('debug-logfmt')('browserless:screenshot')
 const createGoto = require('@browserless/goto')
 const { extname } = require('node:path')
 const pReflect = require('p-reflect').default
+const sharp = require('sharp')
 
 const captureWithNavigationRetry = require('./capture-with-navigation-retry')
 const isWhiteScreenshot = require('./is-white-screenshot')
@@ -208,6 +209,13 @@ const assertCaptureSide = async (page, screenshotOpts) => {
   const area = await captureArea(page, screenshotOpts)
   if (area === null) return
   assertWebpSide(imageDimensions(area, (area.scale ?? 1) * deviceScaleFactor(page)))
+}
+
+const captureScale = async (page, captureOpts, screenshot) => {
+  const area = await captureArea(page, captureOpts)
+  if (!area?.width) return deviceScaleFactor(page)
+  const { width } = await sharp(screenshot).metadata()
+  return width / area.width
 }
 
 const fullPageScreenshotOpts = async (page, screenshotOpts) => {
@@ -541,7 +549,7 @@ module.exports = ({ goto, ...gotoOpts }) => {
             : await overlay(screenshot, {
               ...opts,
               ...overlayOpts,
-              deviceScaleFactor: deviceScaleFactor(page)
+              scale: await captureScale(page, { ...opts, ...prepared.captureOpts }, screenshot)
             })
         return encodeScreenshot(image, encoding)
       }

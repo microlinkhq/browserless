@@ -8,6 +8,7 @@ const createScreenshot = require('..')
 
 const BAR_CSS_HEIGHT = 38
 const MARGIN = 0.2
+const FULL_PAGE_PNG_PIXELS = 40000000
 
 const page = ({ height = 600 } = {}) =>
   `<html><body style="margin:0;background:#c84"><div id="card" style="width:300px;height:100px;background:#26c"></div><div style="height:${height}px"></div></body></html>`
@@ -66,4 +67,22 @@ test('a framed element capture fits the element', async t => {
 test('a framed capture at deviceScaleFactor 0 draws the bar at the rendered scale', async t => {
   const viewport = { width: 1024, height: 640, deviceScaleFactor: 0 }
   t.deepEqual(size(await shoot(t, { viewport })), framed({ width: 1024, height: 640, scale: 1 }))
+})
+
+test('a framed clip with a scale draws the bar at the clip scale', async t => {
+  const viewport = { width: 800, height: 600, deviceScaleFactor: 2 }
+  const clip = { x: 0, y: 0, width: 400, height: 200, scale: 0.5 }
+  t.deepEqual(
+    size(await shoot(t, { viewport, clip })),
+    framed({ width: 400, height: 200, scale: 1 })
+  )
+})
+
+test('a framed full page past the pixel budget draws the bar at the captured scale', async t => {
+  const viewport = { width: 1280, height: 800, deviceScaleFactor: 2 }
+  const meta = await shoot(t, { viewport, fullPage: true }, page({ height: 19900 }))
+  const scale = Math.sqrt(FULL_PAGE_PNG_PIXELS / (1280 * 2 * 20000 * 2))
+  const width = Math.round(1280 * 2 * scale)
+  const height = Math.round(20000 * 2 * scale)
+  t.deepEqual(size(meta), framed({ width, height, scale: (2 * width) / (1280 * 2) }))
 })

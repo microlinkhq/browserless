@@ -182,7 +182,7 @@ const shadow = (width, height) => {
 const browserFrame = (theme, { width, height, scale }) => {
   const colors = THEMES[theme]
   if (!colors) return
-  const barHeight = Math.round(BAR_HEIGHT * scale)
+  const barHeight = Math.max(Math.round(BAR_HEIGHT * scale), 1)
   const unit = barHeight / BAR_HEIGHT
   const windowWidth = width / unit
   const windowHeight = (height + barHeight) / unit

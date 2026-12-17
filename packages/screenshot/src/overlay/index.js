@@ -65,18 +65,10 @@ const encoderQuality = quality => {
 
 module.exports = async (
   screenshot,
-  {
-    browser: theme,
-    background,
-    margin = DEFAULT_MARGIN,
-    path,
-    quality,
-    type,
-    deviceScaleFactor = 1
-  }
+  { browser: theme, background, margin = DEFAULT_MARGIN, path, quality, type, scale = 1 }
 ) => {
   const { width, height } = await sharp(screenshot).metadata()
-  const frame = browserFrame(theme, { width, height, scale: deviceScaleFactor })
+  const frame = browserFrame(theme, { width, height, scale })
   const barHeight = frame ? frame.barHeight : 0
   const { left, top, canvas } = layout({
     width,
