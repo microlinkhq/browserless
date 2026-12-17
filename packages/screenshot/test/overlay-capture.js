@@ -130,3 +130,13 @@ test('a framed capture from a probe that scales its clip draws the bar at the pr
   const meta = await shoot(t, { viewport, waitUntil: 'auto', probe: opts => ({ ...opts, clip }) })
   t.deepEqual(size(meta), framed({ width: 400, height: 200, scale: 1 }))
 })
+
+test('a framed probe capture keeps its scale when isPageReady changes the viewport', async t => {
+  const viewport = { width: 800, height: 600, deviceScaleFactor: 1 }
+  const isPageReady = async ({ page: browserPage }) => {
+    await browserPage.setViewport({ ...viewport, deviceScaleFactor: 2 })
+    return true
+  }
+  const meta = await shoot(t, { viewport, waitUntil: 'auto', isPageReady })
+  t.deepEqual(size(meta), framed({ width: 800, height: 600, scale: 1 }))
+})

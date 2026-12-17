@@ -212,7 +212,8 @@ const assertCaptureSide = async (page, screenshotOpts) => {
   assertWebpSide(imageDimensions(area, (area.scale ?? 1) * deviceScaleFactor(page)))
 }
 
-const clipScale = captureOpts => (clipsToViewport(captureOpts) ? 1 : captureOpts.clip?.scale ?? 1)
+const captureScale = (page, captureOpts) =>
+  deviceScaleFactor(page) * (clipsToViewport(captureOpts) ? 1 : captureOpts.clip?.scale ?? 1)
 
 const fullPageScreenshotOpts = async (page, screenshotOpts) => {
   if (!screenshotOpts.fullPage || screenshotOpts.clip) {
@@ -336,6 +337,7 @@ const createPrepare = goto => {
     const elapsed = timeSpan()
     const probeOpts = probe(opts)
     let screenshot
+    let screenshotScale
     let retry = 0
     let isWhite = false
     let isReady = false
@@ -353,6 +355,7 @@ const createPrepare = goto => {
       screenshot = await captureWithNavigationRetry(
         async () => {
           await assertCaptureSide(page, probeOpts)
+          screenshotScale = captureScale(page, probeOpts)
           return page.screenshot(probeOpts)
         },
         {
@@ -383,7 +386,7 @@ const createPrepare = goto => {
       await goto.waitUntilAuto(page, { timeout: idleTimeout, credit: false })
     } while (!isReady)
 
-    return { screenshot, clipScale: clipScale(probeOpts), isWhite, isReady, retry, scrolled }
+    return { screenshot, screenshotScale, isWhite, isReady, retry, scrolled }
   }
 
   return async (
@@ -520,10 +523,10 @@ module.exports = ({ goto, ...gotoOpts }) => {
     ) => {
       if (opts.quality !== undefined && !isLossy(opts)) opts.quality = undefined
 
-      let outputClipScale
+      let outputScale
       const shoot = screenshotOpts => async () => {
         const captureOpts = await fullPageScreenshotOpts(page, screenshotOpts)
-        outputClipScale = clipScale(captureOpts)
+        outputScale = captureScale(page, captureOpts)
         return page.screenshot(captureOpts)
       }
 
@@ -543,14 +546,13 @@ module.exports = ({ goto, ...gotoOpts }) => {
       const render = async (prepared, output) => {
         const step = outputStep(prepared)
         const screenshot = step === undefined ? prepared.screenshot : await output(step)
-        const captureClipScale = step === undefined ? prepared.clipScale : outputClipScale
         const image =
           Object.keys(overlayOpts).length === 0
             ? screenshot
             : await overlay(screenshot, {
               ...opts,
               ...overlayOpts,
-              scale: deviceScaleFactor(page) * captureClipScale
+              scale: step === undefined ? prepared.screenshotScale : outputScale
             })
         return encodeScreenshot(image, encoding)
       }
