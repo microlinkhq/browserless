@@ -117,6 +117,10 @@ test('the characters around the C1 controls are drawn', async t => {
   }
 })
 
+test('a url of only zero width characters leaves the address bar empty', async t => {
+  t.deepEqual(differingPixels(await titleBar(), await titleBar('\u200b'.repeat(3))), [])
+})
+
 test('a tab in the url is drawn as a space', async t => {
   t.deepEqual(differingPixels(await titleBar('a b'), await titleBar('a\tb')), [])
 })

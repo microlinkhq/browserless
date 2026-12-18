@@ -136,7 +136,7 @@ const inkWidth = async (text, room, unit) => {
   const { info } = await sharp(Buffer.from(svg))
     .trim({ threshold: 0 })
     .toBuffer({ resolveWithObject: true })
-  return info.width / unit
+  return info.width === width ? 0 : info.width / unit
 }
 
 const fitText = async (text, room, unit) => {
