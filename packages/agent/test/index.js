@@ -717,6 +717,40 @@ for (const [name, reply] of Object.entries({
   })
 }
 
+test('extract ignores the goal options it never uses', async t => {
+  const models = mockModels([])
+  const goalOnly = { maxSteps: 0, maxDecisions: 0, waitMs: -1, decisions: {} }
+  const result = await extract(new Page(), INSTRUCTION, undefined, {
+    text: models.text,
+    ...goalOnly
+  })
+  t.deepEqual(result.data, DATA)
+})
+
+test('extract still validates the options it uses', async t => {
+  const models = mockModels([])
+  const page = new Page()
+  await t.throwsAsync(extract(page, INSTRUCTION, undefined, { text: '' }), {
+    message: 'text must be a model id or an AI SDK model.'
+  })
+  await t.throwsAsync(extract(page, INSTRUCTION, undefined, { text: models.text, timeout: 0 }), {
+    message: 'timeout must be an integer of at least 1.'
+  })
+  await t.throwsAsync(
+    extract(page, INSTRUCTION, undefined, { text: models.text, reasoning: 'extreme' }),
+    { message: /^reasoning must be one of: / }
+  )
+})
+
+test('goal defaults that extract never uses leave agent(page).extract working', async t => {
+  const models = mockModels([])
+  const page = agent(new Page(), { text: models.text, maxSteps: 0 })
+  t.deepEqual((await orThrow(page.extract(INSTRUCTION))).data, DATA)
+  await t.throwsAsync(orThrow(page.goal('cars')), {
+    message: 'maxSteps must be an integer of at least 1.'
+  })
+})
+
 test('rules passed by the caller are validated before they run', async t => {
   const page = new Page()
   await t.throwsAsync(extract(page, { title: { selector: '' } }), {

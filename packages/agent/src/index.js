@@ -34,17 +34,25 @@ const isModel = model =>
 const withoutNullish = (options = {}) =>
   Object.fromEntries(Object.entries(options).filter(([, value]) => value != null))
 
-const withDefaults = (options, defaults) =>
-  Object.fromEntries(Object.entries(defaults).map(([key, value]) => [key, options[key] ?? value]))
+const OPTION_SCOPES = {
+  goal: { limits: ['maxSteps', 'maxDecisions', 'waitMs', 'timeout'], decisions: true },
+  extract: { limits: ['timeout'], decisions: false }
+}
 
-const resolveOptions = options => {
-  const limits = withDefaults(options, DEFAULTS.LIMITS)
-  for (const [key, minimum] of Object.entries(MINIMUM_LIMITS)) {
-    if (!Number.isSafeInteger(limits[key]) || limits[key] < minimum) {
-      throw new TypeError(`${key} must be an integer of at least ${minimum}.`)
-    }
-  }
-  const decisions = options.decisions ?? DEFAULTS.DECISION_MODEL
+const resolveLimits = (options, keys) =>
+  Object.fromEntries(
+    keys.map(key => {
+      const value = options[key] ?? DEFAULTS.LIMITS[key]
+      const minimum = MINIMUM_LIMITS[key]
+      if (!Number.isSafeInteger(value) || value < minimum) {
+        throw new TypeError(`${key} must be an integer of at least ${minimum}.`)
+      }
+      return [key, value]
+    })
+  )
+
+const resolveModels = (options, withDecisions) => {
+  const decisions = withDecisions ? options.decisions ?? DEFAULTS.DECISION_MODEL : false
   const models = {
     decisions: decisions === false ? undefined : decisions,
     text: options.text ?? DEFAULTS.TEXT_MODEL
@@ -55,11 +63,20 @@ const resolveOptions = options => {
       throw new TypeError(`${key} must be a model id or an AI SDK model.`)
     }
   }
+  return models
+}
+
+const resolveOptions = (options, scope) => {
+  const { limits, decisions } = OPTION_SCOPES[scope]
   const reasoning = options.reasoning ?? DEFAULTS.REASONING
+  const resolved = {
+    ...resolveLimits(options, limits),
+    models: resolveModels(options, decisions)
+  }
   if (!DEFAULTS.REASONING_LEVELS.includes(reasoning)) {
     throw new TypeError(`reasoning must be one of: ${DEFAULTS.REASONING_LEVELS.join(', ')}.`)
   }
-  return { ...limits, models, reasoning }
+  return { ...resolved, reasoning }
 }
 
 const blockingSurface = state => {
@@ -96,7 +113,10 @@ const goal = async (page, goal, options = {}) => {
     throw new TypeError('goal requires a Puppeteer page and a nonempty goal.')
   }
   if (activePages.has(page)) throw new TypeError('A goal is already running on this page.')
-  const { maxSteps, maxDecisions, waitMs, timeout, models, reasoning } = resolveOptions(options)
+  const { maxSteps, maxDecisions, waitMs, timeout, models, reasoning } = resolveOptions(
+    options,
+    'goal'
+  )
   const evaluator = options.evaluator ?? DEFAULTS.EVALUATOR
   if (!isModel(evaluator)) throw new TypeError('evaluator must be a model id or an AI SDK model.')
   const calls = []
@@ -276,7 +296,7 @@ const extractPlan = (input, fields, options) => {
     throw new TypeError('extract requires rules or a nonempty instruction.')
   }
   if (fields !== undefined) assertRules(fields, 'rules')
-  return { instruction: input, resolved: resolveOptions(options) }
+  return { instruction: input, resolved: resolveOptions(options, 'extract') }
 }
 
 const extractWith = async (page, input, fields, options) => {
