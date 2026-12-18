@@ -119,3 +119,21 @@ test('a host that changes its namespaces between runs keeps the new ones', async
   t.true(debug('changed').enabled)
   t.false(debug('host').enabled)
 })
+
+test('lighthouse namespaces the host carries over do not override the run level', async t => {
+  withHostNamespaces(t, 'host app:LH:job -LH:*')
+  await runAtLevel('error')
+  debug.enable(`${debug.namespaces},added`)
+  await runAtLevel('verbose')
+  t.true(debug('LH:status').enabled)
+  t.true(debug('host').enabled)
+  t.true(debug('app:LH:job').enabled)
+  t.true(debug('added').enabled)
+})
+
+test('a host without namespaces gets only the lighthouse ones', async t => {
+  withHostNamespaces(t, undefined)
+  await runAtLevel('verbose')
+  t.true(debug('LH:status').enabled)
+  t.false(debug('host').enabled)
+})

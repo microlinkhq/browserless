@@ -16,17 +16,19 @@ const isPerfMarkError = error => error?.message?.startsWith('no known mark: ') ?
 // goes silent from the first run on. Keep the host namespaces next to them.
 const KEEPS_HOST_NAMESPACES = Symbol.for('@browserless/lighthouse/keeps-host-namespaces')
 
+const LIGHTHOUSE_NAMESPACE = /^-?LH:/
+
+const getHostNamespaces = () =>
+  (debug.namespaces ?? '').split(/[\s,]+/).filter(ns => !LIGHTHOUSE_NAMESPACE.test(ns))
+
 const keepHostNamespaces = Log => {
   if (Log[KEEPS_HOST_NAMESPACES]) return
   Log[KEEPS_HOST_NAMESPACES] = true
   const setLighthouseLevel = Log.setLevel.bind(Log)
-  let hostNamespaces
-  let appliedNamespaces
   Log.setLevel = level => {
-    if (debug.namespaces !== appliedNamespaces) hostNamespaces = debug.namespaces
+    const hostNamespaces = getHostNamespaces()
     setLighthouseLevel(level)
-    appliedNamespaces = [hostNamespaces, debug.namespaces].filter(Boolean).join(',')
-    debug.enable(appliedNamespaces)
+    debug.enable([...hostNamespaces, debug.namespaces].join(','))
   }
 }
 
