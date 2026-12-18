@@ -63,10 +63,8 @@ const readDevice = async page => {
 
 const isPageNotFound = error => error?.message === template.PAGE_NOT_FOUND
 
-const classify = error => (isLookalikeProtocolError(error) ? error : ensureError(error))
-
 const withResult = (error, result) =>
-  Object.defineProperty(error, 'result', { value: result, configurable: true })
+  Object.defineProperty(error, 'result', { value: result, enumerable: false, configurable: true })
 
 const wsEndpointOf = page => {
   const browser = typeof page.browser === 'function' ? page.browser() : undefined
@@ -188,8 +186,8 @@ module.exports = ({ tmpdir } = {}) => {
     }
 
     const settle = result => {
-      if (result.isFulfilled) return result
-      const error = classify(result.value)
+      if (result.isFulfilled || isLookalikeProtocolError(result.value)) return result
+      const error = ensureError(result.value)
       if (isBrowserlessError(error)) throw withResult(error, result)
       return result
     }

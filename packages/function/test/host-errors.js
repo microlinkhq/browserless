@@ -26,6 +26,9 @@ const rejectWith = error => async () => {
 
 const READ = '({ page }) => page.content()'
 
+const runWithoutPage = snippet =>
+  createFunction(snippet, { getBrowserless: noBrowser })('https://example.com')
+
 for (const ProtocolError of PROTOCOL_ERRORS) {
   test(`a ${ProtocolError.name} from a host page method is classified`, async t => {
     const error = await t.throwsAsync(
@@ -69,10 +72,9 @@ test('a value returned after catching a host protocol error is left alone', asyn
 })
 
 test('a lookalike carried in `error` is the function result', async t => {
-  const result = await createFunction(
-    "() => { throw Object.assign(new Error('mine'), { error: 'Protocol error: x' }) }",
-    { getBrowserless: noBrowser }
-  )('https://example.com')
+  const result = await runWithoutPage(
+    "() => { throw Object.assign(new Error('mine'), { error: 'Protocol error: x' }) }"
+  )
 
   t.false(result.isFulfilled)
   t.is(result.value.message, 'mine')
@@ -87,4 +89,24 @@ test('a protocol error carried in `error` is classified', async t => {
   )
 
   t.is(error.code, 'EPROTOCOL')
+})
+
+test('a lookalike naming itself a BrowserlessError is the function result', async t => {
+  const result = await runWithoutPage(
+    "() => { throw Object.assign(new Error('Protocol error: x'), { name: 'BrowserlessError' }) }"
+  )
+
+  t.false(result.isFulfilled)
+  t.is(result.value.message, 'Protocol error: x')
+})
+
+test('a `result` the thrown error already carries is replaced and not serialized', async t => {
+  const error = await t.throwsAsync(
+    runWithoutPage(
+      "() => { throw Object.assign(new Error('custom'), { name: 'BrowserlessError', result: {} }) }"
+    )
+  )
+
+  t.false(error.result.isFulfilled)
+  t.false(Object.keys(error).includes('result'))
 })
