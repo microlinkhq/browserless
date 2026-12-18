@@ -126,10 +126,12 @@ const textElement = (attributes, text, colors) =>
 
 const NO_INK = { width: 0, left: 0 }
 
+const measureMargin = unit => Math.ceil(ADDRESS_TEXT.fontSize * unit)
+
 const measureInk = async (text, room, unit) => {
-  const margin = ADDRESS_TEXT.fontSize
+  const margin = measureMargin(unit)
   const width = Math.ceil(room * unit) + margin * 2
-  const height = Math.ceil(ADDRESS_TEXT.fontSize * 2 * Math.max(unit, 1))
+  const height = Math.ceil(ADDRESS_TEXT.fontSize * 2 * unit)
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><g transform="translate(${margin} 0) scale(${unit})">${textElement(
     `x="0" y="${ADDRESS_TEXT.fontSize * 1.5}"`,
     text,
@@ -178,7 +180,7 @@ const addressLabel = async (url, box, unit) => {
   const text = typeof url === 'string' ? drawnText(url) : ''
   const room = Math.min(
     box.width - ADDRESS_TEXT.padding * 2,
-    (SVG_SIDE_LIMIT - ADDRESS_TEXT.fontSize * 2) / unit
+    (SVG_SIDE_LIMIT - measureMargin(unit) * 2) / unit
   )
   if (!text || room <= 0) return
   const fitted = await fitText(text, room, unit)

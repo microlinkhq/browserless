@@ -174,6 +174,40 @@ test('the label starts on a whole device pixel, so it renders as measured', asyn
   }
 })
 
+const FONT_FAMILY = "-apple-system, 'SF Pro Text', 'Helvetica Neue', Helvetica, Arial, sans-serif"
+
+const inkSpanInBox = async (label, box, unit) => {
+  const width = Math.round(box.width * unit)
+  const height = Math.ceil(24 * unit)
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><g transform="translate(${Math.round(
+    label.x * unit
+  )} 0) scale(${unit})"><text x="0" y="18" font-family="${FONT_FAMILY}" font-size="12">${
+    label.text
+  }</text></g></svg>`
+  const { data } = await sharp(Buffer.from(svg))
+    .extractChannel('alpha')
+    .raw()
+    .toBuffer({ resolveWithObject: true })
+  let first = width
+  let last = -1
+  for (let index = 0; index < data.length; index++) {
+    if (data[index] === 0) continue
+    first = Math.min(first, index % width)
+    last = Math.max(last, index % width)
+  }
+  return { first, last }
+}
+
+test('the label ink is centered, even for a glyph that reaches left of its origin', async t => {
+  const box = { x: 78, width: 30 }
+  for (const unit of [1, 3, 120]) {
+    const label = await browserFrame.addressLabel('j', box, unit)
+    const { first, last } = await inkSpanInBox(label, box, unit)
+    const offCenter = (first + last + 1) / 2 - (box.width * unit) / 2
+    t.true(Math.abs(offCenter) <= 1, `${unit}x is ${offCenter}px off center`)
+  }
+})
+
 test('a long url is cut between whole graphemes', async t => {
   const { text: label } = await browserFrame.addressLabel(FAMILY.repeat(200), ADDRESS_BAR, 1)
   t.true(label.endsWith(FAMILY + '\u2026'))
