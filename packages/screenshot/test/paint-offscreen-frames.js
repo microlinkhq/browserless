@@ -772,6 +772,75 @@ test('a clip capture without a transparent background still returns the image', 
   t.deepEqual(cleared, [])
 })
 
+test('a clip session that opens after the slice does not capture', async t => {
+  let open
+  const opened = new Promise(resolve => {
+    open = resolve
+  })
+  let captured = false
+  let detached = false
+  const { page } = createPage({
+    frames: [0],
+    screenshot: async () => {
+      t.fail('screenshot')
+    }
+  })
+  page.createCDPSession = () =>
+    opened.then(() => ({
+      send: async method => {
+        if (method === 'Page.captureScreenshot') captured = true
+        return { data: 'aW1n' }
+      },
+      detach: async () => {
+        detached = true
+      }
+    }))
+  t.deepEqual(
+    await paintOffscreenFrames(page, { goto: createGoto(), timeout: 300, omitBackground: false }),
+    []
+  )
+  open()
+  await new Promise(resolve => setTimeout(resolve, 50))
+  t.false(captured)
+  t.true(detached)
+})
+
+test('a transparent clip that finishes after the slice does not capture', async t => {
+  let finishColor
+  const color = new Promise(resolve => {
+    finishColor = resolve
+  })
+  let captured = false
+  let detached = 0
+  const { page } = createPage({
+    frames: [0],
+    screenshot: async () => {
+      t.fail('screenshot')
+    }
+  })
+  page._client = () => ({ send: async () => {} })
+  page.createCDPSession = async () => ({
+    send: method => {
+      if (method === 'Emulation.setDefaultBackgroundColorOverride') return color
+      if (method === 'Page.captureScreenshot') {
+        captured = true
+        return { data: 'aW1n' }
+      }
+    },
+    detach: async () => {
+      detached += 1
+    }
+  })
+  t.deepEqual(
+    await paintOffscreenFrames(page, { goto: createGoto(), timeout: 300, omitBackground: true }),
+    []
+  )
+  finishColor()
+  await new Promise(resolve => setTimeout(resolve, 50))
+  t.false(captured)
+  t.is(detached, 1)
+})
+
 test('a timed out clip without a transparent background does not clear it', async t => {
   const cleared = []
   let detached = false

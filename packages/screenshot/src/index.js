@@ -315,7 +315,7 @@ const dropOutputPath = (file, claim) => {
     const pending = stagedOutput.get(item)
     if (pending === undefined) return []
     stagedOutput.delete(item)
-    return pending.temporary === undefined ? [] : [pending.temporary]
+    return [pending.temporary]
   })
 }
 
@@ -538,7 +538,7 @@ const publishStaged = (file, claim) => {
     if (!claimIsCurrent(file, claim)) {
       pending.publishing = false
       stagedOutput.delete(claim)
-      if (pending.temporary !== undefined) await fs.unlink(pending.temporary).catch(() => {})
+      await fs.unlink(pending.temporary).catch(() => {})
       await unlinkStaged(dropOutputPath(file, claim))
       return
     }
@@ -555,7 +555,7 @@ const publishStaged = (file, claim) => {
     } catch (error) {
       pending.publishing = false
       stagedOutput.delete(claim)
-      if (pending.temporary !== undefined) await fs.unlink(pending.temporary).catch(() => {})
+      await fs.unlink(pending.temporary).catch(() => {})
       throw error
     }
   })
