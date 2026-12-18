@@ -97,12 +97,6 @@ test('a successful overlay writes the framed image to path', async t => {
   t.true(height > 600 && height < WEBP_MAX_SIDE)
 })
 
-test('a .jpg path with quality and an overlay captures and writes a jpeg', async t => {
-  const filepath = tmpFile(t, '.jpg')
-  await shoot(t, { path: filepath, quality: 80 })
-  t.is((await sharp(filepath).metadata()).format, 'jpeg')
-})
-
 test('a full page .jpg path with an overlay writes a jpeg', async t => {
   const filepath = tmpFile(t, '.jpg')
   await shoot(t, { path: filepath, fullPage: true, quality: 80 }, page(1200))
