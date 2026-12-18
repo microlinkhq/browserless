@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [17.1.2](https://github.com/microlinkhq/browserless/compare/v17.1.1...v17.1.2) (2026-12-18)
+
+### Bug Fixes
+
+* **screenshot:** paint cross-origin iframes below the viewport in a full page ([#1142](https://github.com/microlinkhq/browserless/issues/1142)) ([e4f4dfa](https://github.com/microlinkhq/browserless/commit/e4f4dfa3519fcdab576761c7cce83952ce4442a0))
+
 ## [17.1.1](https://github.com/microlinkhq/browserless/compare/v17.1.0...v17.1.1) (2026-12-18)
 
 **Note:** Version bump only for package @browserless/pdf
