@@ -116,7 +116,8 @@ test('a hung handle dispose does not hold the capture', async t => {
     paintOffscreenFrames(page, {
       goto: createGoto(),
       timeout: 30,
-      omitBackground: false
+      omitBackground: false,
+      clock: () => () => 0
     }),
     new Promise(resolve => setTimeout(() => resolve('hung'), 400))
   ])
