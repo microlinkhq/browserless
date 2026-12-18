@@ -976,6 +976,31 @@ test('a call that never settles releases its context when it times out', async t
   t.is(state.contextsClosed, 1)
 })
 
+test('a call that settles after its timeout releases its context only once', async t => {
+  const { browser, state } = createFakeBrowser(t)
+  const browserless = await browser.createContext({ retry: 1 })
+  const siblingStarted = deferred()
+  const siblingMayFinish = deferred()
+  const lateMayFinish = deferred()
+  const sibling = browserless.withPage(() => async () => {
+    siblingStarted.resolve()
+    await siblingMayFinish.promise
+  })()
+  await siblingStarted.promise
+  await t.throwsAsync(browserless.withPage(() => () => lateMayFinish.promise, { timeout: 100 })(), {
+    code: 'EBRWSRTIMEOUT'
+  })
+  lateMayFinish.resolve()
+  await setTimeout(50)
+
+  await runFailingCall(browserless)
+  const closedWhileSiblingRan = state.contextsClosed
+  siblingMayFinish.resolve()
+  await sibling
+
+  t.is(closedWhileSiblingRan, 0)
+})
+
 test('destroyContext waits for a retired context that is still closing', async t => {
   const closing = deferred()
   const closeStarted = deferred()

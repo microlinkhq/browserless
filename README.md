@@ -274,6 +274,8 @@ default: `2`
 
 The number of retries that can be performed before considering a navigation as failed.
 
+A retry runs in a new browser context. The old one closes once nothing is using it: a call still running, a [.page()](#pagename) page or a kept page. The context returned by `.context()` is not tracked, so it can close while you still hold it.
+
 ##### proxyServer
 
 type: `string`<br/>

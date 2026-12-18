@@ -149,7 +149,7 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
       forwarders.add(forwarding)
       forwarding.catch(() => {
         forwarders.delete(forwarding)
-        if (forwardedContextOpts === forwarding) forwardedContextOpts = undefined
+        forwardedContextOpts = undefined
       })
       return forwarding
     }
