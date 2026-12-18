@@ -5,6 +5,7 @@ const fs = require('node:fs/promises')
 const { tmpdir } = require('node:os')
 const { basename, dirname, join, resolve } = require('node:path')
 
+const debug = require('debug')
 const sharp = require('sharp')
 const { default: test } = require('ava')
 
@@ -1666,7 +1667,6 @@ test('a pdf that resolves later stays the owner', async t => {
 })
 
 test('a failed capture keeps its error when the staged publish fails', async t => {
-  const debug = require('debug')
   const prior = debug.disable()
   debug.enable('browserless:screenshot')
   let logged = ''
@@ -1724,7 +1724,6 @@ test('a failed capture keeps its error when the staged publish fails', async t =
 })
 
 const captureStderr = () => {
-  const debug = require('debug')
   const prior = debug.disable()
   debug.enable('browserless:screenshot')
   let logged = ''

@@ -52,7 +52,8 @@
   },
   "devDependencies": {
     "@browserless/test": "workspace:*",
-    "ava": "8"
+    "ava": "8",
+    "debug": "~4.4.3"
   },
   "engines": {
     "node": ">= 24"
