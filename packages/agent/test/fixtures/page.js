@@ -43,6 +43,7 @@ class Page extends EventEmitter {
     this.freshnessChecks = []
     this.disposals = 0
     this.settles = 0
+    this.settleErrors = {}
     this.clickErrors = []
     this.clickPoints = []
     this.handleErrors = []
@@ -62,6 +63,11 @@ class Page extends EventEmitter {
       sendCharacter: async text => this.inputs.push({ text }),
       press: async key => this.inputs.push({ press: key })
     }
+  }
+
+  throwSettleError (step) {
+    const error = this.settleErrors[step]?.shift()
+    if (error) throw error
   }
 
   mainFrame () {
@@ -84,9 +90,10 @@ class Page extends EventEmitter {
       clickPoint: () => (page.clickPoints.length ? page.clickPoints.shift() : { x: 0, y: 0 }),
       settled: () => {
         page.settles++
+        page.throwSettleError('settled')
       },
-      untilIdle: () => {},
-      waitForNavigation: () => {}
+      untilIdle: () => page.throwSettleError('untilIdle'),
+      waitForNavigation: () => page.throwSettleError('waitForNavigation')
     }
     return {
       evaluate: async (fn, method, ...args) => runtime[method](...args),

@@ -62,12 +62,16 @@ const readStableOutline = async page => {
   return current
 }
 
-// Navigation can destroy the page context mid-wait; the next observation handles that.
+const unlessNavigated = promise =>
+  promise.catch(error => {
+    if (!isFrameGone(error)) throw error
+  })
+
 const settle = async (page, action) => {
-  await inPage(page, 'settled', action, SETTLE_LIMITS).catch(() => {})
-  await inPage(page, 'untilIdle', action, BUSY_LIMIT_MS, BUSY_POLL_MS).catch(() => {})
-  await inPage(page, 'waitForNavigation', action, NAVIGATION_LIMIT_MS, NAVIGATION_POLL_MS).catch(
-    () => {}
+  await unlessNavigated(inPage(page, 'settled', action, SETTLE_LIMITS))
+  await unlessNavigated(inPage(page, 'untilIdle', action, BUSY_LIMIT_MS, BUSY_POLL_MS))
+  await unlessNavigated(
+    inPage(page, 'waitForNavigation', action, NAVIGATION_LIMIT_MS, NAVIGATION_POLL_MS)
   )
 }
 

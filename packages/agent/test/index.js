@@ -273,6 +273,26 @@ test('WAIT on a page that keeps changing waits and is never stale', async t => {
   )
 })
 
+const NAVIGATION_ERROR = 'Execution context was destroyed, most likely because of a navigation.'
+const PAGE_ERROR = 'Evaluation failed: ReferenceError: settleProbe is not defined'
+const SETTLE_STEPS = ['settled', 'untilIdle', 'waitForNavigation']
+
+for (const step of SETTLE_STEPS) {
+  test(`a navigation while settling (${step}) is followed by the next observation`, async t => {
+    const page = new Page([state('Before'), state('After')])
+    page.settleErrors[step] = [new Error(NAVIGATION_ERROR)]
+    const result = await run(page, ['CLICK', 'DONE'])
+    t.is(result.status, 'success')
+    t.deepEqual(page.settleErrors[step], [])
+  })
+
+  test(`any other error while settling (${step}) fails the goal with it`, async t => {
+    const page = new Page([state('Before'), state('After')])
+    page.settleErrors[step] = [new Error(PAGE_ERROR)]
+    await t.throwsAsync(run(page, ['CLICK', 'DONE']), { message: PAGE_ERROR })
+  })
+}
+
 test('invalid options name the accepted range', async t => {
   await t.throwsAsync(run(new Page(), [], { waitMs: -1 }), {
     message: 'waitMs must be an integer of at least 0.'
