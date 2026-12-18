@@ -68,7 +68,7 @@ const FRAME_GONE_MESSAGES = [
   'execution context was destroyed',
   'execution context is not available in detached frame',
   'frame was detached',
-  'frame got detached',
+  'waitforfunction failed: frame got detached',
   'waiting failed: frame detached',
   'attempted to use detached frame',
   'not attached to an active page',

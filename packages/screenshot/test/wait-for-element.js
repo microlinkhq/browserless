@@ -60,6 +60,11 @@ test('element screenshot throws when the re-query fails after the node detached'
   t.is(page.screenshots.length, 0)
 })
 
+test('a page gone during the re-query is not reported as a detached element', async t => {
+  const page = createPage([null, new Error('Connection closed.')])
+  await t.throwsAsync(capture(page), { message: 'Connection closed.' })
+})
+
 test('element screenshot throws instead of capturing the viewport when the selector never appears', async t => {
   const timedOut = new Error('Waiting for selector `#card` failed: Waiting failed: 1000ms exceeded')
   const page = createPage([timedOut])

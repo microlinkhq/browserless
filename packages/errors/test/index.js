@@ -167,6 +167,12 @@ test('contextDisconnected from a wait ended by a browser crash', t => {
   t.is(error.code, 'EBRWSRCONTEXTCONNRESET')
 })
 
+test('a page exception naming a detached frame stays an evaluation failure', t => {
+  const error = errors.ensureError(new Error('Evaluation failed: frame got detached'))
+
+  t.is(error.code, 'EINVALEVAL')
+})
+
 test('contextDisconnected from a wait started on a closed page', t => {
   const error = errors.ensureError(new Error('Waiting failed: Frame detached'))
 

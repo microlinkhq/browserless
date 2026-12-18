@@ -735,14 +735,15 @@ const createPrepare = goto => {
       ...tasks.map(run)
     ])
 
+    const pageGone = findPageGone(elementWait?.reason)
+    if (pageGone) throw pageGone
+
     if (captureOpts.clip === null) {
       throw new Error(`Element \`${element}\` detached before its clip could be read`)
     }
 
     if (elementWait?.isRejected) {
       const { reason } = elementWait
-      const pageGone = findPageGone(reason)
-      if (pageGone) throw pageGone
       throw new Error(`Element \`${element}\` was not visible: ${reason.message}`, {
         cause: reason
       })
