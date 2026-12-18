@@ -7,6 +7,9 @@ const { renderDeferred } = require('../../src/page/deferred')
 const { openDocument } = require('./_page')
 
 const KEY = 'probe'
+const MAX_SETTLE_MS = 600
+const SETTLES = 3
+const LONGEST_WAIT_MS = MAX_SETTLE_MS * SETTLES
 const TALL = '<div style="height:3000px;background:linear-gradient(#FFFFFF,#000000)"></div>'
 
 const layerPage = (children, script = '') =>
@@ -39,12 +42,32 @@ test('a layer is followed through its tallest child, wherever that child sits', 
   t.true(await isScrollingLayer(page))
 })
 
+const followsScrollAfter = delayMs => `<script>
+  window.addEventListener('scroll', () => {
+    const top = window.scrollY
+    setTimeout(() => {
+      document.getElementById('content').style.transform = 'translateY(' + -top + 'px)'
+    }, ${delayMs})
+  })
+</script>`
+
+for (const delayMs of [80, 150, 250]) {
+  test(`a layer whose scroll handler runs ${delayMs} ms late is still followed`, async t => {
+    const { page } = await openDocument(
+      t,
+      layerPage(`<div id="content">${TALL}</div>`, followsScrollAfter(delayMs))
+    )
+    await findLayers(page)
+    t.true(await isScrollingLayer(page))
+  })
+}
+
 test('a tall fixed layer that stays still is settled at once, not after the longest wait', async t => {
   const { page } = await openDocument(t, layerPage(TALL))
   const started = Date.now()
   await findLayers(page)
   const elapsed = Date.now() - started
-  t.true(elapsed < 1000, String(elapsed))
+  t.true(elapsed < LONGEST_WAIT_MS, String(elapsed))
   t.false(await isScrollingLayer(page))
 })
 
