@@ -886,7 +886,6 @@ const createCapture = goto => {
       : destination
         ? claimOutputPath(destination, reserved)
         : null
-    if (reserved && claim === null) finishReservation(reserved)
     const releaseClaim = !inherited && claim !== null
     let settled = false
     let keptStage = false
