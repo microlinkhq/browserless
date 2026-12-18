@@ -14,17 +14,22 @@ const SKIP_WORKFLOW_MARKERS = [
 ]
 const SKIP_CHECKS_TRAILER = /\n\n\n(?:[\w-]+:.*\n)*skip-checks: ?true$/
 
-const runSkipsTests = message => {
+const testJobSkips = message => {
   const caseless = message.toLowerCase()
   return (
     caseless === CONTRIBUTORS_MESSAGE ||
-    SKIPPED_TEST_PREFIXES.some(prefix => caseless.startsWith(prefix)) ||
-    SKIP_WORKFLOW_MARKERS.some(marker => message.includes(marker)) ||
-    SKIP_CHECKS_TRAILER.test(message)
+    SKIPPED_TEST_PREFIXES.some(prefix => caseless.startsWith(prefix))
   )
 }
 
-export const awaitingTests = messages => messages.filter(message => !runSkipsTests(message))
+const skipsWorkflow = message =>
+  SKIP_WORKFLOW_MARKERS.some(marker => message.includes(marker)) ||
+  SKIP_CHECKS_TRAILER.test(message)
+
+export const awaitingTests = newestFirst =>
+  newestFirst.filter(
+    (message, index) => !testJobSkips(message) && !(index === 0 && skipsWorkflow(message))
+  )
 
 const newerMessages = (testedSha, cwd) =>
   execFileSync('git', ['log', '-z', '--format=%B', `${testedSha}..HEAD`], { cwd, encoding: 'utf8' })

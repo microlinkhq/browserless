@@ -52,10 +52,23 @@ test('a rejected contributors push does not skip the tests of that commit', () =
   assert.match(jobBlock('contributors'), /name: Push changes\n\s+continue-on-error: true\n/)
 })
 
-test('the release job is the only one serialized, and it runs the gate before releasing', () => {
+const SERIALIZED =
+  /concurrency:\n\s+group: release-\$\{\{ github\.ref \}\}\n\s+cancel-in-progress: false\n\s+queue: max\n/
+
+test('the jobs that write to master share one queue, and nothing else is serialized', () => {
   assert.doesNotMatch(workflow.slice(0, workflow.indexOf('\njobs:')), /concurrency:/)
+  assert.match(jobBlock('contributors'), SERIALIZED)
+  assert.match(jobBlock('release'), SERIALIZED)
+  assert.equal(workflow.match(/concurrency:/g).length, 2)
+})
+
+test('a held release can be run by hand, and only master releases', () => {
+  assert.match(workflow.slice(0, workflow.indexOf('\njobs:')), /\n {2}workflow_dispatch:\n/)
+  assert.match(jobBlock('release'), /\n {4}if: github\.ref == 'refs\/heads\/master'\n/)
+})
+
+test('the release job runs the gate before releasing', () => {
   const release = jobBlock('release')
-  assert.match(release, /concurrency:\n\s+group: release-\$\{\{ github\.ref \}\}\n\s+cancel-in-progress: false\n\s+queue: max\n/)
   assert.match(release, /name: Release gate\n\s+id: gate\n/)
   assert.match(release, /node scripts\/release-gate\.mjs \$\{\{ github\.sha \}\}/)
   assert.match(release, /if: steps\.gate\.outputs\.release == 'true'\n\s+env:[\s\S]*pnpm run release/)
@@ -102,6 +115,12 @@ for (const message of [
   })
 }
 
+for (const message of ['fix: a fix [skip ci]', 'fix: a fix\n\n\nskip-checks: true']) {
+  test(`holds a buried commit that only skips the workflow: ${JSON.stringify(message)}`, () => {
+    assert.deepEqual(awaitingTests(['docs: newest', message]), [message])
+  })
+}
+
 for (const [name, subjects, expected] of [
   ['the tested commit is still the newest', [], { release: true, pending: [] }],
   [
@@ -120,9 +139,14 @@ for (const [name, subjects, expected] of [
     { release: false, pending: ['build: contributors'] }
   ],
   [
-    'a skip trailer is read from the whole message',
-    ['fix: a fix\n\n\nskip-checks: true', 'fix: another\n\n[skip ci]'],
+    'the newest commit skips the workflow with a trailer',
+    ['fix: a fix\n\n\nskip-checks: true'],
     { release: true, pending: [] }
+  ],
+  [
+    'a commit under the newest one is held even with a skip marker',
+    ['fix: buried [skip ci]', 'docs: newest'],
+    { release: false, pending: ['fix: buried [skip ci]'] }
   ],
   [
     'a commit without a message landed after it',
