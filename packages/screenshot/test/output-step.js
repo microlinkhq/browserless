@@ -1713,6 +1713,46 @@ test('a pause that throws removes the temporary file', async t => {
   t.deepEqual(await partNames(dirname(filepath)), [])
 })
 
+const readOnlyDirectory = async (t, name) => {
+  const filepath = await privateFile(t, name)
+  t.teardown(() => fs.chmod(dirname(filepath), 0o755))
+  return filepath
+}
+
+test('a writable file in a read-only directory is still replaced', async t => {
+  const filepath = await readOnlyDirectory(t, 'ro.png')
+  await writeFile(filepath, 'old', { mode: 0o644 })
+  await fs.chmod(dirname(filepath), 0o555)
+  await publishOutput(filepath, Buffer.from('new'), claimOutputPath(filepath))
+  t.is(await readFile(filepath, 'utf8'), 'new')
+  t.is((await stat(filepath)).mode & 0o777, 0o644)
+  t.deepEqual(await partNames(dirname(filepath)), [])
+})
+
+test('a newer capture replaces a staged write in a read-only directory', async t => {
+  const filepath = await readOnlyDirectory(t, 'ro-newer.png')
+  await writeFile(filepath, 'old', { mode: 0o644 })
+  await fs.chmod(dirname(filepath), 0o555)
+  const older = claimOutputPath(filepath)
+  let newer
+  await publishOutput(filepath, Buffer.from('staged'), older, async () => {
+    newer = claimOutputPath(filepath)
+  })
+  t.is(await readFile(filepath, 'utf8'), 'old')
+  await releaseOutputPath(filepath, newer)
+  t.is(await readFile(filepath, 'utf8'), 'staged')
+})
+
+test('a missing file in a read-only directory is rejected', async t => {
+  const filepath = await readOnlyDirectory(t, 'ro-missing.png')
+  await fs.chmod(dirname(filepath), 0o555)
+  const error = await publishOutput(filepath, Buffer.from('x'), claimOutputPath(filepath)).then(
+    () => null,
+    reason => reason
+  )
+  t.is(error.code, 'EACCES')
+})
+
 test('a capture superseded while its file is written does not replace the newer bytes', async t => {
   const filepath = await privateFile(t, 'gap.png')
   const older = claimOutputPath(filepath)

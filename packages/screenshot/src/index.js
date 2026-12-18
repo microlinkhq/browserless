@@ -315,7 +315,7 @@ const dropOutputPath = (file, claim) => {
     const pending = stagedOutput.get(item)
     if (pending === undefined) return []
     stagedOutput.delete(item)
-    return [pending.temporary]
+    return pending.temporary === undefined ? [] : [pending.temporary]
   })
 }
 
@@ -459,6 +459,16 @@ const assertReplaceable = async file => {
   }
 }
 
+const parentDirectoryWritable = async file => {
+  try {
+    await fs.access(path.dirname(file), fs.constants.W_OK)
+    return true
+  } catch (error) {
+    if (error.code === 'EACCES') return false
+    throw error
+  }
+}
+
 const sliceToBytes = (value, maxBytes) => {
   const bytes = Buffer.from(value)
   if (bytes.length <= maxBytes) return value
@@ -490,16 +500,28 @@ const createStagingFile = async (destination, bytes) => {
   throw lastError
 }
 
+const recordPublished = async (file, claim, mode) => {
+  notePublished(file, claim)
+  stagedOutput.delete(claim)
+  await unlinkStaged(dropOutputPath(file, claim))
+  await fs.chmod(file, mode)
+}
+
 const commitStaged = async (file, claim, temporary) => {
   const mode = await destinationMode(file)
   await assertReplaceable(file)
   if (!ownsPath(file, claim)) return false
   await fs.rename(temporary, file)
-  notePublished(file, claim)
-  stagedOutput.delete(claim)
-  const temps = dropOutputPath(file, claim)
-  await unlinkStaged(temps)
-  await fs.chmod(file, mode)
+  await recordPublished(file, claim, mode)
+  return true
+}
+
+const commitBytes = async (file, claim, bytes) => {
+  const mode = await destinationMode(file)
+  await assertReplaceable(file)
+  if (!ownsPath(file, claim)) return false
+  await fs.writeFile(file, bytes)
+  await recordPublished(file, claim, mode)
   return true
 }
 
@@ -516,7 +538,7 @@ const publishStaged = (file, claim) => {
     if (!claimIsCurrent(file, claim)) {
       pending.publishing = false
       stagedOutput.delete(claim)
-      await fs.unlink(pending.temporary).catch(() => {})
+      if (pending.temporary !== undefined) await fs.unlink(pending.temporary).catch(() => {})
       await unlinkStaged(dropOutputPath(file, claim))
       return
     }
@@ -525,12 +547,15 @@ const publishStaged = (file, claim) => {
       return
     }
     try {
-      const committed = await commitStaged(file, claim, pending.temporary)
+      const committed =
+        pending.temporary === undefined
+          ? await commitBytes(file, claim, pending.bytes)
+          : await commitStaged(file, claim, pending.temporary)
       if (!committed) pending.publishing = false
     } catch (error) {
       pending.publishing = false
       stagedOutput.delete(claim)
-      await fs.unlink(pending.temporary).catch(() => {})
+      if (pending.temporary !== undefined) await fs.unlink(pending.temporary).catch(() => {})
       throw error
     }
   })
@@ -545,10 +570,11 @@ const publishStaged = (file, claim) => {
 }
 
 const publishOutput = async (file, bytes, claim, pause) => {
+  const canStage = await parentDirectoryWritable(file)
   let temporary
   const discard = () => (temporary === undefined ? undefined : fs.unlink(temporary).catch(() => {}))
   try {
-    temporary = await createStagingFile(file, bytes)
+    if (canStage) temporary = await createStagingFile(file, bytes)
     if (pause) await pause()
   } catch (error) {
     await discard()
@@ -563,7 +589,9 @@ const publishOutput = async (file, bytes, claim, pause) => {
       }
       if (!ownsPath(file, claim)) return false
       try {
-        return await commitStaged(file, claim, temporary)
+        return canStage
+          ? await commitStaged(file, claim, temporary)
+          : await commitBytes(file, claim, bytes)
       } catch (error) {
         await discard()
         throw error
@@ -578,7 +606,10 @@ const publishOutput = async (file, bytes, claim, pause) => {
     await discard()
     return
   }
-  stagedOutput.set(claim, { temporary, publishing: false })
+  stagedOutput.set(
+    claim,
+    canStage ? { temporary, publishing: false } : { bytes, publishing: false }
+  )
   if (claimState(file, claim) === 'owner') return publishStaged(file, claim)
 }
 

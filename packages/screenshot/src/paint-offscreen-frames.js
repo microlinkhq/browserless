@@ -184,6 +184,50 @@ const roundClip = clip => {
   }
 }
 
+const CLIP_BACKGROUND = { r: 0, g: 0, b: 0, a: 0 }
+
+const releaseClipSession = async (page, slot) => {
+  slot.cancelled = true
+  const session = slot.session
+  if (session === undefined || slot.released) return
+  slot.released = true
+  const primary = typeof page._client === 'function' ? page._client() : null
+  const clear =
+    slot.transparent && primary && typeof primary.send === 'function'
+      ? primary.send('Emulation.setDefaultBackgroundColorOverride', {}).catch(() => {})
+      : undefined
+  await session.detach().catch(() => {})
+  if (clear !== undefined) await clear
+}
+
+const captureClip = async (page, clip, omitBackground, slot) => {
+  if (typeof page.createCDPSession !== 'function') {
+    return page.screenshot({
+      captureBeyondViewport: true,
+      clip,
+      encoding: 'base64',
+      omitBackground,
+      type: 'png'
+    })
+  }
+  const session = await page.createCDPSession()
+  slot.session = session
+  if (slot.cancelled) return releaseClipSession(page, slot)
+  if (omitBackground) {
+    slot.transparent = true
+    await session.send('Emulation.setDefaultBackgroundColorOverride', { color: CLIP_BACKGROUND })
+    if (slot.cancelled) return releaseClipSession(page, slot)
+  }
+  const { data } = await session.send('Page.captureScreenshot', {
+    format: 'png',
+    optimizeForSpeed: false,
+    fromSurface: true,
+    captureBeyondViewport: true,
+    clip: { x: clip.x, y: clip.y, width: clip.width, height: clip.height, scale: 1 }
+  })
+  return data
+}
+
 const paintFrame = async (page, element, { bounded, omitBackground }) => {
   const target = await bounded(() => element.evaluate(readContentBox))
   if (!target || target.width < 1 || target.height < 1) return null
@@ -196,15 +240,18 @@ const paintFrame = async (page, element, { bounded, omitBackground }) => {
   const clamped = clip && clampClip(clip)
   const visible = clamped && roundClip(clamped)
   if (!visible) return null
-  const image = await bounded(() =>
-    page.screenshot({
-      captureBeyondViewport: true,
-      clip: visible,
-      encoding: 'base64',
-      omitBackground,
-      type: 'png'
+  const slot = { session: undefined, cancelled: false, released: false, transparent: false }
+  let attempt
+  let image
+  try {
+    image = await bounded(() => {
+      attempt = captureClip(page, visible, omitBackground, slot)
+      return attempt
     })
-  )
+  } finally {
+    if (attempt) attempt.catch(() => {})
+    await releaseClipSession(page, slot)
+  }
   if (!image) return null
   return { image, clip: visible }
 }

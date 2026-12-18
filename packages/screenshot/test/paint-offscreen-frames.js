@@ -668,3 +668,136 @@ test('a jpeg keeps the page where the snapshot is transparent', async t => {
   t.deepEqual(await pixel(placed, 4, 8), [254, 0, 0])
   t.deepEqual(await pixel(placed, 24, 8), [0, 0, 254])
 })
+
+test('a clip capture uses its own session and detaches it', async t => {
+  const commands = []
+  let detached = 0
+  const { page } = createPage({
+    frames: [0],
+    screenshot: async () => {
+      t.fail('screenshot')
+    }
+  })
+  page._client = () => ({
+    send: async method => {
+      commands.push(`primary:${method}`)
+    }
+  })
+  page.createCDPSession = async () => ({
+    send: async method => {
+      commands.push(method)
+      if (method === 'Page.captureScreenshot') return { data: 'aW1n' }
+    },
+    detach: async () => {
+      detached += 1
+    }
+  })
+  t.deepEqual(
+    await paintOffscreenFrames(page, { goto: createGoto(), timeout: 5000, omitBackground: true }),
+    [{ image: 'aW1n', clip: contentBox }]
+  )
+  t.is(detached, 1)
+  t.deepEqual(commands, [
+    'Emulation.setDefaultBackgroundColorOverride',
+    'Page.captureScreenshot',
+    'primary:Emulation.setDefaultBackgroundColorOverride'
+  ])
+})
+
+test('a timed out clip capture is detached before the painter returns', async t => {
+  let detached = false
+  const cleared = []
+  const { page } = createPage({
+    frames: [0],
+    screenshot: async () => {
+      t.fail('screenshot')
+    }
+  })
+  page._client = () => ({
+    send: async method => {
+      cleared.push(method)
+    }
+  })
+  let sessionSends = 0
+  page.createCDPSession = async () => ({
+    send: () => {
+      sessionSends += 1
+      if (sessionSends > 1) return new Promise(() => {})
+      return Promise.resolve()
+    },
+    detach: async () => {
+      detached = true
+    }
+  })
+  const started = Date.now()
+  const shots = await paintOffscreenFrames(page, {
+    goto: createGoto(),
+    timeout: 400,
+    omitBackground: true
+  })
+  t.true(Date.now() - started < 2000, String(Date.now() - started))
+  t.deepEqual(shots, [])
+  t.true(detached)
+  t.deepEqual(cleared, ['Emulation.setDefaultBackgroundColorOverride'])
+})
+
+test('a clip capture without a transparent background still returns the image', async t => {
+  const cleared = []
+  let detached = 0
+  const { page } = createPage({
+    frames: [0],
+    screenshot: async () => {
+      t.fail('screenshot')
+    }
+  })
+  page._client = () => ({
+    send: async method => {
+      cleared.push(method)
+    }
+  })
+  page.createCDPSession = async () => ({
+    send: async method => {
+      if (method === 'Page.captureScreenshot') return { data: 'aW1n' }
+      t.fail(method)
+    },
+    detach: async () => {
+      detached += 1
+    }
+  })
+  t.deepEqual(
+    await paintOffscreenFrames(page, { goto: createGoto(), timeout: 5000, omitBackground: false }),
+    [{ image: 'aW1n', clip: contentBox }]
+  )
+  t.is(detached, 1)
+  t.deepEqual(cleared, [])
+})
+
+test('a timed out clip without a transparent background does not clear it', async t => {
+  const cleared = []
+  let detached = false
+  const { page } = createPage({
+    frames: [0],
+    screenshot: async () => {
+      t.fail('screenshot')
+    }
+  })
+  page._client = () => ({
+    send: async method => {
+      cleared.push(method)
+    }
+  })
+  page.createCDPSession = async () => ({
+    send: () => new Promise(() => {}),
+    detach: async () => {
+      detached = true
+    }
+  })
+  const shots = await paintOffscreenFrames(page, {
+    goto: createGoto(),
+    timeout: 400,
+    omitBackground: false
+  })
+  t.deepEqual(shots, [])
+  t.true(detached)
+  t.deepEqual(cleared, [])
+})
