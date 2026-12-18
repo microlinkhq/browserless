@@ -8,7 +8,7 @@ const sharp = require('sharp')
 const { default: test } = require('ava')
 
 const createScreenshot = require('..')
-const { claimOutputPath, publishOutput } = createScreenshot
+const { claimOutputPath, outputPathClaimCount, publishOutput } = createScreenshot
 const { CONTEXT_DESTROYED, createGoto, createPage, images } = require('@browserless/test/fake')
 
 const ACTION_BUDGET = 100
@@ -381,10 +381,53 @@ test('a composited full page replaces the file written before the snapshots', as
 
 test('a capture that is still the latest writes its file', async t => {
   const filepath = join(tmpdir(), `own-${process.pid}-live.png`)
+  const before = outputPathClaimCount()
   const claim = claimOutputPath(filepath)
   await publishOutput(filepath, Buffer.from('live'), claim)
   t.is(await readFile(filepath, 'utf8'), 'live')
-  t.is(claimOutputPath(filepath), 1)
+  t.is(outputPathClaimCount(), before)
+  const again = claimOutputPath(filepath)
+  await publishOutput(filepath, Buffer.from('next'), again)
+  await publishOutput(filepath, Buffer.from('stale'), claim)
+  t.is(await readFile(filepath, 'utf8'), 'next')
+})
+
+test('a viewport capture releases the path claim', async t => {
+  const before = outputPathClaimCount()
+  const page = createPage()
+  const filepath = join(tmpdir(), `own-${process.pid}-view.png`)
+  await createScreenshot({ goto: createGoto({ action: ACTION_BUDGET }) })(page)(
+    'https://example.com',
+    { codeScheme: false, path: filepath, waitUntil: 'load' }
+  )
+  t.is(outputPathClaimCount(), before)
+})
+
+test('a capture that never publishes does not drop a later claim', async t => {
+  const filepath = join(tmpdir(), `own-${process.pid}-keep.png`)
+  let newer
+  const page = createPage({
+    screenshot: async () => {
+      newer = claimOutputPath(filepath)
+      return Buffer.from('shot')
+    }
+  })
+  await createScreenshot({ goto: createGoto({ action: ACTION_BUDGET }) })(page)(
+    'https://example.com',
+    { codeScheme: false, path: filepath, waitUntil: 'load' }
+  )
+  await publishOutput(filepath, Buffer.from('new'), newer)
+  t.is(await readFile(filepath, 'utf8'), 'new')
+})
+
+test('an older claim cannot match a later capture of the same path', async t => {
+  const filepath = join(tmpdir(), `own-${process.pid}-id.png`)
+  const older = claimOutputPath(filepath)
+  const newer = claimOutputPath(filepath)
+  await publishOutput(filepath, Buffer.from('new'), newer, async () => {
+    await publishOutput(filepath, Buffer.from('old'), older)
+  })
+  t.is(await readFile(filepath, 'utf8'), 'new')
 })
 
 test('a newer capture keeps the path when an older one finishes after it', async t => {

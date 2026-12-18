@@ -266,7 +266,12 @@ const paintOffscreenFrames = async (page, { goto, timeout, omitBackground, clock
         fn: Promise.resolve().then(() => element.evaluate(readContentBox)),
         timeout: slice
       })
-      const box = measured.isRejected ? null : measured.value
+      if (measured.isRejected) {
+        const message = measured.reason && measured.reason.message
+        if (typeof message === 'string' && message.includes('timed out')) snapshots.push(frame)
+        continue
+      }
+      const box = measured.value
       const clamped = box && clampClip(box)
       const visible = clamped && roundClip(clamped)
       if (visible && sameClip(visible, frame.clip)) snapshots.push(frame)

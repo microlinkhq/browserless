@@ -224,15 +224,22 @@ const captureScale = (page, captureOpts) =>
   deviceScaleFactor(page) * (clipsToViewport(captureOpts) ? 1 : captureOpts.clip?.scale ?? 1)
 
 const pathClaims = new Map()
+let partSerial = 0
 
 const claimOutputPath = path => {
-  const claim = (pathClaims.get(path) || 0) + 1
+  const claim = Symbol(path)
   pathClaims.set(path, claim)
   return claim
 }
 
+const releaseOutputPath = (path, claim) => {
+  if (pathClaims.get(path) === claim) pathClaims.delete(path)
+}
+
+const outputPathClaimCount = () => pathClaims.size
+
 const publishOutput = async (path, bytes, claim, pause) => {
-  const temporary = `${path}.${process.pid}.${claim}.part`
+  const temporary = `${path}.${process.pid}.${++partSerial}.part`
   await writeFile(temporary, bytes)
   if (pause) await pause()
   if (pathClaims.get(path) !== claim) {
@@ -240,7 +247,7 @@ const publishOutput = async (path, bytes, claim, pause) => {
     return
   }
   await rename(temporary, path)
-  if (pathClaims.get(path) === claim) pathClaims.delete(path)
+  releaseOutputPath(path, claim)
 }
 
 const baseCaptureResizesViewport = async (page, opts) => {
@@ -521,7 +528,7 @@ const createCapture = goto => {
 
   const output = (page, { expand = false, paint = false, take, budget = 'action' }, opts = {}) => {
     const claim = opts.path ? claimOutputPath(opts.path) : null
-    return captureWithNavigationRetry(
+    const run = captureWithNavigationRetry(
       async () => {
         if (expand) await pReflect(expandOverflow(page))
         const capture = async () => {
@@ -552,6 +559,9 @@ const createCapture = goto => {
       },
       { page, goto, timeout: OUTPUT_BUDGETS[budget](opts.timeout) }
     )
+    return Promise.resolve(run).finally(() => {
+      if (claim !== null) releaseOutputPath(opts.path, claim)
+    })
   }
 
   const capture = (page, url, opts, { render, ...control }) =>
@@ -629,6 +639,7 @@ const createScreenshot = ({ goto, ...gotoOpts }) => {
 module.exports = createScreenshot
 module.exports.claimOutputPath = claimOutputPath
 module.exports.publishOutput = publishOutput
+module.exports.outputPathClaimCount = outputPathClaimCount
 module.exports.createCapture = createCapture
 module.exports.isWhiteScreenshot = isWhiteScreenshot
 module.exports.SCREENSHOT_DEFAULT_OPTS = SCREENSHOT_DEFAULT_OPTS
