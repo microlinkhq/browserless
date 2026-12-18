@@ -59,6 +59,9 @@ const mergeRevealed = (raw, revealed) => {
   for (const name of TALLIES) merged[name] = mergeTally(raw[name] ?? [], revealed[name] ?? [])
   for (const name of FIRST_FOUND) merged[name] = raw[name] ?? revealed[name] ?? null
   merged.headings = { ...revealed.headings, ...raw.headings }
+  for (const [tag, style] of Object.entries(raw.headings ?? {})) {
+    merged.headings[tag] = larger(style, revealed.headings?.[tag])
+  }
   merged.headline = larger(raw.headline, revealed.headline)
   merged.controls = mergeCounted(raw.controls ?? [], revealed.controls ?? [], byCountThenTop)
   merged.cards = mergeCounted(raw.cards ?? [], revealed.cards ?? [], byCount)

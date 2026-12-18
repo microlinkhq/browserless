@@ -469,3 +469,34 @@ test('a page whose largest text is its body text has no h1', t => {
   const { scale } = deriveTypography(raw({ textStyles: [[style(), 900]], headline: style() }))
   t.is(scale.h1, null)
 })
+
+test('a loaded family is not renamed to another declared family that only differs in punctuation', t => {
+  const face = (family, loaded) => ({
+    family,
+    weight: '400',
+    style: 'normal',
+    unicodeRange: 'U+0-10FFFF',
+    loaded
+  })
+  const { scale, fonts } = deriveTypography(
+    raw({
+      textStyles: [[style({ family: 'AB, A-B, sans-serif' }), 900]],
+      families: [['AB, A-B, sans-serif', 900]],
+      fonts: [face('AB', false), face('A-B', true)]
+    })
+  )
+  t.is(scale.body.font, 'A-B')
+  t.deepEqual(fonts[0].fallbacks, ['AB', 'sans-serif'])
+})
+
+test('tiny unlinked prose that covers the page stays the body', t => {
+  const { scale } = deriveTypography(
+    raw({
+      textStyles: [
+        [style({ size: 10 }), 4000],
+        [style({ size: 16 }), 300]
+      ]
+    })
+  )
+  t.is(scale.body.size, 10)
+})

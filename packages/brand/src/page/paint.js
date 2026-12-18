@@ -726,6 +726,7 @@ module.exports = function createPaint () {
     removesPaint,
     filterOpacity,
     isMaskedOut,
+    maskColors,
     isFilteredOut,
     isLegacyClippedToNothing,
     lengthIn,

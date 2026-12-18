@@ -43,6 +43,9 @@ const MAX_STACK_NAMES = 16
 
 const squash = family => family.toLowerCase().replace(/[\s_-]/g, '')
 
+const isSameFace = (a, b, declared) =>
+  a === b || (squash(a) === squash(b) && !(declared.has(a) && declared.has(b)))
+
 const splitStack = stack =>
   stack
     .split(',', MAX_STACK_NAMES)
@@ -56,7 +59,7 @@ const renderedFamily = (stack, { loaded, declared }) => {
   const families = splitStack(stack)
   if (isSystemStack(families)) return 'system-ui'
   const face = families.find(family => loaded.has(family))
-  if (face) return families.find(family => squash(family) === squash(face))
+  if (face) return families.find(family => isSameFace(family, face, declared))
   return families.find(family => !declared.has(family)) ?? null
 }
 
@@ -81,7 +84,6 @@ const pickBody = (textStyles, linkStyles) => {
     linkStyles.map(([style, characters]) => [JSON.stringify(style), characters])
   )
   const prose = textStyles
-    .filter(([style]) => style.size >= MIN_BODY_SIZE)
     .map(([style, characters]) => [style, characters - (linked.get(JSON.stringify(style)) ?? 0)])
     .sort(([, a], [, b]) => b - a)
   return mostUsed(prose, () => true) ?? dominant
@@ -180,7 +182,7 @@ const facesByFamily = fontFaces => {
   const grouped = new Map()
   for (const face of fontFaces.slice(0, MAX_STYLESHEET_FACES)) {
     if (face.family.length > MAX_FAMILY_LENGTH) continue
-    const key = squash(cleanFamily(face.family))
+    const key = cleanFamily(face.family)
     if (!grouped.has(key)) grouped.set(key, [])
     grouped.get(key).push(face)
   }
@@ -208,15 +210,15 @@ const toFonts = (raw, scale, fontSet, fontFaces) => {
     )
     .sort((a, b) => b[1].characters - a[1].characters)
     .map(([family, { stack }]) => {
-      const name = squash(family)
-      const faces = raw.fonts.filter(
-        face => face.loaded && squash(cleanFamily(face.family)) === name
+      const isFamily = name => isSameFace(name, family, fontSet.declared)
+      const faces = raw.fonts.filter(face => face.loaded && isFamily(cleanFamily(face.family)))
+      const files = pickFiles(
+        [...stylesheetFaces].filter(([name]) => isFamily(name)).flatMap(([, grouped]) => grouped)
       )
-      const files = pickFiles(stylesheetFaces.get(name) ?? [])
       return {
         family,
         role: fontRole(stack, family === scale.code?.font, bodyFamilies.has(family)),
-        fallbacks: splitStack(stack).filter(fallback => squash(fallback) !== name),
+        fallbacks: splitStack(stack).filter(fallback => !isFamily(fallback)),
         ...fontWeights(faces, usedWeights(family)),
         source: family === 'system-ui' ? 'system' : fontSource(files, faces),
         files

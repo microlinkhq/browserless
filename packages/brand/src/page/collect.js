@@ -91,6 +91,7 @@ module.exports = (
     paintedOpacity,
     filterOpacity,
     isMaskedOut,
+    maskColors,
     isFilteredOut,
     isLegacyClippedToNothing,
     opacityChain,
@@ -203,12 +204,23 @@ module.exports = (
   const HEADING_TAGS = /^H[1-4]$/
   const WORD_CHARACTER = /[\p{L}\p{N}]/gu
   const MIN_HEADLINE_CHARACTERS = 3
+  const MAX_DOT_SIZE = 1
+
+  const isSeeThrough = color => toHex(color) === null
+
+  const isSeeThroughImage = image => {
+    const colors = maskColors(image)
+    return !image.includes('url(') && colors.length > 0 && colors.every(isSeeThrough)
+  }
+
+  const paintsBackground = ({ backgroundImage, backgroundColor }) =>
+    !isSeeThrough(backgroundColor) ||
+    (backgroundImage !== 'none' && !isSeeThroughImage(backgroundImage))
 
   const paintsClippedText = element => {
     for (let node = element; node; node = parentOf(node)) {
-      const style = window.getComputedStyle(node)
-      if (style.backgroundClip !== 'text') continue
-      return style.backgroundImage !== 'none' || toHex(style.backgroundColor) !== null
+      const style = settledStyle(node)
+      if (style.backgroundClip === 'text' && paintsBackground(style)) return true
     }
     return false
   }
@@ -577,7 +589,7 @@ module.exports = (
   const cards = new Map()
   const boxHeadings = {}
   const textHeadings = {}
-  const headingElements = {}
+  const headingElements = { ...shownFirst?.headings }
   let headline = null
   let code = null
   let link = null
@@ -753,8 +765,38 @@ module.exports = (
 
   const claimsTag = heading => (headingElements[heading.tagName] ??= heading) === heading
 
+  const isScreenReaderBox = element => {
+    const style = settledStyle(element)
+    if (!FLOATING_POSITION.test(style.position)) return false
+    const { width, height } = element.getBoundingClientRect()
+    const isDot = style.overflow === 'hidden' && (width <= MAX_DOT_SIZE || height <= MAX_DOT_SIZE)
+    return isDot || isPaintClippedAway(element, style)
+  }
+
+  const isForScreenReaders = (node, heading) => {
+    for (let current = node; current && current !== heading; current = parentOf(current)) {
+      if (isScreenReaderBox(current)) return true
+    }
+    return false
+  }
+
+  const hasShownHeadingText = heading => {
+    if (!hasPaintedText(heading)) return false
+    const range = document.createRange()
+    let scanned = 0
+    for (const node of textNodesOf(heading)) {
+      if (++scanned > MAX_READABLE_TEXT_SCAN) return false
+      if (!isTextShown(node)) continue
+      range.selectNodeContents(node)
+      if (range.getClientRects().length && !isForScreenReaders(flatParentOf(node), heading)) {
+        return true
+      }
+    }
+    return false
+  }
+
   const readHeadingBox = (element, textual) => {
-    if (element.textContent.trim() && hasPaintedText(element) && claimsTag(element)) {
+    if (element.textContent.trim() && hasShownHeadingText(element) && claimsTag(element)) {
       boxHeadings[element.tagName] ??= textStyle(element, textual)
     }
   }
@@ -1140,7 +1182,7 @@ module.exports = (
     const { left, top, right, bottom } = element.getBoundingClientRect()
     return [left, top + window.scrollY, right, bottom + window.scrollY, window.scrollY]
   })
-  globalThis[SHOWN_KEY] = { read: readFirst, textRead: textReadFirst }
+  globalThis[SHOWN_KEY] = { read: readFirst, textRead: textReadFirst, headings: headingElements }
 
   return {
     viewport: { width: viewportWidth, height: viewportHeight },

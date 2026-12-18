@@ -5,22 +5,46 @@ const { readFileSync } = require('fs')
 const { default: test } = require('ava')
 const path = require('path')
 
-const { extractComplete } = require('./_fixture')
+const createBrand = require('..')
+const { extractComplete, servePage, LOREM } = require('./_fixture')
 
-const read = async (t, site) => {
+const openPage = async t => {
   const browserless = await getBrowserContext(t)
   const page = await browserless.page()
   t.teardown(() => page.isClosed() || page.close())
-  await page.setContent(
+  return page
+}
+
+const readHtml = async (t, html) => {
+  const page = await openPage(t)
+  await page.setContent(html)
+  await page.evaluate(() => document.fonts.ready)
+  const { typography } = await extractComplete(t, page)
+  return { ...typography, page }
+}
+
+const read = (t, site) =>
+  readHtml(
+    t,
     readFileSync(
       path.join(__dirname, 'fixtures', 'brand-eval', `${site.split('.')[0]}.html`),
       'utf8'
     )
   )
-  await page.evaluate(() => document.fonts.ready)
-  const { typography } = await extractComplete(t, page)
-  return typography
-}
+
+const loadedFaces = page =>
+  page.evaluate(() =>
+    [...document.fonts].filter(face => face.status === 'loaded').map(face => face.family)
+  )
+
+const headingPage = (heading, styles = '') =>
+  `<!doctype html><meta charset="utf-8"><style>${styles}</style>${heading}<p style="font:16px/24px Body">${LOREM.repeat(
+    4
+  )}</p>`
+
+const gradient = 'background:linear-gradient(90deg,#f00,#00f)'
+const clipped = '-webkit-background-clip:text;background-clip:text'
+const unfilled = '-webkit-text-fill-color:transparent'
 
 for (const [site, font, size] of [
   ['airbnb.com', 'Cereal', 22],
@@ -31,7 +55,7 @@ for (const [site, font, size] of [
   ['theverge.com', 'manuka', 90],
   ['zalando.de', 'ZalandoSans', 38],
   ['rakuten.co.jp', 'Meiryo', 20],
-  ['naver.com', 'system-ui', 14.7],
+  ['naver.com', 'Weather', 40],
   ['resend.com', 'domaine', 96],
   ['line.me', 'LINESeed', 140],
   ['typeform.com', 'Tobias', 64]
@@ -43,7 +67,8 @@ for (const [site, font, size] of [
 }
 
 test('zapier.com reports the family as the stylesheet spells it, with the face that renders it', async t => {
-  const { scale, fonts } = await read(t, 'zapier')
+  const { scale, fonts, page } = await read(t, 'zapier')
+  t.deepEqual(await loadedFaces(page), ['DegularDisplay'])
   t.is(scale.h1.font, 'Degular Display')
   t.is(scale.body.font, 'Degular Display')
   t.deepEqual(
@@ -53,6 +78,109 @@ test('zapier.com reports the family as the stylesheet spells it, with the face t
 })
 
 test('github.com takes body from the prose, not from a wall of tiny links', async t => {
-  const { scale } = await read(t, 'github')
+  const { scale, page } = await read(t, 'github')
+  t.deepEqual(await loadedFaces(page), ['Mona Sans'])
   t.deepEqual([scale.body.font, scale.body.size], ['Mona Sans', 18])
+})
+
+test('gradient text painted by an ancestor is read past a child that clips nothing', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      `<div style="font:64px Display;${gradient};${clipped};${unfilled}"><span style="${clipped}">Nested gradient headline</span></div>`
+    )
+  )
+  t.is(scale.h1?.size, 64)
+})
+
+test('clipped text over a fully transparent gradient is not a heading', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      `<h1 style="font:64px Display;background:linear-gradient(transparent,rgba(0,0,0,0));${clipped};${unfilled}">Nothing is painted here</h1>`
+    )
+  )
+  t.is(scale.h1, null)
+})
+
+test('clipped text is judged by the color its animation ends on', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      `<h1 style="font:64px Display;${clipped};${unfilled};animation:paint 600s forwards">Fading gradient heading</h1>`,
+      '@keyframes paint{from{background-color:transparent}to{background-color:#f00}}'
+    )
+  )
+  t.is(scale.h1?.size, 64)
+})
+
+const revealPage = body => `<!doctype html><body style="margin:0;font:16px/24px Helvetica">
+  <style>.in { opacity: 0; transition: opacity 400ms } .in.on { opacity: 1 }</style>
+  <p>${LOREM}</p><div style="height:100vh"></div>${body}<div style="height:100vh"></div>
+  <script>
+    const observer = new IntersectionObserver(entries => entries.forEach(entry => entry.isIntersecting && entry.target.classList.add('on')))
+    document.querySelectorAll('.in').forEach(node => observer.observe(node))
+  </script></body>`
+
+const extractHeadings = async (t, body) => {
+  const page = await openPage(t)
+  await page.goto(await servePage(t, revealPage(body)))
+  const { typography } = await createBrand.extract(page)
+  return typography.scale
+}
+
+test('the larger text a heading reveals on scroll is the size of that heading', async t => {
+  const { h2 } = await extractHeadings(
+    t,
+    `<h2 style="font-size:16px">Small label <span class="in" style="display:block;font-size:64px">Revealed headline</span></h2><p>${LOREM.repeat(
+      4
+    )}</p>`
+  )
+  t.is(h2?.size, 64)
+})
+
+test('a larger heading revealed later does not replace the first one of its level', async t => {
+  const { h2 } = await extractHeadings(
+    t,
+    `<h2 style="font-size:32px">First section</h2><section class="in"><h2 style="font-size:64px">Later section</h2><p>${LOREM.repeat(
+      4
+    )}</p></section>`
+  )
+  t.is(h2?.size, 32)
+})
+
+test('a heading whose text wipes in is read at the frame it ends on', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      '<h1 style="font:56px Display"><span style="display:inline-block;animation:wipe 600s forwards">Wiped in headline</span></h1>',
+      '@keyframes wipe{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0 0 0 0)}}'
+    )
+  )
+  t.is(scale.h1?.size, 56)
+})
+
+for (const [name, styles] of [
+  ['a legacy clip', 'clip:rect(0,0,0,0);width:1px;height:1px'],
+  ['a one pixel box', 'width:1px;height:1px']
+]) {
+  test(`screen reader text hidden with ${name} is not a heading beside undisplayed text`, async t => {
+    const { scale } = await readHtml(
+      t,
+      headingPage(
+        `<h1 style="font:48px Display"><span style="position:absolute;overflow:hidden;white-space:nowrap;${styles}">Acme Corporation</span><span style="display:none">Acme</span><span style="visibility:hidden">Acme</span><svg width="100" height="40"></svg></h1>`
+      )
+    )
+    t.is(scale.h1, null)
+  })
+}
+
+test('clipped text over transparent stops in another color space is not a heading', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      `<h1 style="font:64px Display;background:linear-gradient(oklch(0.5 0.2 20 / 0),oklch(0.6 0.2 200 / 0));${clipped};${unfilled}">Nothing is painted here</h1>`
+    )
+  )
+  t.is(scale.h1, null)
 })

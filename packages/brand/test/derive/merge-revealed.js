@@ -103,3 +103,11 @@ test('the larger headline of the page and its revealed content is kept', t => {
   )
   t.is(merged.headline.size, 64)
 })
+
+test('a heading whose larger text is revealed later takes the revealed style', t => {
+  const merged = mergeRevealed(
+    { headings: { H1: { size: 16 }, H2: { size: 40 } } },
+    { headings: { H1: { size: 64 }, H2: { size: 24 }, H3: { size: 20 } } }
+  )
+  t.deepEqual(merged.headings, { H1: { size: 64 }, H2: { size: 40 }, H3: { size: 20 } })
+})
