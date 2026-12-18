@@ -1,0 +1,70 @@
+'use strict'
+
+const { getErrorMessage } = require('@browserless/errors')
+
+const PUPPETEER_PROTOCOL_ERRORS = new Set([
+  'ProtocolError',
+  'TargetCloseError',
+  'ConnectionClosedError'
+])
+
+const isLookalikeProtocolError = error => {
+  const thrown = error.error ?? error
+  return (
+    getErrorMessage(thrown).startsWith('Protocol error') &&
+    !PUPPETEER_PROTOCOL_ERRORS.has(thrown.name)
+  )
+}
+
+const INDESCRIBABLE = 'the host failed with a value that cannot be described'
+
+const readOr = (read, fallback) => {
+  try {
+    return read()
+  } catch {
+    return fallback
+  }
+}
+
+const protocolNameOf = error => {
+  const { name } = Object(error)
+  return PUPPETEER_PROTOCOL_ERRORS.has(name) ? name : ''
+}
+
+const frameRejection = error => {
+  const name = readOr(() => protocolNameOf(error), '')
+  const message = readOr(
+    () => (error instanceof Error ? `${error.message}` : String(error)),
+    INDESCRIBABLE
+  )
+  return new Error(`host-error:${name}:${message}`)
+}
+
+const sendProtocolNames = host =>
+  Object.fromEntries(
+    Object.entries(host).map(([name, method]) => [
+      name,
+      async (...args) => {
+        try {
+          return await method.apply(host, args)
+        } catch (error) {
+          throw frameRejection(error)
+        }
+      }
+    ])
+  )
+
+const receiveProtocolNames = () => {
+  const call = globalThis.__isolated_host
+  globalThis.__isolated_host = Object.assign((method, args) => {
+    const answer = call(method, args).catch(error => {
+      const [, name, message] = /^host-error:(\w*):([^]*)$/.exec(error.message) ?? []
+      if (message === undefined) throw error
+      throw Object.assign(new Error(message), name && { name })
+    })
+    answer.catch(() => {})
+    return answer
+  }, call)
+}
+
+module.exports = { isLookalikeProtocolError, sendProtocolNames, receiveProtocolNames }

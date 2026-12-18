@@ -4,6 +4,7 @@ const { SLOT } = require('isolated-function')
 const net = require('node:net')
 
 const template = require('./template')
+const { sendProtocolNames } = require('./protocol-error')
 
 // `new URL()` drops a scheme's default port, so `ws://127.0.0.1:80` has an
 // empty `url.port`. The port is still in the raw authority. An endpoint that
@@ -95,7 +96,7 @@ module.exports =
         }),
         ...(ssrf && { ssrf }),
         ...(copies === 1 && { slot: code }),
-        ...(host && { host }),
+        ...(host && { host: sendProtocolNames(host) }),
         allow: {
           ...vmOptsAllow,
           permissions: [...(vmOptsAllow.permissions || []), ...permissions]

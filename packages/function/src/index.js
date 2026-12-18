@@ -17,6 +17,7 @@ const { AbortError } = pRetry
 
 const { SLOT } = createIsolatedFunction
 const createRunFunction = require('./function')
+const { isLookalikeProtocolError } = require('./protocol-error')
 const template = require('./template')
 const path = require('path')
 
@@ -61,6 +62,9 @@ const readDevice = async page => {
 }
 
 const isPageNotFound = error => error?.message === template.PAGE_NOT_FOUND
+
+const withResult = (error, result) =>
+  Object.defineProperty(error, 'result', { value: result, enumerable: false, configurable: true })
 
 const wsEndpointOf = page => {
   const browser = typeof page.browser === 'function' ? page.browser() : undefined
@@ -182,9 +186,9 @@ module.exports = ({ tmpdir } = {}) => {
     }
 
     const settle = result => {
-      if (result.isFulfilled) return result
+      if (result.isFulfilled || isLookalikeProtocolError(result.value)) return result
       const error = ensureError(result.value)
-      if (isBrowserlessError(error)) throw error
+      if (isBrowserlessError(error)) throw withResult(error, result)
       return result
     }
 

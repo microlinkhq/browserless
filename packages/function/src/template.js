@@ -1,5 +1,6 @@
 'use strict'
 
+const { receiveProtocolNames } = require('./protocol-error')
 const walk = require('acorn-walk')
 const acorn = require('acorn')
 
@@ -335,17 +336,21 @@ const template = (code, usesPageOrOpts) => {
   const extensions = [applyHostPage(hostPage, extendPage), applyExtendPage(extendPage)]
     .filter(Boolean)
     .join('\n      ')
+  const prelude = exposedHost(hostPage, extendPage)
+    ? `${withResponse}
+    ;(${receiveProtocolNames})()`
+    : withResponse
 
   if (!usesPage) {
     return `async (url, _, opts) => {
-    ${withResponse}
+    ${prelude}
     return (${code})(toInput({ response }))
   }`
   }
 
   if (!withBrowser) {
     return `async (url, _, opts) => {
-    ${withResponse}
+    ${prelude}
     const page = {}
     ${extensions}
     return (${code})(toInput({ page, response }))
@@ -354,7 +359,7 @@ const template = (code, usesPageOrOpts) => {
 
   return `
     async (url, browserWSEndpoint, opts) => {
-      ${withResponse}
+      ${prelude}
       const timed = globalThis.__isolated_time
       const puppeteer = await timed('require', () => require('@cloudflare/puppeteer'))
       const browser = await timed('connect', () => puppeteer.connect({ browserWSEndpoint }))
