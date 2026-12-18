@@ -107,6 +107,27 @@ test('clipped text over a fully transparent gradient is not a heading', async t 
   t.is(scale.h1, null)
 })
 
+test('clipped text is judged by the gradient its animation ends on', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      `<h1 style="font:64px Display;${clipped};${unfilled};animation:paint 600s forwards">Fading gradient heading</h1>`,
+      '@keyframes paint{from{background-image:none}to{background-image:linear-gradient(#f00,#00f)}}'
+    )
+  )
+  t.is(scale.h1?.size, 64)
+})
+
+test('screen reader text clipped on one axis is not a heading', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      '<h1 style="font:48px Display"><span style="position:absolute;overflow-x:clip;white-space:nowrap;width:1px;height:1px">Acme Corporation</span></h1>'
+    )
+  )
+  t.is(scale.h1, null)
+})
+
 test('clipped text is judged by the color its animation ends on', async t => {
   const { scale } = await readHtml(
     t,
