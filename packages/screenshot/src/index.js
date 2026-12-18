@@ -3,7 +3,9 @@
 const debug = require('debug-logfmt')('browserless:screenshot')
 const createGoto = require('@browserless/goto')
 const fs = require('node:fs/promises')
-const { extname } = require('node:path')
+const path = require('node:path')
+const { extname } = path
+const sharp = require('sharp')
 const pReflect = require('p-reflect').default
 
 const captureWithNavigationRetry = require('./capture-with-navigation-retry')
@@ -228,6 +230,8 @@ const pathClaims = new Map()
 const pathQueues = new Map()
 let partSerial = 0
 const PRIVATE_FILE_MODE = 0o600
+const FILE_NAME_LIMIT = 255
+const STAGING_ATTEMPTS = 8
 
 const claimOutputPath = path => {
   const claim = Symbol(path)
@@ -236,84 +240,188 @@ const claimOutputPath = path => {
   return claim
 }
 
-const releaseOutputPath = (path, claim) => {
-  const chain = pathClaims.get(path)
-  if (chain === undefined) return
-  const index = chain.indexOf(claim)
+const stagedOutput = new Map()
+
+const releaseOutputPath = async (file, claim) => {
+  const pending = stagedOutput.get(claim)
+  const chain = pathClaims.get(file)
+  const index = chain === undefined ? -1 : chain.indexOf(claim)
   if (index === -1) return
+  const waiting = index !== -1 && index !== chain.length - 1
+  if (pending !== undefined && waiting) return
+  if (pending !== undefined && index === chain.length - 1) return publishStaged(file, claim)
   const kept = chain.slice(0, index).concat(chain.slice(index + 1))
-  if (kept.length === 0) pathClaims.delete(path)
-  else pathClaims.set(path, kept)
+  if (kept.length === 0) pathClaims.delete(file)
+  else pathClaims.set(file, kept)
+  const next = kept[kept.length - 1]
+  if (next !== undefined && stagedOutput.has(next)) return publishStaged(file, next)
 }
 
-const dropOutputPath = (path, claim) => {
-  const chain = pathClaims.get(path)
-  if (chain === undefined) return
+const dropOutputPath = (file, claim) => {
+  const chain = pathClaims.get(file)
+  if (chain === undefined) return []
   const index = chain.indexOf(claim)
-  if (index === -1) return
+  if (index === -1) return []
+  const removed = chain.slice(0, index + 1)
   const kept = chain.slice(index + 1)
-  if (kept.length === 0) pathClaims.delete(path)
-  else pathClaims.set(path, kept)
+  if (kept.length === 0) pathClaims.delete(file)
+  else pathClaims.set(file, kept)
+  return removed.flatMap(item => {
+    const pending = stagedOutput.get(item)
+    if (pending === undefined) return []
+    stagedOutput.delete(item)
+    return [pending.temporary]
+  })
 }
 
-const ownsPath = (path, claim) => {
-  const chain = pathClaims.get(path)
+const unlinkStaged = temps => Promise.all(temps.map(temp => fs.unlink(temp).catch(() => {})))
+
+const ownsPath = (file, claim) => {
+  const chain = pathClaims.get(file)
   return chain !== undefined && chain[chain.length - 1] === claim
+}
+
+const claimState = (file, claim) => {
+  const chain = pathClaims.get(file)
+  if (chain === undefined || !chain.includes(claim)) return 'gone'
+  if (chain[chain.length - 1] === claim) return 'owner'
+  return 'waiting'
 }
 
 const outputPathClaimCount = () => pathClaims.size
 
-const enqueuePath = (path, work) => {
-  const previous = pathQueues.get(path) || Promise.resolve()
+const enqueuePath = (file, work) => {
+  const previous = pathQueues.get(file) || Promise.resolve()
   const run = previous.catch(() => {}).then(work)
   const settled = run.then(
     () => {},
     () => {}
   )
-  pathQueues.set(path, settled)
+  pathQueues.set(file, settled)
   return run.finally(() => {
-    if (pathQueues.get(path) === settled) pathQueues.delete(path)
+    if (pathQueues.get(file) === settled) pathQueues.delete(file)
   })
 }
 
-const destinationMode = async path => {
+const resolveOutputPath = async file => {
+  const resolved = path.resolve(file)
   try {
-    return (await fs.stat(path)).mode & 0o777
+    const info = await fs.lstat(resolved)
+    if (!info.isSymbolicLink()) return resolved
+  } catch (error) {
+    if (error.code === 'ENOENT') return resolved
+    throw error
+  }
+  try {
+    return await fs.realpath(resolved)
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error
+  }
+  return path.resolve(path.dirname(resolved), await fs.readlink(resolved))
+}
+
+const destinationMode = async file => {
+  try {
+    return (await fs.stat(file)).mode & 0o777
   } catch (error) {
     if (error.code === 'ENOENT') return PRIVATE_FILE_MODE
     throw error
   }
 }
 
-const publishOutput = async (path, bytes, claim, pause) => {
-  const temporary = `${path}.${process.pid}.${++partSerial}.part`
-  const discard = () => fs.unlink(temporary).catch(() => {})
+const assertReplaceable = async file => {
+  let handle
   try {
-    await fs.writeFile(temporary, bytes, { mode: PRIVATE_FILE_MODE })
+    handle = await fs.open(file, 'r+')
+  } catch (error) {
+    if (error.code === 'ENOENT') return
+    throw error
+  }
+  await handle.close()
+}
+
+const createStagingFile = async (destination, bytes) => {
+  const directory = path.dirname(destination)
+  const base = path.basename(destination)
+  let lastError
+  for (let attempt = 0; attempt < STAGING_ATTEMPTS; attempt++) {
+    const suffix = `.${process.pid}.${++partSerial}.part`
+    const room = FILE_NAME_LIMIT - suffix.length
+    const stem = base.length <= room ? base : base.slice(0, room)
+    const temporary = path.join(directory, `${stem}${suffix}`)
+    try {
+      await fs.writeFile(temporary, bytes, { mode: PRIVATE_FILE_MODE, flag: 'wx' })
+      return temporary
+    } catch (error) {
+      lastError = error
+      if (error.code !== 'EEXIST') {
+        await fs.unlink(temporary).catch(() => {})
+        throw error
+      }
+    }
+  }
+  throw lastError
+}
+
+const commitStaged = async (file, claim, temporary) => {
+  const mode = await destinationMode(file)
+  await assertReplaceable(file)
+  if (!ownsPath(file, claim)) return false
+  await fs.rename(temporary, file)
+  stagedOutput.delete(claim)
+  const temps = dropOutputPath(file, claim)
+  await unlinkStaged(temps)
+  await fs.chmod(file, mode)
+  return true
+}
+
+const publishStaged = (file, claim) => {
+  const pending = stagedOutput.get(claim)
+  if (pending === undefined || pending.publishing) return
+  pending.publishing = true
+  return enqueuePath(file, async () => {
+    if (!ownsPath(file, claim)) {
+      pending.publishing = false
+      return
+    }
+    try {
+      const committed = await commitStaged(file, claim, pending.temporary)
+      if (!committed) pending.publishing = false
+    } catch (error) {
+      pending.publishing = false
+      stagedOutput.delete(claim)
+      await fs.unlink(pending.temporary).catch(() => {})
+      throw error
+    }
+  })
+}
+
+const publishOutput = async (file, bytes, claim, pause) => {
+  let temporary
+  const discard = () => (temporary === undefined ? undefined : fs.unlink(temporary).catch(() => {}))
+  try {
+    temporary = await createStagingFile(file, bytes)
     if (pause) await pause()
   } catch (error) {
     await discard()
     throw error
   }
-  await enqueuePath(path, async () => {
-    if (!ownsPath(path, claim)) {
-      await discard()
-      return
-    }
+  const published = await enqueuePath(file, async () => {
+    if (!ownsPath(file, claim)) return false
     try {
-      const mode = await destinationMode(path)
-      if (mode !== PRIVATE_FILE_MODE) await fs.chmod(temporary, mode)
-      if (!ownsPath(path, claim)) {
-        await discard()
-        return
-      }
-      await fs.rename(temporary, path)
+      return await commitStaged(file, claim, temporary)
     } catch (error) {
       await discard()
       throw error
     }
-    dropOutputPath(path, claim)
   })
+  if (published) return
+  if (claimState(file, claim) === 'gone') {
+    await discard()
+    return
+  }
+  stagedOutput.set(claim, { temporary, publishing: false })
+  if (claimState(file, claim) === 'owner') return publishStaged(file, claim)
 }
 
 const captureResizesViewport = opts => opts.captureBeyondViewport === false && !opts.clip
@@ -614,15 +722,23 @@ const createCapture = goto => {
       readyTimeout: READY_BUDGETS[readyBudget] ?? readyTimeout
     })
 
-  const output = (
+  const output = async (
     page,
     { expand = false, paint = false, take, budget = 'action' },
     opts = {},
     inheritedClaim
   ) => {
+    const destination =
+      inheritedClaim === undefined && opts.path ? await resolveOutputPath(opts.path) : null
+    if (destination !== null) opts.path = destination
     const claim =
-      inheritedClaim !== undefined ? inheritedClaim : opts.path ? claimOutputPath(opts.path) : null
+      inheritedClaim !== undefined
+        ? inheritedClaim
+        : destination
+          ? claimOutputPath(destination)
+          : null
     const releaseClaim = inheritedClaim === undefined && claim !== null
+    let settled = false
     const run = captureWithNavigationRetry(
       async () => {
         if (expand) await pReflect(expandOverflow(page))
@@ -633,7 +749,7 @@ const createCapture = goto => {
             : { image: taken, scale: 1 }
         }
         const deliver = async image => {
-          if (claim !== null && paint) await publishOutput(opts.path, image, claim)
+          settled = true
           return image
         }
         if (!(expand && paint)) return deliver((await capture()).image)
@@ -657,8 +773,13 @@ const createCapture = goto => {
       },
       { page, goto, timeout: OUTPUT_BUDGETS[budget](opts.timeout) }
     )
-    return Promise.resolve(run).finally(() => {
-      if (releaseClaim) releaseOutputPath(opts.path, claim)
+    return Promise.resolve(run).finally(async () => {
+      if (!releaseClaim) return
+      if (settled && !paint) {
+        await unlinkStaged(dropOutputPath(destination, claim))
+        return
+      }
+      await releaseOutputPath(destination, claim)
     })
   }
 
@@ -690,7 +811,8 @@ const createScreenshot = ({ goto, ...gotoOpts }) => {
       } = {}
     ) => {
       if (opts.quality !== undefined && !isLossy(opts)) opts.quality = undefined
-      const claim = opts.path ? claimOutputPath(opts.path) : null
+      const destination = opts.path ? await resolveOutputPath(opts.path) : null
+      const claim = destination ? claimOutputPath(destination) : null
 
       let outputScale
       let outputUrl
@@ -722,17 +844,19 @@ const createScreenshot = ({ goto, ...gotoOpts }) => {
       const render = async (prepared, output) => {
         const step = outputStep(prepared)
         const fromProbe = step === undefined
-        const screenshot = fromProbe ? prepared.screenshot : await output(step)
-        if (fromProbe && claim !== null) await publishOutput(opts.path, screenshot, claim)
-        const image =
-          Object.keys(overlayOpts).length === 0
-            ? screenshot
-            : await overlay(screenshot, {
-              ...opts,
-              ...overlayOpts,
-              url: addressBarText(overlayOpts.url, fromProbe ? prepared.screenshotUrl : outputUrl),
-              scale: fromProbe ? prepared.screenshotScale : outputScale
-            })
+        const shot = fromProbe ? prepared.screenshot : await output(step)
+        const hasOverlay = Object.keys(overlayOpts).length > 0
+        const image = hasOverlay
+          ? await overlay(shot, {
+            ...opts,
+            ...overlayOpts,
+            path: undefined,
+            url: addressBarText(overlayOpts.url, fromProbe ? prepared.screenshotUrl : outputUrl),
+            scale: fromProbe ? prepared.screenshotScale : outputScale
+          })
+          : shot
+        if (claim !== null) await publishOutput(destination, image, claim)
+        if (hasOverlay && destination !== null) return sharp(image).metadata()
         return encodeScreenshot(image, encoding)
       }
 
@@ -744,7 +868,7 @@ const createScreenshot = ({ goto, ...gotoOpts }) => {
           { render, claim }
         )
       } finally {
-        if (claim !== null) releaseOutputPath(opts.path, claim)
+        if (claim !== null) await releaseOutputPath(destination, claim)
       }
     }
   }
@@ -753,6 +877,7 @@ const createScreenshot = ({ goto, ...gotoOpts }) => {
 module.exports = createScreenshot
 module.exports.claimOutputPath = claimOutputPath
 module.exports.releaseOutputPath = releaseOutputPath
+module.exports.resolveOutputPath = resolveOutputPath
 module.exports.publishOutput = publishOutput
 module.exports.outputPathClaimCount = outputPathClaimCount
 module.exports.createCapture = createCapture
