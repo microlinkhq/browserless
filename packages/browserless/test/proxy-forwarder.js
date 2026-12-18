@@ -159,7 +159,7 @@ test.serial('a context that fails to open still closes its forwarder', async t =
     proxyBypassList: 'not a list'
   })
   await t.throwsAsync(browserless.context())
-  await t.throwsAsync(browserless.destroyContext())
+  await browserless.destroyContext()
 
   t.false(await isListening(opened[0]))
 })

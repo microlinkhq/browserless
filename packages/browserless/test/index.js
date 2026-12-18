@@ -771,6 +771,112 @@ for (const [title, createFailure] of TRANSIENT_FAILURES) {
   })
 }
 
+const failOnce = () => {
+  let attempts = 0
+  const call = () => async () => {
+    if (attempts++ === 0) throw contextDisconnected()
+    return 'retried'
+  }
+  return { call, attempts: () => attempts }
+}
+
+test('a page lost in one call does not close the context another call is using', async t => {
+  const { browser, state } = createFakeBrowser(t)
+  const browserless = await browser.createContext({ retry: 1 })
+  let finishSibling
+  const siblingRunning = new Promise(resolve => {
+    finishSibling = resolve
+  })
+  let siblingStarted
+  const started = new Promise(resolve => {
+    siblingStarted = resolve
+  })
+
+  const sibling = browserless.withPage(page => async () => {
+    siblingStarted()
+    await siblingRunning
+    return page.isClosed()
+  })()
+  await started
+
+  t.is(await browserless.withPage(failOnce().call)(), 'retried')
+  const closedWhileSiblingRan = state.contextsClosed
+  finishSibling()
+
+  t.false(await sibling)
+  t.is(closedWhileSiblingRan, 0)
+  t.is(state.contextsClosed, 1)
+})
+
+const deferred = () => {
+  let resolve
+  const promise = new Promise(_resolve => {
+    resolve = _resolve
+  })
+  return { promise, resolve }
+}
+
+test('a call that loses its page after another call replaced the context keeps the replacement', async t => {
+  const { browser, state } = createFakeBrowser(t)
+  const browserless = await browser.createContext({ retry: 1 })
+  const lateStarted = deferred()
+  const retryStarted = deferred()
+  const retryMayFinish = deferred()
+  let earlyAttempts = 0
+  let lateAttempts = 0
+
+  const late = browserless.withPage(() => async () => {
+    if (lateAttempts++ > 0) return 'retried'
+    lateStarted.resolve()
+    await retryStarted.promise
+    throw contextDisconnected()
+  })()
+  await lateStarted.promise
+
+  const early = browserless.withPage(() => async () => {
+    if (earlyAttempts++ === 0) throw contextDisconnected()
+    retryStarted.resolve()
+    await retryMayFinish.promise
+    return 'retried'
+  })()
+
+  const lateOutcome = await late
+  retryMayFinish.resolve()
+
+  t.deepEqual([await early, lateOutcome], ['retried', 'retried'])
+  t.is(state.contextsOpened, 2)
+})
+
+test('a replacement context that fails to open leaves the handle usable', async t => {
+  let allocations = 0
+  const { browser } = createFakeBrowser(t, {
+    createBrowserContext: ({ newContext }) =>
+      ++allocations === 2
+        ? Promise.reject(new Error('allocation failed'))
+        : Promise.resolve(newContext())
+  })
+  const browserless = await browser.createContext({ retry: 1 })
+
+  const error = await t.throwsAsync(browserless.withPage(failOnce().call)())
+  t.is(error.message, 'allocation failed')
+  t.is(await browserless.withPage(() => async () => 'ok')(), 'ok')
+})
+
+test('a context that fails to open is opened again by the next call', async t => {
+  let allocations = 0
+  const { browser } = createFakeBrowser(t, {
+    createBrowserContext: ({ newContext }) =>
+      ++allocations === 1
+        ? Promise.reject(new Error('allocation failed'))
+        : Promise.resolve(newContext())
+  })
+  const browserless = await browser.createContext({ retry: 0 })
+
+  const error = await t.throwsAsync(browserless.withPage(() => async () => 'ok')())
+  t.is(error.message, 'allocation failed')
+  t.is(await browserless.withPage(() => async () => 'ok')(), 'ok')
+})
+
 test('closing a page after the browser disconnected does not respawn the browser', async t => {
   const { browser, state } = createFakeBrowser(t, {
     timeout: 500,

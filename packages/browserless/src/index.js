@@ -152,17 +152,51 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
       browserContextPromise.catch(() => {})
       return browserContextPromise
     }
-    let _contextPromise = newBrowserContext()
+    const openGeneration = () => {
+      const generation = { promise: newBrowserContext(), calls: 0 }
+      generation.promise.catch(() => {
+        if (current === generation) current = undefined
+      })
+      return generation
+    }
+    let current = openGeneration()
+    const retired = new Set()
     let isDestroyed = false
     const pageMetadata = new WeakMap()
     const isAbandoned = () => isClosed || isDestroyed
 
-    const getBrowserContext = () =>
-      isDestroyed ? Promise.reject(contextDisconnected()) : _contextPromise
+    const currentGeneration = () => (current ??= openGeneration())
 
-    const createPage = async name => {
+    const getBrowserContext = () =>
+      isDestroyed ? Promise.reject(contextDisconnected()) : currentGeneration().promise
+
+    const closeGeneration = generation => {
+      retired.delete(generation)
+      generation.closing ??= pReflect(generation.promise.then(context => context.close()))
+      return generation.closing
+    }
+
+    const retire = generation => {
+      if (generation !== current) return
+      current = undefined
+      if (generation.calls === 0) return closeGeneration(generation)
+      retired.add(generation)
+    }
+
+    const lease = () => {
+      const generation = currentGeneration()
+      generation.calls++
+      return generation
+    }
+
+    const release = generation => {
+      generation.calls--
+      if (generation.calls === 0 && retired.has(generation)) closeGeneration(generation)
+    }
+
+    const createPage = async (name, browserContextPromise = getBrowserContext()) => {
       const duration = debug.duration('createPage')
-      const browserContext = await getBrowserContext()
+      const browserContext = await browserContextPromise
       const page = await browserContext.newPage()
       const metadata = {
         id: page._client().id(),
@@ -189,9 +223,11 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
 
       return async (...args) => {
         let isRejected = false
+        let attemptGeneration
 
         async function run () {
           let page
+          let generation
           let closePageTimeout
           let isRetained = false
 
@@ -209,7 +245,8 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
 
           try {
             if (isAbandoned()) throw contextDisconnected()
-            page = await createPage(name)
+            generation = attemptGeneration = lease()
+            page = await createPage(name, generation.promise)
             closePageTimeout = startCloseTimeout()
             const value = await fn(page, goto)(...args)
             if (isAbandoned()) throw contextDisconnected()
@@ -222,6 +259,7 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
           } finally {
             if (closePageTimeout) clearTimeout(closePageTimeout)
             if (isRetained) startCloseTimeout()
+            if (generation) release(generation)
           }
         }
 
@@ -235,9 +273,7 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
               if (!isRetryable(error)) throw error
               if (isAbandoned()) throw new AbortError()
               const { message, attemptNumber, retriesLeft } = error
-              const previousContextPromise = _contextPromise
-              _contextPromise = newBrowserContext()
-              await pReflect(previousContextPromise.then(ctx => ctx.close()))
+              await retire(attemptGeneration)
               debug('retry', { attemptNumber, retriesLeft, message })
             }
           })
@@ -272,19 +308,21 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
 
     const destroyContext = async () => {
       isDestroyed = true
-      const closingContextPromise = _contextPromise
+      const closingGenerations = [current, ...retired].filter(Boolean)
       const closingContextOpts = forwardedContextOpts
-      _contextPromise = undefined
+      current = undefined
       forwardedContextOpts = undefined
-      if (!closingContextPromise) return
+      if (!closingContextOpts) return
 
       try {
-        const [browserProcess, browserContext] = await Promise.all([
+        const [browserProcess] = await Promise.all([
           getBrowser(),
-          closingContextPromise
+          ...closingGenerations.map(closeGeneration)
         ])
-        await pReflect(browserContext.close())
-        debug('destroyContext', { pid: driver.pid(browserProcess), id: browserContext.id })
+        debug('destroyContext', {
+          pid: driver.pid(browserProcess),
+          contexts: closingGenerations.length
+        })
       } finally {
         forwarders.delete(closingContextOpts)
         await closeForwarder(closingContextOpts)
