@@ -104,6 +104,7 @@ test('a full page .jpg path with an overlay writes a jpeg', async t => {
 })
 
 for (const [ext, format] of [
+  ['.jpg', 'jpeg'],
   ['.jpeg', 'jpeg'],
   ['.JPG', 'jpeg'],
   ['.webp', 'webp']
