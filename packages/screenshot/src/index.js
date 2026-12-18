@@ -322,10 +322,11 @@ const enqueuePath = (file, work) => {
 }
 
 const resolveLinkTarget = async (linkPath, target) => {
-  let current = path.isAbsolute(target) ? path.parse(target).root : path.dirname(linkPath)
-  const relative = path.isAbsolute(target) ? path.relative(path.parse(target).root, target) : target
+  const absolute = path.isAbsolute(target)
+  const root = absolute ? path.parse(target).root : ''
+  let current = absolute ? root : path.dirname(linkPath)
+  const relative = absolute ? target.slice(root.length) : target
   for (const part of relative.split(path.sep)) {
-    if (part === '' || part === '.') continue
     if (part === '..') {
       let base = current
       try {

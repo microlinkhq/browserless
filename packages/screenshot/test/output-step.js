@@ -1487,6 +1487,36 @@ test('a missing path segment still collapses ..', async t => {
   t.is(await resolveOutputPath(shot), join(await fs.realpath(dir), 'file.png'))
 })
 
+test('an absolute symlink target follows a symlink before ..', async t => {
+  const dir = await fs.mkdtemp(join(tmpdir(), `own-${process.pid}-abs-`))
+  t.teardown(() => fs.rm(dir, { recursive: true, force: true }))
+  const real = join(dir, 'nested', 'real')
+  await fs.mkdir(real, { recursive: true })
+  const linkdir = join(dir, 'linkdir')
+  await fs.symlink(real, linkdir)
+  const shot = join(dir, 'shot.png')
+  await fs.symlink(`${linkdir}/../file.png`, shot)
+  t.is(await resolveOutputPath(shot), join(await fs.realpath(dir), 'nested', 'file.png'))
+})
+
+test('a symlink parent that cannot be searched is rejected', async t => {
+  const dir = await fs.mkdtemp(join(tmpdir(), `own-${process.pid}-denied-`))
+  const locked = join(dir, 'locked')
+  await fs.mkdir(locked)
+  await fs.chmod(locked, 0)
+  t.teardown(async () => {
+    await fs.chmod(locked, 0o755)
+    await fs.rm(dir, { recursive: true, force: true })
+  })
+  const shot = join(dir, 'shot.png')
+  await fs.symlink('locked/inner/../../file.png', shot)
+  const error = await resolveOutputPath(shot).then(
+    () => null,
+    reason => reason
+  )
+  t.is(error?.code, 'EACCES')
+})
+
 test('a dangling symlink chain keeps every link and writes the final target', async t => {
   const dir = await fs.mkdtemp(join(tmpdir(), `own-${process.pid}-chain-`))
   t.teardown(() => fs.rm(dir, { recursive: true, force: true }))
