@@ -763,6 +763,14 @@ module.exports = (
     recordCollapsed(node, { wiped: true })
   }
 
+  const readBoxlessText = element => {
+    if (!isBoxless(window.getComputedStyle(element)) || !hasReadableText(element)) return
+    const textual = textStyleOf(element, settledStyle(element))
+    if (textPaint(textual) !== null || paintsClippedText(element)) {
+      readHeadingText(element, textual)
+    }
+  }
+
   const claimsTag = heading => (headingElements[heading.tagName] ??= heading) === heading
 
   const isScreenReaderBox = element => {
@@ -803,7 +811,7 @@ module.exports = (
 
   const readHeadingText = (element, textual) => {
     const words = wordCharacters(element)
-    if (!words || !hasPaintedText(element)) return
+    if (!words || !paintedTextLength(element) || !hasPaintedText(element)) return
     const size = px(textual.fontSize)
     const heading = headingOf(element)
     if (heading && claimsTag(heading) && !(textHeadings[heading.tagName]?.size >= size)) {
@@ -908,6 +916,7 @@ module.exports = (
     if (examined++ >= maxElements) break
     const rect = element.getBoundingClientRect()
     if (!isVisible(element, rect)) {
+      readBoxlessText(element)
       if (!isRevealedScope) recordFaded(element, rect)
       continue
     }

@@ -44,7 +44,8 @@ const MAX_STACK_NAMES = 16
 const squash = family => family.toLowerCase().replace(/[\s_-]/g, '')
 
 const isSameFace = (a, b, declared) =>
-  a === b || (squash(a) === squash(b) && !(declared.has(a) && declared.has(b)))
+  a.toLowerCase() === b.toLowerCase() ||
+  (squash(a) === squash(b) && !(declared.has(a) && declared.has(b)))
 
 const splitStack = stack =>
   stack

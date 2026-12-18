@@ -6,7 +6,7 @@ const { default: test } = require('ava')
 const path = require('path')
 
 const createBrand = require('..')
-const { extractComplete, servePage, LOREM } = require('./_fixture')
+const { assertComplete, servePage, EXTRACT_TIMEOUT, LOREM } = require('./_fixture')
 
 const openPage = async t => {
   const browserless = await getBrowserContext(t)
@@ -19,8 +19,12 @@ const readHtml = async (t, html) => {
   const page = await openPage(t)
   await page.setContent(html)
   await page.evaluate(() => document.fonts.ready)
-  const { typography } = await extractComplete(t, page)
-  return { ...typography, page }
+  const result = await createBrand.extract(page, {
+    groups: { colors: false, components: false },
+    timeout: EXTRACT_TIMEOUT
+  })
+  assertComplete(t, result)
+  return { ...result.typography, page }
 }
 
 const read = (t, site) =>
@@ -181,6 +185,24 @@ test('clipped text over transparent stops in another color space is not a headin
     headingPage(
       `<h1 style="font:64px Display;background:linear-gradient(oklch(0.5 0.2 20 / 0),oklch(0.6 0.2 200 / 0));${clipped};${unfilled}">Nothing is painted here</h1>`
     )
+  )
+  t.is(scale.h1, null)
+})
+
+test('a heading with no box of its own is read from its own text', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage('<h1 style="display:contents;font:56px Display">Painted with no box</h1>')
+  )
+  t.is(scale.h1?.size, 56)
+})
+
+test('text indented off the page is not the headline because a child of it shows', async t => {
+  const { scale } = await readHtml(
+    t,
+    `<!doctype html><meta charset="utf-8"><div style="font:64px Display;text-indent:-10000px">Replaced by an image<p style="font:16px/24px Body;text-indent:0">${LOREM.repeat(
+      4
+    )}</p></div>`
   )
   t.is(scale.h1, null)
 })

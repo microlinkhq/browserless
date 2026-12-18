@@ -500,3 +500,21 @@ test('tiny unlinked prose that covers the page stays the body', t => {
   )
   t.is(scale.body.size, 10)
 })
+
+test('declared names that differ only in letter case are one family', t => {
+  const face = (family, weight) => ({
+    family,
+    weight,
+    style: 'normal',
+    unicodeRange: 'U+0-10FFFF',
+    loaded: true
+  })
+  const { fonts } = deriveTypography(
+    raw({
+      textStyles: [[style({ family: 'Brand, sans-serif' }), 900]],
+      families: [['Brand, sans-serif', 900]],
+      fonts: [face('Brand', '400'), face('brand', '700')]
+    })
+  )
+  t.deepEqual(fonts[0].weights, [400, 700])
+})
