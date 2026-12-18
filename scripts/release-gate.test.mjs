@@ -62,11 +62,6 @@ test('the jobs that write to master share one queue, and nothing else is seriali
   assert.equal(workflow.match(/concurrency:/g).length, 2)
 })
 
-test('a held release can be run by hand, and only master releases', () => {
-  assert.match(workflow.slice(0, workflow.indexOf('\njobs:')), /\n {2}workflow_dispatch:\n/)
-  assert.match(jobBlock('release'), /\n {4}if: github\.ref == 'refs\/heads\/master'\n/)
-})
-
 test('the release job runs the gate before releasing', () => {
   const release = jobBlock('release')
   assert.match(release, /name: Release gate\n\s+id: gate\n/)

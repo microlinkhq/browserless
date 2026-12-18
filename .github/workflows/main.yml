@@ -4,7 +4,6 @@ on:
   push:
     branches:
       - master
-  workflow_dispatch:
 
 env:
   pnpm_config_dangerously_allow_all_builds: true
@@ -151,7 +150,6 @@ jobs:
 
   release:
     needs: [test, lint]
-    if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     concurrency:
       group: release-${{ github.ref }}
