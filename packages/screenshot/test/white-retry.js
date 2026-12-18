@@ -201,7 +201,7 @@ test('a transparent fullPage probe keeps the capture options a jpeg would drop',
       }
     )
 
-    t.deepEqual(screenshot.seen[0], { omitBackground: true, fullPage: false, type, ...kept })
+    t.deepEqual(screenshot.seen[0], { omitBackground: true, fullPage: false, ...kept })
     t.is(screenshot.seen[1].quality, type === 'png' ? undefined : 80)
     t.is(screenshot.seen[1].path, '/tmp/out.png')
   }

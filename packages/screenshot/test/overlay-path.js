@@ -12,16 +12,34 @@ const createScreenshot = require('..')
 
 const WEBP_MAX_SIDE = 16383
 const TALL_PAGE_HEIGHT = 14000
+const TALL_VIEWPORT_HEIGHT = 8500
+
+const NOISE_SIDE = 1200
+const TRUNCATED_RATIO = 0.9
+
+const truncatedPng = async () => {
+  const noise = { noise: { type: 'gaussian', mean: 128, sigma: 60 } }
+  const png = await sharp({
+    create: { width: NOISE_SIDE, height: NOISE_SIDE, channels: 3, ...noise }
+  })
+    .png()
+    .toBuffer()
+  return png.subarray(0, Math.floor(png.length * TRUNCATED_RATIO))
+}
 
 const page = (height = 0) =>
   `<html><body style="margin:0;background:#c84"><h1>ok</h1><div style="height:${height}px"></div></body></html>`
 
 const shoot = async (t, opts, html = page()) => {
   const browserless = await getBrowserContext(t)
-  const url = await runServer(t, ({ req, res }) => {
+  const url = await runServer(t, async ({ req, res }) => {
     if (req.url.startsWith('/missing')) {
       res.statusCode = 404
       return res.end()
+    }
+    if (req.url.startsWith('/truncated')) {
+      res.setHeader('content-type', 'image/png')
+      return res.end(await truncatedPng())
     }
     res.setHeader('content-type', 'text/html')
     res.end(html)
@@ -120,4 +138,34 @@ test('a jpeg type with quality wins over a .png path for the capture', async t =
   const filepath = tmpFile(t, '.png')
   await shoot(t, { path: filepath, type: 'jpeg', quality: 80 })
   t.is((await sharp(filepath).metadata()).format, 'jpeg')
+})
+
+test('a transparent full page .webp overlay probes readiness past the webp side limit', async t => {
+  const filepath = tmpFile(t, '.webp')
+  await shoot(
+    t,
+    {
+      path: filepath,
+      fullPage: true,
+      omitBackground: true,
+      waitUntil: 'auto',
+      viewport: { width: 2000, height: TALL_VIEWPORT_HEIGHT, deviceScaleFactor: 2 }
+    },
+    page(TALL_VIEWPORT_HEIGHT)
+  )
+  const { format, height } = await sharp(filepath).metadata()
+  t.is(format, 'webp')
+  t.true(height < WEBP_MAX_SIDE)
+})
+
+test('a background that fails to decode keeps the file that was at path', async t => {
+  const filepath = tmpFile(t, '.png')
+  await writeFile(filepath, 'previous')
+  await t.throwsAsync(
+    shoot(t, {
+      path: filepath,
+      overlay: url => ({ browser: 'dark', background: new URL('/truncated.png', url).href })
+    })
+  )
+  t.is(await readFile(filepath, 'utf8'), 'previous')
 })

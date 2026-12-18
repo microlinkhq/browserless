@@ -4,6 +4,7 @@ const svgGradient = require('svg-gradient')
 const isHttpUrl = require('is-url-http')
 const sharp = require('sharp')
 const { extname } = require('path')
+const { writeFile } = require('fs/promises')
 const got = require('@kikobeats/got')
 
 const { assertWebpSide } = require('../webp-side')
@@ -81,5 +82,8 @@ module.exports = async (
 
   const image = await compose({ background, canvas, frame, barHeight, screenshot, left, top })
   const encoded = image.toFormat(format, { quality: encoderQuality(quality) })
-  return path ? encoded.toFile(path) : encoded.toBuffer()
+  if (!path) return encoded.toBuffer()
+  const { data, info } = await encoded.toBuffer({ resolveWithObject: true })
+  await writeFile(path, data)
+  return info
 }
