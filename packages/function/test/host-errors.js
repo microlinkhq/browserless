@@ -132,8 +132,8 @@ test('a rejection the bridge raises itself reaches the function as it is', async
   const result = await run('({ page }) => page.content(1n)', async () => 'unused')
 
   t.false(result.isFulfilled)
-  t.false(result.value.message.startsWith('host-error:'))
-  t.not(result.value.message, '')
+  t.regex(result.value.message, /BigInt/)
+  t.is(result.value.name, 'TypeError')
 })
 
 test('a host page method keeps its receiver', async t => {
