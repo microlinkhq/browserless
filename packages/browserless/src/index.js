@@ -249,7 +249,6 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
 
         async function run () {
           let page
-          let hold
           const throwIfOver = () => {
             if (isAbandoned() || isRejected) throw contextDisconnected()
           }
@@ -270,8 +269,8 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
 
           try {
             throwIfOver()
-            hold = attemptHold = holdGeneration()
-            page = await createPage(name, hold.generation.promise)
+            attemptHold = holdGeneration()
+            page = await createPage(name, attemptHold.generation.promise)
             throwIfOver()
             closePageTimeout = startCloseTimeout()
             const value = await fn(page, goto)(...args)
@@ -286,8 +285,8 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
             if (closePageTimeout) clearTimeout(closePageTimeout)
             if (isRetained) {
               startCloseTimeout()
-              releaseOnClose(page, hold.release)
-            } else hold?.release()
+              releaseOnClose(page, attemptHold.release)
+            } else attemptHold?.release()
           }
         }
 
