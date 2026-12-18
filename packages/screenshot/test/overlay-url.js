@@ -77,7 +77,8 @@ const LONG_URLS = {
   i: 'i'.repeat(500),
   'wide characters before narrow ones': '\u4e2d'.repeat(60) + 'i'.repeat(400),
   'combining marks after wide letters': 'W'.repeat(80) + 'e\u0301'.repeat(400),
-  'thousands of characters': 'W'.repeat(5000)
+  'thousands of characters': 'W'.repeat(5000),
+  'color emoji': '\u{1F600}'.repeat(30) + 'i'.repeat(400)
 }
 
 for (const [name, url] of Object.entries(LONG_URLS)) {
