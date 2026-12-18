@@ -29,6 +29,9 @@ const MAX_TIMER_DELAY = 2 ** 31 - 1
 
 const closeLateContext = pending => pending.then(context => context.close()).catch(() => {})
 
+const releaseOnClose = (page, release) =>
+  page.isClosed() ? release() : page.once('close', release)
+
 const isUnresponsiveBrowser = error =>
   error?.name === 'TimeoutError' ||
   (typeof error?.message === 'string' &&
@@ -139,30 +142,70 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
   const createContext = async ({ retry = 2, timeout: contextTimeout, ...contextOpts } = {}) => {
     let forwardedContextOpts
     const forwardContextOpts = () => {
-      forwardedContextOpts = isClosed
-        ? Promise.resolve(contextOpts)
-        : forwardProxy(contextOpts, { mode: launchOpts.mode })
-      forwarders.add(forwardedContextOpts)
-      return forwardedContextOpts
+      const forwarding = forwardProxy(contextOpts, { mode: launchOpts.mode })
+      forwardedContextOpts = forwarding
+      forwarders.add(forwarding)
+      forwarding.catch(() => {
+        forwarders.delete(forwarding)
+        forwardedContextOpts = undefined
+      })
+      return forwarding
     }
-    const newBrowserContext = () => {
-      const browserContextPromise = (forwardedContextOpts ?? forwardContextOpts()).then(
-        createBrowserContext
-      )
-      browserContextPromise.catch(() => {})
-      return browserContextPromise
+    const openGeneration = () => {
+      const promise = isClosed
+        ? Promise.reject(contextDisconnected())
+        : (forwardedContextOpts ?? forwardContextOpts()).then(createBrowserContext)
+      const generation = { promise, holders: 0 }
+      promise.catch(() => {
+        if (current === generation) current = undefined
+      })
+      return generation
     }
-    let _contextPromise = newBrowserContext()
+    let current = openGeneration()
+    const retired = new Set()
     let isDestroyed = false
     const pageMetadata = new WeakMap()
     const isAbandoned = () => isClosed || isDestroyed
 
-    const getBrowserContext = () =>
-      isDestroyed ? Promise.reject(contextDisconnected()) : _contextPromise
+    const currentGeneration = () => (current ??= openGeneration())
 
-    const createPage = async name => {
+    const getBrowserContext = () =>
+      isAbandoned() ? Promise.reject(contextDisconnected()) : currentGeneration().promise
+
+    const closeGeneration = generation => {
+      generation.closing ??= pReflect(generation.promise.then(context => context.close())).then(
+        () => retired.delete(generation)
+      )
+      return generation.closing
+    }
+
+    const closeIfIdle = generation => {
+      if (generation.holders === 0 && retired.has(generation)) return closeGeneration(generation)
+    }
+
+    const retire = generation => {
+      if (generation !== current) return
+      current = undefined
+      retired.add(generation)
+      return closeIfIdle(generation)
+    }
+
+    const holdGeneration = () => {
+      const generation = currentGeneration()
+      generation.holders++
+      let isHeld = true
+      const release = () => {
+        if (!isHeld) return
+        isHeld = false
+        generation.holders--
+        closeIfIdle(generation)
+      }
+      return { generation, release }
+    }
+
+    const createPage = async (name, browserContextPromise) => {
       const duration = debug.duration('createPage')
-      const browserContext = await getBrowserContext()
+      const browserContext = await browserContextPromise
       const page = await browserContext.newPage()
       const metadata = {
         id: page._client().id(),
@@ -172,6 +215,19 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
       pageMetadata.set(page, metadata)
       duration({ name, ...metadata })
       return page
+    }
+
+    const openPage = async name => {
+      if (isAbandoned()) throw contextDisconnected()
+      const { generation, release } = holdGeneration()
+      try {
+        const page = await createPage(name, generation.promise)
+        releaseOnClose(page, release)
+        return page
+      } catch (error) {
+        release()
+        throw error
+      }
     }
 
     const closePage = async (page, name) => {
@@ -189,9 +245,13 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
 
       return async (...args) => {
         let isRejected = false
+        let attemptHold
 
         async function run () {
           let page
+          const throwIfOver = () => {
+            if (isAbandoned() || isRejected) throw contextDisconnected()
+          }
           let closePageTimeout
           let isRetained = false
 
@@ -208,8 +268,10 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
           }
 
           try {
-            if (isAbandoned()) throw contextDisconnected()
-            page = await createPage(name)
+            throwIfOver()
+            attemptHold = holdGeneration()
+            page = await createPage(name, attemptHold.generation.promise)
+            throwIfOver()
             closePageTimeout = startCloseTimeout()
             const value = await fn(page, goto)(...args)
             if (isAbandoned()) throw contextDisconnected()
@@ -221,7 +283,10 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
             if (!isRejected) throw ensureError(error)
           } finally {
             if (closePageTimeout) clearTimeout(closePageTimeout)
-            if (isRetained) startCloseTimeout()
+            if (isRetained) {
+              startCloseTimeout()
+              releaseOnClose(page, attemptHold.release)
+            } else attemptHold?.release()
           }
         }
 
@@ -235,9 +300,7 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
               if (!isRetryable(error)) throw error
               if (isAbandoned()) throw new AbortError()
               const { message, attemptNumber, retriesLeft } = error
-              const previousContextPromise = _contextPromise
-              _contextPromise = newBrowserContext()
-              await pReflect(previousContextPromise.then(ctx => ctx.close()))
+              await retire(attemptHold.generation)
               debug('retry', { attemptNumber, retriesLeft, message })
             }
           })
@@ -246,6 +309,7 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
 
         return withTimeout(task(), timeout, () => {
           isRejected = true
+          attemptHold.release()
           throw browserTimeout({ timeout })
         })
       }
@@ -270,21 +334,20 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
       )
     }
 
-    const destroyContext = async () => {
+    let destroying
+    const destroyContext = () => (destroying ??= closeContext())
+
+    const closeContext = async () => {
       isDestroyed = true
-      const closingContextPromise = _contextPromise
+      const closingGenerations = [current, ...retired].filter(Boolean)
       const closingContextOpts = forwardedContextOpts
-      _contextPromise = undefined
+      current = undefined
       forwardedContextOpts = undefined
-      if (!closingContextPromise) return
+      if (!closingContextOpts) return
 
       try {
-        const [browserProcess, browserContext] = await Promise.all([
-          getBrowser(),
-          closingContextPromise
-        ])
-        await pReflect(browserContext.close())
-        debug('destroyContext', { pid: driver.pid(browserProcess), id: browserContext.id })
+        await Promise.all(closingGenerations.map(closeGeneration))
+        debug('destroyContext', { contexts: closingGenerations.length })
       } finally {
         forwarders.delete(closingContextOpts)
         await closeForwarder(closingContextOpts)
@@ -299,7 +362,7 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
       goto,
       report: withPage(require('./report')),
       html: evaluate(page => page.content(), { flattenShadowDOM: true }),
-      page: createPage,
+      page: openPage,
       pdf: withPage(createPdf({ goto })),
       screenshot: withPage(createScreenshot({ goto })),
       text: evaluate(page =>

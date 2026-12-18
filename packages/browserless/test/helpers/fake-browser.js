@@ -1,6 +1,7 @@
 'use strict'
 
 const { setTimeout } = require('timers/promises')
+const { EventEmitter } = require('events')
 
 const { withOfflineArgs } = require('@browserless/test/offline')
 
@@ -12,11 +13,14 @@ const FAKE_PID_BASE = 9_999_999
 
 const fakePage = browser => {
   let isClosed = false
+  const events = new EventEmitter()
   return {
+    once: (name, listener) => events.once(name, listener),
     _client: () => ({ id: () => 'page-id' }),
     browser: () => browser,
     close: async () => {
       isClosed = true
+      events.emit('close')
     },
     isClosed: () => isClosed
   }

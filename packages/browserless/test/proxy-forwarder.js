@@ -13,7 +13,12 @@ const forwarder = require('../src/proxy-forwarder')
 const { forwardProxy, closeForwarder } = forwarder
 
 const opened = []
+let failNextForward = false
 forwarder.forwardProxy = async (...args) => {
+  if (failNextForward) {
+    failNextForward = false
+    throw new Error('listen EMFILE')
+  }
   const forwarded = await forwardProxy(...args)
   opened.push(forwarded.proxyServer)
   return forwarded
@@ -159,9 +164,35 @@ test.serial('a context that fails to open still closes its forwarder', async t =
     proxyBypassList: 'not a list'
   })
   await t.throwsAsync(browserless.context())
-  await t.throwsAsync(browserless.destroyContext())
+  await browserless.destroyContext()
 
   t.false(await isListening(opened[0]))
+})
+
+test.serial('a forwarder that fails to open is opened again by the next call', async t => {
+  const port = await runProxy(t)
+  opened.length = 0
+  failNextForward = true
+
+  const browserless = await getBrowser().createContext({
+    proxyServer: `http://user:secret@127.0.0.1:${port}`
+  })
+  t.teardown(() => browserless.destroyContext())
+
+  await t.throwsAsync(browserless.context(), { message: 'listen EMFILE' })
+  await browserless.context()
+
+  t.is(opened.length, 1)
+})
+
+test.serial('destroyContext resolves after the forwarder failed to open', async t => {
+  failNextForward = true
+  const browserless = await getBrowser().createContext({
+    proxyServer: 'http://user:secret@127.0.0.1:8080'
+  })
+  await t.throwsAsync(browserless.context(), { message: 'listen EMFILE' })
+
+  await t.notThrowsAsync(browserless.destroyContext())
 })
 
 test('a forwarder error does not carry the credentials', async t => {

@@ -274,6 +274,8 @@ default: `2`
 
 The number of retries that can be performed before considering a navigation as failed.
 
+A retry runs in a new browser context. The old one closes once nothing is using it: a call still running, a [.page()](#pagename) page or a kept page. The context returned by `.context()` is not tracked, so it can close while you still hold it.
+
 ##### proxyServer
 
 type: `string`<br/>
@@ -321,7 +323,7 @@ This method is an implementation detail, normally you don't need to call it.
 
 Closes a browser started in launch mode. In connect mode, it only disconnects and leaves the external browser running, so call `destroyContext()` on each context you created first.
 
-A call whose function has not returned yet rejects with an `AbortError` instead of retrying. An error that would not have been retried reaches the caller unchanged.
+A call whose function has not returned yet rejects with an `AbortError` instead of retrying. An error that would not have been retried reaches the caller unchanged. Afterwards, `.page()` and `.context()` reject with `EBRWSRCONTEXTCONNRESET`.
 
 ```js
 const { onExit } = require('signal-exit')
