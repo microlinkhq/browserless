@@ -56,8 +56,6 @@ const BUSY_TIMERS = `<script>
   }, 0)
 </script>`
 
-const extractWithinDefault = (t, page) => createBrand.extract(page)
-
 const extractionTime = async (t, html, { clock = true, extract = extractComplete } = {}) => {
   const { page } = await openPage(t)
   if (clock) await createBrand.installClock(page)
@@ -350,7 +348,7 @@ test('a reveal a screen passes before the last one counts, since the clock jumps
 
 test('a page whose timers cost more than they advance is read in about the time it takes without the clock', async t => {
   const html = timerRevealPage({ after: BUSY_TIMERS })
-  const cutShort = { extract: extractWithinDefault }
+  const cutShort = { extract: (_, page) => createBrand.extract(page) }
   const plain = await extractionTime(t, html, { ...cutShort, clock: false })
   const clocked = await extractionTime(t, html, cutShort)
   t.true(clocked.ms - plain.ms < SLOW_TIMERS_ALLOWANCE_MS, `${clocked.ms}ms against ${plain.ms}ms`)
