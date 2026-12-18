@@ -395,14 +395,22 @@ const withRealParent = async destination => {
   }
 }
 
+const hasDirectorySuffix = file =>
+  file.endsWith('/') ||
+  file.endsWith('/.') ||
+  (/^[A-Za-z]:[\\/]/.test(file) && (file.endsWith('\\') || file.endsWith('\\.')))
+
 const resolveOutputPath = async file => {
-  if (file.endsWith(path.sep) || file.endsWith(`${path.sep}.`)) {
+  if (hasDirectorySuffix(file)) {
     const info = await fs.stat(file)
-    if (info.isDirectory()) {
-      const error = new Error(`EISDIR: illegal operation on a directory, open '${file}'`)
-      error.code = 'EISDIR'
-      throw error
-    }
+    const directory = info.isDirectory()
+    const error = new Error(
+      directory
+        ? `EISDIR: illegal operation on a directory, open '${file}'`
+        : `ENOTDIR: not a directory, stat '${file}'`
+    )
+    error.code = directory ? 'EISDIR' : 'ENOTDIR'
+    throw error
   }
   const resolved = path.resolve(file)
   let directory

@@ -1303,6 +1303,30 @@ test('a trailing slash on the output path does not replace a file', async t => {
     reason => reason
   )
   t.is(directoryError.code, 'EISDIR')
+  const realStat = fs.stat
+  fs.stat = async candidate => {
+    if (String(candidate).endsWith('/')) return { isDirectory: () => false }
+    return realStat(candidate)
+  }
+  try {
+    const fileStat = await resolveOutputPath(`${filepath}/`).then(
+      () => null,
+      reason => reason
+    )
+    t.is(fileStat.code, 'ENOTDIR')
+  } finally {
+    fs.stat = realStat
+  }
+  const windowsSlash = await resolveOutputPath('C:\\temp\\shot.png\\').then(
+    () => null,
+    reason => reason
+  )
+  t.is(windowsSlash.code, 'ENOENT')
+  const windowsDot = await resolveOutputPath('C:\\temp\\shot.png\\.').then(
+    () => null,
+    reason => reason
+  )
+  t.is(windowsDot.code, 'ENOENT')
 })
 
 test('a finished pdf is kept when a newer capture fails', async t => {
