@@ -1459,6 +1459,34 @@ test('an overlay written to a path returns the encoded size', async t => {
   t.is(shot.info.size, shot.file.length)
 })
 
+test('a symlink parent is followed before a later ..', async t => {
+  const dir = await fs.mkdtemp(join(tmpdir(), `own-${process.pid}-dotdot-`))
+  t.teardown(() => fs.rm(dir, { recursive: true, force: true }))
+  const real = join(dir, 'nested', 'real')
+  await fs.mkdir(real, { recursive: true })
+  await fs.symlink(real, join(dir, 'linkdir'))
+  const shot = join(dir, 'shot.png')
+  await fs.symlink('linkdir/../file.png', shot)
+  const resolved = await resolveOutputPath(shot)
+  t.is(resolved, join(await fs.realpath(dir), 'nested', 'file.png'))
+  const claim = claimOutputPath(resolved)
+  await publishOutput(resolved, Buffer.from('png'), claim)
+  t.is(await readFile(resolved, 'utf8'), 'png')
+  const lexical = await readFile(join(dir, 'file.png'), 'utf8').then(
+    () => true,
+    () => false
+  )
+  t.false(lexical)
+})
+
+test('a missing path segment still collapses ..', async t => {
+  const dir = await fs.mkdtemp(join(tmpdir(), `own-${process.pid}-gone-`))
+  t.teardown(() => fs.rm(dir, { recursive: true, force: true }))
+  const shot = join(dir, 'shot.png')
+  await fs.symlink('gone/../file.png', shot)
+  t.is(await resolveOutputPath(shot), join(await fs.realpath(dir), 'file.png'))
+})
+
 test('a dangling symlink chain keeps every link and writes the final target', async t => {
   const dir = await fs.mkdtemp(join(tmpdir(), `own-${process.pid}-chain-`))
   t.teardown(() => fs.rm(dir, { recursive: true, force: true }))

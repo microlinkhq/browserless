@@ -321,6 +321,26 @@ const enqueuePath = (file, work) => {
   })
 }
 
+const resolveLinkTarget = async (linkPath, target) => {
+  let current = path.isAbsolute(target) ? path.parse(target).root : path.dirname(linkPath)
+  const relative = path.isAbsolute(target) ? path.relative(path.parse(target).root, target) : target
+  for (const part of relative.split(path.sep)) {
+    if (part === '' || part === '.') continue
+    if (part === '..') {
+      let base = current
+      try {
+        base = await fs.realpath(current)
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error
+      }
+      current = path.dirname(base)
+      continue
+    }
+    current = path.join(current, part)
+  }
+  return current
+}
+
 const resolveOutputPath = async file => {
   const resolved = path.resolve(file)
   let directory
@@ -347,7 +367,7 @@ const resolveOutputPath = async file => {
       throw error
     }
     seen.add(destination)
-    destination = path.resolve(path.dirname(destination), await fs.readlink(destination))
+    destination = await resolveLinkTarget(destination, await fs.readlink(destination))
   }
 }
 
