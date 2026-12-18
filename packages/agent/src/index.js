@@ -68,15 +68,15 @@ const resolveModels = (options, withDecisions) => {
 
 const resolveOptions = (options, scope) => {
   const { limits, decisions } = OPTION_SCOPES[scope]
-  const reasoning = options.reasoning ?? DEFAULTS.REASONING
   const resolved = {
     ...resolveLimits(options, limits),
-    models: resolveModels(options, decisions)
+    models: resolveModels(options, decisions),
+    reasoning: options.reasoning ?? DEFAULTS.REASONING
   }
-  if (!DEFAULTS.REASONING_LEVELS.includes(reasoning)) {
+  if (!DEFAULTS.REASONING_LEVELS.includes(resolved.reasoning)) {
     throw new TypeError(`reasoning must be one of: ${DEFAULTS.REASONING_LEVELS.join(', ')}.`)
   }
-  return { ...resolved, reasoning }
+  return resolved
 }
 
 const blockingSurface = state => {
