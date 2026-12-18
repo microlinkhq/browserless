@@ -3,6 +3,13 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [17.1.4](https://github.com/microlinkhq/browserless/compare/v17.1.3...v17.1.4) (2026-12-18)
+
+### Bug Fixes
+
+* **agent:** let settle surface errors other than a navigation ([#1159](https://github.com/microlinkhq/browserless/issues/1159)) ([e249f38](https://github.com/microlinkhq/browserless/commit/e249f383fff817a7b45d7762f16a5d2f6f3535ff))
+* **agent:** validate only the options extract uses ([#1158](https://github.com/microlinkhq/browserless/issues/1158)) ([2da801b](https://github.com/microlinkhq/browserless/commit/2da801b0f4296825b3f7958b26b0d2bde825a359))
+
 ## [17.1.3](https://github.com/microlinkhq/browserless/compare/v17.1.2...v17.1.3) (2026-12-18)
 
 ### Bug Fixes
