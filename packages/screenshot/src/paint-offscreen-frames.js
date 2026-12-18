@@ -12,17 +12,25 @@ const RESTORE_CALLS = 2
 const RASTER_PIXELS = 40000000
 
 const fullPageScale = (width, height, dpr) => {
+  const pixels = Math.ceil(width * dpr) * Math.ceil(height * dpr)
+  return Math.min(1, Math.sqrt(RASTER_PIXELS / pixels))
+}
+
+const scaleWithinRaster = (width, height, dpr) => {
+  const scale = fullPageScale(width, height, dpr)
   const deviceWidth = Math.ceil(width * dpr)
   const deviceHeight = Math.ceil(height * dpr)
-  if (deviceWidth * deviceHeight <= RASTER_PIXELS) return 1
+  if (Math.ceil(deviceWidth * scale) * Math.ceil(deviceHeight * scale) <= RASTER_PIXELS) {
+    return scale
+  }
   const precision = 1 / Math.max(deviceWidth, deviceHeight)
   let low = 0
-  let high = 1
+  let high = scale
   while (high - low > precision) {
-    const scale = (low + high) / 2
-    const used = Math.ceil(deviceWidth * scale) * Math.ceil(deviceHeight * scale)
-    if (used <= RASTER_PIXELS) low = scale
-    else high = scale
+    const mid = (low + high) / 2
+    const used = Math.ceil(deviceWidth * mid) * Math.ceil(deviceHeight * mid)
+    if (used <= RASTER_PIXELS) low = mid
+    else high = mid
   }
   return low
 }
@@ -232,7 +240,7 @@ const releaseClipSession = async (page, slot, budget = MAX_FRAME_PAINT_MS) => {
 }
 
 const captureClip = async (page, clip, omitBackground, slot, cleanupBudget) => {
-  const scale = fullPageScale(clip.width, clip.height, deviceScaleFactor(page))
+  const scale = scaleWithinRaster(clip.width, clip.height, deviceScaleFactor(page))
   const shot = scale === 1 ? clip : { ...clip, scale }
   if (typeof page.createCDPSession !== 'function') {
     return page.screenshot({
@@ -438,4 +446,5 @@ const placeSnapshots = async (shot, frames, { dpr, scale, quality }) => {
 module.exports = paintOffscreenFrames
 module.exports.findOffscreenFrames = findOffscreenFrames
 module.exports.fullPageScale = fullPageScale
+module.exports.scaleWithinRaster = scaleWithinRaster
 module.exports.placeSnapshots = placeSnapshots

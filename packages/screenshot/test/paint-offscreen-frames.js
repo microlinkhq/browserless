@@ -6,7 +6,7 @@ const { default: test } = require('ava')
 const sharp = require('sharp')
 
 const paintOffscreenFrames = require('../src/paint-offscreen-frames')
-const { fullPageScale, placeSnapshots } = paintOffscreenFrames
+const { placeSnapshots, scaleWithinRaster } = paintOffscreenFrames
 
 const contentBox = { x: 10, y: 800, width: 100, height: 80 }
 
@@ -210,7 +210,7 @@ test('a huge iframe is captured below the raster budget', async t => {
 test('a stalled raster scale stays inside the pixel budget', t => {
   const width = 1616
   const height = 24791
-  const scale = fullPageScale(width, height, 1)
+  const scale = scaleWithinRaster(width, height, 1)
   const pixels = Math.ceil(width * scale) * Math.ceil(height * scale)
   t.true(scale < 1)
   t.true(pixels <= 40000000)
