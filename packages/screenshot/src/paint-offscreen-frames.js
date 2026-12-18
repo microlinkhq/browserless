@@ -23,10 +23,10 @@ const findOffscreenFrames = () => {
   const changed = value => Boolean(value) && value !== 'none'
   const named = (value, names) => (value || '').split(',').some(part => names.includes(part.trim()))
   const generatesBox = style => style.display !== 'contents'
-  const transformable = style => generatesBox(style) && style.display !== 'inline'
+  const transformable = style => style.display !== 'inline'
   const containingBlock = (node, style) => {
+    if (!generatesBox(style)) return false
     const filters =
-      generatesBox(style) &&
       node !== document.documentElement &&
       (changed(style.filter) ||
         changed(style.backdropFilter) ||
@@ -71,7 +71,7 @@ const findOffscreenFrames = () => {
         let moves = false
         while (ancestor && ancestor.nodeType === 1) {
           const ancestorStyle = window.getComputedStyle(ancestor)
-          if (!moves && generatesBox(ancestorStyle) && containingBlock(ancestor, ancestorStyle)) {
+          if (!moves && containingBlock(ancestor, ancestorStyle)) {
             moves = true
           }
           if (moves && generatesBox(ancestorStyle) && ancestorStyle.position === 'sticky') {
