@@ -29,6 +29,9 @@ const MAX_TIMER_DELAY = 2 ** 31 - 1
 
 const closeLateContext = pending => pending.then(context => context.close()).catch(() => {})
 
+const releaseOnClose = (page, release) =>
+  page.isClosed() ? release() : page.once('close', release)
+
 const isUnresponsiveBrowser = error =>
   error?.name === 'TimeoutError' ||
   (typeof error?.message === 'string' &&
@@ -139,11 +142,16 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
   const createContext = async ({ retry = 2, timeout: contextTimeout, ...contextOpts } = {}) => {
     let forwardedContextOpts
     const forwardContextOpts = () => {
-      forwardedContextOpts = isClosed
+      const forwarding = isClosed
         ? Promise.resolve(contextOpts)
         : forwardProxy(contextOpts, { mode: launchOpts.mode })
-      forwarders.add(forwardedContextOpts)
-      return forwardedContextOpts
+      forwardedContextOpts = forwarding
+      forwarders.add(forwarding)
+      forwarding.catch(() => {
+        forwarders.delete(forwarding)
+        if (forwardedContextOpts === forwarding) forwardedContextOpts = undefined
+      })
+      return forwarding
     }
     const newBrowserContext = () => {
       const browserContextPromise = (forwardedContextOpts ?? forwardContextOpts()).then(
@@ -153,7 +161,7 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
       return browserContextPromise
     }
     const openGeneration = () => {
-      const generation = { promise: newBrowserContext(), calls: 0 }
+      const generation = { promise: newBrowserContext(), holders: 0 }
       generation.promise.catch(() => {
         if (current === generation) current = undefined
       })
@@ -171,30 +179,37 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
       isDestroyed ? Promise.reject(contextDisconnected()) : currentGeneration().promise
 
     const closeGeneration = generation => {
-      retired.delete(generation)
-      generation.closing ??= pReflect(generation.promise.then(context => context.close()))
+      generation.closing ??= pReflect(generation.promise.then(context => context.close())).then(
+        () => retired.delete(generation)
+      )
       return generation.closing
+    }
+
+    const closeIfIdle = generation => {
+      if (generation.holders === 0 && retired.has(generation)) return closeGeneration(generation)
     }
 
     const retire = generation => {
       if (generation !== current) return
       current = undefined
-      if (generation.calls === 0) return closeGeneration(generation)
       retired.add(generation)
+      return closeIfIdle(generation)
     }
 
-    const lease = () => {
+    const holdGeneration = () => {
       const generation = currentGeneration()
-      generation.calls++
-      return generation
+      generation.holders++
+      let isHeld = true
+      const release = () => {
+        if (!isHeld) return
+        isHeld = false
+        generation.holders--
+        closeIfIdle(generation)
+      }
+      return { generation, release }
     }
 
-    const release = generation => {
-      generation.calls--
-      if (generation.calls === 0 && retired.has(generation)) closeGeneration(generation)
-    }
-
-    const createPage = async (name, browserContextPromise = getBrowserContext()) => {
+    const createPage = async (name, browserContextPromise) => {
       const duration = debug.duration('createPage')
       const browserContext = await browserContextPromise
       const page = await browserContext.newPage()
@@ -206,6 +221,19 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
       pageMetadata.set(page, metadata)
       duration({ name, ...metadata })
       return page
+    }
+
+    const openPage = async name => {
+      if (isDestroyed) throw contextDisconnected()
+      const { generation, release } = holdGeneration()
+      try {
+        const page = await createPage(name, generation.promise)
+        releaseOnClose(page, release)
+        return page
+      } catch (error) {
+        release()
+        throw error
+      }
     }
 
     const closePage = async (page, name) => {
@@ -227,17 +255,19 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
 
         async function run () {
           let page
-          let generation
+          let hold
           let closePageTimeout
           let isRetained = false
 
           const startCloseTimeout = () => {
             if (timeout > MAX_TIMER_DELAY) return
             const timer = setTimeout(() => {
-              closePage(page, name).catch(error => {
-                const { message, code, name } = ensureError(error)
-                debug('closePage:timeout:error', { message, code, name })
-              })
+              closePage(page, name)
+                .catch(error => {
+                  const { message, code, name } = ensureError(error)
+                  debug('closePage:timeout:error', { message, code, name })
+                })
+                .finally(hold.release)
             }, timeout)
             timer.unref()
             return timer
@@ -245,8 +275,9 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
 
           try {
             if (isAbandoned()) throw contextDisconnected()
-            generation = attemptGeneration = lease()
-            page = await createPage(name, generation.promise)
+            hold = holdGeneration()
+            attemptGeneration = hold.generation
+            page = await createPage(name, attemptGeneration.promise)
             closePageTimeout = startCloseTimeout()
             const value = await fn(page, goto)(...args)
             if (isAbandoned()) throw contextDisconnected()
@@ -258,8 +289,10 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
             if (!isRejected) throw ensureError(error)
           } finally {
             if (closePageTimeout) clearTimeout(closePageTimeout)
-            if (isRetained) startCloseTimeout()
-            if (generation) release(generation)
+            if (isRetained) {
+              startCloseTimeout()
+              releaseOnClose(page, hold.release)
+            } else hold?.release()
           }
         }
 
@@ -337,7 +370,7 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
       goto,
       report: withPage(require('./report')),
       html: evaluate(page => page.content(), { flattenShadowDOM: true }),
-      page: createPage,
+      page: openPage,
       pdf: withPage(createPdf({ goto })),
       screenshot: withPage(createScreenshot({ goto })),
       text: evaluate(page =>

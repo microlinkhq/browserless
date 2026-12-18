@@ -1,6 +1,6 @@
 'use strict'
 
-const { setTimeout } = require('timers/promises')
+const { setTimeout, setImmediate } = require('timers/promises')
 const { mock } = require('node:test')
 const { request } = require('http')
 const $ = require('tinyspawn')
@@ -875,6 +875,138 @@ test('a context that fails to open is opened again by the next call', async t =>
   const error = await t.throwsAsync(browserless.withPage(() => async () => 'ok')())
   t.is(error.message, 'allocation failed')
   t.is(await browserless.withPage(() => async () => 'ok')(), 'ok')
+})
+
+const runFailingCall = browserless => browserless.withPage(failOnce().call)()
+
+test('a page from page() keeps its context open until it closes', async t => {
+  const { browser, state } = createFakeBrowser(t)
+  const browserless = await browser.createContext({ retry: 1 })
+  const page = await browserless.page()
+
+  await runFailingCall(browserless)
+  const closedWhilePageOpen = state.contextsClosed
+  await page.close()
+  await setImmediate()
+
+  t.is(closedWhilePageOpen, 0)
+  t.is(state.contextsClosed, 1)
+})
+
+test('a page() that fails to open does not keep its context', async t => {
+  let pages = 0
+  const { browser, state } = createFakeBrowser(t, {
+    newPage: browser => {
+      if (pages++ === 0) throw new Error('no page')
+      return fakePage(browser)
+    }
+  })
+  const browserless = await browser.createContext({ retry: 1 })
+
+  await t.throwsAsync(browserless.page(), { message: 'no page' })
+  await runFailingCall(browserless)
+
+  t.is(state.contextsClosed, 1)
+})
+
+test('page() rejects once the context is destroyed', async t => {
+  const { browser, state } = createFakeBrowser(t)
+  const browserless = await browser.createContext()
+  await browserless.destroyContext()
+
+  await t.throwsAsync(browserless.page(), { code: 'EBRWSRCONTEXTCONNRESET' })
+  t.is(state.contextsOpened, 1)
+})
+
+const keepOnePage = async (browserless, { timeout, closeIt = false } = {}) => {
+  let retained
+  await browserless.withPage(
+    page => async () => {
+      retained = page
+      if (closeIt) await page.close()
+    },
+    { keepPage: true, timeout }
+  )()
+  return retained
+}
+
+test('a kept page keeps its context open until it closes', async t => {
+  const { browser, state } = createFakeBrowser(t)
+  const browserless = await browser.createContext({ retry: 1 })
+  const page = await keepOnePage(browserless)
+
+  await runFailingCall(browserless)
+  const closedWhilePageKept = state.contextsClosed
+  await page.close()
+  await setImmediate()
+
+  t.is(closedWhilePageKept, 0)
+  t.is(state.contextsClosed, 1)
+})
+
+test('a kept page the function already closed does not keep its context', async t => {
+  const { browser, state } = createFakeBrowser(t)
+  const browserless = await browser.createContext({ retry: 1 })
+  await keepOnePage(browserless, { closeIt: true })
+
+  await runFailingCall(browserless)
+
+  t.is(state.contextsClosed, 1)
+})
+
+test('a call that never settles releases its context when it times out', async t => {
+  const { browser, state } = createFakeBrowser(t)
+  const browserless = await browser.createContext({ retry: 1 })
+  const started = deferred()
+  const hung = browserless.withPage(
+    () => async () => {
+      started.resolve()
+      await new Promise(() => {})
+    },
+    { timeout: 2500 }
+  )()
+  await started.promise
+
+  await runFailingCall(browserless)
+  const closedWhileRunning = state.contextsClosed
+  await t.throwsAsync(hung, { code: 'EBRWSRTIMEOUT' })
+  await setTimeout(50)
+
+  t.is(closedWhileRunning, 0)
+  t.is(state.contextsClosed, 1)
+})
+
+test('destroyContext waits for a retired context that is still closing', async t => {
+  const closing = deferred()
+  const closeStarted = deferred()
+  let contexts = 0
+  const { browser } = createFakeBrowser(t, {
+    createBrowserContext: ({ newContext }) => {
+      const context = newContext()
+      if (contexts++ === 0) {
+        context.close = () => {
+          closeStarted.resolve()
+          return closing.promise
+        }
+      }
+      return Promise.resolve(context)
+    }
+  })
+  const browserless = await browser.createContext({ retry: 1 })
+  const failing = runFailingCall(browserless)
+  await closeStarted.promise
+
+  let isDestroyed = false
+  const destroying = browserless.destroyContext().then(() => {
+    isDestroyed = true
+  })
+  await setTimeout(50)
+  const destroyedWhileClosing = isDestroyed
+  closing.resolve()
+  await destroying
+  await t.throwsAsync(failing)
+
+  t.false(destroyedWhileClosing)
 })
 
 test('closing a page after the browser disconnected does not respawn the browser', async t => {
