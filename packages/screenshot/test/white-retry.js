@@ -207,7 +207,7 @@ test('a transparent fullPage probe keeps the capture options a jpeg would drop',
   }
 })
 
-test('a transparent fullPage probe drops a jpeg type, which cannot hold the background', async t => {
+test('a transparent fullPage probe captures in png while the output keeps its jpeg type', async t => {
   const { red } = await images()
   const screenshot = recordOptions(red)
 
