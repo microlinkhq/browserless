@@ -245,33 +245,34 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
 
       return async (...args) => {
         let isRejected = false
-        let attemptGeneration
+        let attemptHold
 
         async function run () {
           let page
           let hold
+          const throwIfOver = () => {
+            if (isAbandoned() || isRejected) throw contextDisconnected()
+          }
           let closePageTimeout
           let isRetained = false
 
           const startCloseTimeout = () => {
             if (timeout > MAX_TIMER_DELAY) return
             const timer = setTimeout(() => {
-              closePage(page, name)
-                .catch(error => {
-                  const { message, code, name } = ensureError(error)
-                  debug('closePage:timeout:error', { message, code, name })
-                })
-                .finally(hold.release)
+              closePage(page, name).catch(error => {
+                const { message, code, name } = ensureError(error)
+                debug('closePage:timeout:error', { message, code, name })
+              })
             }, timeout)
             timer.unref()
             return timer
           }
 
           try {
-            if (isAbandoned()) throw contextDisconnected()
-            hold = holdGeneration()
-            attemptGeneration = hold.generation
-            page = await createPage(name, attemptGeneration.promise)
+            throwIfOver()
+            hold = attemptHold = holdGeneration()
+            page = await createPage(name, hold.generation.promise)
+            throwIfOver()
             closePageTimeout = startCloseTimeout()
             const value = await fn(page, goto)(...args)
             if (isAbandoned()) throw contextDisconnected()
@@ -300,7 +301,7 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
               if (!isRetryable(error)) throw error
               if (isAbandoned()) throw new AbortError()
               const { message, attemptNumber, retriesLeft } = error
-              await retire(attemptGeneration)
+              await retire(attemptHold.generation)
               debug('retry', { attemptNumber, retriesLeft, message })
             }
           })
@@ -309,6 +310,7 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
 
         return withTimeout(task(), timeout, () => {
           isRejected = true
+          attemptHold.release()
           throw browserTimeout({ timeout })
         })
       }
@@ -333,7 +335,10 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
       )
     }
 
-    const destroyContext = async () => {
+    let destroying
+    const destroyContext = () => (destroying ??= closeContext())
+
+    const closeContext = async () => {
       isDestroyed = true
       const closingGenerations = [current, ...retired].filter(Boolean)
       const closingContextOpts = forwardedContextOpts

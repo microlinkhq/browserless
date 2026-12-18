@@ -185,6 +185,16 @@ test.serial('a forwarder that fails to open is opened again by the next call', a
   t.is(opened.length, 1)
 })
 
+test.serial('destroyContext resolves after the forwarder failed to open', async t => {
+  failNextForward = true
+  const browserless = await getBrowser().createContext({
+    proxyServer: 'http://user:secret@127.0.0.1:8080'
+  })
+  await t.throwsAsync(browserless.context(), { message: 'listen EMFILE' })
+
+  await t.notThrowsAsync(browserless.destroyContext())
+})
+
 test('a forwarder error does not carry the credentials', async t => {
   const error = await t.throwsAsync(
     forwardProxy({ proxyServer: 'ftp://proxy-key:p%40ss%3Aw%2Frd@127.0.0.1:8080' })

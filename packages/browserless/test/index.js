@@ -1002,6 +1002,73 @@ test('a call that settles after its timeout releases its context only once', asy
   t.is(closedWhileSiblingRan, 0)
 })
 
+test('a call that times out while its page opens releases its context and never runs', async t => {
+  const firstPage = deferred()
+  let pages = 0
+  let latePage
+  const { browser, state } = createFakeBrowser(t, {
+    newPage: browser => {
+      if (pages++ > 0) return fakePage(browser)
+      latePage = fakePage(browser)
+      return firstPage.promise.then(() => latePage)
+    }
+  })
+  const browserless = await browser.createContext({ retry: 1 })
+  let ran = false
+  const stuck = browserless.withPage(
+    () => async () => {
+      ran = true
+    },
+    { timeout: 2500 }
+  )()
+
+  await runFailingCall(browserless)
+  const closedWhileOpening = state.contextsClosed
+  await t.throwsAsync(stuck, { code: 'EBRWSRTIMEOUT' })
+  const closedAfterTimeout = state.contextsClosed
+  firstPage.resolve()
+  await setImmediate()
+
+  t.deepEqual([closedWhileOpening, closedAfterTimeout], [0, 1])
+  t.false(ran)
+  t.true(latePage.isClosed())
+})
+
+test('a call that times out between attempts does not start another', async t => {
+  const { browser, state } = createFakeBrowser(t)
+  const browserless = await browser.createContext({ retry: 1 })
+  const lost = failOnce()
+
+  await t.throwsAsync(browserless.withPage(lost.call, { timeout: 100 })(), {
+    code: 'EBRWSRTIMEOUT'
+  })
+  await setTimeout(2500)
+
+  t.is(lost.attempts(), 1)
+  t.is(state.contextsOpened, 1)
+})
+
+test('a second destroyContext waits for the first', async t => {
+  const closing = deferred()
+  const { browser } = createFakeBrowser(t, {
+    createBrowserContext: ({ newContext }) =>
+      Promise.resolve({ ...newContext(), close: () => closing.promise })
+  })
+  const browserless = await browser.createContext()
+
+  const first = browserless.destroyContext()
+  let isSecondDone = false
+  const second = browserless.destroyContext().then(() => {
+    isSecondDone = true
+  })
+  await setTimeout(50)
+  const doneWhileClosing = isSecondDone
+  closing.resolve()
+  await Promise.all([first, second])
+
+  t.false(doneWhileClosing)
+})
+
 test('destroyContext waits for a retired context that is still closing', async t => {
   const closing = deferred()
   const closeStarted = deferred()
