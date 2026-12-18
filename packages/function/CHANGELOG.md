@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [17.1.8](https://github.com/microlinkhq/browserless/compare/v17.1.7...v17.1.8) (2026-12-18)
+
+### Bug Fixes
+
+* **function:** keep the rejected result and classify only Puppeteer protocol errors ([#1168](https://github.com/microlinkhq/browserless/issues/1168)) ([c4f543b](https://github.com/microlinkhq/browserless/commit/c4f543baf04a072704d1c1fedacbc4dd10db8752))
+
 ## [17.1.7](https://github.com/microlinkhq/browserless/compare/v17.1.6...v17.1.7) (2026-12-18)
 
 **Note:** Version bump only for package @browserless/function
