@@ -4,6 +4,10 @@ const { readFileSync } = require('fs')
 const path = require('path')
 const { runServer } = require('@browserless/test')
 
+const createBrand = require('..')
+
+const EXTRACT_TIMEOUT = 60000
+
 const read = name => readFileSync(path.join(__dirname, 'fixtures', name), 'utf8')
 
 const LOREM =
@@ -52,4 +56,21 @@ const serveRoutes = (t, routes) =>
     res.end(route.body)
   })
 
-module.exports = { serveFixture, servePage, serveRoutes, LOREM }
+const assertComplete = (t, { partial }) =>
+  t.false(partial, 'the extraction ran out of time before it read the whole page')
+
+const extractComplete = async (t, page) => {
+  const result = await createBrand.extract(page, { timeout: EXTRACT_TIMEOUT })
+  assertComplete(t, result)
+  return result
+}
+
+module.exports = {
+  EXTRACT_TIMEOUT,
+  assertComplete,
+  extractComplete,
+  serveFixture,
+  servePage,
+  serveRoutes,
+  LOREM
+}

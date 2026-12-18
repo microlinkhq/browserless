@@ -17,7 +17,7 @@ const { monitorEventLoopDelay } = require('perf_hooks')
 const { default: test } = require('ava')
 
 const createBrand = require('..')
-const { serveFixture, servePage, serveRoutes, LOREM } = require('./_fixture')
+const { extractComplete, serveFixture, servePage, serveRoutes, LOREM } = require('./_fixture')
 const { findScrollingLayers } = require('../src/page/scrolling-layers')
 
 const WITH_CLOCK = process.env.BRAND_CLOCK !== 'off'
@@ -4188,7 +4188,7 @@ for (const raised of [true, false]) {
     async t => {
       const { page } = await openPage(t)
       await page.goto(await servePage(t, maskedLinesPage({ raised })))
-      const { colors, typography } = await createBrand.extract(page)
+      const { colors, typography } = await extractComplete(t, page)
       t.is(typography.scale.h2?.size, 64, JSON.stringify(typography.scale))
       t.is(colors.text, raised ? MOVED_COLOR : '#111111')
     }
@@ -4382,7 +4382,7 @@ for (const padded of [false, true]) {
     async t => {
       const { page } = await openPage(t)
       await page.goto(await servePage(t, staggeredLinesPage({ padded })))
-      const { colors, typography } = await createBrand.extract(page)
+      const { colors, typography } = await extractComplete(t, page)
       const fill = colors.palette.find(({ hex }) => hex === MOVED_FILL)?.usage ?? 0
       t.true(fill > 0.03, JSON.stringify(colors.palette))
       t.is(typography.scale.h2?.size, 28, JSON.stringify(typography.scale))
@@ -4543,7 +4543,7 @@ for (const [delay, reveal] of Object.entries(DELAYED_REVEALS)) {
     async t => {
       const { page } = await openPage(t)
       await page.goto(await servePage(t, risingBandPage({ reveal })))
-      const { colors } = await createBrand.extract(page)
+      const { colors } = await extractComplete(t, page)
       t.true(
         colors.palette.some(({ hex }) => hex === MOVED_FILL),
         JSON.stringify(colors.palette)
@@ -4564,7 +4564,7 @@ clockTest('a band a script tween leaves mid-move when the next screen is taken c
       })
     )
   )
-  const { colors } = await createBrand.extract(page)
+  const { colors } = await extractComplete(t, page)
   t.true(
     colors.palette.some(({ hex }) => hex === MOVED_FILL),
     JSON.stringify(colors.palette)
@@ -4896,7 +4896,7 @@ const lastScreenPage = (
 const usageIn = async (t, body, hex) => {
   const { page } = await openPage(t)
   await page.goto(await servePage(t, body))
-  const { colors } = await createBrand.extract(page)
+  const { colors } = await extractComplete(t, page)
   return colors.palette.find(palette => palette.hex === hex)?.usage ?? 0
 }
 

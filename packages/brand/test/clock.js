@@ -12,12 +12,11 @@ const {
   timeweb: { TIMEWEB }
 } = require('@browserless/goto')
 const { CLOCK_KEY, createClock, patchClock } = require('../src/clock')
-const { servePage, LOREM } = require('./_fixture')
+const { EXTRACT_TIMEOUT, assertComplete, extractComplete, servePage, LOREM } = require('./_fixture')
 
 const REVEALED = '#7C3AED'
 const SLOW_TIMERS_ALLOWANCE_MS = 2000
 const FRAME_MS = 16
-const EXTRACT_TIMEOUT = 60000
 
 const timerRevealPage = ({ delay = 400, duration = 2000, after = '' } = {}) => `<!doctype html>
 <body style="margin:0;background:#FFFFFF;font:16px Helvetica,sans-serif;color:#111111">
@@ -56,15 +55,6 @@ const BUSY_TIMERS = `<script>
     }
   }, 0)
 </script>`
-
-const assertComplete = (t, { partial }) =>
-  t.false(partial, 'the extraction ran out of time before it read the whole page')
-
-const extractComplete = async (t, page) => {
-  const result = await createBrand.extract(page, { timeout: EXTRACT_TIMEOUT })
-  assertComplete(t, result)
-  return result
-}
 
 const extractWithinDefault = (t, page) => createBrand.extract(page)
 
