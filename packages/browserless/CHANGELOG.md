@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [17.1.9](https://github.com/microlinkhq/browserless/compare/v17.1.8...v17.1.9) (2026-12-18)
+
+### Bug Fixes
+
+* **browserless:** recover a lost page without closing the other calls' context ([#1167](https://github.com/microlinkhq/browserless/issues/1167)) ([15ecef1](https://github.com/microlinkhq/browserless/commit/15ecef19ac88ac8e3312e3199b66e95dcc20bc3f)), closes [#1166](https://github.com/microlinkhq/browserless/issues/1166)
+
 ## [17.1.8](https://github.com/microlinkhq/browserless/compare/v17.1.7...v17.1.8) (2026-12-18)
 
 **Note:** Version bump only for package browserless
