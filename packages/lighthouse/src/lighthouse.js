@@ -32,12 +32,10 @@ const keepHostNamespaces = Log => {
   }
 }
 
-let loggerPatched
-
-const patchLogger = () =>
-  (loggerPatched ??= import('lighthouse/core/lib/lighthouse-logger.js').then(({ default: Log }) =>
-    keepHostNamespaces(Log)
-  ))
+const patchLogger = async () => {
+  const { default: Log } = await import('lighthouse/core/lib/lighthouse-logger.js')
+  keepHostNamespaces(Log)
+}
 
 module.exports = async ({ url, config, flags, page }) => {
   await patchLogger()
