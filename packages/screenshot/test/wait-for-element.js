@@ -99,31 +99,23 @@ const GONE_DURING_WAIT_MS = 200
 const MISSING_CARD = '<!doctype html><body><h1>no card yet</h1></body>'
 const VISIBLE_CARD = '<!doctype html><body><div id="card">card</div></body>'
 
-const duringElementWait = (page, endWait) => {
+const onElementWait = (page, interrupt) => {
   const waitForSelector = page.waitForSelector.bind(page)
-  page.waitForSelector = (...args) => {
-    setTimeout(() => endWait(page).catch(() => {}), GONE_DURING_WAIT_MS)
+  page.waitForSelector = async (...args) => {
+    await interrupt(page)
     return waitForSelector(...args)
   }
+}
+
+const shortlyAfter = endWait => page => {
+  setTimeout(() => endWait(page).catch(() => {}), GONE_DURING_WAIT_MS)
 }
 
 const closePage = page => page.close()
 
-const closePageBeforeWait = page => {
-  const waitForSelector = page.waitForSelector.bind(page)
-  page.waitForSelector = async (...args) => {
-    await page.close()
-    return waitForSelector(...args)
-  }
-}
-
 const crashBrowser = async page => page.browser().process().kill('SIGKILL')
 
-const shootElementEndingFirstWait = async (
-  t,
-  browserless,
-  { endWait, startWait = page => duringElementWait(page, endWait), waitUntil }
-) => {
+const shootElementEndingFirstWait = async (t, browserless, { interrupt, waitUntil }) => {
   const url = await runServer(t, ({ req, res }) => {
     res.setHeader('content-type', 'text/html')
     res.end(req.url.includes('retried') ? VISIBLE_CARD : MISSING_CARD)
@@ -131,7 +123,7 @@ const shootElementEndingFirstWait = async (
   const attempts = []
   const screenshot = browserless.withPage((page, goto) => async () => {
     const isFirstAttempt = attempts.push(page) === 1
-    if (isFirstAttempt) startWait(page)
+    if (isFirstAttempt) onElementWait(page, interrupt)
     return createScreenshot({ goto })(page)(isFirstAttempt ? url : `${url}retried`, {
       adblock: false,
       element: '#card',
@@ -146,7 +138,7 @@ for (const waitUntil of ['load', 'auto']) {
   test(`a page closed during the element wait answers EBRWSRCONTEXTCONNRESET (waitUntil: ${waitUntil})`, async t => {
     const browserless = await getBrowserContext(t, { retry: 0 })
     const { screenshot } = await shootElementEndingFirstWait(t, browserless, {
-      endWait: closePage,
+      interrupt: shortlyAfter(closePage),
       waitUntil
     })
     const error = await t.throwsAsync(screenshot)
@@ -156,7 +148,7 @@ for (const waitUntil of ['load', 'auto']) {
   test(`a page closed during the element wait is retried on a fresh page (waitUntil: ${waitUntil})`, async t => {
     const browserless = await getBrowserContext(t, { retry: 1 })
     const { screenshot, attempts } = await shootElementEndingFirstWait(t, browserless, {
-      endWait: closePage,
+      interrupt: shortlyAfter(closePage),
       waitUntil
     })
     t.true(Buffer.isBuffer(await screenshot))
@@ -167,7 +159,7 @@ for (const waitUntil of ['load', 'auto']) {
 test('a page closed before the element wait starts is retried on a fresh page', async t => {
   const browserless = await getBrowserContext(t, { retry: 1 })
   const { screenshot, attempts } = await shootElementEndingFirstWait(t, browserless, {
-    startWait: closePageBeforeWait,
+    interrupt: closePage,
     waitUntil: 'load'
   })
   t.true(Buffer.isBuffer(await screenshot))
@@ -187,7 +179,7 @@ test('a browser crash during the element wait is retried on a fresh browser', as
   t.teardown(browser.close)
   const browserless = await browser.createContext({ retry: 1 })
   const { screenshot, attempts } = await shootElementEndingFirstWait(t, browserless, {
-    endWait: crashBrowser,
+    interrupt: shortlyAfter(crashBrowser),
     waitUntil: 'load'
   })
   t.true(Buffer.isBuffer(await screenshot))
