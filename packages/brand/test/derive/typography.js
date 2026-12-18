@@ -3,6 +3,7 @@
 const { default: test } = require('ava')
 
 const deriveTypography = require('../../src/derive/typography')
+const { MAX_FAMILY_LENGTH } = require('../../src/limits')
 const { raw, style } = require('./_fixture')
 const { assertLinear } = require('../_linear')
 
@@ -569,4 +570,55 @@ test('a system stack does not name a loaded face after its system alias', t => {
     })
   )
   t.is(scale.body.font, 'SystemUI')
+})
+
+test('a 12px style stays the body even when all of it is linked', t => {
+  const linked = style({ size: 12 })
+  const { scale } = deriveTypography(
+    raw({
+      textStyles: [
+        [linked, 4000],
+        [style({ size: 18 }), 500]
+      ],
+      linkStyles: [[linked, 4000]]
+    })
+  )
+  t.is(scale.body.size, 12)
+})
+
+test('an 11px style that is entirely links yields the prose', t => {
+  const linked = style({ size: 11 })
+  const { scale } = deriveTypography(
+    raw({
+      textStyles: [
+        [linked, 4000],
+        [style({ size: 18 }), 500]
+      ],
+      linkStyles: [[linked, 4000]]
+    })
+  )
+  t.is(scale.body.size, 18)
+})
+
+test('a family spelled with an underscore takes the spaced name in the stack', t => {
+  const { scale } = deriveTypography(
+    raw({
+      textStyles: [[style({ family: 'Brand Sans, Brand_Sans, sans-serif' }), 900]],
+      families: [['Brand Sans, Brand_Sans, sans-serif', 900]],
+      fonts: [
+        { family: 'Brand_Sans', weight: '400', style: 'normal', unicodeRange: '', loaded: true }
+      ]
+    })
+  )
+  t.is(scale.body.font, 'Brand Sans')
+})
+
+test('a headline family past the length cap is cut', t => {
+  const { scale } = deriveTypography(
+    raw({
+      textStyles: [[style({ size: 16 }), 900]],
+      headline: style({ family: 'A'.repeat(MAX_FAMILY_LENGTH + 1), size: 80 })
+    })
+  )
+  t.is(scale.h1.font.length, MAX_FAMILY_LENGTH)
 })

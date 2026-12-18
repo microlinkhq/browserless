@@ -250,23 +250,15 @@ test('a background on an element with no box paints none of its text', async t =
   t.is(scale.h1, null)
 })
 
-for (const [name, text, size] of [
-  [
-    'split around a child and indented away is not the headline',
-    'Before<p style="font:16px/24px Body;text-indent:0;margin:0">Shown child paragraph</p>After',
-    null
-  ]
-]) {
-  test(`own text ${name}`, async t => {
-    const { scale } = await readHtml(
-      t,
-      `<!doctype html><meta charset="utf-8"><div style="font:64px/64px Display;text-indent:-10000px">${text}</div><p style="font:16px/24px Body">${LOREM.repeat(
-        4
-      )}</p>`
-    )
-    t.is(scale.h1?.size ?? null, size)
-  })
-}
+test('own text split around a child and indented away is not the headline', async t => {
+  const { scale } = await readHtml(
+    t,
+    `<!doctype html><meta charset="utf-8"><div style="font:64px/64px Display;text-indent:-10000px">Before<p style="font:16px/24px Body;text-indent:0;margin:0">Shown child paragraph</p>After</div><p style="font:16px/24px Body">${LOREM.repeat(
+      4
+    )}</p>`
+  )
+  t.is(scale.h1, null)
+})
 
 test('own text with only a sliver on screen is not the headline', async t => {
   const { scale } = await readHtml(
@@ -298,4 +290,69 @@ test('only the background layer clipped to the text paints it', async t => {
     )
   )
   t.is(scale.h1, null)
+})
+
+test('three letters of large text are the headline', async t => {
+  const { scale } = await readHtml(t, headingPage('<div style="font:64px Display">Yes</div>'))
+  t.is(scale.h1?.size, 64)
+})
+
+test('two letters of large text are not the headline', async t => {
+  const { scale } = await readHtml(t, headingPage('<div style="font:64px Display">Yo</div>'))
+  t.is(scale.h1, null)
+})
+
+test('digits count toward a headline', async t => {
+  const { scale } = await readHtml(t, headingPage('<div style="font:64px Display">404</div>'))
+  t.is(scale.h1?.size, 64)
+})
+
+test('screen reader text hidden with fixed positioning is not a heading', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      '<h1 style="font:48px Display"><span style="position:fixed;overflow:hidden;white-space:nowrap;width:1px;height:1px">Acme Corporation</span><span style="display:none">Acme</span><span style="visibility:hidden">Acme</span><svg width="100" height="40"></svg></h1>'
+    )
+  )
+  t.is(scale.h1, null)
+})
+
+test('screen reader text clipped by overflow is not a heading', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      '<h1 style="font:48px Display"><span style="position:absolute;overflow:clip;white-space:nowrap;width:1px;height:1px">Acme Corporation</span><span style="display:none">Acme</span><span style="visibility:hidden">Acme</span><svg width="100" height="40"></svg></h1>'
+    )
+  )
+  t.is(scale.h1, null)
+})
+
+test('text set in code is not the headline', async t => {
+  for (const tag of ['code', 'pre', 'kbd', 'samp']) {
+    const { scale } = await readHtml(
+      t,
+      headingPage(`<${tag} style="font:64px Display">Printed source</${tag}>`)
+    )
+    t.is(scale.h1, null, tag)
+  }
+})
+
+test('a heading takes the larger text inside it', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      '<h1 style="font:20px Display">Label <span style="font-size:48px">Shown</span></h1>'
+    )
+  )
+  t.is(scale.h1?.size, 48)
+})
+
+test('a heading with no box is read from the ancestor that paints it', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      `<div style="${gradient};${clipped};${unfilled}"><h1 style="display:contents;font:64px Display">Painted by the parent</h1></div>`
+    )
+  )
+  t.is(scale.h1?.size, 64)
 })

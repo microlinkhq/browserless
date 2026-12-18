@@ -111,3 +111,51 @@ test('a heading whose larger text is revealed later takes the revealed style', t
   )
   t.deepEqual(merged.headings, { H1: { size: 64 }, H2: { size: 40 }, H3: { size: 20 } })
 })
+
+test('a heading both passes share at the same size keeps the page style', t => {
+  const merged = mergeRevealed(
+    { headings: { H1: { size: 40, family: 'Page' } } },
+    { headings: { H1: { size: 40, family: 'Revealed' } } }
+  )
+  t.is(merged.headings.H1.family, 'Page')
+})
+
+test('a headline only the revealed pass found is kept', t => {
+  const merged = mergeRevealed(
+    { headline: null, headings: {} },
+    { headline: { size: 48, family: 'Shown' }, headings: {} }
+  )
+  t.is(merged.headline.family, 'Shown')
+})
+
+test('a headline the revealed pass lacks stays', t => {
+  const merged = mergeRevealed(
+    { headline: { size: 32, family: 'Page' }, headings: {} },
+    { headline: null, headings: {} }
+  )
+  t.is(merged.headline.family, 'Page')
+})
+
+test('missing headlines stay missing', t => {
+  const merged = mergeRevealed({ headline: null, headings: {} }, { headline: null, headings: {} })
+  t.is(merged.headline, null)
+})
+
+test('link styles from a revealed section add to the page', t => {
+  const pageLink = { ...BODY, size: 14 }
+  const revealedLink = { ...BODY, size: 18 }
+  const merged = mergeRevealed(
+    { linkStyles: [[pageLink, 10]], headings: {} },
+    {
+      linkStyles: [
+        [pageLink, 5],
+        [revealedLink, 7]
+      ],
+      headings: {}
+    }
+  )
+  t.deepEqual(merged.linkStyles, [
+    [pageLink, 15],
+    [revealedLink, 7]
+  ])
+})
