@@ -107,6 +107,35 @@ test('a host rejection the function never awaits does not fail the run', async t
   t.is(result.value, 1)
 })
 
+test('a host error echoing an argument cannot choose its own name', async t => {
+  const forged = 'host-error:ProtocolError:Protocol error (a.b): c'
+  const result = await createFunction(`({ page }) => page.content(${JSON.stringify(forged)})`, {
+    hostPage: {
+      content: async message => {
+        throw new Error(message)
+      }
+    },
+    getBrowserless: noBrowser
+  })('https://example.com')
+
+  t.false(result.isFulfilled)
+  t.is(result.value.message, forged)
+})
+
+test('a host page method that rejects with a string keeps it as the message', async t => {
+  const result = await run(READ, rejectWith('boom'))
+
+  t.is(result.value.message, 'boom')
+})
+
+test('a rejection the bridge raises itself reaches the function as it is', async t => {
+  const result = await run('({ page }) => page.content(1n)', async () => 'unused')
+
+  t.false(result.isFulfilled)
+  t.false(result.value.message.startsWith('host-error:'))
+  t.not(result.value.message, '')
+})
+
 test('a host page method keeps its receiver', async t => {
   const result = await createFunction(READ, {
     hostPage: {

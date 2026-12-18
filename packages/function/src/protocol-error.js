@@ -24,8 +24,9 @@ const sendProtocolNames = host =>
         try {
           return await method.apply(host, args)
         } catch (error) {
-          if (!PUPPETEER_PROTOCOL_ERRORS.has(error?.name)) throw error
-          throw new Error(`puppeteer-error:${error.name}:${error.message}`)
+          const protocolName = PUPPETEER_PROTOCOL_ERRORS.has(error?.name) ? error.name : ''
+          const message = error instanceof Error ? error.message : String(error)
+          throw new Error(`host-error:${protocolName}:${message}`)
         }
       }
     ])
@@ -33,8 +34,9 @@ const sendProtocolNames = host =>
 
 const receiveProtocolName = answer => {
   const named = answer.catch(error => {
-    const [, name, message] = /^puppeteer-error:(\w+):([^]*)$/.exec(error.message) ?? []
-    throw name ? Object.assign(new Error(message), { name }) : error
+    const [, name, message] = /^host-error:(\w*):([^]*)$/.exec(error.message) ?? []
+    if (message === undefined) throw error
+    throw Object.assign(new Error(message), name && { name })
   })
   named.catch(() => {})
   return named
