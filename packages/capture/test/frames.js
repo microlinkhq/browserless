@@ -2392,7 +2392,8 @@ for (const [name, script, expected] of [
     onceFinished(`animation.currentTime = ${REPLAY_MS} - 1e-6`),
     1
   ],
-  ['finished by the page', midway('animation.finish()'), 1]
+  ['finished by the page', midway('animation.finish()'), 1],
+  ['sought to its end while running', midway(`animation.currentTime = ${REPLAY_MS}`), 1]
 ]) {
   test(`an animation ${name} does not finish again`, async t => {
     const { state } = await replayInChrome(t, script)
@@ -2409,16 +2410,21 @@ test('a rate change between two frames keeps the time already played', async t =
   t.true(Math.abs(state.heldTime - (REPLAY_MS + FRAME_MS) / 2) <= 2, JSON.stringify(state))
 })
 
-test('an animation stripped of its effect takes a play() without throwing', async t => {
-  const { state } = await replayInChrome(
-    t,
-    `${onceFinished(
-      'try { animation.effect = null; animation.play() } catch (error) { window.thrown = error.message }'
-    )}
-    window.heldTime = () => window.thrown ?? 'nothing'`
-  )
-  t.is(state.heldTime, 'nothing')
-})
+for (const [name, on, call] of [
+  ['finished', onceFinished, 'animation.play()'],
+  ['running', midway, 'animation.playbackRate = 2']
+]) {
+  test(`a ${name} animation stripped of its effect takes a mutation without throwing`, async t => {
+    const { state } = await replayInChrome(
+      t,
+      `${on(
+        `try { animation.effect = null; ${call} } catch (error) { window.thrown = error.message }`
+      )}
+      window.heldTime = () => window.thrown ?? 'nothing'`
+    )
+    t.is(state.heldTime, 'nothing')
+  })
+}
 
 for (const [name, script] of [
   [

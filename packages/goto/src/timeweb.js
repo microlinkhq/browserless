@@ -172,7 +172,7 @@ const ANIMATION_REPLAY = `animation.finish = endAnimation;
 
   function retake(wasRunning) {
     animation._timeweb_oldPlaybackRate = playbackRate;
-    if (!animation.effect || (ended && isAtItsEnd())) return;
+    if (!animation.effect || isAtItsEnd()) return;
     var time = animation._timeweb_oldCurrentTime;
     if (!wasRunning || time !== currentTime) {
       currentTime = time;
@@ -188,7 +188,7 @@ const ANIMATION_REPLAY = `animation.finish = endAnimation;
   function onClock(rate, act) {
     if (isFollowingScroll) return act();
     var wasRunning = animation.playState === 'running';
-    if (animation.effect && wasRunning && rate !== playbackRate) goToTime();
+    if (animation.effect && rate !== playbackRate) goToTime();
     animation._timeweb_oldPlaybackRate = playbackRate;
     try {
       var result = act();
