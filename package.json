@@ -149,7 +149,7 @@
     "lint": "standard && pnpm run lint:deps && pnpm run lint:install && pnpm run lint:release",
     "lint:deps": "node --test scripts/check-deps.test.mjs && node scripts/check-deps.mjs",
     "lint:install": "node --test scripts/check-install.test.mjs",
-    "lint:release": "node --test scripts/check-release.test.mjs && node scripts/check-release.mjs",
+    "lint:release": "node --test scripts/check-release.test.mjs scripts/release-gate.test.mjs && node scripts/check-release.mjs",
     "pretest": "pnpm run lint",
     "release": "lerna publish --yes --force-publish --sort --conventional-commits --changelog-preset conventionalcommits --create-release github -m \"chore(release): %s\"",
     "test": "c8 pnpm --recursive run --sequential test",
