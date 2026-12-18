@@ -117,6 +117,8 @@ The function returns a structured result:
 | `profiling` | Execution timing and resource usage (see below) |
 | `logging` | Captured console output (`log`, `warn`, `error`, etc.) |
 
+An error the function throws is a failed result, unless `@browserless/errors` classifies it as a `BrowserlessError` (a lost page is `EBRWSRCONTEXTCONNRESET`, a protocol error `EPROTOCOL`, both retried). Then the call rejects with that error, which keeps the failed result as `error.result`, with the original error, `profiling` and `logging`. Only Puppeteer's own `ProtocolError`, `TargetCloseError` and `ConnectionClosedError` count as protocol errors: a function that throws `new Error('Protocol error: …')` gets a failed result and is not retried.
+
 #### Profiling
 
 The `profiling` object contains phased timing and resource data:

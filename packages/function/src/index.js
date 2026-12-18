@@ -62,6 +62,22 @@ const readDevice = async page => {
 
 const isPageNotFound = error => error?.message === template.PAGE_NOT_FOUND
 
+const PUPPETEER_PROTOCOL_ERRORS = new Set([
+  'ProtocolError',
+  'TargetCloseError',
+  'ConnectionClosedError'
+])
+
+const isLookalikeProtocolError = error =>
+  typeof error?.message === 'string' &&
+  error.message.startsWith('Protocol error') &&
+  !PUPPETEER_PROTOCOL_ERRORS.has(error.name)
+
+const classify = error => (isLookalikeProtocolError(error) ? error : ensureError(error))
+
+const withResult = (error, result) =>
+  Object.defineProperty(error, 'result', { value: result, configurable: true })
+
 const wsEndpointOf = page => {
   const browser = typeof page.browser === 'function' ? page.browser() : undefined
   return typeof browser?.wsEndpoint === 'function' ? browser.wsEndpoint() : undefined
@@ -183,8 +199,8 @@ module.exports = ({ tmpdir } = {}) => {
 
     const settle = result => {
       if (result.isFulfilled) return result
-      const error = ensureError(result.value)
-      if (isBrowserlessError(error)) throw error
+      const error = classify(result.value)
+      if (isBrowserlessError(error)) throw withResult(error, result)
       return result
     }
 
