@@ -87,6 +87,7 @@ errors.isContextDestroyed(rawError)    // frame gone, or target or session close
 errors.isPageGone(rawError)            // context destroyed, or the browser connection closed
 errors.isPageRangeOvershoot(rawError)  // range starts past the last page — deterministic
 errors.isRetryable(error)              // normalized error that `withPage` retries on a fresh context
+errors.getErrorMessage(rawError)       // the message the predicates read, from `rawError.error` if present
 ```
 
 ### Error properties
