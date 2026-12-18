@@ -294,8 +294,7 @@ const publishOutput = async (path, bytes, claim, pause) => {
   })
 }
 
-const captureResizesViewport = opts =>
-  opts.fullPage === true && opts.captureBeyondViewport === false && !opts.clip
+const captureResizesViewport = opts => opts.captureBeyondViewport === false && !opts.clip
 
 const baseCaptureResizesViewport = async (page, opts) => {
   if (opts.captureBeyondViewport !== false) return false

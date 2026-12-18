@@ -158,6 +158,49 @@ test('a full page the viewport can hold does not paint when the viewport will gr
   t.deepEqual(seen, [])
 })
 
+test('a clip capture still places a snapshot when the viewport stays the same size', async t => {
+  const { red, white } = await images()
+  const box = { x: 4, y: 0, width: 4, height: 4 }
+  const element = {
+    evaluate: async fn => {
+      if (fn.name === 'readContentBox') return box
+      if (fn.name === 'scrollToFirstRow') return true
+      throw new Error(`unexpected evaluate ${fn.name}`)
+    },
+    contentFrame: async () => ({
+      isolatedRealm: () => ({
+        evaluate: async fn => fn.name === 'nextPaint'
+      })
+    })
+  }
+  const page = createPage({
+    screenshot: async opts => (opts.encoding === 'base64' ? red.toString('base64') : white),
+    pageFunctions: {
+      readDocumentScrollSize: () => ({ width: 4000, height: 40000 })
+    }
+  })
+  const evaluate = page.mainFrame().isolatedRealm().evaluate
+  page.mainFrame = () => ({
+    isolatedRealm: () => ({
+      evaluate,
+      evaluateHandle: async () => ({
+        getProperties: async () =>
+          new Map([['0', { asElement: () => element, dispose: async () => {} }]]),
+        dispose: async () => {}
+      })
+    })
+  })
+  const goto = createGoto({ action: ACTION_BUDGET })
+  const shot = await createScreenshot({ goto })(page)('https://example.com', {
+    codeScheme: false,
+    fullPage: true,
+    clip: { x: 0, y: 0, width: 20, height: 20 },
+    captureBeyondViewport: false,
+    waitUntil: 'load'
+  })
+  t.deepEqual(await pixel(shot, 4, 0), [255, 0, 0])
+})
+
 test('a page that shrinks before the shot does not place snapshots on a resized viewport', async t => {
   const { red, white } = await images()
   const box = { x: 4, y: 0, width: 4, height: 4 }
