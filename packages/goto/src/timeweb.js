@@ -3,6 +3,7 @@
 const { readFileSync } = require('fs')
 
 const SEEK_TIMEOUT = 500
+const ROUNDING_MS = 0.001
 
 const HELPERS = `
   var exportReportError = exportObject.reportError.bind(exportObject);
@@ -161,6 +162,106 @@ const FOLLOW_SCROLL = `var anticipatedEndingTimeout;
       return true;
     }`
 
+const ANIMATION_REPLAY = `animation.finish = endAnimation;
+
+  function isAtItsEnd() {
+    var time = animation._timeweb_oldCurrentTime;
+    if (playbackRate > 0) return time >= getAnimationDuration(animation) - ${ROUNDING_MS};
+    return time <= ${ROUNDING_MS};
+  }
+
+  function retake(wasRunning) {
+    animation._timeweb_oldPlaybackRate = playbackRate;
+    if (animation.playState === 'idle' || !animation.effect || isAtItsEnd()) return;
+    var time = animation._timeweb_oldCurrentTime;
+    if (!wasRunning || time !== currentTime) {
+      currentTime = time;
+      lastUpdated = virtualNow();
+    }
+    ended = false;
+    animation._timeweb_oldPlaybackRate = 0;
+    removeAnimation(animation);
+    animations.push({ goToTime: goToTime, animation: animation });
+    anticipateEnding();
+  }
+
+  function onClock(rate, act) {
+    if (isFollowingScroll) {
+      act();
+      playbackRate = rate;
+      return;
+    }
+    var wasRunning = animation.playState === 'running';
+    if (animation.effect && rate !== playbackRate) goToTime();
+    animation._timeweb_oldPlaybackRate = playbackRate;
+    try {
+      act();
+      playbackRate = rate;
+    } finally {
+      retake(wasRunning);
+    }
+  }
+
+  function rewindIfAtItsEnd() {
+    if (animation.effect && isAtItsEnd()) animation._timeweb_oldCurrentTime = 0;
+  }
+
+  function followEffectTiming() {
+    var effect = animation.effect;
+    if (!effect) return;
+    var isFollowed = Boolean(effect._timeweb_retime);
+    effect._timeweb_retime = function (retime) {
+      if (animation.effect === effect) onClock(playbackRate, retime);
+      else retime();
+    };
+    if (isFollowed) return;
+    var updateTiming = effect.updateTiming;
+    effect.updateTiming = function () {
+      var args = arguments;
+      effect._timeweb_retime(function () { updateTiming.apply(effect, args); });
+    };
+  }
+
+  var NEXT_RATES = {
+    play: function () {
+      rewindIfAtItsEnd();
+      return playbackRate;
+    },
+    reverse: function () { return -playbackRate; },
+    updatePlaybackRate: function (rate) { return +rate; }
+  };
+
+  Object.keys(NEXT_RATES).forEach(function (name) {
+    var native = animation[name];
+    animation[name] = function () {
+      var args = arguments;
+      onClock(NEXT_RATES[name].apply(null, args), function () {
+        native.apply(animation, args);
+      });
+    };
+  });
+
+  ['startTime', 'effect'].forEach(function (name) {
+    var native = Object.getOwnPropertyDescriptor(Animation.prototype, name);
+    Object.defineProperty(animation, name, {
+      get: function () {
+        return native.get.call(animation);
+      },
+      set: function (value) {
+        onClock(playbackRate, function () { native.set.call(animation, value); });
+        if (name === 'effect') followEffectTiming();
+      }
+    });
+  });
+
+  followEffectTiming();`
+
+const ANIMATION_SEEK = `set: function (time) {
+        lastUpdated = virtualNow();
+        currentTime = time;
+        animation._timeweb_oldCurrentTime = time;
+      }`
+
 const EXPORT_OBJECT = "var exportObject = typeof window !== 'undefined' ? window : self;"
 const INTERVAL_STRING = `though it's not recommended
         globalEval(fn);`
@@ -203,18 +304,20 @@ const PATCHES = {
   scrollAnimationState: ['var anticipatedEndingTimeout;', FOLLOW_SCROLL],
   scrollAnimationStep: [
     "if (animation.playState !== 'paused') {",
-    "if (animation.playState !== 'paused' && !followsScroll()) {"
+    "if (animation.playState !== 'paused' && animation.playState !== 'idle' && !followsScroll()) {"
   ],
   scrollPlaybackRate: [
     'set: function (rate) {\n        goToTime();\n        playbackRate = rate;\n      }',
     `set: function (rate) {
+        if (!isFollowingScroll) {
+          onClock(+rate, function () { animation._timeweb_oldPlaybackRate = rate; });
+          return;
+        }
         goToTime();
         playbackRate = rate;
-        if (isFollowingScroll) {
-          var held = animation._timeweb_oldCurrentTime;
-          animation._timeweb_oldPlaybackRate = rate;
-          animation.currentTime = held;
-        }
+        var held = animation._timeweb_oldCurrentTime;
+        animation._timeweb_oldPlaybackRate = rate;
+        animation.currentTime = held;
       }`
   ],
   scrollAnimationFinish: [
@@ -223,7 +326,30 @@ const PATCHES = {
       if (!isFollowingScroll && animation._timeweb_oldPlaybackRate !== 0) remove();
     });`
   ],
+  animationEnded: [
+    `if (currentTime < duration) {
+          ended = false;
+        }`,
+    ''
+  ],
   animationStep: ['return animation.goToTime();', 'return runClockStep(animation.goToTime);'],
+  animationReplay: ['animation.finish = endAnimation;', ANIMATION_REPLAY],
+  animationSeek: [
+    ANIMATION_SEEK,
+    `set: function (time) {
+        onClock(playbackRate, function () {
+          lastUpdated = virtualNow();
+          currentTime = time;
+          animation._timeweb_oldCurrentTime = time;
+        });
+      }`
+  ],
+  animationCancel: [
+    "animation.addEventListener('cancel', remove);",
+    `animation.addEventListener('cancel', function () {
+      if (animation.playState === 'idle') remove();
+    });`
+  ],
   animationDiscovery: [
     'getDocumentAnimations().forEach(processAnimation);',
     'getDocumentAnimations().forEach(function (animation) {\n      runClockStep(function () { processAnimation(animation); });\n    });'

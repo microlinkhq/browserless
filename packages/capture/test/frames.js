@@ -2278,6 +2278,243 @@ for (const [name, restart, expected] of [
   })
 }
 
+const REPLAY_MS = 400
+const SLOW_STEP_MS = 60
+const FRAME_MS = 1000 / 30
+
+const replayInChrome = (t, script) =>
+  captureInChrome(t, {
+    duration: 1500,
+    routes: {
+      '/': html(`${BOX}<script>
+        const realNow = () => new Event('real').timeStamp
+        const slowStep = () => {
+          const until = realNow() + ${SLOW_STEP_MS}
+          while (realNow() < until) {}
+          requestAnimationFrame(slowStep)
+        }
+        window.finishes = []
+        const animation = box.animate([{ opacity: 1 }, { opacity: 0 }], {
+          duration: ${REPLAY_MS},
+          fill: 'both'
+        })
+        animation.pause()
+        animation.addEventListener('finish', () => { finishes.push(performance.now()) })
+        const mark = () => {
+          window.restartAt = performance.now()
+          requestAnimationFrame(slowStep)
+        }
+        ${script}
+        ${whenLoaded('animation.play()', 0)}
+      </script>`)
+    },
+    inspect: () => ({
+      replayMs: Math.max(...window.finishes) - window.restartAt,
+      finishes: window.finishes.length,
+      opacity: Number(window.getComputedStyle(document.getElementById('box')).opacity),
+      playState: document.getAnimations()[0]?.playState ?? 'idle',
+      heldTime: window.heldTime?.()
+    })
+  })
+
+const onceFinished = code => `animation.finished.then(() => { mark(); ${code} })`
+const midway = code => `{ ${whenLoaded(`mark(); ${code}`, REPLAY_MS / 2)} }`
+
+for (const [name, script, expected = REPLAY_MS, end = {}] of [
+  ['played again once it finished', onceFinished('animation.play()')],
+  ['reversed once it finished', onceFinished('animation.reverse()')],
+  ['rewound once it finished', onceFinished('animation.currentTime = 0')],
+  ['cancelled and played again', onceFinished('animation.cancel(); animation.play()')],
+  [
+    'restarted by a startTime write',
+    onceFinished('animation.startTime = document.timeline.currentTime')
+  ],
+  [
+    'given a longer effect once it finished',
+    onceFinished(
+      `animation.effect = new KeyframeEffect(box, [{ opacity: 1 }, { opacity: 0 }], { duration: ${
+        REPLAY_MS * 2
+      }, fill: 'both' })`
+    )
+  ],
+  [
+    'lengthened once it finished',
+    onceFinished(`animation.effect.updateTiming({ duration: ${REPLAY_MS * 2} })`)
+  ],
+  [
+    'lengthened after it was given another effect',
+    onceFinished(
+      `animation.effect = new KeyframeEffect(box, [{ opacity: 1 }, { opacity: 0 }], { duration: ${REPLAY_MS}, fill: 'both' }); animation.effect.updateTiming({ duration: ${
+        REPLAY_MS * 2
+      } })`
+    )
+  ],
+  ['turned around by playbackRate', onceFinished('animation.playbackRate = -1')],
+  [
+    'released from a zero rate it was rewound at',
+    onceFinished(
+      'animation.playbackRate = 0; animation.currentTime = 0; setTimeout(() => { mark(); animation.playbackRate = 1 }, 100)'
+    )
+  ],
+  [
+    'played again twice',
+    onceFinished('animation.play(); animation.finished.then(() => { mark(); animation.play() })')
+  ],
+  [
+    'played again once it was reversed to its start',
+    onceFinished('animation.reverse(); animation.finished.then(() => { mark(); animation.play() })')
+  ],
+  [
+    'played right after a seek to its end while running',
+    midway(`animation.currentTime = ${REPLAY_MS} - 1e-6; animation.play()`)
+  ],
+  ['reversed while running', midway('animation.reverse()'), REPLAY_MS / 2, { opacity: 1 }],
+  [
+    'restarted by a startTime write while running',
+    midway('animation.startTime = document.timeline.currentTime')
+  ],
+  ['sped up while running', midway('animation.updatePlaybackRate(2)'), REPLAY_MS / 4],
+  ['cancelled and played again while running', midway('animation.cancel(); animation.play()')],
+  [
+    'told to play on every tick while it runs',
+    `{ ${whenLoaded(
+      'mark(); const ticking = setInterval(() => animation.playState === "finished" ? clearInterval(ticking) : animation.play(), 4)',
+      0
+    )} }`
+  ],
+  [
+    'given a rate the browser refuses',
+    midway('try { animation.playbackRate = NaN } catch (_) {}'),
+    REPLAY_MS / 2
+  ]
+]) {
+  test(`an animation ${name} ends on the capture clock, not the wall clock`, async t => {
+    const { state } = await replayInChrome(t, script)
+    t.true(Math.abs(state.replayMs - expected) <= 2 * FRAME_MS, JSON.stringify(state))
+    t.deepEqual({ ...state, ...end }, state)
+  })
+}
+
+const countReads = `
+  let reads = 0
+  const computedTiming = animation.effect.getComputedTiming
+  animation.effect.getComputedTiming = function () {
+    reads++
+    return computedTiming.apply(this)
+  }
+  window.heldTime = () => reads
+`
+const KEYFRAMES = '[{ opacity: 1 }, { opacity: 0 }]'
+
+test('a cancelled animation given a new rate is left out of the clock', async t => {
+  const { state } = await replayInChrome(
+    t,
+    onceFinished(
+      `animation.cancel(); setTimeout(() => { ${countReads}; animation.playbackRate = 2; reads = 0 }, 100)`
+    )
+  )
+  t.is(state.heldTime, 0)
+})
+
+for (const [name, adopt] of [
+  ['left unused', ''],
+  [
+    'moved to another animation',
+    `const other = box.animate(${KEYFRAMES}, ${REPLAY_MS}); other.effect = moved;`
+  ]
+]) {
+  test(`retiming an effect ${name} leaves its former animation alone`, async t => {
+    const { state } = await replayInChrome(
+      t,
+      onceFinished(`
+        const moved = animation.effect
+        animation.effect = new KeyframeEffect(box, ${KEYFRAMES}, { duration: ${
+        REPLAY_MS * 2
+      }, fill: 'both' })
+        ${adopt}
+        ${countReads}
+        moved.updateTiming({ duration: ${REPLAY_MS * 3} })
+        const readByRetiming = reads
+        window.heldTime = () => readByRetiming
+      `)
+    )
+    t.is(state.heldTime, 0)
+  })
+}
+
+for (const [name, script, expected] of [
+  ['sought to the end it already reached', onceFinished(`animation.currentTime = ${REPLAY_MS}`), 1],
+  [
+    'sought to the start it reversed to',
+    onceFinished(
+      'animation.reverse(); animation.finished.then(() => { animation.currentTime = 0 })'
+    ),
+    2
+  ],
+  [
+    'sought within a rounding error of its end',
+    onceFinished(`animation.currentTime = ${REPLAY_MS} - 1e-6`),
+    1
+  ],
+  ['finished by the page', midway('animation.finish()'), 1],
+  ['sought to its end while running', midway(`animation.currentTime = ${REPLAY_MS}`), 1]
+]) {
+  test(`an animation ${name} does not finish again`, async t => {
+    const { state } = await replayInChrome(t, script)
+    t.is(state.finishes, expected, JSON.stringify(state))
+  })
+}
+
+test('a rate change between two frames keeps the time already played', async t => {
+  const { state } = await replayInChrome(
+    t,
+    `{ ${whenLoaded('mark(); animation.playbackRate = 0', (REPLAY_MS + FRAME_MS) / 2)} }
+    window.heldTime = () => animation.currentTime`
+  )
+  t.true(Math.abs(state.heldTime - (REPLAY_MS + FRAME_MS) / 2) <= 2, JSON.stringify(state))
+})
+
+for (const [name, on, call] of [
+  ['finished', onceFinished, 'animation.play()'],
+  ['running', midway, 'animation.playbackRate = 2']
+]) {
+  test(`a ${name} animation stripped of its effect takes a mutation without throwing`, async t => {
+    const { state } = await replayInChrome(
+      t,
+      `${on(
+        `try { animation.effect = null; ${call} } catch (error) { window.thrown = error.message }`
+      )}
+      window.heldTime = () => window.thrown ?? 'nothing'`
+    )
+    t.is(state.heldTime, 'nothing')
+  })
+}
+
+test('an animation handed the same effect many times still takes a new timing', async t => {
+  const { state } = await replayInChrome(
+    t,
+    `${onceFinished(
+      'try { for (let index = 0; index < 20000; index++) animation.effect = animation.effect; animation.effect.updateTiming({ duration: 800 }) } catch (error) { window.thrown = error.message }'
+    )}
+    window.heldTime = () => window.thrown ?? 'nothing'`
+  )
+  t.is(state.heldTime, 'nothing')
+})
+
+for (const [name, script] of [
+  [
+    'finished',
+    onceFinished('animation.cancel(); setTimeout(() => { animation.playbackRate = -1 }, 100)')
+  ],
+  ['running', midway('animation.cancel(); animation.playbackRate = -1')],
+  ['running, sped up,', midway('animation.cancel(); animation.playbackRate = 2')]
+]) {
+  test(`a cancelled ${name} animation given a new rate stays cancelled`, async t => {
+    const { state } = await replayInChrome(t, script)
+    t.like(state, { playState: 'idle', opacity: 1 }, JSON.stringify(state))
+  })
+}
+
 test('a video taken out of the page stops where it was', async t => {
   const { state } = await captureInChrome(t, {
     duration: 1500,
@@ -2636,6 +2873,65 @@ test('an animation that becomes driven by scroll follows it, and back', async t 
   t.true(state.after - state.before > 300, JSON.stringify(state))
   t.is(state.nativeRate, 0)
 })
+
+test('a scroll-driven animation told to play keeps following the scroll', async t => {
+  const { state } = await captureInChrome(t, {
+    duration: 1500,
+    routes: {
+      '/': html(`<style>
+        @keyframes fade { from { opacity: 1 } to { opacity: 0 } }
+        .fade { animation: fade 5s linear }
+        .fade.driven { animation-timeline: scroll() }
+      </style><div id="stays" class="fade">a</div><div style="height:2000px"></div>
+      <script>${whenLoaded(`
+        stays.classList.add('driven')
+        setTimeout(() => {
+          stays.getAnimations()[0].play()
+          setTimeout(() => scrollTo(0, document.documentElement.scrollHeight), 100)
+        }, 100)
+      `)}</script>`)
+    },
+    inspect: () => window.getComputedStyle(document.querySelector('#stays')).opacity
+  })
+  t.is(state, '0')
+})
+
+for (const [name, change] of [
+  [
+    'set while it followed the scroll',
+    "returns.getAnimations()[0].updatePlaybackRate(3); returns.classList.remove('driven')"
+  ],
+  [
+    'set as it left the scroll',
+    "returns.classList.remove('driven'); returns.getAnimations()[0].updatePlaybackRate(3)"
+  ]
+]) {
+  test(`a scroll-driven animation keeps a rate ${name}`, async t => {
+    const { state } = await captureInChrome(t, {
+      duration: 1500,
+      routes: {
+        '/': html(`<style>
+        @keyframes fade { from { opacity: 1 } to { opacity: 0 } }
+        .fade { animation: fade 5s linear }
+        .fade.driven { animation-timeline: scroll() }
+      </style><div id="returns" class="fade">b</div><div style="height:2000px"></div>
+      <script>${whenLoaded(`
+        const current = () => returns.getAnimations()[0].currentTime
+        returns.classList.add('driven')
+        setTimeout(() => {
+          ${change}
+          setTimeout(() => {
+            window.before = current()
+            setTimeout(() => { window.after = current() }, 200)
+          }, 100)
+        }, 100)
+      `)}</script>`)
+      },
+      inspect: () => window.after - window.before
+    })
+    t.true(Math.abs(state - 600) <= 100, String(state))
+  })
+}
 
 test('a scroll-driven animation keeps a playback rate of zero', async t => {
   const { state } = await captureInChrome(t, {
