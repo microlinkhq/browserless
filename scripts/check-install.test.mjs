@@ -26,7 +26,7 @@ const requiredPackages = () => {
   return packages
 }
 
-const runInstall = (env = {}) => {
+const runInstall = (env = {}, script = installScript) => {
   const directory = mkdtempSync(join(tmpdir(), 'install-sh-'))
   const log = join(directory, 'log')
   writeFileSync(log, '')
@@ -37,7 +37,7 @@ const runInstall = (env = {}) => {
   }
   write('pnpm', `
 echo "pnpm $*" >> "$LOG"
-[ "$1" = install ] || exit 127
+[ "$1" = install ] && [ "$#" -eq 1 ] || exit 127
 if [ -n "\${PNPM_FAILS:-}" ]; then
   count=0
   [ -f "$LOG.count" ] && count=$(cat "$LOG.count")
@@ -48,12 +48,13 @@ fi
 exit 0
 `)
   write('sudo', `
+[ "$1" = apt-get ] || exit 127
 echo "sudo $*" >> "$LOG"
 exec "$@"
 `)
   write('apt-get', `
 echo "apt-get $*" >> "$LOG"
-if [ "$1" = update ]; then
+if [ "$1" = update ] && [ "$#" -eq 1 ]; then
   [ -z "\${APT_UPDATE_FAIL:-}" ] || exit 1
   exit 0
 fi
@@ -63,7 +64,7 @@ if [ "$1" = install ]; then
 fi
 exit 127
 `)
-  const result = spawnSync('/bin/sh', [installScript], {
+  const result = spawnSync('/bin/sh', [script], {
     env: { PATH: `${directory}:/usr/bin:/bin`, LOG: log, ...env },
     encoding: 'utf8'
   })
@@ -109,6 +110,17 @@ test('a failed apt-get update fails the script before the retry', () => {
 test('a failed apt-get install fails the script before the retry', () => {
   const result = runInstall({ PNPM_FAILS: '1', APT_INSTALL_FAIL: '1' })
   assert.notEqual(result.status, 0)
+  assert.deepEqual(lines(result.log).filter(line => line.startsWith('pnpm ')), ['pnpm install'])
+})
+
+test('an unset package list aborts instead of installing nothing', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'install-sh-'))
+  const script = join(directory, 'install.sh')
+  writeFileSync(script, readFileSync(installScript, 'utf8').replace(/^CANVAS_BUILD_DEPS=.*\n/m, ''))
+  const result = runInstall({ PNPM_FAILS: '1' }, script)
+  rmSync(directory, { recursive: true, force: true })
+  assert.notEqual(result.status, 0)
+  assert.equal(result.log.includes('apt-get install'), false)
   assert.deepEqual(lines(result.log).filter(line => line.startsWith('pnpm ')), ['pnpm install'])
 })
 
