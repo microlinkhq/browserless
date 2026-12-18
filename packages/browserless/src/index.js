@@ -153,16 +153,10 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
       })
       return forwarding
     }
-    const newBrowserContext = () => {
-      const browserContextPromise = (forwardedContextOpts ?? forwardContextOpts()).then(
-        createBrowserContext
-      )
-      browserContextPromise.catch(() => {})
-      return browserContextPromise
-    }
     const openGeneration = () => {
-      const generation = { promise: newBrowserContext(), holders: 0 }
-      generation.promise.catch(() => {
+      const promise = (forwardedContextOpts ?? forwardContextOpts()).then(createBrowserContext)
+      const generation = { promise, holders: 0 }
+      promise.catch(() => {
         if (current === generation) current = undefined
       })
       return generation
