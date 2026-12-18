@@ -161,6 +161,43 @@ test('contextDisconnected from "Execution context was destroyed"', t => {
   t.is(error.code, 'EBRWSRCONTEXTCONNRESET')
 })
 
+test('contextDisconnected from a wait ended by a browser crash', t => {
+  const error = errors.ensureError(new Error('waitForFunction failed: frame got detached.'))
+
+  t.is(error.code, 'EBRWSRCONTEXTCONNRESET')
+})
+
+test('a page exception naming a detached frame stays an evaluation failure', t => {
+  const error = errors.ensureError(new Error('Evaluation failed: frame got detached'))
+
+  t.is(error.code, 'EINVALEVAL')
+})
+
+for (const message of [
+  'Evaluation failed: waitForFunction failed: frame got detached.',
+  'Evaluation failed: Waiting failed: Frame detached'
+]) {
+  test(`a quoted wait failure stays an evaluation failure: ${message}`, t => {
+    t.is(errors.ensureError(new Error(message)).code, 'EINVALEVAL')
+  })
+}
+
+test('a selector naming a detached frame is not a gone page', t => {
+  t.false(errors.isPageGone(new Error('Element `waiting failed: frame detached` was not visible')))
+})
+
+test('contextDisconnected from a wait started on a closed page', t => {
+  const error = errors.ensureError(new Error('Waiting failed: Frame detached'))
+
+  t.is(error.code, 'EBRWSRCONTEXTCONNRESET')
+})
+
+test('isPageGone', t => {
+  t.true(errors.isPageGone(new Error('Connection closed.')))
+  t.true(errors.isPageGone(new Error('Waiting failed: Frame detached')))
+  t.false(errors.isPageGone(new Error('Waiting failed: 500ms exceeded')))
+})
+
 test('isContextDestroyed', t => {
   t.true(
     errors.isContextDestroyed({

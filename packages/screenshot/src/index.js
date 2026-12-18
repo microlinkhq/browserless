@@ -1,6 +1,7 @@
 'use strict'
 
 const debug = require('debug-logfmt')('browserless:screenshot')
+const { isPageGone } = require('@browserless/errors')
 const createGoto = require('@browserless/goto')
 const fs = require('node:fs/promises')
 const path = require('node:path')
@@ -122,6 +123,12 @@ const readElementClip = async (page, element) => {
   } finally {
     await handle.dispose()
   }
+}
+
+const findPageGone = error => {
+  let cause = error
+  while (cause && !isPageGone(cause)) cause = cause.cause
+  return cause
 }
 
 const waitForElement = async (page, element, captureOpts) => {
@@ -727,6 +734,9 @@ const createPrepare = goto => {
       element && !fullPage ? run(elementTask) : undefined,
       ...tasks.map(run)
     ])
+
+    const pageGone = findPageGone(elementWait?.reason)
+    if (pageGone) throw pageGone
 
     if (captureOpts.clip === null) {
       throw new Error(`Element \`${element}\` detached before its clip could be read`)
