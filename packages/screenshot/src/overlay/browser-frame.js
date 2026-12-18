@@ -55,6 +55,8 @@ const ADDRESS_TEXT = {
 const ELLIPSIS = '\u2026'
 const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
 const SVG_SIDE_LIMIT = 32767
+const MAX_LABEL_LENGTH = 2048
+const LAYOUT_END = { text: ' \u2588', fill: '#ff0000' }
 const C1_CONTROLS = { first: '\u007F', last: '\u009F' }
 const XML_ENTITIES = { '&': '&amp;', '<': '&lt;', '>': '&gt;' }
 const XML_NONCHARACTERS = new Set(['\uFFFE', '\uFFFF'])
@@ -119,10 +121,11 @@ const isDrawnChar = char => char >= ' ' && !isC1Control(char) && !XML_NONCHARACT
 
 const drawnText = url => Array.from(url.replaceAll('\t', ' ')).filter(isDrawnChar).join('').trim()
 
+const textMarkup = (attributes, fill, content) =>
+  `<text ${attributes} font-family="${ADDRESS_TEXT.fontFamily}" font-size="${ADDRESS_TEXT.fontSize}" fill="${fill}">${content}</text>`
+
 const textElement = (attributes, text, colors) =>
-  `<text ${attributes} font-family="${ADDRESS_TEXT.fontFamily}" font-size="${
-    ADDRESS_TEXT.fontSize
-  }" fill="${colors.text}">${escapeXml(text)}</text>`
+  textMarkup(attributes, colors.text, escapeXml(text))
 
 const NO_INK = { width: 0, left: 0 }
 
@@ -130,40 +133,43 @@ const measureMargin = unit => Math.ceil(ADDRESS_TEXT.fontSize * unit)
 
 const measureInk = async (text, room, unit) => {
   const margin = measureMargin(unit)
-  const width = Math.ceil(room * unit) + margin * 2
+  const width = Math.ceil(room * unit) + margin * 3
   const height = Math.ceil(ADDRESS_TEXT.fontSize * 2 * unit)
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><g transform="translate(${margin} 0) scale(${unit})">${textElement(
+  const layoutEnd = `<tspan fill="${LAYOUT_END.fill}">${LAYOUT_END.text}</tspan>`
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><g transform="translate(${margin} 0) scale(${unit})">${textMarkup(
     `x="0" y="${ADDRESS_TEXT.fontSize * 1.5}"`,
-    text,
-    THEMES.light
+    '#000000',
+    escapeXml(text) + layoutEnd
   )}</g></svg>`
-  const { data } = await sharp(Buffer.from(svg))
-    .extractChannel('alpha')
-    .raw()
-    .toBuffer({ resolveWithObject: true })
+  const { data, info } = await sharp(Buffer.from(svg)).raw().toBuffer({ resolveWithObject: true })
   let first = width
   let last = -1
-  data.forEach((alpha, index) => {
-    if (alpha === 0) return
-    const x = index % width
+  let endsInside = false
+  for (let index = 0; index < data.length; index += info.channels) {
+    if (data[index + 3] === 0) continue
+    if (data[index] > 0) {
+      endsInside = true
+      continue
+    }
+    const x = (index / info.channels) % width
     if (x < first) first = x
     if (x > last) last = x
-  })
+  }
+  if (!endsInside) return
   if (last < 0) return NO_INK
   return { width: (last - first + 1) / unit, left: (first - margin) / unit }
 }
 
-const fitText = async (text, room, unit) => {
+const fitText = async ({ graphemes, complete }, room, unit) => {
   const fitting = async candidate => {
     const ink = await measureInk(candidate, room, unit)
-    return ink.width <= room ? { text: candidate, ink } : undefined
+    return ink && ink.width <= room ? { text: candidate, ink } : undefined
   }
-  const whole = await fitting(text)
+  const whole = complete && (await fitting(graphemes.join('')))
   if (whole) return whole
-  const graphemes = Array.from(GRAPHEMES.segment(text), ({ segment }) => segment)
   let best
   let kept = 0
-  let tooMany = graphemes.length
+  let tooMany = complete ? graphemes.length : graphemes.length + 1
   while (tooMany - kept > 1) {
     const count = Math.min(Math.max(kept * 2, 1), Math.floor((kept + tooMany) / 2))
     const fitted = await fitting(graphemes.slice(0, count).join('') + ELLIPSIS)
@@ -173,17 +179,26 @@ const fitText = async (text, room, unit) => {
   return best
 }
 
+const labelGraphemes = url => {
+  const text = drawnText(url.slice(0, MAX_LABEL_LENGTH))
+  const graphemes = Array.from(GRAPHEMES.segment(text), ({ segment }) => segment)
+  const complete = url.length <= MAX_LABEL_LENGTH
+  if (!complete) graphemes.pop()
+  return { graphemes, complete }
+}
+
 const centeredOrigin = (box, ink, unit) =>
   Math.round((box.x + (box.width - ink.width) / 2 - ink.left) * unit) / unit - box.x
 
 const addressLabel = async (url, box, unit) => {
-  const text = typeof url === 'string' ? drawnText(url) : ''
+  if (typeof url !== 'string') return
+  const label = labelGraphemes(url)
   const room = Math.min(
     box.width - ADDRESS_TEXT.padding * 2,
-    (SVG_SIDE_LIMIT - measureMargin(unit) * 2) / unit
+    (SVG_SIDE_LIMIT - measureMargin(unit) * 3) / unit
   )
-  if (!text || room <= 0) return
-  const fitted = await fitText(text, room, unit)
+  if (label.graphemes.length === 0 || room <= 0) return
+  const fitted = await fitText(label, room, unit)
   return fitted && { text: fitted.text, x: centeredOrigin(box, fitted.ink, unit) }
 }
 

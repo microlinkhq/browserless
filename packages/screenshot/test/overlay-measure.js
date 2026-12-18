@@ -8,7 +8,8 @@ const sharp = require(sharpPath)
 const measuredTexts = []
 require.cache[sharpPath].exports = new Proxy(sharp, {
   apply: (target, self, args) => {
-    measuredTexts.push(/<text[^>]*>(.*)<\/text>/.exec(args[0].toString())[1])
+    const [, text] = /<text[^>]*>(.*?)<tspan/.exec(args[0].toString())
+    measuredTexts.push(text)
     return Reflect.apply(target, self, args)
   }
 })
@@ -35,10 +36,18 @@ test('a missing or blank url is not measured', async t => {
   }
 })
 
+const sum = lengths => lengths.reduce((total, length) => total + length, 0)
+
 test('measuring a long url lays out little more than the text that fits', async t => {
-  const { label, measured } = await measure('W'.repeat(5000))
+  const { label, measured } = await measure('W'.repeat(1500))
   const [whole, ...probes] = measured
-  t.is(whole, 5000)
-  const probed = probes.reduce((sum, length) => sum + length, 0)
-  t.true(probed < 20 * Array.from(label).length, `${probed} characters probed`)
+  t.is(whole, 1500)
+  t.true(sum(probes) < 20 * Array.from(label).length, `${sum(probes)} characters probed`)
+})
+
+test('a url past 2048 characters is never laid out whole', async t => {
+  const { label, measured } = await measure('W'.repeat(100000))
+  t.true(label.endsWith('\u2026'))
+  t.true(Math.max(...measured) <= 2049, `${Math.max(...measured)} characters measured`)
+  t.true(sum(measured) < 20 * Array.from(label).length, `${sum(measured)} characters measured`)
 })

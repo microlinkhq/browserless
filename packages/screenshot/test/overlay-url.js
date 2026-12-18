@@ -208,6 +208,22 @@ test('the label ink is centered, even for a glyph that reaches left of its origi
   }
 })
 
+test('text hidden past invisible wide characters still ends with an ellipsis', async t => {
+  const gapped = 'a' + '\u2003'.repeat(42) + 'b'
+  t.true((await browserFrame.addressLabel(gapped, ADDRESS_BAR, 1)).text.endsWith('\u2026'))
+  const spaced = 'a' + '\u2003'.repeat(30) + 'b'
+  t.is((await browserFrame.addressLabel(spaced, ADDRESS_BAR, 1)).text, spaced)
+})
+
+test('a url past 2048 characters is cut there with an ellipsis, between whole graphemes', async t => {
+  const wide = { x: 0, width: 20000 }
+  const { text } = await browserFrame.addressLabel('i'.repeat(3000), wide, 1)
+  t.is(text, 'i'.repeat(2047) + '\u2026')
+  const atCap = await browserFrame.addressLabel('i'.repeat(2047) + FAMILY, wide, 1)
+  t.is(atCap.text, 'i'.repeat(2047) + '\u2026')
+  t.is((await browserFrame.addressLabel('i'.repeat(2048), wide, 1)).text, 'i'.repeat(2048))
+})
+
 test('a long url is cut between whole graphemes', async t => {
   const { text: label } = await browserFrame.addressLabel(FAMILY.repeat(200), ADDRESS_BAR, 1)
   t.true(label.endsWith(FAMILY + '\u2026'))
