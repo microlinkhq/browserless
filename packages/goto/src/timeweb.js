@@ -206,9 +206,12 @@ const ANIMATION_REPLAY = `animation.finish = endAnimation;
     if (ended) animation._timeweb_oldCurrentTime = 0;
   }
 
+  var followedEffects = new WeakSet();
+
   function followEffectTiming() {
     var effect = animation.effect;
-    if (!effect) return;
+    if (!effect || followedEffects.has(effect)) return;
+    followedEffects.add(effect);
     var updateTiming = effect.updateTiming;
     effect.updateTiming = function () {
       var args = arguments;

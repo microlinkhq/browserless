@@ -2438,6 +2438,17 @@ for (const [name, on, call] of [
   })
 }
 
+test('an animation handed the same effect many times still takes a new timing', async t => {
+  const { state } = await replayInChrome(
+    t,
+    `${onceFinished(
+      'try { for (let index = 0; index < 20000; index++) animation.effect = animation.effect; animation.effect.updateTiming({ duration: 800 }) } catch (error) { window.thrown = error.message }'
+    )}
+    window.heldTime = () => window.thrown ?? 'nothing'`
+  )
+  t.is(state.heldTime, 'nothing')
+})
+
 for (const [name, script] of [
   [
     'finished',
