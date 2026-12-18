@@ -68,16 +68,22 @@ const FRAME_GONE_MESSAGES = [
   'execution context was destroyed',
   'execution context is not available in detached frame',
   'frame was detached',
-  'waitforfunction failed: frame got detached',
-  'waiting failed: frame detached',
   'attempted to use detached frame',
   'not attached to an active page',
   'cannot find context with specified id'
 ]
 
+const DETACHED_WAIT_PREFIXES = [
+  'waitforfunction failed: frame got detached',
+  'waiting failed: frame detached'
+]
+
 const isFrameGone = rawError => {
   const errorMessage = getErrorMessage(rawError).toLowerCase()
-  return FRAME_GONE_MESSAGES.some(message => errorMessage.includes(message))
+  return (
+    FRAME_GONE_MESSAGES.some(message => errorMessage.includes(message)) ||
+    DETACHED_WAIT_PREFIXES.some(prefix => errorMessage.startsWith(prefix))
+  )
 }
 
 // Whether the page was not in a usable state for the operation: its frame is

@@ -173,6 +173,19 @@ test('a page exception naming a detached frame stays an evaluation failure', t =
   t.is(error.code, 'EINVALEVAL')
 })
 
+for (const message of [
+  'Evaluation failed: waitForFunction failed: frame got detached.',
+  'Evaluation failed: Waiting failed: Frame detached'
+]) {
+  test(`a quoted wait failure stays an evaluation failure: ${message}`, t => {
+    t.is(errors.ensureError(new Error(message)).code, 'EINVALEVAL')
+  })
+}
+
+test('a selector naming a detached frame is not a gone page', t => {
+  t.false(errors.isPageGone(new Error('Element `waiting failed: frame detached` was not visible')))
+})
+
 test('contextDisconnected from a wait started on a closed page', t => {
   const error = errors.ensureError(new Error('Waiting failed: Frame detached'))
 
