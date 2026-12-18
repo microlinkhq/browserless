@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [17.0.3](https://github.com/microlinkhq/browserless/compare/v17.0.2...v17.0.3) (2026-12-18)
+
+### Bug Fixes
+
+* **screenshot:** draw the overlay frame as svg sized to the capture ([#1146](https://github.com/microlinkhq/browserless/issues/1146)) ([2b1df30](https://github.com/microlinkhq/browserless/commit/2b1df30fa5fe98239669d14a7ed98449add15b07)), closes [#1145](https://github.com/microlinkhq/browserless/issues/1145)
+
 ## [17.0.2](https://github.com/microlinkhq/browserless/compare/v17.0.1...v17.0.2) (2026-12-17)
 
 **Note:** Version bump only for package @browserless/screenshot
