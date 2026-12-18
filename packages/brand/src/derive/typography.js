@@ -62,11 +62,31 @@ const splitStack = stack =>
 
 const isSystemStack = families => SYSTEM_FAMILIES.has((families[0] || '').toLowerCase())
 
-const renderedFamily = (stack, { loaded, declared }) => {
+const loadedMatch = (families, { loaded, declared }) => {
+  const face = families.find(family => loaded.has(family.toLowerCase()))
+  return (
+    face && {
+      face: face.toLowerCase(),
+      spelling: families.find(family => isSameFace(family, face, declared))
+    }
+  )
+}
+
+const spellingsByFace = (stacks, fontSet) => {
+  const spellings = new Map()
+  for (const [stack] of stacks) {
+    const match = loadedMatch(splitStack(stack), fontSet)
+    if (match && !spellings.has(match.face)) spellings.set(match.face, match.spelling)
+  }
+  return spellings
+}
+
+const renderedFamily = (stack, fontSet) => {
+  const { declared, spellings } = fontSet
   const families = splitStack(stack)
   if (isSystemStack(families)) return 'system-ui'
-  const face = families.find(family => loaded.has(family.toLowerCase()))
-  if (face) return families.find(family => isSameFace(family, face, declared))
+  const match = loadedMatch(families, fontSet)
+  if (match) return spellings.get(match.face) ?? match.spelling
   return families.find(family => !declared.has(family.toLowerCase())) ?? null
 }
 
@@ -297,6 +317,7 @@ module.exports = (untrusted, { fontFaces = [] } = {}) => {
     loaded: lowerCased(typefaces.filter(face => face.loaded).map(face => cleanFamily(face.family))),
     declared: lowerCased(raw.fonts.map(face => cleanFamily(face.family)))
   }
+  fontSet.spellings = spellingsByFace(raw.families, fontSet)
   const scale = toScale(raw, fontSet)
   return { fonts: toFonts(raw, scale, fontSet, fontFaces), scale }
 }

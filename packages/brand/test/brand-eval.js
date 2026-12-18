@@ -279,3 +279,13 @@ test('own text with only a sliver on screen is not the headline', async t => {
   )
   t.is(scale.h1, null)
 })
+
+test('gradient text clipped by one of several background layers is read', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      `<div style="font:64px Display;background:linear-gradient(90deg,#f00,#00f),linear-gradient(#000,#000);-webkit-background-clip:text,border-box;background-clip:text,border-box;${unfilled}">Layered gradient headline</div>`
+    )
+  )
+  t.is(scale.h1?.size, 64)
+})

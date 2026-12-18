@@ -218,10 +218,13 @@ module.exports = (
     !isSeeThrough(backgroundColor) ||
     (backgroundImage !== 'none' && !isSeeThroughImage(backgroundImage))
 
+  const clipsToText = ({ backgroundClip }) =>
+    backgroundClip.split(',').some(layer => layer.trim() === 'text')
+
   const paintsClippedText = element => {
     for (let node = element; node; node = parentOf(node)) {
       const style = settledStyle(node)
-      if (!isBoxless(style) && style.backgroundClip === 'text' && paintsBackground(style)) {
+      if (!isBoxless(style) && clipsToText(style) && paintsBackground(style)) {
         return true
       }
     }

@@ -528,3 +528,29 @@ test('a stack spelling in another letter case takes the loaded declared face', t
   )
   t.is(scale.body.font, 'brand')
 })
+
+test('a family spelled two ways counts its text once, under one name', t => {
+  const stacks = [
+    ['Arial', 9700],
+    ['Brand-Sans, Brand Sans, sans-serif', 150],
+    ['Brand Sans, sans-serif', 150]
+  ]
+  const { fonts, scale } = deriveTypography(
+    raw({
+      textStyles: [
+        [style({ family: 'Arial' }), 9700],
+        [style({ family: 'Brand Sans, sans-serif', size: 14 }), 150]
+      ],
+      families: stacks,
+      fonts: [
+        { family: 'Brand Sans', weight: '400', style: 'normal', unicodeRange: '', loaded: true }
+      ]
+    })
+  )
+  t.deepEqual(
+    fonts.map(({ family }) => family),
+    ['Arial', 'Brand-Sans']
+  )
+  t.is(scale.small, null)
+  t.is(scale.body.font, 'Arial')
+})
