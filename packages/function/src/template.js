@@ -1,6 +1,6 @@
 'use strict'
 
-const { receiveProtocolName } = require('./protocol-error')
+const { receiveProtocolNames } = require('./protocol-error')
 const walk = require('acorn-walk')
 const acorn = require('acorn')
 
@@ -239,15 +239,15 @@ const exposedHost = (hostPage, extendPage) => {
   return Object.keys(host).length ? host : undefined
 }
 
-const applyHostPage = (hostPage, extendPage) => {
-  const names = Object.keys(exposedHost(hostPage, extendPage) || {})
-  if (!names.length) return ''
-  const methods = names.map(name => {
-    const key = JSON.stringify(name)
-    return `page[${key}] = (...args) => receiveProtocolName(globalThis.__isolated_host(${key}, args))`
-  })
-  return [`const receiveProtocolName = ${receiveProtocolName}`, ...methods].join('\n      ')
-}
+const applyHostPage = (hostPage, extendPage) =>
+  Object.keys(exposedHost(hostPage, extendPage) || {})
+    .map(
+      name =>
+        `page[${JSON.stringify(name)}] = (...args) => globalThis.__isolated_host(${JSON.stringify(
+          name
+        )}, args)`
+    )
+    .join('\n      ')
 
 // _response is a plain JSON object serialized via isolated-function;
 // wrap each value as a method to match Puppeteer's HTTPResponse API.
@@ -336,17 +336,21 @@ const template = (code, usesPageOrOpts) => {
   const extensions = [applyHostPage(hostPage, extendPage), applyExtendPage(extendPage)]
     .filter(Boolean)
     .join('\n      ')
+  const prelude = exposedHost(hostPage, extendPage)
+    ? `${withResponse}
+    ;(${receiveProtocolNames})()`
+    : withResponse
 
   if (!usesPage) {
     return `async (url, _, opts) => {
-    ${withResponse}
+    ${prelude}
     return (${code})(toInput({ response }))
   }`
   }
 
   if (!withBrowser) {
     return `async (url, _, opts) => {
-    ${withResponse}
+    ${prelude}
     const page = {}
     ${extensions}
     return (${code})(toInput({ page, response }))
@@ -355,7 +359,7 @@ const template = (code, usesPageOrOpts) => {
 
   return `
     async (url, browserWSEndpoint, opts) => {
-      ${withResponse}
+      ${prelude}
       const timed = globalThis.__isolated_time
       const puppeteer = await timed('require', () => require('@cloudflare/puppeteer'))
       const browser = await timed('connect', () => puppeteer.connect({ browserWSEndpoint }))

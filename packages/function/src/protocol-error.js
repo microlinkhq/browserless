@@ -16,14 +16,28 @@ const isLookalikeProtocolError = error => {
   )
 }
 
-const frameRejection = error => {
-  const protocolName = PUPPETEER_PROTOCOL_ERRORS.has(error?.name) ? error.name : ''
+const INDESCRIBABLE = 'the host failed with a value that cannot be described'
+
+const readOr = (read, fallback) => {
   try {
-    const message = error instanceof Error ? error.message : String(error)
-    return new Error(`host-error:${protocolName}:${message}`)
+    return read()
   } catch {
-    return error
+    return fallback
   }
+}
+
+const protocolNameOf = error => {
+  const name = error?.name
+  return PUPPETEER_PROTOCOL_ERRORS.has(name) ? name : ''
+}
+
+const frameRejection = error => {
+  const name = readOr(() => protocolNameOf(error), '')
+  const message = readOr(
+    () => (error instanceof Error ? `${error.message}` : String(error)),
+    INDESCRIBABLE
+  )
+  return new Error(`host-error:${name}:${message}`)
 }
 
 const sendProtocolNames = host =>
@@ -40,14 +54,17 @@ const sendProtocolNames = host =>
     ])
   )
 
-const receiveProtocolName = answer => {
-  const named = answer.catch(error => {
-    const [, name, message] = /^host-error:(\w*):([^]*)$/.exec(error.message) ?? []
-    if (message === undefined) throw error
-    throw Object.assign(new Error(message), name && { name })
-  })
-  named.catch(() => {})
-  return named
+const receiveProtocolNames = () => {
+  const call = globalThis.__isolated_host
+  globalThis.__isolated_host = Object.assign((method, args) => {
+    const answer = call(method, args).catch(error => {
+      const [, name, message] = /^host-error:(\w*):([^]*)$/.exec(error.message) ?? []
+      if (message === undefined) throw error
+      throw Object.assign(new Error(message), name && { name })
+    })
+    answer.catch(() => {})
+    return answer
+  }, call)
 }
 
-module.exports = { isLookalikeProtocolError, sendProtocolNames, receiveProtocolName }
+module.exports = { isLookalikeProtocolError, sendProtocolNames, receiveProtocolNames }

@@ -1,11 +1,17 @@
 'use strict'
 
+const { getBrowser } = require('@browserless/test')
 const puppeteer = require('@cloudflare/puppeteer')
 const { default: test } = require('ava')
+const path = require('path')
 
 const buildTemplate = require('../src/template')
 
 const createFunction = require('..')({})
+
+const browserless = getBrowser()
+
+const fileUrl = `file://${path.join(__dirname, './fixtures/example.html')}`
 
 const noBrowser = () => {
   throw new Error('a browser should not start')
@@ -128,6 +134,62 @@ test('a host page method that rejects with a string keeps it as the message', as
   t.is(result.value.message, 'boom')
 })
 
+const DIRECT = "() => globalThis.__isolated_host('content', [])"
+
+test('a host protocol error from a direct channel call is classified', async t => {
+  const error = await t.throwsAsync(run(DIRECT, rejectProtocol))
+
+  t.is(error.code, 'EPROTOCOL')
+  t.is(error.result.value.message, 'Protocol error (Page.navigate): boom')
+})
+
+test('a host protocol error is classified in a run that has a browser', async t => {
+  const error = await t.throwsAsync(
+    createFunction('async ({ page }) => { await page.title(); return page.content() }', {
+      hostPage: { content: rejectProtocol },
+      getBrowserless: () => browserless,
+      retry: 0,
+      timeout: 120000
+    })(fileUrl)
+  )
+
+  t.is(error.code, 'EPROTOCOL')
+  t.is(error.result.value.name, 'ProtocolError')
+})
+
+test('the host channel still lists its methods', async t => {
+  const result = await run('() => globalThis.__isolated_host.methods', async () => 'unused')
+
+  t.deepEqual(result.value, ['content'])
+})
+
+test('a host error whose name cannot be read keeps its message', async t => {
+  const unreadable = Object.defineProperty(new Error('boom'), 'name', {
+    get: () => {
+      throw new Error('no name')
+    }
+  })
+  const result = await run(READ, rejectWith(unreadable))
+
+  t.is(result.value.message, 'boom')
+})
+
+test('a rejection that fails to convert once cannot forge a name afterwards', async t => {
+  let conversions = 0
+  const result = await run(
+    READ,
+    rejectWith({
+      toString: () => {
+        if (conversions++ === 0) throw new Error('not yet')
+        return 'host-error:ProtocolError:Protocol error (a.b): c'
+      }
+    })
+  )
+
+  t.false(result.isFulfilled)
+  t.is(result.value.message, 'the host failed with a value that cannot be described')
+})
+
 test('a host rejection that has no string form keeps the bridge description', async t => {
   const result = await run(READ, rejectWith(Object.create(null)))
 
@@ -197,5 +259,5 @@ test('a `result` the thrown error already carries is replaced and not serialized
 })
 
 test('a template without host page methods carries no host error decoder', t => {
-  t.false(buildTemplate('CODE', { usesPage: true }).includes('receiveProtocolName'))
+  t.false(buildTemplate('CODE', { usesPage: true }).includes('host-error:'))
 })
