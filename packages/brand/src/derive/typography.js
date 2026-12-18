@@ -3,6 +3,7 @@
 const { MAX_FAMILY_LENGTH, MAX_FONT_FACES, MAX_STYLESHEET_FACES } = require('../limits')
 
 const MIN_STYLE_CHARACTERS = 200
+const MIN_BODY_SIZE = 12
 const MIN_FAMILY_SHARE = 0.02
 const DISPLAY_MIN_CHARACTERS = 20
 const WEIGHT_KEYWORDS = { normal: 400, bold: 700 }
@@ -40,6 +41,8 @@ const cleanFamily = name => unhash(unquote(name).replace(BUILDER_PREFIX, ''))
 
 const MAX_STACK_NAMES = 16
 
+const squash = family => family.toLowerCase().replace(/[\s_-]/g, '')
+
 const splitStack = stack =>
   stack
     .split(',', MAX_STACK_NAMES)
@@ -52,11 +55,9 @@ const isSystemStack = families => SYSTEM_FAMILIES.has((families[0] || '').toLowe
 const renderedFamily = (stack, { loaded, declared }) => {
   const families = splitStack(stack)
   if (isSystemStack(families)) return 'system-ui'
-  return (
-    families.find(family => loaded.has(family)) ??
-    families.find(family => !declared.has(family)) ??
-    null
-  )
+  const face = families.find(family => loaded.has(family))
+  if (face) return families.find(family => squash(family) === squash(face))
+  return families.find(family => !declared.has(family)) ?? null
 }
 
 const toScaleEntry = (style, fontSet) =>
@@ -73,9 +74,23 @@ const mostUsed = (textStyles, predicate) =>
     ([style, characters]) => characters >= MIN_STYLE_CHARACTERS && predicate(style)
   )?.[0] ?? null
 
-const toScale = ({ textStyles, headings, code }, fontSet) => {
-  const body = textStyles[0]?.[0] ?? null
-  const { H1: h1, H2: h2, H3: h3, H4: h4 } = headings
+const pickBody = (textStyles, linkStyles) => {
+  const dominant = textStyles[0]?.[0] ?? null
+  if (!dominant || dominant.size >= MIN_BODY_SIZE) return dominant
+  const linked = new Map(
+    linkStyles.map(([style, characters]) => [JSON.stringify(style), characters])
+  )
+  const prose = textStyles
+    .filter(([style]) => style.size >= MIN_BODY_SIZE)
+    .map(([style, characters]) => [style, characters - (linked.get(JSON.stringify(style)) ?? 0)])
+    .sort(([, a], [, b]) => b - a)
+  return mostUsed(prose, () => true) ?? dominant
+}
+
+const toScale = ({ textStyles, linkStyles = [], headings, headline, code }, fontSet) => {
+  const body = pickBody(textStyles, linkStyles)
+  const { H2: h2, H3: h3, H4: h4 } = headings
+  const h1 = headings.H1 ?? (body && headline?.size > body.size ? headline : null)
   const leadCeiling = (h3 ?? h2 ?? h1)?.size ?? Infinity
   const pick = predicate => (body ? mostUsed(textStyles, predicate) : null)
   const display = h1
@@ -165,7 +180,7 @@ const facesByFamily = fontFaces => {
   const grouped = new Map()
   for (const face of fontFaces.slice(0, MAX_STYLESHEET_FACES)) {
     if (face.family.length > MAX_FAMILY_LENGTH) continue
-    const key = cleanFamily(face.family).toLowerCase()
+    const key = squash(cleanFamily(face.family))
     if (!grouped.has(key)) grouped.set(key, [])
     grouped.get(key).push(face)
   }
@@ -193,12 +208,15 @@ const toFonts = (raw, scale, fontSet, fontFaces) => {
     )
     .sort((a, b) => b[1].characters - a[1].characters)
     .map(([family, { stack }]) => {
-      const faces = raw.fonts.filter(face => face.loaded && cleanFamily(face.family) === family)
-      const files = pickFiles(stylesheetFaces.get(family.toLowerCase()) ?? [])
+      const name = squash(family)
+      const faces = raw.fonts.filter(
+        face => face.loaded && squash(cleanFamily(face.family)) === name
+      )
+      const files = pickFiles(stylesheetFaces.get(name) ?? [])
       return {
         family,
         role: fontRole(stack, family === scale.code?.font, bodyFamilies.has(family)),
-        fallbacks: splitStack(stack).filter(name => name !== family),
+        fallbacks: splitStack(stack).filter(fallback => squash(fallback) !== name),
         ...fontWeights(faces, usedWeights(family)),
         source: family === 'system-ui' ? 'system' : fontSource(files, faces),
         files
@@ -224,6 +242,8 @@ const withCappedFamilies = raw => ({
   ...raw,
   families: mergeCapped(raw.families.map(([family, weight]) => [capFamily(family), weight])),
   textStyles: raw.textStyles.map(([style, weight]) => [capStyle(style), weight]),
+  linkStyles: (raw.linkStyles ?? []).map(([style, weight]) => [capStyle(style), weight]),
+  headline: capStyle(raw.headline),
   headings: Object.fromEntries(
     Object.entries(raw.headings).map(([tag, style]) => [tag, capStyle(style)])
   ),

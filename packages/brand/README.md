@@ -32,6 +32,8 @@ npm install @browserless/brand --save
 | `layout` | `spacing` (base and scale), `radius`, `shadows`, `maxWidth`, `breakpoints`, `motion` |
 | `components` | `button.primary` / `button.secondary`, `link`, `input`, `card`, `nav`, with forced `hover` and `focus` states |
 
+In `typography.scale`, each heading takes the style of the text it paints. A page with no visible `h1` reports its largest headline as `h1`, when that headline is bigger than `body`. `body` is the style that covers the most text; when that style is under 12px, links are left out of the count so a wall of tiny links does not win.
+
 Sizes are numbers in px, colors are uppercase hex (8 digits when there is alpha), and a value the page does not show is `null`.
 
 ### How it works

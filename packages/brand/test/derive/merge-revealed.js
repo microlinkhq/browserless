@@ -95,3 +95,11 @@ test('tally keys with the same weight keep plain string order', t => {
     ['a b', 1]
   ])
 })
+
+test('the larger headline of the page and its revealed content is kept', t => {
+  const merged = mergeRevealed(
+    { headline: { size: 20 }, headings: {} },
+    { headline: { size: 64 }, headings: {} }
+  )
+  t.is(merged.headline.size, 64)
+})

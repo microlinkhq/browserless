@@ -425,3 +425,47 @@ test('a font stack past the length cap is cut at its last whole family', t => {
   t.is(fonts[0].family, 'A'.repeat(10))
   t.deepEqual(fonts[0].fallbacks, [])
 })
+
+test('a tiny dominant style stays the body when no other style has enough text', t => {
+  const tiny = style({ size: 10 })
+  const { scale } = deriveTypography(
+    raw({
+      textStyles: [
+        [tiny, 4000],
+        [style({ size: 16 }), 150]
+      ],
+      linkStyles: [[tiny, 4000]]
+    })
+  )
+  t.is(scale.body.size, 10)
+})
+
+test('a readable dominant style stays the body even when all of it is linked', t => {
+  const linked = style({ size: 14 })
+  const { scale } = deriveTypography(
+    raw({
+      textStyles: [
+        [linked, 4000],
+        [style({ size: 18 }), 500]
+      ],
+      linkStyles: [[linked, 4000]]
+    })
+  )
+  t.is(scale.body.size, 14)
+})
+
+test('h1 is the h1 element even when a larger headline exists', t => {
+  const { scale } = deriveTypography(
+    raw({
+      textStyles: [[style(), 900]],
+      headings: { H1: style({ size: 32 }) },
+      headline: style({ size: 80 })
+    })
+  )
+  t.is(scale.h1.size, 32)
+})
+
+test('a page whose largest text is its body text has no h1', t => {
+  const { scale } = deriveTypography(raw({ textStyles: [[style(), 900]], headline: style() }))
+  t.is(scale.h1, null)
+})

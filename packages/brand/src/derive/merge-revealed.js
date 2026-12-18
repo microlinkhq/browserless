@@ -12,7 +12,8 @@ const TALLIES = [
   'spacing',
   'maxWidths',
   'families',
-  'textStyles'
+  'textStyles',
+  'linkStyles'
 ]
 const FIRST_FOUND = ['code', 'link', 'input', 'nav']
 
@@ -48,6 +49,7 @@ const mergeCounted = (page, revealed, order) => {
   return [...merged.values()].sort(order).slice(0, MAX_TALLY_ENTRIES)
 }
 
+const larger = (a, b) => ((b?.size ?? 0) > (a?.size ?? 0) ? b : a ?? null)
 const byCountThenTop = (a, b) => b.count - a.count || a.top - b.top
 const byCount = (a, b) => b.count - a.count
 
@@ -57,6 +59,7 @@ const mergeRevealed = (raw, revealed) => {
   for (const name of TALLIES) merged[name] = mergeTally(raw[name] ?? [], revealed[name] ?? [])
   for (const name of FIRST_FOUND) merged[name] = raw[name] ?? revealed[name] ?? null
   merged.headings = { ...revealed.headings, ...raw.headings }
+  merged.headline = larger(raw.headline, revealed.headline)
   merged.controls = mergeCounted(raw.controls ?? [], revealed.controls ?? [], byCountThenTop)
   merged.cards = mergeCounted(raw.cards ?? [], revealed.cards ?? [], byCount)
   return merged

@@ -200,6 +200,32 @@ module.exports = (
     return false
   }
 
+  const HEADING_TAGS = /^H[1-4]$/
+  const WORD_CHARACTER = /[\p{L}\p{N}]/gu
+  const MIN_HEADLINE_CHARACTERS = 3
+
+  const paintsClippedText = element => {
+    for (let node = element; node; node = parentOf(node)) {
+      const style = window.getComputedStyle(node)
+      if (style.backgroundClip !== 'text') continue
+      return style.backgroundImage !== 'none' || toHex(style.backgroundColor) !== null
+    }
+    return false
+  }
+
+  const wordCharacters = element =>
+    ownTextNodes(element).reduce(
+      (total, node) => total + (node.textContent.match(WORD_CHARACTER)?.length ?? 0),
+      0
+    )
+
+  const headingOf = element => {
+    for (let node = element; node; node = parentOf(node)) {
+      if (HEADING_TAGS.test(node.tagName)) return node
+    }
+    return null
+  }
+
   const tally = () => new Map()
   const add = (map, key, weight = 1) => {
     if (key === null) return
@@ -546,9 +572,13 @@ module.exports = (
   const maxWidths = tally()
   const families = tally()
   const textStyles = tally()
+  const linkStyles = tally()
   const controls = new Map()
   const cards = new Map()
-  const headings = {}
+  const boxHeadings = {}
+  const textHeadings = {}
+  const headingElements = {}
+  let headline = null
   let code = null
   let link = null
   let input = null
@@ -721,15 +751,24 @@ module.exports = (
     recordCollapsed(node, { wiped: true })
   }
 
-  const headingAround = root => root.parentElement?.closest('h1, h2, h3, h4') ?? null
+  const claimsTag = heading => (headingElements[heading.tagName] ??= heading) === heading
 
-  const readHeadingAround = root => {
-    const heading = headingAround(root)
-    if (!heading || headings[heading.tagName]) return
-    const textual = textStyleOf(heading, settledStyle(heading))
-    if (textPaint(textual) && heading.textContent.trim()) {
-      headings[heading.tagName] = textStyle(heading, textual)
+  const readHeadingBox = (element, textual) => {
+    if (element.textContent.trim() && hasPaintedText(element) && claimsTag(element)) {
+      boxHeadings[element.tagName] ??= textStyle(element, textual)
     }
+  }
+
+  const readHeadingText = (element, textual) => {
+    const words = wordCharacters(element)
+    if (!words || !hasPaintedText(element)) return
+    const size = px(textual.fontSize)
+    const heading = headingOf(element)
+    if (heading && claimsTag(heading) && !(textHeadings[heading.tagName]?.size >= size)) {
+      textHeadings[heading.tagName] = textStyle(element, textual)
+    }
+    const isLargest = words >= MIN_HEADLINE_CHARACTERS && !(headline?.size >= size)
+    if (isLargest && !element.closest(CODE_SELECTOR)) headline = textStyle(element, textual)
   }
 
   const animationsAbove = root => {
@@ -804,7 +843,6 @@ module.exports = (
       forgetSeekedState()
       try {
         yield * walkRoot(root)
-        readHeadingAround(root)
       } finally {
         restoreAbove()
         restoreUnder()
@@ -853,26 +891,24 @@ module.exports = (
 
     const textual = textStyleOf(element, style)
     const glyphs = textPaint(textual)
-    const characters = readable && glyphs ? paintedTextLength(element) : 0
+    const inked = readable && (glyphs !== null || paintsClippedText(element))
+    const characters = inked ? paintedTextLength(element) : 0
     if (characters > 0 && !textReadAlready.has(element)) {
       const heading = /^H[1-6]$/.test(tag)
-      add(element.closest('a') ? linkTexts : texts, glyphs, characters * (heading ? 4 : 1))
+      const linked = element.closest('a') !== null
+      add(linked ? linkTexts : texts, glyphs, characters * (heading ? 4 : 1))
       add(families, capFamily(textual.fontFamily), characters)
       if (!heading && !element.closest(CODE_SELECTOR)) {
-        add(textStyles, JSON.stringify(textStyle(element, textual)), characters)
+        const key = JSON.stringify(textStyle(element, textual))
+        add(textStyles, key, characters)
+        if (linked) add(linkStyles, key, characters)
       }
       if (tag === 'A') add(links, glyphs)
     }
 
-    if (
-      readable &&
-      glyphs &&
-      /^H[1-4]$/.test(tag) &&
-      !headings[tag] &&
-      element.textContent.trim() &&
-      hasPaintedText(element)
-    ) {
-      headings[tag] = textStyle(element, textual)
+    if (inked) {
+      if (HEADING_TAGS.test(tag)) readHeadingBox(element, textual)
+      readHeadingText(element, textual)
     }
     if (
       readable &&
@@ -1070,6 +1106,8 @@ module.exports = (
   const controlList = [...controls.values()].sort((a, b) => b.count - a.count || a.top - b.top)
   const stateControls = controlList.slice(0, MAX_STATE_CANDIDATES)
 
+  const styleEntries = map => entries(map).map(([key, characters]) => [JSON.parse(key), characters])
+
   const walked = {
     texts: entries(texts),
     linkTexts: entries(linkTexts),
@@ -1080,8 +1118,10 @@ module.exports = (
     spacing: entries(spacing),
     maxWidths: entries(maxWidths),
     families: entries(families),
-    textStyles: entries(textStyles).map(([key, characters]) => [JSON.parse(key), characters]),
-    headings,
+    textStyles: styleEntries(textStyles),
+    linkStyles: styleEntries(linkStyles),
+    headings: { ...boxHeadings, ...textHeadings },
+    headline,
     code,
     controls: controlList.map(({ element, ...control }) => ({
       ...control,
