@@ -358,9 +358,20 @@ const viewportCapture = ({
   ...(optimizeForSpeed !== undefined ? { optimizeForSpeed } : {})
 })
 
+const screenshotType = path => {
+  const extension = path.slice(path.lastIndexOf('.') + 1).toLowerCase()
+  if (extension === 'png') return 'png'
+  if (extension === 'jpg' || extension === 'jpeg') return 'jpeg'
+  if (extension === 'webp') return 'webp'
+}
+
 const omitPath = opts => {
   if (!Object.prototype.hasOwnProperty.call(opts, 'path')) return opts
   const shot = { ...opts }
+  if (shot.type === undefined && typeof shot.path === 'string') {
+    const type = screenshotType(shot.path)
+    if (type !== undefined) shot.type = type
+  }
   delete shot.path
   return shot
 }
@@ -581,8 +592,15 @@ const createCapture = goto => {
       readyTimeout: READY_BUDGETS[readyBudget] ?? readyTimeout
     })
 
-  const output = (page, { expand = false, paint = false, take, budget = 'action' }, opts = {}) => {
-    const claim = opts.path ? claimOutputPath(opts.path) : null
+  const output = (
+    page,
+    { expand = false, paint = false, take, budget = 'action' },
+    opts = {},
+    inheritedClaim
+  ) => {
+    const claim =
+      inheritedClaim !== undefined ? inheritedClaim : opts.path ? claimOutputPath(opts.path) : null
+    const releaseClaim = inheritedClaim === undefined && claim !== null
     const run = captureWithNavigationRetry(
       async () => {
         if (expand) await pReflect(expandOverflow(page))
@@ -618,13 +636,13 @@ const createCapture = goto => {
       { page, goto, timeout: OUTPUT_BUDGETS[budget](opts.timeout) }
     )
     return Promise.resolve(run).finally(() => {
-      if (claim !== null) releaseOutputPath(opts.path, claim)
+      if (releaseClaim) releaseOutputPath(opts.path, claim)
     })
   }
 
-  const capture = (page, url, opts, { render, ...control }) =>
+  const capture = (page, url, opts, { render, claim, ...control }) =>
     dismissDialogs(page, async () =>
-      render(await prepare(page, url, opts, control), step => output(page, step, opts))
+      render(await prepare(page, url, opts, control), step => output(page, step, opts, claim))
     )
 
   capture.prepare = (page, url, opts, control) =>
@@ -650,6 +668,7 @@ const createScreenshot = ({ goto, ...gotoOpts }) => {
       } = {}
     ) => {
       if (opts.quality !== undefined && !isLossy(opts)) opts.quality = undefined
+      const claim = opts.path ? claimOutputPath(opts.path) : null
 
       let outputScale
       let outputUrl
@@ -682,14 +701,7 @@ const createScreenshot = ({ goto, ...gotoOpts }) => {
         const step = outputStep(prepared)
         const fromProbe = step === undefined
         const screenshot = fromProbe ? prepared.screenshot : await output(step)
-        if (fromProbe && opts.path) {
-          const claim = claimOutputPath(opts.path)
-          try {
-            await publishOutput(opts.path, screenshot, claim)
-          } finally {
-            releaseOutputPath(opts.path, claim)
-          }
-        }
+        if (fromProbe && claim !== null) await publishOutput(opts.path, screenshot, claim)
         const image =
           Object.keys(overlayOpts).length === 0
             ? screenshot
@@ -702,7 +714,16 @@ const createScreenshot = ({ goto, ...gotoOpts }) => {
         return encodeScreenshot(image, encoding)
       }
 
-      return capture(page, url, { ...opts, codeScheme, waitUntil, isPageReady }, { render })
+      try {
+        return await capture(
+          page,
+          url,
+          { ...opts, codeScheme, waitUntil, isPageReady },
+          { render, claim }
+        )
+      } finally {
+        if (claim !== null) releaseOutputPath(opts.path, claim)
+      }
     }
   }
 }

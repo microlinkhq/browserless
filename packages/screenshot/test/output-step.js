@@ -492,6 +492,72 @@ test('a capture writes its file without giving the path to the browser', async t
   t.deepEqual(await readFile(filepath), shot)
 })
 
+test('a path extension selects the screenshot type', async t => {
+  const { red } = await images()
+  for (const [extension, type] of [
+    ['png', 'png'],
+    ['jpg', 'jpeg'],
+    ['jpeg', 'jpeg'],
+    ['webp', 'webp']
+  ]) {
+    const seen = []
+    const page = createPage({
+      screenshot: async opts => {
+        seen.push(opts)
+        return red
+      }
+    })
+    const filepath = join(tmpdir(), `own-${process.pid}-type.${extension}`)
+    await createScreenshot({ goto: createGoto() })(page)('https://example.com', {
+      codeScheme: false,
+      path: filepath,
+      ...(type === 'png' ? {} : { quality: 80 })
+    })
+    t.is(seen[0].path, undefined)
+    t.is(seen[0].type, type)
+    if (type !== 'png') t.is(seen[0].quality, 80)
+  }
+})
+
+test('an older viewport capture does not replace a newer file', async t => {
+  const { red, green } = await images()
+  const filepath = join(tmpdir(), `own-${process.pid}-order.png`)
+  let releaseOlder
+  const olderGate = new Promise(resolve => {
+    releaseOlder = resolve
+  })
+  let olderStarted
+  const olderReady = new Promise(resolve => {
+    olderStarted = resolve
+  })
+  let first = true
+  const screenshot = async () => {
+    if (first) {
+      first = false
+      olderStarted()
+      await olderGate
+      return red
+    }
+    return green
+  }
+  const older = createScreenshot({ goto: createGoto() })(createPage({ screenshot }))(
+    'https://example.com',
+    { codeScheme: false, path: filepath }
+  )
+  await olderReady
+  await createScreenshot({ goto: createGoto() })(createPage({ screenshot }))(
+    'https://example.com',
+    {
+      codeScheme: false,
+      path: filepath
+    }
+  )
+  t.deepEqual(await readFile(filepath), green)
+  releaseOlder()
+  await older
+  t.deepEqual(await readFile(filepath), green)
+})
+
 test('a viewport capture writes its file without giving the path to the browser', async t => {
   const { red } = await images()
   const seen = []
