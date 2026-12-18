@@ -172,7 +172,7 @@ const ANIMATION_REPLAY = `animation.finish = endAnimation;
 
   function retake(wasRunning) {
     animation._timeweb_oldPlaybackRate = playbackRate;
-    if (!animation.effect || isAtItsEnd()) return;
+    if (animation.playState === 'idle' || !animation.effect || isAtItsEnd()) return;
     var time = animation._timeweb_oldCurrentTime;
     if (!wasRunning || time !== currentTime) {
       currentTime = time;
@@ -206,16 +206,19 @@ const ANIMATION_REPLAY = `animation.finish = endAnimation;
     if (animation.effect && isAtItsEnd()) animation._timeweb_oldCurrentTime = 0;
   }
 
-  var followedEffects = new WeakSet();
-
   function followEffectTiming() {
     var effect = animation.effect;
-    if (!effect || followedEffects.has(effect)) return;
-    followedEffects.add(effect);
+    if (!effect) return;
+    var isFollowed = Boolean(effect._timeweb_retime);
+    effect._timeweb_retime = function (retime) {
+      if (animation.effect === effect) onClock(playbackRate, retime);
+      else retime();
+    };
+    if (isFollowed) return;
     var updateTiming = effect.updateTiming;
     effect.updateTiming = function () {
       var args = arguments;
-      onClock(playbackRate, function () { updateTiming.apply(effect, args); });
+      effect._timeweb_retime(function () { updateTiming.apply(effect, args); });
     };
   }
 
