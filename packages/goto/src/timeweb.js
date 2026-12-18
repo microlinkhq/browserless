@@ -161,6 +161,38 @@ const FOLLOW_SCROLL = `var anticipatedEndingTimeout;
       return true;
     }`
 
+const ANIMATION_REPLAY = `animation.finish = endAnimation;
+
+  function isHandedToNativeClock() {
+    return ended && !isFollowingScroll;
+  }
+
+  function retake(rate) {
+    ended = false;
+    playbackRate = rate;
+    currentTime = animation._timeweb_oldCurrentTime;
+    lastUpdated = virtualNow();
+    animation._timeweb_oldPlaybackRate = 0;
+    removeAnimation(animation);
+    animations.push({ goToTime: goToTime, animation: animation });
+    anticipateEnding();
+  }
+
+  var REPLAY_DIRECTIONS = { play: 1, reverse: -1 };
+
+  Object.keys(REPLAY_DIRECTIONS).forEach(function (name) {
+    var native = animation[name];
+    animation[name] = function () {
+      var rate = playbackRate * REPLAY_DIRECTIONS[name];
+      var result = native.apply(animation, arguments);
+      if (isHandedToNativeClock()) retake(rate);
+      return result;
+    };
+  });`
+
+const ANIMATION_SEEK = `currentTime = time;
+        animation._timeweb_oldCurrentTime = time;`
+
 const EXPORT_OBJECT = "var exportObject = typeof window !== 'undefined' ? window : self;"
 const INTERVAL_STRING = `though it's not recommended
         globalEval(fn);`
@@ -224,6 +256,11 @@ const PATCHES = {
     });`
   ],
   animationStep: ['return animation.goToTime();', 'return runClockStep(animation.goToTime);'],
+  animationReplay: ['animation.finish = endAnimation;', ANIMATION_REPLAY],
+  animationSeek: [
+    ANIMATION_SEEK,
+    `${ANIMATION_SEEK}\n        if (isHandedToNativeClock()) retake(playbackRate);`
+  ],
   animationDiscovery: [
     'getDocumentAnimations().forEach(processAnimation);',
     'getDocumentAnimations().forEach(function (animation) {\n      runClockStep(function () { processAnimation(animation); });\n    });'

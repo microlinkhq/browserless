@@ -2278,6 +2278,50 @@ for (const [name, restart, expected] of [
   })
 }
 
+const REPLAY_MS = 400
+const SLOW_STEP_MS = 60
+const FRAME_MS = 1000 / 30
+
+for (const [name, restart] of [
+  ['played again', 'animation.play()'],
+  ['reversed', 'animation.reverse()'],
+  ['rewound', 'animation.currentTime = 0']
+]) {
+  test(`an animation ${name} once it finished replays on the capture clock, not the wall clock`, async t => {
+    const { state } = await captureInChrome(t, {
+      duration: 1500,
+      routes: {
+        '/': html(`${BOX}<script>
+          const realNow = () => new Event('real').timeStamp
+          const slowStep = () => {
+            const until = realNow() + ${SLOW_STEP_MS}
+            while (realNow() < until) {}
+            requestAnimationFrame(slowStep)
+          }
+          window.finishes = []
+          const animation = box.animate([{ opacity: 1 }, { opacity: 0 }], {
+            duration: ${REPLAY_MS},
+            fill: 'both'
+          })
+          animation.pause()
+          animation.addEventListener('finish', () => { finishes.push(performance.now()) })
+          animation.finished.then(() => {
+            window.restartAt = performance.now()
+            ${restart}
+            requestAnimationFrame(slowStep)
+          })
+          ${whenLoaded('animation.play()', 0)}
+        </script>`)
+      },
+      inspect: () => ({
+        replayMs: Math.max(...window.finishes) - window.restartAt,
+        finishes: window.finishes.length
+      })
+    })
+    t.true(Math.abs(state.replayMs - REPLAY_MS) <= 2 * FRAME_MS, JSON.stringify(state))
+  })
+}
+
 test('a video taken out of the page stops where it was', async t => {
   const { state } = await captureInChrome(t, {
     duration: 1500,
