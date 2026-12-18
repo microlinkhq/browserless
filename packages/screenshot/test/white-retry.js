@@ -152,7 +152,7 @@ test('a fullPage readiness probe is a cheap viewport jpeg that writes no file, t
   t.is(screenshot.seen.length, 2)
   t.deepEqual(probe, { optimizeForSpeed: true, type: 'jpeg', quality: 30 })
   t.is(output.fullPage, true)
-  t.is(output.path, '/tmp/out.jpg')
+  t.is(output.path, undefined)
   t.is(output.quality, 80)
 })
 
@@ -203,7 +203,7 @@ test('a transparent fullPage probe keeps the capture options a jpeg would drop',
 
     t.deepEqual(screenshot.seen[0], { omitBackground: true, fullPage: false, type, ...kept })
     t.is(screenshot.seen[1].quality, type === 'png' ? undefined : 80)
-    t.is(screenshot.seen[1].path, '/tmp/out.png')
+    t.is(screenshot.seen[1].path, undefined)
   }
 })
 
@@ -226,7 +226,7 @@ test('a transparent fullPage probe drops a jpeg type, which cannot hold the back
   t.deepEqual(screenshot.seen[0], { omitBackground: true, fullPage: false })
   t.is(screenshot.seen[1].type, 'jpeg')
   t.is(screenshot.seen[1].omitBackground, true)
-  t.is(screenshot.seen[1].path, '/tmp/out.jpg')
+  t.is(screenshot.seen[1].path, undefined)
   t.is(screenshot.seen[1].quality, 80)
 })
 
@@ -241,7 +241,7 @@ test('a viewport screenshot is the readiness probe and keeps its path and qualit
 
   t.deepEqual(result, red)
   t.is(screenshot.seen.length, 1)
-  t.is(screenshot.seen[0].path, '/tmp/out.jpg')
+  t.is(screenshot.seen[0].path, undefined)
   t.is(screenshot.seen[0].quality, 80)
 })
 

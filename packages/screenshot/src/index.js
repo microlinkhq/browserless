@@ -358,8 +358,15 @@ const viewportCapture = ({
   ...(optimizeForSpeed !== undefined ? { optimizeForSpeed } : {})
 })
 
+const omitPath = opts => {
+  if (!Object.prototype.hasOwnProperty.call(opts, 'path')) return opts
+  const shot = { ...opts }
+  delete shot.path
+  return shot
+}
+
 const viewportProbe = opts => {
-  if (!opts.fullPage) return opts
+  if (!opts.fullPage) return omitPath(opts)
   return opts.omitBackground ? viewportCapture(opts) : PROBE_OPTS
 }
 
@@ -585,8 +592,12 @@ const createCapture = goto => {
             ? taken
             : { image: taken, scale: 1 }
         }
-        if (!(expand && paint)) return (await capture()).image
-        if (await baseCaptureResizesViewport(page, opts)) return (await capture()).image
+        const deliver = async image => {
+          if (claim !== null && paint) await publishOutput(opts.path, image, claim)
+          return image
+        }
+        if (!(expand && paint)) return deliver((await capture()).image)
+        if (await baseCaptureResizesViewport(page, opts)) return deliver((await capture()).image)
         const painted = await pReflect(
           paintOffscreenFrames(page, {
             goto,
@@ -596,14 +607,13 @@ const createCapture = goto => {
         )
         const snapshots = Array.isArray(painted.value) ? painted.value : []
         const taken = await capture()
-        if (snapshots.length === 0 || taken.resizesViewport) return taken.image
+        if (snapshots.length === 0 || taken.resizesViewport) return deliver(taken.image)
         const placed = await placeSnapshots(taken.image, snapshots, {
           dpr: deviceScaleFactor(page),
           scale: taken.scale,
           quality: opts.quality
         })
-        if (claim !== null) await publishOutput(opts.path, placed, claim)
-        return placed
+        return deliver(placed)
       },
       { page, goto, timeout: OUTPUT_BUDGETS[budget](opts.timeout) }
     )
@@ -648,7 +658,7 @@ const createScreenshot = ({ goto, ...gotoOpts }) => {
         outputScale = captureScale(page, captureOpts)
         outputUrl = page.url()
         return {
-          image: await page.screenshot(captureOpts),
+          image: await page.screenshot(omitPath(captureOpts)),
           scale: captureOpts.clip?.scale ?? 1,
           resizesViewport: captureResizesViewport(captureOpts)
         }
@@ -672,6 +682,14 @@ const createScreenshot = ({ goto, ...gotoOpts }) => {
         const step = outputStep(prepared)
         const fromProbe = step === undefined
         const screenshot = fromProbe ? prepared.screenshot : await output(step)
+        if (fromProbe && opts.path) {
+          const claim = claimOutputPath(opts.path)
+          try {
+            await publishOutput(opts.path, screenshot, claim)
+          } finally {
+            releaseOutputPath(opts.path, claim)
+          }
+        }
         const image =
           Object.keys(overlayOpts).length === 0
             ? screenshot

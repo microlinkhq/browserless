@@ -474,6 +474,85 @@ test('a composited full page replaces the file written before the snapshots', as
   t.deepEqual(await pixel(shot, 4, 0), [255, 0, 0])
 })
 
+test('a capture writes its file without giving the path to the browser', async t => {
+  const { red } = await images()
+  const seen = []
+  const page = createPage({
+    screenshot: async opts => {
+      seen.push(opts.path)
+      return red
+    }
+  })
+  const filepath = join(tmpdir(), `own-${process.pid}-direct.png`)
+  const shot = await createScreenshot({ goto: createGoto({ action: ACTION_BUDGET }) })(page)(
+    'https://example.com',
+    { codeScheme: false, fullPage: true, path: filepath, waitUntil: 'load' }
+  )
+  t.true(seen.length > 0 && seen.every(path => path === undefined))
+  t.deepEqual(await readFile(filepath), shot)
+})
+
+test('a viewport capture writes its file without giving the path to the browser', async t => {
+  const { red } = await images()
+  const seen = []
+  const page = createPage({
+    screenshot: async opts => {
+      seen.push(opts.path)
+      return red
+    }
+  })
+  const filepath = join(tmpdir(), `own-${process.pid}-view.png`)
+  const shot = await createScreenshot({ goto: createGoto() })(page)('https://example.com', {
+    codeScheme: false,
+    path: filepath
+  })
+  t.deepEqual(seen, [undefined])
+  t.deepEqual(await readFile(filepath), shot)
+})
+
+test('a composite that fails leaves the previous file in place', async t => {
+  const { red } = await images()
+  const box = { x: 4, y: 0, width: 4, height: 4 }
+  const element = {
+    evaluate: async fn => {
+      if (fn.name === 'readContentBox') return box
+      if (fn.name === 'scrollToFirstRow') return true
+      throw new Error(`unexpected evaluate ${fn.name}`)
+    },
+    contentFrame: async () => ({
+      isolatedRealm: () => ({
+        evaluate: async fn => fn.name === 'nextPaint'
+      })
+    })
+  }
+  const page = createPage({
+    screenshot: async opts =>
+      opts.encoding === 'base64' ? red.toString('base64') : Buffer.from('not-an-image')
+  })
+  const evaluate = page.mainFrame().isolatedRealm().evaluate
+  page.mainFrame = () => ({
+    isolatedRealm: () => ({
+      evaluate,
+      evaluateHandle: async () => ({
+        getProperties: async () =>
+          new Map([['0', { asElement: () => element, dispose: async () => {} }]]),
+        dispose: async () => {}
+      })
+    })
+  })
+  const filepath = join(tmpdir(), `own-${process.pid}-kept.png`)
+  await writeFile(filepath, 'kept')
+  const error = await createScreenshot({ goto: createGoto({ action: ACTION_BUDGET }) })(page)(
+    'https://example.com',
+    { codeScheme: false, fullPage: true, path: filepath, waitUntil: 'load' }
+  ).then(
+    () => null,
+    reason => reason
+  )
+  t.truthy(error)
+  t.is(await readFile(filepath, 'utf8'), 'kept')
+})
+
 test('a capture that is still the latest writes its file', async t => {
   const filepath = join(tmpdir(), `own-${process.pid}-live.png`)
   const before = outputPathClaimCount()
