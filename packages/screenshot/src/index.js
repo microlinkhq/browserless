@@ -1,6 +1,7 @@
 'use strict'
 
 const debug = require('debug-logfmt')('browserless:screenshot')
+const { isContextDestroyed } = require('@browserless/errors')
 const createGoto = require('@browserless/goto')
 const fs = require('node:fs/promises')
 const path = require('node:path')
@@ -122,6 +123,12 @@ const readElementClip = async (page, element) => {
   } finally {
     await handle.dispose()
   }
+}
+
+const findPageGone = error => {
+  let cause = error
+  while (cause && !isContextDestroyed(cause)) cause = cause.cause
+  return cause
 }
 
 const waitForElement = async (page, element, captureOpts) => {
@@ -734,6 +741,8 @@ const createPrepare = goto => {
 
     if (elementWait?.isRejected) {
       const { reason } = elementWait
+      const pageGone = findPageGone(reason)
+      if (pageGone) throw pageGone
       throw new Error(`Element \`${element}\` was not visible: ${reason.message}`, {
         cause: reason
       })

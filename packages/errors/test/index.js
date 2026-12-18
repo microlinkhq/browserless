@@ -161,6 +161,12 @@ test('contextDisconnected from "Execution context was destroyed"', t => {
   t.is(error.code, 'EBRWSRCONTEXTCONNRESET')
 })
 
+test('contextDisconnected from a wait ended by a browser crash', t => {
+  const error = errors.ensureError(new Error('waitForFunction failed: frame got detached.'))
+
+  t.is(error.code, 'EBRWSRCONTEXTCONNRESET')
+})
+
 test('isContextDestroyed', t => {
   t.true(
     errors.isContextDestroyed({
