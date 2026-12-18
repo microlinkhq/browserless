@@ -1,5 +1,7 @@
 'use strict'
 
+const sharp = require('sharp')
+
 const THEMES = {
   dark: {
     barTop: '#3a3a3d',
@@ -9,6 +11,7 @@ const THEMES = {
     controlEdge: '#737375',
     icon: '#a8a8aa',
     newTab: '#232326',
+    text: '#dcdcde',
     window: '#2c2d30'
   },
   light: {
@@ -19,6 +22,7 @@ const THEMES = {
     controlEdge: '#d5d4d4',
     icon: '#666666',
     newTab: '#bdbdbd',
+    text: '#3d3d3d',
     window: '#ffffff'
   }
 }
@@ -42,6 +46,20 @@ const LIGHTS_END = 72
 const TOOLBAR_LEFT = { back: 78, forward: 104, sidebar: 140, end: 177 }
 const MIN_TOOLBAR_WIDTH = 560
 const ADDRESS_BAR_SHARE = 0.4
+const ADDRESS_TEXT = {
+  fontSize: 12,
+  padding: 8,
+  baseline: 4.2,
+  fontFamily: "-apple-system, 'SF Pro Text', 'Helvetica Neue', Helvetica, Arial, sans-serif"
+}
+const ELLIPSIS = '\u2026'
+const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+const SVG_SIDE_LIMIT = 32767
+const MAX_LABEL_LENGTH = 2048
+const LAYOUT_END = { text: ' \u2588', fill: '#ff0000' }
+const C1_CONTROLS = { first: '\u007F', last: '\u009F' }
+const XML_ENTITIES = { '&': '&amp;', '<': '&lt;', '>': '&gt;' }
+const XML_NONCHARACTERS = new Set(['\uFFFE', '\uFFFF'])
 const SHADOW = { blur: 20, offsetY: 16, opacity: 0.35, stops: 9 }
 
 const control = (x, width, colors) =>
@@ -86,18 +104,125 @@ const rightToolbar = (width, colors) => {
   ].join('')
 }
 
-const addressBar = (width, colors, hasToolbar) => {
+const addressBarBox = (width, hasToolbar) => {
   if (!hasToolbar) {
-    const left = LIGHTS_END + GAP / 2
-    return control(left, Math.max(width - GAP - left, 0), colors)
+    const x = LIGHTS_END + GAP / 2
+    return { x, width: Math.max(width - GAP - x, 0) }
   }
   const barWidth = width * ADDRESS_BAR_SHARE
-  return control(Math.max((width - barWidth) / 2, TOOLBAR_LEFT.end + GAP), barWidth, colors)
+  return { x: Math.max((width - barWidth) / 2, TOOLBAR_LEFT.end + GAP), width: barWidth }
 }
 
-const titleBar = (width, colors) => {
+const escapeXml = text => text.replace(/[&<>]/g, char => XML_ENTITIES[char])
+
+const isC1Control = char => char >= C1_CONTROLS.first && char <= C1_CONTROLS.last
+
+const isDrawnChar = char => char >= ' ' && !isC1Control(char) && !XML_NONCHARACTERS.has(char)
+
+const drawnText = url => Array.from(url.replaceAll('\t', ' ')).filter(isDrawnChar).join('').trim()
+
+const textMarkup = (attributes, fill, content) =>
+  `<text ${attributes} font-family="${ADDRESS_TEXT.fontFamily}" font-size="${ADDRESS_TEXT.fontSize}" fill="${fill}">${content}</text>`
+
+const textElement = (attributes, text, colors) =>
+  textMarkup(attributes, colors.text, escapeXml(text))
+
+const NO_INK = { width: 0, left: 0 }
+
+const measureMargin = unit => Math.ceil(ADDRESS_TEXT.fontSize * unit)
+
+const measureInk = async (text, room, unit) => {
+  const margin = measureMargin(unit)
+  const width = Math.ceil(room * unit) + margin * 3
+  const height = Math.ceil(ADDRESS_TEXT.fontSize * 2 * unit)
+  const layoutEnd = `<tspan fill="${LAYOUT_END.fill}">${LAYOUT_END.text}</tspan>`
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><g transform="translate(${margin} 0) scale(${unit})">${textMarkup(
+    `x="0" y="${ADDRESS_TEXT.fontSize * 1.5}"`,
+    '#000000',
+    escapeXml(text) + layoutEnd
+  )}</g></svg>`
+  const { data, info } = await sharp(Buffer.from(svg)).raw().toBuffer({ resolveWithObject: true })
+  let first = width
+  let last = -1
+  let endsInside = false
+  for (let index = 0; index < data.length; index += info.channels) {
+    if (data[index + 3] === 0) continue
+    if (data[index] > 0) {
+      endsInside = true
+      continue
+    }
+    const x = (index / info.channels) % width
+    if (x < first) first = x
+    if (x > last) last = x
+  }
+  if (!endsInside) return
+  if (last < 0) return NO_INK
+  return { width: (last - first + 1) / unit, left: (first - margin) / unit }
+}
+
+const fitText = async ({ graphemes, complete }, room, unit) => {
+  const fitting = async candidate => {
+    const ink = await measureInk(candidate, room, unit)
+    return ink && ink.width <= room ? { text: candidate, ink } : undefined
+  }
+  const whole = complete && (await fitting(graphemes.join('')))
+  if (whole) return whole
+  let best
+  let kept = 0
+  let tooMany = complete ? graphemes.length : graphemes.length + 1
+  while (tooMany - kept > 1) {
+    const count = Math.min(Math.max(kept * 2, 1), Math.floor((kept + tooMany) / 2))
+    const fitted = await fitting(graphemes.slice(0, count).join('') + ELLIPSIS)
+    if (fitted) [kept, best] = [count, fitted]
+    else tooMany = count
+  }
+  return best ?? fitting(ELLIPSIS)
+}
+
+const labelGraphemes = url => {
+  const text = drawnText(url.slice(0, MAX_LABEL_LENGTH))
+  const graphemes = Array.from(GRAPHEMES.segment(text), ({ segment }) => segment)
+  const complete = url.length <= MAX_LABEL_LENGTH
+  if (!complete) graphemes.pop()
+  return { graphemes, complete }
+}
+
+const centeredOrigin = (box, ink, unit) =>
+  Math.round((box.x + (box.width - ink.width) / 2 - ink.left) * unit) / unit - box.x
+
+const addressLabel = async (url, box, unit) => {
+  if (typeof url !== 'string') return
+  const label = labelGraphemes(url)
+  const room = Math.min(
+    box.width - ADDRESS_TEXT.padding * 2,
+    (SVG_SIDE_LIMIT - measureMargin(unit) * 3) / unit
+  )
+  if ((label.complete && label.graphemes.length === 0) || room <= 0) return
+  const fitted = await fitText(label, room, unit)
+  return fitted && { text: fitted.text, x: centeredOrigin(box, fitted.ink, unit) }
+}
+
+const addressText = (box, label, colors) => {
+  if (!label) return ''
+  return `<svg x="${box.x}" y="${CONTROL.top}" width="${box.width}" height="${
+    CONTROL.height
+  }">${textElement(
+    `x="${label.x}" y="${CONTROL.height / 2 + ADDRESS_TEXT.baseline}"`,
+    label.text,
+    colors
+  )}</svg>`
+}
+
+const addressBar = (width, colors, hasToolbar, label) => {
+  const box = addressBarBox(width, hasToolbar)
+  return control(box.x, box.width, colors) + addressText(box, label, colors)
+}
+
+const hasToolbarAt = width => width >= MIN_TOOLBAR_WIDTH
+
+const titleBar = (width, colors, label) => {
   const r = CORNER_RADIUS
-  const hasToolbar = width >= MIN_TOOLBAR_WIDTH
+  const hasToolbar = hasToolbarAt(width)
   return [
     `<path d="M0 ${BAR_HEIGHT}V${r}a${r} ${r} 0 0 1 ${r}-${r}H${
       width - r
@@ -110,7 +235,7 @@ const titleBar = (width, colors) => {
         }" r="${LIGHT_RADIUS}" fill="${fill}" stroke="#000" stroke-opacity="0.12" stroke-width="0.5"/>`
     ),
     hasToolbar ? leftToolbar(colors) + rightToolbar(width, colors) : '',
-    addressBar(width, colors, hasToolbar)
+    addressBar(width, colors, hasToolbar, label)
   ].join('')
 }
 
@@ -179,12 +304,13 @@ const shadow = (width, height) => {
   return { defs: defs.join(''), body: body.join('') }
 }
 
-const browserFrame = (theme, { width, height, scale }) => {
+const browserFrame = async (theme, { width, height, scale, url }) => {
   const colors = THEMES[theme]
   if (!colors) return
   const barHeight = Math.max(Math.round(BAR_HEIGHT * scale), 1)
   const unit = barHeight / BAR_HEIGHT
   const windowWidth = width / unit
+  const label = await addressLabel(url, addressBarBox(windowWidth, hasToolbarAt(windowWidth)), unit)
   const windowHeight = (height + barHeight) / unit
   const windowShadow = shadow(windowWidth, windowHeight)
   const markup = ({ left, top }) => ({
@@ -196,10 +322,11 @@ const browserFrame = (theme, { width, height, scale }) => {
       `<g transform="translate(${left} ${top}) scale(${unit})">` +
       windowShadow.body +
       `<rect width="${windowWidth}" height="${windowHeight}" rx="${CORNER_RADIUS}" fill="${colors.window}"/>` +
-      `<g clip-path="url(#frame-window)">${titleBar(windowWidth, colors)}</g>` +
+      `<g clip-path="url(#frame-window)">${titleBar(windowWidth, colors, label)}</g>` +
       '</g>'
   })
   return { barHeight, markup }
 }
 
 module.exports = browserFrame
+module.exports.addressLabel = addressLabel

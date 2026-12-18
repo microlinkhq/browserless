@@ -70,7 +70,7 @@ const buffer = await browserless.screenshot('https://example.com', {
 | `codeScheme`  | `string`   | `'atom-dark'`               | Prism.js theme for code highlighting                                          |
 | `waitUntil`   | `string`   | `'auto'`                    | When to consider navigation done                                              |
 | `isPageReady` | `function` | `({ isWhite }) => !isWhite` | Custom readiness predicate for retry loop                                     |
-| `overlay`     | `object`   | `{}`                        | Browser overlay options                                                       |
+| `overlay`     | `object`   | `{}`                        | Browser overlay options (`browser`, `background`, `margin`, `url`)            |
 
 All [Puppeteer page.screenshot() options](https://pptr.dev/api/puppeteer.screenshotoptions) are supported.
 
@@ -90,12 +90,17 @@ const buffer = await browserless.screenshot(url, {
     background: 'linear-gradient(225deg, #FF057C 0%, #8D0B93 50%, #321575 100%)',
 
     // Margin around the framed screenshot (default: 0.2)
-    margin: 0.2
+    margin: 0.2,
+
+    // Text in the address bar: true for the loaded page's hostname, or any string
+    url: true
   }
 })
 ```
 
 The frame is drawn at runtime to fit the capture, so it works at any viewport, `deviceScaleFactor`, `fullPage` or `element` screenshot. The title bar keeps its CSS size (38px tall) and is scaled to the capture's pixel density: `deviceScaleFactor` times any `clip.scale`, including the scale a full page past the pixel budget is captured at. A clip with `captureBeyondViewport: false` is captured without its scale, as Puppeteer does, and so is its frame. An `element` capture replaces `clip` with the element's box, so a `clip.scale` passed with it applies to neither the capture nor the frame. Below 560 CSS pixels wide, the toolbar buttons are dropped and the address bar fills the space next to the window controls.
+
+`url: true` writes the hostname of the page that was captured, after redirects, without `www.` and in Unicode (`https://www.apple.com/mac` shows `apple.com`, `https://xn--mnchen-3ya.de` shows `münchen.de`). A string is written as given, so `url: 'microlink.io/docs'` shows exactly that; a tab is drawn as a space, and other control characters are dropped. Without `url` the address bar stays empty. Text that does not fit is cut between whole characters and ends with an ellipsis (only the ellipsis when not even one character fits); the cut is found by rendering the text with the fonts installed where the screenshot is taken, at the capture's pixel density. Only the first 2048 characters are drawn: a longer `url` always ends with an ellipsis.
 
 `margin` is a ratio of the framed screenshot's size (`0.2` or `'20%'`): it adds `margin / 4` of the width on each side and `margin / 2` of the height above and below. An image `background` is resized to cover the whole canvas. Without a `background`, or with an empty one, the margin is transparent.
 
