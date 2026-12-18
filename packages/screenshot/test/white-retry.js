@@ -211,13 +211,13 @@ test('a transparent fullPage probe keeps the capture options a jpeg would drop',
       }
     )
 
-    t.deepEqual(screenshot.seen[0], { omitBackground: true, fullPage: false, type, ...kept })
+    t.deepEqual(screenshot.seen[0], { omitBackground: true, fullPage: false, ...kept })
     t.is(screenshot.seen[1].quality, type === 'png' ? undefined : 80)
     t.is(screenshot.seen[1].path, undefined)
   }
 })
 
-test('a transparent fullPage probe drops a jpeg type, which cannot hold the background', async t => {
+test('a transparent fullPage probe captures in png while the output keeps its jpeg type', async t => {
   const { red } = await images()
   const screenshot = recordOptions(red)
 

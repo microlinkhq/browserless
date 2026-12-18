@@ -662,19 +662,15 @@ const encodeScreenshot = (image, encoding) => {
 
 const PROBE_OPTS = { optimizeForSpeed: true, type: 'jpeg', quality: 30 }
 
-const ALPHA_TYPES = new Set(['png', 'webp'])
-
 const viewportCapture = ({
   captureBeyondViewport,
   clip,
   fromSurface,
   omitBackground,
-  optimizeForSpeed,
-  type
+  optimizeForSpeed
 }) => ({
   omitBackground,
   fullPage: false,
-  ...(ALPHA_TYPES.has(type) ? { type } : {}),
   ...(clip !== undefined ? { clip } : {}),
   ...(fromSurface !== undefined ? { fromSurface } : {}),
   ...(captureBeyondViewport !== undefined ? { captureBeyondViewport } : {}),

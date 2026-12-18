@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [17.1.0](https://github.com/microlinkhq/browserless/compare/v17.0.3...v17.1.0) (2026-12-18)
+
+### Features
+
+* **screenshot:** show the url in the overlay address bar ([#1148](https://github.com/microlinkhq/browserless/issues/1148)) ([9cca8b0](https://github.com/microlinkhq/browserless/commit/9cca8b022042b2af29aecdb4fbe86240867e983b))
+
 ## [17.0.3](https://github.com/microlinkhq/browserless/compare/v17.0.2...v17.0.3) (2026-12-18)
 
 ### Bug Fixes
