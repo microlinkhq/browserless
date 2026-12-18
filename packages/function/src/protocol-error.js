@@ -8,9 +8,13 @@ const PUPPETEER_PROTOCOL_ERRORS = new Set([
   'ConnectionClosedError'
 ])
 
-const isLookalikeProtocolError = error =>
-  getErrorMessage(error).startsWith('Protocol error') &&
-  !PUPPETEER_PROTOCOL_ERRORS.has((error?.error ?? error)?.name)
+const isLookalikeProtocolError = error => {
+  const thrown = error.error ?? error
+  return (
+    getErrorMessage(thrown).startsWith('Protocol error') &&
+    !PUPPETEER_PROTOCOL_ERRORS.has(thrown.name)
+  )
+}
 
 const keepProtocolNames = host => {
   const rejected = new Map()

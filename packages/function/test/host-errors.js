@@ -44,6 +44,14 @@ test('a host page lookalike is the function result', async t => {
   t.is(result.value.name, 'Error')
 })
 
+test('a host page method cannot reject the call by naming its error', async t => {
+  const impostor = Object.assign(new Error('boom'), { name: 'BrowserlessError' })
+  const result = await run(READ, rejectWith(impostor))
+
+  t.false(result.isFulfilled)
+  t.is(result.value.name, 'Error')
+})
+
 test('a host page method that rejects with nothing is the function result', async t => {
   const result = await run(READ, rejectWith(undefined))
 
