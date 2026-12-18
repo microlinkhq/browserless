@@ -405,6 +405,24 @@ test('a later equal-size text does not replace the heading', async t => {
   t.is(scale.h1?.font, 'Display')
 })
 
+test('a later equal-size headline does not replace the first', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage('<div style="font:64px First">Alpha</div><div style="font:64px Second">Beta</div>')
+  )
+  t.is(scale.h1?.font, 'First')
+})
+
+test('screen reader text one pixel wide is not a heading', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      '<h1 style="font:48px Display"><span style="position:absolute;overflow:hidden;white-space:nowrap;width:1px;height:20px">Acme Corporation</span></h1>'
+    )
+  )
+  t.is(scale.h1, null)
+})
+
 test('a heading with no box is read from the ancestor that paints it', async t => {
   const { scale } = await readHtml(
     t,
