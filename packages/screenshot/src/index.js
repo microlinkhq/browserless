@@ -265,10 +265,15 @@ const destinationMode = async path => {
 
 const publishOutput = async (path, bytes, claim, pause) => {
   const temporary = `${path}.${process.pid}.${++partSerial}.part`
-  await fs.writeFile(temporary, bytes, { mode: PRIVATE_FILE_MODE })
-  if (pause) await pause()
+  const discard = () => fs.unlink(temporary).catch(() => {})
+  try {
+    await fs.writeFile(temporary, bytes, { mode: PRIVATE_FILE_MODE })
+    if (pause) await pause()
+  } catch (error) {
+    await discard()
+    throw error
+  }
   await enqueuePath(path, async () => {
-    const discard = () => fs.unlink(temporary).catch(() => {})
     if (pathClaims.get(path) !== claim) {
       await discard()
       return
@@ -288,6 +293,9 @@ const publishOutput = async (path, bytes, claim, pause) => {
     releaseOutputPath(path, claim)
   })
 }
+
+const captureResizesViewport = opts =>
+  opts.fullPage === true && opts.captureBeyondViewport === false && !opts.clip
 
 const baseCaptureResizesViewport = async (page, opts) => {
   if (opts.captureBeyondViewport !== false) return false
@@ -589,7 +597,7 @@ const createCapture = goto => {
         )
         const snapshots = Array.isArray(painted.value) ? painted.value : []
         const taken = await capture()
-        if (snapshots.length === 0) return taken.image
+        if (snapshots.length === 0 || taken.resizesViewport) return taken.image
         const placed = await placeSnapshots(taken.image, snapshots, {
           dpr: deviceScaleFactor(page),
           scale: taken.scale,
@@ -642,7 +650,8 @@ const createScreenshot = ({ goto, ...gotoOpts }) => {
         outputUrl = page.url()
         return {
           image: await page.screenshot(captureOpts),
-          scale: captureOpts.clip?.scale ?? 1
+          scale: captureOpts.clip?.scale ?? 1,
+          resizesViewport: captureResizesViewport(captureOpts)
         }
       }
 

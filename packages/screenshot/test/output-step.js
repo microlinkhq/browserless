@@ -158,6 +158,57 @@ test('a full page the viewport can hold does not paint when the viewport will gr
   t.deepEqual(seen, [])
 })
 
+test('a page that shrinks before the shot does not place snapshots on a resized viewport', async t => {
+  const { red, white } = await images()
+  const box = { x: 4, y: 0, width: 4, height: 4 }
+  const element = {
+    evaluate: async fn => {
+      if (fn.name === 'readContentBox') return box
+      if (fn.name === 'scrollToFirstRow') return true
+      throw new Error(`unexpected evaluate ${fn.name}`)
+    },
+    contentFrame: async () => ({
+      isolatedRealm: () => ({
+        evaluate: async fn => fn.name === 'nextPaint'
+      })
+    })
+  }
+  let reads = 0
+  const shots = []
+  const page = createPage({
+    screenshot: async opts => {
+      shots.push(opts.encoding)
+      return opts.encoding === 'base64' ? red.toString('base64') : white
+    },
+    pageFunctions: {
+      readDocumentScrollSize: () => {
+        reads += 1
+        return reads === 1 ? { width: 4000, height: 40000 } : { width: 800, height: 600 }
+      }
+    }
+  })
+  const evaluate = page.mainFrame().isolatedRealm().evaluate
+  page.mainFrame = () => ({
+    isolatedRealm: () => ({
+      evaluate,
+      evaluateHandle: async () => ({
+        getProperties: async () =>
+          new Map([['0', { asElement: () => element, dispose: async () => {} }]]),
+        dispose: async () => {}
+      })
+    })
+  })
+  const goto = createGoto({ action: ACTION_BUDGET })
+  const shot = await createScreenshot({ goto })(page)('https://example.com', {
+    codeScheme: false,
+    fullPage: true,
+    captureBeyondViewport: false,
+    waitUntil: 'load'
+  })
+  t.true(shots.includes('base64'))
+  t.deepEqual(await pixel(shot, 4, 0), [255, 255, 255])
+})
+
 test('a full page capture that never became ready does not paint offscreen frames', async t => {
   const page = createPage()
   const seen = watchOffscreenPaint(page)
@@ -496,6 +547,42 @@ test('an older rename cannot replace a newer publication', async t => {
   } finally {
     fs.rename = realRename
   }
+})
+
+const partNames = async marker =>
+  (await readdir(tmpdir())).filter(name => name.includes(marker) && name.endsWith('.part'))
+
+test('a failed temporary write removes the partial file', async t => {
+  const filepath = join(tmpdir(), `own-${process.pid}-partial.png`)
+  const claim = claimOutputPath(filepath)
+  const realWrite = fs.writeFile
+  fs.writeFile = async (file, bytes, options) => {
+    await realWrite(file, bytes.subarray(0, 1), options)
+    throw new Error('disk full')
+  }
+  try {
+    const error = await publishOutput(filepath, Buffer.from('png-bytes'), claim).then(
+      () => null,
+      reason => reason
+    )
+    t.is(error.message, 'disk full')
+    t.deepEqual(await partNames(`own-${process.pid}-partial`), [])
+  } finally {
+    fs.writeFile = realWrite
+  }
+})
+
+test('a pause that throws removes the temporary file', async t => {
+  const filepath = join(tmpdir(), `own-${process.pid}-pause.png`)
+  const claim = claimOutputPath(filepath)
+  const error = await publishOutput(filepath, Buffer.from('png'), claim, async () => {
+    throw new Error('paused')
+  }).then(
+    () => null,
+    reason => reason
+  )
+  t.is(error.message, 'paused')
+  t.deepEqual(await partNames(`own-${process.pid}-pause`), [])
 })
 
 test('a capture superseded while its file is written does not replace the newer bytes', async t => {
