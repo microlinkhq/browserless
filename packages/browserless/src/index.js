@@ -142,9 +142,7 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
   const createContext = async ({ retry = 2, timeout: contextTimeout, ...contextOpts } = {}) => {
     let forwardedContextOpts
     const forwardContextOpts = () => {
-      const forwarding = isClosed
-        ? Promise.reject(contextDisconnected())
-        : forwardProxy(contextOpts, { mode: launchOpts.mode })
+      const forwarding = forwardProxy(contextOpts, { mode: launchOpts.mode })
       forwardedContextOpts = forwarding
       forwarders.add(forwarding)
       forwarding.catch(() => {
@@ -154,7 +152,9 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
       return forwarding
     }
     const openGeneration = () => {
-      const promise = (forwardedContextOpts ?? forwardContextOpts()).then(createBrowserContext)
+      const promise = isClosed
+        ? Promise.reject(contextDisconnected())
+        : (forwardedContextOpts ?? forwardContextOpts()).then(createBrowserContext)
       const generation = { promise, holders: 0 }
       promise.catch(() => {
         if (current === generation) current = undefined
@@ -170,7 +170,7 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
     const currentGeneration = () => (current ??= openGeneration())
 
     const getBrowserContext = () =>
-      isDestroyed ? Promise.reject(contextDisconnected()) : currentGeneration().promise
+      isAbandoned() ? Promise.reject(contextDisconnected()) : currentGeneration().promise
 
     const closeGeneration = generation => {
       generation.closing ??= pReflect(generation.promise.then(context => context.close())).then(
@@ -218,7 +218,7 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
     }
 
     const openPage = async name => {
-      if (isDestroyed) throw contextDisconnected()
+      if (isAbandoned()) throw contextDisconnected()
       const { generation, release } = holdGeneration()
       try {
         const page = await createPage(name, generation.promise)
@@ -347,7 +347,7 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
 
       try {
         const [browserProcess] = await Promise.all([
-          closingGenerations.length > 0 ? getBrowser().catch(() => {}) : undefined,
+          browserProcessPromise.catch(() => {}),
           ...closingGenerations.map(closeGeneration)
         ])
         debug('destroyContext', {

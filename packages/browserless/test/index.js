@@ -1077,6 +1077,28 @@ test('destroyContext does not relaunch for a context that never opened', async t
   t.is(launches(), launchesBefore)
 })
 
+test('destroyContext does not relaunch a disconnected browser', async t => {
+  const { browser, state } = createFakeBrowser(t)
+  const browserless = await browser.createContext()
+  await browserless.context()
+  state.connected = false
+
+  await browserless.destroyContext()
+
+  t.is(state.spawned, 1)
+})
+
+test('a handle rejects page() and context() once the browser is closed', async t => {
+  const { browser, state } = createFakeBrowser(t)
+  const browserless = await browser.createContext()
+  await browserless.context()
+  await browser.close()
+
+  await t.throwsAsync(browserless.context(), { code: 'EBRWSRCONTEXTCONNRESET' })
+  await t.throwsAsync(browserless.page(), { code: 'EBRWSRCONTEXTCONNRESET' })
+  t.is(state.contextsOpened, 1)
+})
+
 test('a closed browser opens no context', async t => {
   const { browser, state } = createFakeBrowser(t)
   await browser.close()
@@ -1085,6 +1107,7 @@ test('a closed browser opens no context', async t => {
   })
 
   await t.throwsAsync(browserless.context(), { code: 'EBRWSRCONTEXTCONNRESET' })
+  await setTimeout(50)
   t.is(state.contextsOpened, 0)
 })
 

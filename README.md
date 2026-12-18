@@ -323,7 +323,7 @@ This method is an implementation detail, normally you don't need to call it.
 
 Closes a browser started in launch mode. In connect mode, it only disconnects and leaves the external browser running, so call `destroyContext()` on each context you created first.
 
-A call whose function has not returned yet rejects with an `AbortError` instead of retrying. An error that would not have been retried reaches the caller unchanged.
+A call whose function has not returned yet rejects with an `AbortError` instead of retrying. An error that would not have been retried reaches the caller unchanged. Afterwards, `.page()` and `.context()` reject with `EBRWSRCONTEXTCONNRESET`.
 
 ```js
 const { onExit } = require('signal-exit')
