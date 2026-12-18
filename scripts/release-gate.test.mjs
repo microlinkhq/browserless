@@ -1,10 +1,10 @@
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import {
   CONTRIBUTORS_MESSAGE,
@@ -13,6 +13,7 @@ import {
   releaseGate
 } from './release-gate.mjs'
 
+const cli = join(dirname(fileURLToPath(import.meta.url)), 'release-gate.mjs')
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const workflow = readFileSync(join(root, '.github/workflows/main.yml'), 'utf8')
 
@@ -54,6 +55,7 @@ test('the release job is the only one serialized, and it runs the gate before re
   assert.doesNotMatch(workflow.slice(0, workflow.indexOf('\njobs:')), /concurrency:/)
   const release = jobBlock('release')
   assert.match(release, /concurrency:\n\s+group: release-\$\{\{ github\.ref \}\}\n\s+cancel-in-progress: false\n\s+queue: max\n/)
+  assert.match(release, /name: Release gate\n\s+id: gate\n/)
   assert.match(release, /node scripts\/release-gate\.mjs \$\{\{ github\.sha \}\}/)
   assert.match(release, /if: steps\.gate\.outputs\.release == 'true'\n\s+env:[\s\S]*pnpm run release/)
   assert.ok(release.indexOf('git pull origin master') < release.indexOf('release-gate.mjs'))
@@ -133,3 +135,48 @@ for (const [name, subjects, expected] of [
     assert.deepEqual(releaseGate(tested, cwd), expected)
   })
 }
+
+const runCli = (args, { cwd, output }) =>
+  spawnSync(process.execPath, args, {
+    cwd,
+    encoding: 'utf8',
+    env: { ...process.env, GITHUB_OUTPUT: output }
+  })
+
+for (const [name, subjects, release, notice] of [
+  ['releases the newest commit', [], true, /^$/],
+  [
+    'holds and names the newest pending commit',
+    ['fix: older', 'fix: newest'],
+    false,
+    /^::notice::Not releasing [0-9a-f]{40}: 2 newer commit\(s\).*Newest: fix: newest\n$/
+  ]
+]) {
+  test(`cli ${name}, writing the step output`, t => {
+    const { cwd, tested } = repoWith(subjects)
+    t.after(() => rmSync(cwd, { recursive: true, force: true }))
+    const output = join(cwd, 'output')
+    const { status, stdout } = runCli([cli, tested], { cwd, output })
+    assert.equal(status, 0)
+    assert.match(stdout, notice)
+    assert.equal(readFileSync(output, 'utf8'), `release=${release}\n`)
+  })
+}
+
+test('cli prints the verdict outside GitHub Actions', t => {
+  const { cwd, tested } = repoWith([])
+  t.after(() => rmSync(cwd, { recursive: true, force: true }))
+  assert.equal(runCli([cli, tested], { cwd, output: '' }).stdout, 'release=true\n')
+})
+
+test('cli refuses to run without the tested sha', () => {
+  const { status, stderr } = runCli([cli], { cwd: root, output: '' })
+  assert.equal(status, 1)
+  assert.match(stderr, /usage: release-gate\.mjs <tested commit sha>/)
+})
+
+test('importing the gate runs nothing', () => {
+  const code = `import(${JSON.stringify(pathToFileURL(cli).href)})`
+  const { status, stdout, stderr } = runCli(['-e', code], { cwd: root, output: '' })
+  assert.deepEqual({ status, stdout, stderr }, { status: 0, stdout: '', stderr: '' })
+})
