@@ -247,9 +247,7 @@ const releaseOutputPath = async (file, claim) => {
   const chain = pathClaims.get(file)
   const index = chain === undefined ? -1 : chain.indexOf(claim)
   if (index === -1) return
-  const waiting = index !== -1 && index !== chain.length - 1
-  if (pending !== undefined && waiting) return
-  if (pending !== undefined && index === chain.length - 1) return publishStaged(file, claim)
+  if (pending !== undefined) return
   const kept = chain.slice(0, index).concat(chain.slice(index + 1))
   if (kept.length === 0) pathClaims.delete(file)
   else pathClaims.set(file, kept)

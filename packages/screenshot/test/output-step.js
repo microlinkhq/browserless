@@ -1043,8 +1043,18 @@ test('an older overlay does not replace a newer file', async t => {
   await shoot(false)
   t.deepEqual(await readFile(filepath), green)
   releaseOlder()
-  await older
+  const info = await older
+  t.is(info.format, 'png')
   t.deepEqual(await readFile(filepath), green)
+})
+
+test('an overlay without a path returns the image', async t => {
+  const { red } = await images()
+  const shot = await createScreenshot({ goto: createGoto() })(
+    createPage({ screenshot: async () => red })
+  )('https://example.com', { codeScheme: false, overlay: { background: '#fff' } })
+  t.true(Buffer.isBuffer(shot))
+  t.deepEqual(shot.subarray(0, 4), Buffer.from([0x89, 0x50, 0x4e, 0x47]))
 })
 
 test('a finished pdf keeps the file from an older screenshot', async t => {
