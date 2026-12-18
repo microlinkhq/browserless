@@ -2354,7 +2354,7 @@ for (const [name, script, expected = REPLAY_MS] of [
   [
     'told to play on every tick while it runs',
     `{ ${whenLoaded(
-      'mark(); const ticking = setInterval(() => animation.playState === "finished" ? clearInterval(ticking) : animation.play(), 10)',
+      'mark(); const ticking = setInterval(() => animation.playState === "finished" ? clearInterval(ticking) : animation.play(), 4)',
       0
     )} }`
   ],
