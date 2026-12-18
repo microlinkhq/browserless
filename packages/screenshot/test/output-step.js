@@ -1753,6 +1753,56 @@ test('a missing file in a read-only directory is rejected', async t => {
   t.is(error.code, 'EACCES')
 })
 
+const chmodError = (realChmod, filepath, code) => async (file, mode) => {
+  if (file === filepath) {
+    const error = new Error(code)
+    error.code = code
+    throw error
+  }
+  return realChmod(file, mode)
+}
+
+test('a file whose mode cannot be changed is still published', async t => {
+  const filepath = await readOnlyDirectory(t, 'ro-chmod.png')
+  await writeFile(filepath, 'old', { mode: 0o644 })
+  await fs.chmod(dirname(filepath), 0o555)
+  const older = claimOutputPath(filepath)
+  let newer
+  await publishOutput(filepath, Buffer.from('older'), older, async () => {
+    newer = claimOutputPath(filepath)
+  })
+  const realChmod = fs.chmod
+  fs.chmod = chmodError(realChmod, filepath, 'EPERM')
+  try {
+    await publishOutput(filepath, Buffer.from('newer'), newer)
+    t.is(await readFile(filepath, 'utf8'), 'newer')
+    t.is((await stat(filepath)).mode & 0o777, 0o644)
+  } finally {
+    fs.chmod = realChmod
+  }
+})
+
+test('a mode change that fails for another reason still rejects', async t => {
+  const filepath = await readOnlyDirectory(t, 'ro-eio.png')
+  await writeFile(filepath, 'old', { mode: 0o644 })
+  await fs.chmod(dirname(filepath), 0o555)
+  const realChmod = fs.chmod
+  fs.chmod = chmodError(realChmod, filepath, 'EIO')
+  try {
+    const error = await publishOutput(
+      filepath,
+      Buffer.from('newer'),
+      claimOutputPath(filepath)
+    ).then(
+      () => null,
+      reason => reason
+    )
+    t.is(error.code, 'EIO')
+  } finally {
+    fs.chmod = realChmod
+  }
+})
+
 test('a capture superseded while its file is written does not replace the newer bytes', async t => {
   const filepath = await privateFile(t, 'gap.png')
   const older = claimOutputPath(filepath)

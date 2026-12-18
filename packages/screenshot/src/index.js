@@ -504,7 +504,11 @@ const recordPublished = async (file, claim, mode) => {
   notePublished(file, claim)
   stagedOutput.delete(claim)
   await unlinkStaged(dropOutputPath(file, claim))
-  await fs.chmod(file, mode)
+  try {
+    await fs.chmod(file, mode)
+  } catch (error) {
+    if (error.code !== 'EPERM') throw error
+  }
 }
 
 const commitStaged = async (file, claim, temporary) => {
