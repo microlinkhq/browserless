@@ -12,7 +12,7 @@ const {
   timeweb: { TIMEWEB }
 } = require('@browserless/goto')
 const { CLOCK_KEY, createClock, patchClock } = require('../src/clock')
-const { servePage, LOREM } = require('./_fixture')
+const { EXTRACT_TIMEOUT, assertComplete, extractComplete, servePage, LOREM } = require('./_fixture')
 
 const REVEALED = '#7C3AED'
 const SLOW_TIMERS_ALLOWANCE_MS = 2000
@@ -56,12 +56,12 @@ const BUSY_TIMERS = `<script>
   }, 0)
 </script>`
 
-const extractionTime = async (t, html, { clock = true } = {}) => {
+const extractionTime = async (t, html, { clock = true, extract = extractComplete } = {}) => {
   const { page } = await openPage(t)
   if (clock) await createBrand.installClock(page)
   await page.goto(await servePage(t, html))
   const startedAt = Date.now()
-  const result = await createBrand.extract(page)
+  const result = await extract(t, page)
   return { ms: Date.now() - startedAt, result }
 }
 
@@ -78,20 +78,24 @@ test('a reveal a script starts a moment after its screen and runs for seconds co
   const { page } = await openPage(t)
   await createBrand.installClock(page)
   await page.goto(await servePage(t, timerRevealPage()))
-  const { colors } = await createBrand.extract(page)
+  const { colors } = await extractComplete(t, page)
   t.true(usageOf(colors, REVEALED) > 0, JSON.stringify(colors.palette))
 })
 
 test('without the clock the same reveal is read as its screens show it, so it does not count', async t => {
   const { page } = await openPage(t)
   await page.goto(await servePage(t, timerRevealPage()))
-  const { colors } = await createBrand.extract(page)
+  const { colors } = await extractComplete(t, page)
   t.is(usageOf(colors, REVEALED), 0, JSON.stringify(colors.palette))
 })
 
 test('extracting from a url leaves the page on its own clock unless the clock is asked for', async t => {
   const { page, brand } = await openPage(t)
-  const { colors } = await brand(page)(await servePage(t, timerRevealPage()))
+  const result = await brand(page)(await servePage(t, timerRevealPage()), {
+    extractTimeout: EXTRACT_TIMEOUT
+  })
+  assertComplete(t, result)
+  const { colors } = result
   t.is(usageOf(colors, REVEALED), 0, JSON.stringify(colors.palette))
   t.false(await page.evaluate(key => Boolean(window[Symbol.for(key)]), CLOCK_KEY))
 })
@@ -99,7 +103,9 @@ test('extracting from a url leaves the page on its own clock unless the clock is
 test('extracting from a url with the clock installs it for the page and removes it afterwards', async t => {
   const { page, brand } = await openPage(t)
   const url = await servePage(t, timerRevealPage())
-  const { colors } = await brand(page)(url, { clock: true })
+  const result = await brand(page)(url, { clock: true, extractTimeout: EXTRACT_TIMEOUT })
+  assertComplete(t, result)
+  const { colors } = result
   t.true(usageOf(colors, REVEALED) > 0, JSON.stringify(colors.palette))
   t.true(await page.evaluate(key => Boolean(window[Symbol.for(key)]), CLOCK_KEY))
   await page.goto(url)
@@ -120,8 +126,6 @@ test('extracting from a url with the clock removes it even when the extraction f
   await page.goto(url)
   t.false(await page.evaluate(key => Boolean(window[Symbol.for(key)]), CLOCK_KEY))
 })
-
-const LATE_EXTRACT_TIMEOUT = 10000
 
 const countJumps = (page, onJumped) => {
   const frame = page.mainFrame()
@@ -156,14 +160,14 @@ test.serial(
     await createBrand.installClock(page)
     await page.goto(await servePage(t, timerRevealPage()))
     const shiftBy = shiftNodeClock(t)
-    const jumps = countJumps(page, () => shiftBy(LATE_EXTRACT_TIMEOUT))
-    const result = await createBrand.extract(page, { timeout: LATE_EXTRACT_TIMEOUT })
+    const jumps = countJumps(page, () => shiftBy(EXTRACT_TIMEOUT))
+    const result = await createBrand.extract(page, { timeout: EXTRACT_TIMEOUT })
     t.is(jumps.count, 1)
     t.true(result.partial)
   }
 )
 
-const UNSETTLED_REMOVAL_GUARD_MS = 8000
+const UNSETTLED_REMOVAL_GUARD_MS = EXTRACT_TIMEOUT + 8000
 
 test('extracting from a url with the clock returns even when removing the clock never settles', async t => {
   const { page, brand } = await openPage(t)
@@ -172,11 +176,15 @@ test('extracting from a url with the clock returns even when removing the clock 
     removals++
     return new Promise(() => {})
   }
-  const extraction = brand(page)(await servePage(t, timerRevealPage()), { clock: true })
+  const extraction = brand(page)(await servePage(t, timerRevealPage()), {
+    clock: true,
+    extractTimeout: EXTRACT_TIMEOUT
+  })
   const stillWaiting = Symbol('still waiting')
   const guard = wait(UNSETTLED_REMOVAL_GUARD_MS, stillWaiting, { ref: false })
   const result = await Promise.race([extraction, guard])
   t.not(result, stillWaiting, 'the extraction waited on the clock removal')
+  assertComplete(t, result)
   t.true(usageOf(result.colors, REVEALED) > 0, JSON.stringify(result.colors.palette))
   t.is(removals, 1)
 })
@@ -339,8 +347,10 @@ test('a reveal a screen passes before the last one counts, since the clock jumps
 })
 
 test('a page whose timers cost more than they advance is read in about the time it takes without the clock', async t => {
-  const plain = await extractionTime(t, timerRevealPage({ after: BUSY_TIMERS }), { clock: false })
-  const clocked = await extractionTime(t, timerRevealPage({ after: BUSY_TIMERS }))
+  const html = timerRevealPage({ after: BUSY_TIMERS })
+  const cutShort = { extract: (_, page) => createBrand.extract(page) }
+  const plain = await extractionTime(t, html, { ...cutShort, clock: false })
+  const clocked = await extractionTime(t, html, cutShort)
   t.true(clocked.ms - plain.ms < SLOW_TIMERS_ALLOWANCE_MS, `${clocked.ms}ms against ${plain.ms}ms`)
 })
 
@@ -777,7 +787,7 @@ test('a page with nothing to reveal is never jumped, so its animation frames fol
   await page.goto(await servePage(t, framesCountedPage))
   const before = await page.evaluate(() => window.frames_)
   const startedAt = Date.now()
-  await createBrand.extract(page)
+  await extractComplete(t, page)
   const frames = (await page.evaluate(() => window.frames_)) - before
   const realFrames = (Date.now() - startedAt) / FRAME_MS
   t.true(frames < realFrames * 2 + 10, `${frames} frames in ${Math.round(realFrames)} real ones`)
@@ -787,7 +797,7 @@ test('the transitions a jump held run on once the extraction ends', async t => {
   const { page } = await openPage(t)
   await createBrand.installClock(page)
   await page.goto(await servePage(t, transitionCarouselPage()))
-  await createBrand.extract(page)
+  await extractComplete(t, page)
   const paused = await page.evaluate(
     () => document.getAnimations().filter(animation => animation.playState === 'paused').length
   )
@@ -1129,7 +1139,7 @@ test('the page runs at its own pace while control states are read, so a hover a 
   const { page } = await openPage(t)
   await createBrand.installClock(page)
   await page.goto(await servePage(t, scriptedHoverPage))
-  const { components } = await createBrand.extract(page)
+  const { components } = await extractComplete(t, page)
   t.deepEqual(
     components.button?.primary?.hover,
     { background: SCRIPTED_HOVER },
@@ -1193,7 +1203,7 @@ test('an animation the page creates paused during a jump stays where the page le
   const { page } = await openPage(t)
   await createBrand.installClock(page)
   await page.goto(await servePage(t, preparedDrawerPage))
-  const { colors } = await createBrand.extract(page)
+  const { colors } = await extractComplete(t, page)
   const menu = await page.evaluate(() => ({
     playState: window.menu.playState,
     currentTime: window.menu.currentTime
@@ -1530,7 +1540,7 @@ test('an animation the page pauses or finishes itself keeps what the page did, a
   const { page } = await openPage(t)
   await createBrand.installClock(page)
   await page.goto(await servePage(t, pageControlledPage))
-  await createBrand.extract(page)
+  await extractComplete(t, page)
   await new Promise(resolve => setTimeout(resolve, SETTLE_AFTER_MS))
   const seen = await page.evaluate(() => ({
     stalled: window.stalled?.playState,
@@ -1673,7 +1683,7 @@ const leadAfterExtraction = async (t, html) => {
   const { page } = await openPage(t)
   await createBrand.installClock(page)
   await page.goto(await servePage(t, html))
-  await createBrand.extract(page)
+  await extractComplete(t, page)
   return (await page.evaluate(() => Date.now())) - Date.now()
 }
 
@@ -1697,7 +1707,7 @@ test('a CSS animation running before the extraction stays on the browser clock w
   const currentTime = () =>
     page.evaluate(() => document.getElementById('slow').getAnimations()[0].currentTime)
   const [before, startedAt] = [await currentTime(), Date.now()]
-  const { colors } = await createBrand.extract(page)
+  const { colors } = await extractComplete(t, page)
   const [after, endedAt] = [await currentTime(), Date.now()]
   t.true(usageOf(colors, REVEALED) > 0, JSON.stringify(colors.palette))
   t.true(
@@ -1722,7 +1732,7 @@ test('a CSS animation a jump starts paused stays paused after the extraction', a
   const { page } = await openPage(t)
   await createBrand.installClock(page)
   await page.goto(await servePage(t, pausedCssPage))
-  await createBrand.extract(page)
+  await extractComplete(t, page)
   const states = await page.evaluate(() =>
     document
       .getElementById('grown')
@@ -1750,7 +1760,7 @@ test('a CSS animation the page drops during a jump stays dropped after the extra
   const { page } = await openPage(t)
   await createBrand.installClock(page)
   await page.goto(await servePage(t, droppedAnimationPage))
-  await createBrand.extract(page)
+  await extractComplete(t, page)
   t.is(await page.evaluate(() => document.getElementById('dropped').getAnimations().length), 0)
 })
 
@@ -1769,7 +1779,7 @@ test('a transition that ends during a jump stays finished after the extraction',
   const { page } = await openPage(t)
   await createBrand.installClock(page)
   await page.goto(await servePage(t, shortTransitionPage))
-  await createBrand.extract(page)
+  await extractComplete(t, page)
   t.is(await page.evaluate(() => document.getElementById('faded').getAnimations().length), 0)
 })
 
@@ -1858,7 +1868,7 @@ test('a transition a jump holds midway runs on once the extraction ends', async 
   const { page } = await openPage(t)
   await createBrand.installClock(page)
   await page.goto(await servePage(t, slowFadePage))
-  await createBrand.extract(page)
+  await extractComplete(t, page)
   const states = await page.evaluate(() =>
     document
       .getElementById('slow')
