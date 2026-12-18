@@ -2329,6 +2329,14 @@ for (const [name, script, expected = REPLAY_MS] of [
     'restarted by a startTime write',
     onceFinished('animation.startTime = document.timeline.currentTime')
   ],
+  [
+    'given a longer effect once it finished',
+    onceFinished(
+      `animation.effect = new KeyframeEffect(box, [{ opacity: 1 }, { opacity: 0 }], { duration: ${
+        REPLAY_MS * 2
+      }, fill: 'both' })`
+    )
+  ],
   ['turned around by playbackRate', onceFinished('animation.playbackRate = -1')],
   [
     'released from a zero rate it was rewound at',
@@ -2399,6 +2407,17 @@ test('a rate change between two frames keeps the time already played', async t =
     window.heldTime = () => animation.currentTime`
   )
   t.true(Math.abs(state.heldTime - (REPLAY_MS + FRAME_MS) / 2) <= 2, JSON.stringify(state))
+})
+
+test('an animation stripped of its effect takes a play() without throwing', async t => {
+  const { state } = await replayInChrome(
+    t,
+    `${onceFinished(
+      'try { animation.effect = null; animation.play() } catch (error) { window.thrown = error.message }'
+    )}
+    window.heldTime = () => window.thrown ?? 'nothing'`
+  )
+  t.is(state.heldTime, 'nothing')
 })
 
 for (const [name, script] of [

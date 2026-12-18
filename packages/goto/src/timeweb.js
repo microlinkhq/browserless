@@ -172,7 +172,7 @@ const ANIMATION_REPLAY = `animation.finish = endAnimation;
 
   function retake(wasRunning) {
     animation._timeweb_oldPlaybackRate = playbackRate;
-    if (ended && isAtItsEnd()) return;
+    if (!animation.effect || (ended && isAtItsEnd())) return;
     var time = animation._timeweb_oldCurrentTime;
     if (!wasRunning || time !== currentTime) {
       currentTime = time;
@@ -188,7 +188,7 @@ const ANIMATION_REPLAY = `animation.finish = endAnimation;
   function onClock(rate, act) {
     if (isFollowingScroll) return act();
     var wasRunning = animation.playState === 'running';
-    if (wasRunning && rate !== playbackRate) goToTime();
+    if (animation.effect && wasRunning && rate !== playbackRate) goToTime();
     animation._timeweb_oldPlaybackRate = playbackRate;
     try {
       var result = act();
@@ -218,14 +218,16 @@ const ANIMATION_REPLAY = `animation.finish = endAnimation;
     };
   });
 
-  var startTime = Object.getOwnPropertyDescriptor(Animation.prototype, 'startTime');
-  Object.defineProperty(animation, 'startTime', {
-    get: function () {
-      return startTime.get.call(animation);
-    },
-    set: function (time) {
-      onClock(playbackRate, function () { startTime.set.call(animation, time); });
-    }
+  ['startTime', 'effect'].forEach(function (name) {
+    var native = Object.getOwnPropertyDescriptor(Animation.prototype, name);
+    Object.defineProperty(animation, name, {
+      get: function () {
+        return native.get.call(animation);
+      },
+      set: function (value) {
+        onClock(playbackRate, function () { native.set.call(animation, value); });
+      }
+    });
   });`
 
 const ANIMATION_SEEK = `set: function (time) {
