@@ -40,8 +40,6 @@ const inside =
     ({ x, y }) =>
       x >= box.x && x < box.x + box.width && y >= box.top && y < box.top + box.height
 
-const insideAddressBar = (x, y) => inside(ADDRESS_BAR)({ x, y })
-
 const differingPixels = (a, b) => {
   const pixels = []
   const { width, channels } = a.info
@@ -61,14 +59,14 @@ for (const theme of ['dark', 'light']) {
       await titleBar('microlink.io', theme)
     )
     t.true(changed.length > 50, 'the text is drawn')
-    t.true(changed.every(({ x, y }) => insideAddressBar(x, y)))
+    t.true(changed.every(inside(ADDRESS_BAR)))
   })
 }
 
 test('a url too long for the address bar stays inside it', async t => {
   const changed = differingPixels(await titleBar(), await titleBar('W'.repeat(500)))
   t.true(changed.length > 50)
-  t.true(changed.every(({ x, y }) => insideAddressBar(x, y)))
+  t.true(changed.every(inside(ADDRESS_BAR)))
 })
 
 const LONG_URLS = {
@@ -129,18 +127,13 @@ test('an empty or blank url leaves the address bar empty', async t => {
 })
 
 test('a window too narrow for any character leaves the address bar empty', async t => {
-  const narrow = async url =>
-    sharp(
-      await overlay(
-        await sharp({ create: { width: 100, height: 50, channels: 3, background: '#fff' } })
-          .png()
-          .toBuffer(),
-        { browser: 'dark', margin: 0, scale: 1, url }
-      )
-    )
-      .raw()
-      .toBuffer({ resolveWithObject: true })
-  t.deepEqual(differingPixels(await narrow(), await narrow('microlink.io')), [])
+  t.deepEqual(
+    differingPixels(
+      await titleBar(undefined, 'dark', 100),
+      await titleBar('microlink.io', 'dark', 100)
+    ),
+    []
+  )
   const frame = await browserFrame('dark', {
     width: 100,
     height: 50,
