@@ -1048,6 +1048,18 @@ test('a call that times out between attempts does not start another', async t =>
   t.is(state.contextsOpened, 1)
 })
 
+test('destroyContext resolves when the browser never launched', async t => {
+  const { browser } = createFakeBrowser(t, {
+    spawnDelay: () => {
+      throw new Error('launch failed')
+    }
+  })
+  const browserless = await browser.createContext()
+  await t.throwsAsync(browserless.context(), { message: 'launch failed' })
+
+  await t.notThrowsAsync(browserless.destroyContext())
+})
+
 test('a second destroyContext waits for the first', async t => {
   const closing = deferred()
   const { browser } = createFakeBrowser(t, {

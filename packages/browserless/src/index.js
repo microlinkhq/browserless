@@ -347,11 +347,11 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
 
       try {
         const [browserProcess] = await Promise.all([
-          getBrowser(),
+          getBrowser().catch(() => {}),
           ...closingGenerations.map(closeGeneration)
         ])
         debug('destroyContext', {
-          pid: driver.pid(browserProcess),
+          pid: browserProcess && driver.pid(browserProcess),
           contexts: closingGenerations.length
         })
       } finally {
