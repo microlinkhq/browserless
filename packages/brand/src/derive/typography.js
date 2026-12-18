@@ -75,7 +75,8 @@ const loadedMatch = (families, { loaded, declared }) => {
 const spellingsByFace = (stacks, fontSet) => {
   const spellings = new Map()
   for (const [stack] of stacks) {
-    const match = loadedMatch(splitStack(stack), fontSet)
+    const families = splitStack(stack)
+    const match = !isSystemStack(families) && loadedMatch(families, fontSet)
     if (match && !spellings.has(match.face)) spellings.set(match.face, match.spelling)
   }
   return spellings

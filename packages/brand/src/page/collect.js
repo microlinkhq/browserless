@@ -214,17 +214,37 @@ module.exports = (
     return !image.includes('url(') && colors.length > 0 && colors.every(isSeeThrough)
   }
 
-  const paintsBackground = ({ backgroundImage, backgroundColor }) =>
-    !isSeeThrough(backgroundColor) ||
-    (backgroundImage !== 'none' && !isSeeThroughImage(backgroundImage))
+  const backgroundLayers = value => {
+    const layers = []
+    let depth = 0
+    let start = 0
+    for (let index = 0; index < value.length; index++) {
+      if (value[index] === '(') depth++
+      else if (value[index] === ')') depth--
+      else if (value[index] === ',' && depth === 0) {
+        layers.push(value.slice(start, index).trim())
+        start = index + 1
+      }
+    }
+    return [...layers, value.slice(start).trim()]
+  }
 
-  const clipsToText = ({ backgroundClip }) =>
-    backgroundClip.split(',').some(layer => layer.trim() === 'text')
+  const paintsClippedLayer = ({ backgroundClip, backgroundImage, backgroundColor }) => {
+    const clips = backgroundClip.split(',').map(clip => clip.trim())
+    const images = backgroundLayers(backgroundImage)
+    const isTextLayer = index => clips[index % clips.length] === 'text'
+    return (
+      (isTextLayer(images.length - 1) && !isSeeThrough(backgroundColor)) ||
+      images.some(
+        (image, index) => isTextLayer(index) && image !== 'none' && !isSeeThroughImage(image)
+      )
+    )
+  }
 
   const paintsClippedText = element => {
     for (let node = element; node; node = parentOf(node)) {
       const style = settledStyle(node)
-      if (!isBoxless(style) && clipsToText(style) && paintsBackground(style)) {
+      if (!isBoxless(style) && paintsClippedLayer(style)) {
         return true
       }
     }

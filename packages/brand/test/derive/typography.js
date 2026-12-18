@@ -554,3 +554,19 @@ test('a family spelled two ways counts its text once, under one name', t => {
   t.is(scale.small, null)
   t.is(scale.body.font, 'Arial')
 })
+
+test('a system stack does not name a loaded face after its system alias', t => {
+  const { scale } = deriveTypography(
+    raw({
+      textStyles: [[style({ family: 'SystemUI, sans-serif' }), 900]],
+      families: [
+        ['system-ui, SystemUI, sans-serif', 900],
+        ['SystemUI, sans-serif', 900]
+      ],
+      fonts: [
+        { family: 'SystemUI', weight: '400', style: 'normal', unicodeRange: '', loaded: true }
+      ]
+    })
+  )
+  t.is(scale.body.font, 'SystemUI')
+})

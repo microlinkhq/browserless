@@ -6,7 +6,7 @@ const { default: test } = require('ava')
 const path = require('path')
 
 const createBrand = require('..')
-const { assertComplete, servePage, EXTRACT_TIMEOUT, LOREM } = require('./_fixture')
+const { assertComplete, extractComplete, servePage, EXTRACT_TIMEOUT, LOREM } = require('./_fixture')
 
 const openPage = async t => {
   const browserless = await getBrowserContext(t)
@@ -129,7 +129,7 @@ const revealPage = body => `<!doctype html><body style="margin:0;font:16px/24px 
 const extractHeadings = async (t, body) => {
   const page = await openPage(t)
   await page.goto(await servePage(t, revealPage(body)))
-  const { typography } = await createBrand.extract(page)
+  const { typography } = await extractComplete(t, page)
   return typography.scale
 }
 
@@ -288,4 +288,14 @@ test('gradient text clipped by one of several background layers is read', async 
     )
   )
   t.is(scale.h1?.size, 64)
+})
+
+test('only the background layer clipped to the text paints it', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      `<div style="font:64px Display;background-image:linear-gradient(transparent,transparent),linear-gradient(rgb(255,0,0),rgb(0,0,255));-webkit-background-clip:text,border-box;background-clip:text,border-box;${unfilled}">Nothing paints these glyphs</div>`
+    )
+  )
+  t.is(scale.h1, null)
 })
