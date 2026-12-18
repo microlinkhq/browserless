@@ -432,10 +432,9 @@ test('a tiny dominant style stays the body when no other style has enough text',
   const { scale } = deriveTypography(
     raw({
       textStyles: [
-        [tiny, 4000],
+        [tiny, 4000, 4000],
         [style({ size: 16 }), 150]
-      ],
-      linkStyles: [[tiny, 4000]]
+      ]
     })
   )
   t.is(scale.body.size, 10)
@@ -446,10 +445,9 @@ test('a readable dominant style stays the body even when all of it is linked', t
   const { scale } = deriveTypography(
     raw({
       textStyles: [
-        [linked, 4000],
+        [linked, 4000, 4000],
         [style({ size: 18 }), 500]
-      ],
-      linkStyles: [[linked, 4000]]
+      ]
     })
   )
   t.is(scale.body.size, 14)
@@ -577,10 +575,9 @@ test('a 12px style stays the body even when all of it is linked', t => {
   const { scale } = deriveTypography(
     raw({
       textStyles: [
-        [linked, 4000],
+        [linked, 4000, 4000],
         [style({ size: 18 }), 500]
-      ],
-      linkStyles: [[linked, 4000]]
+      ]
     })
   )
   t.is(scale.body.size, 12)
@@ -591,10 +588,9 @@ test('an 11px style that is entirely links yields the prose', t => {
   const { scale } = deriveTypography(
     raw({
       textStyles: [
-        [linked, 4000],
+        [linked, 4000, 4000],
         [style({ size: 18 }), 500]
-      ],
-      linkStyles: [[linked, 4000]]
+      ]
     })
   )
   t.is(scale.body.size, 18)
@@ -613,16 +609,6 @@ test('a family spelled with an underscore takes the spaced name in the stack', t
   t.is(scale.body.font, 'Brand Sans')
 })
 
-test('a page collected without link styles still reads its body', t => {
-  const { scale } = deriveTypography(
-    raw({
-      linkStyles: undefined,
-      textStyles: [[style({ size: 16 }), 900]]
-    })
-  )
-  t.is(scale.body.size, 16)
-})
-
 test('a headline family past the length cap is cut', t => {
   const { scale } = deriveTypography(
     raw({
@@ -631,4 +617,18 @@ test('a headline family past the length cap is cut', t => {
     })
   )
   t.is(scale.h1.font.length, MAX_FAMILY_LENGTH)
+})
+
+test('a style subtracts its own linked text however many larger linked styles there are', t => {
+  const small = style({ size: 10 })
+  const prose = style({ size: 16 })
+  const { scale } = deriveTypography(
+    raw({
+      textStyles: [
+        [small, 400, 300],
+        [prose, 350, 0]
+      ]
+    })
+  )
+  t.is(scale.body.size, 16)
 })

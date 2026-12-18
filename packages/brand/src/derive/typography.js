@@ -105,20 +105,17 @@ const mostUsed = (textStyles, predicate) =>
     ([style, characters]) => characters >= MIN_STYLE_CHARACTERS && predicate(style)
   )?.[0] ?? null
 
-const pickBody = (textStyles, linkStyles) => {
+const pickBody = textStyles => {
   const dominant = textStyles[0]?.[0] ?? null
   if (!dominant || dominant.size >= MIN_BODY_SIZE) return dominant
-  const linked = new Map(
-    linkStyles.map(([style, characters]) => [JSON.stringify(style), characters])
-  )
   const prose = textStyles
-    .map(([style, characters]) => [style, characters - (linked.get(JSON.stringify(style)) ?? 0)])
+    .map(([style, characters, linked = 0]) => [style, characters - linked])
     .sort(([, a], [, b]) => b - a)
   return mostUsed(prose, () => true) ?? dominant
 }
 
-const toScale = ({ textStyles, linkStyles, headings, headline, code }, fontSet) => {
-  const body = pickBody(textStyles, linkStyles)
+const toScale = ({ textStyles, headings, headline, code }, fontSet) => {
+  const body = pickBody(textStyles)
   const { H2: h2, H3: h3, H4: h4 } = headings
   const h1 = headings.H1 ?? (body && headline?.size > body.size ? headline : null)
   const leadCeiling = (h3 ?? h2 ?? h1)?.size ?? Infinity
@@ -271,8 +268,7 @@ const mergeCapped = pairs => {
 const withCappedFamilies = raw => ({
   ...raw,
   families: mergeCapped(raw.families.map(([family, weight]) => [capFamily(family), weight])),
-  textStyles: raw.textStyles.map(([style, weight]) => [capStyle(style), weight]),
-  linkStyles: (raw.linkStyles ?? []).map(([style, weight]) => [capStyle(style), weight]),
+  textStyles: raw.textStyles.map(([style, ...weights]) => [capStyle(style), ...weights]),
   headline: capStyle(raw.headline),
   headings: Object.fromEntries(
     Object.entries(raw.headings).map(([tag, style]) => [tag, capStyle(style)])

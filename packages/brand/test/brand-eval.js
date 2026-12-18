@@ -122,7 +122,7 @@ test('screen reader text clipped on one axis is not a heading', async t => {
   const { scale } = await readHtml(
     t,
     headingPage(
-      '<h1 style="font:48px Display"><span style="position:absolute;overflow-x:clip;white-space:nowrap;width:1px;height:1px">Acme Corporation</span></h1>'
+      '<h1 style="font:48px Display;height:60px"><span style="position:absolute;overflow-x:clip;white-space:nowrap;width:1px;height:1px">Acme Corporation</span></h1>'
     )
   )
   t.is(scale.h1, null)
@@ -211,11 +211,12 @@ test('clipped text over transparent stops in another color space is not a headin
 })
 
 test('a heading with no box of its own is read from its own text', async t => {
-  const { scale } = await readHtml(
+  const { scale, fonts } = await readHtml(
     t,
     headingPage('<h1 style="display:contents;font:56px Display">Painted with no box</h1>')
   )
   t.is(scale.h1?.size, 56)
+  t.true(fonts.some(({ family }) => family === 'Display'))
 })
 
 test('text indented off the page is not the headline because a child of it shows', async t => {

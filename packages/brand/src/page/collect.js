@@ -791,9 +791,10 @@ module.exports = (
     if (!isBoxless(window.getComputedStyle(element)) || !ownTextNodes(element).length) return
     if (!isOpaqueEnough(parentOf(element))) return
     const textual = textStyleOf(element, settledStyle(element))
-    if (textPaint(textual) !== null || paintsClippedText(element)) {
-      readHeadingText(element, textual)
-    }
+    if (textPaint(textual) === null && !paintsClippedText(element)) return
+    if (!readHeadingText(element, textual) || textReadAlready.has(element)) return
+    add(families, capFamily(textual.fontFamily), paintedTextLength(element))
+    textReadFirst.push(element)
   }
 
   const claimsTag = heading => (headingElements[heading.tagName] ??= heading) === heading
@@ -801,7 +802,11 @@ module.exports = (
   const isScreenReaderBox = element => {
     const style = settledStyle(element)
     if (!FLOATING_POSITION.test(style.position)) return false
-    return CLIPS_OVERFLOW.test(style.overflow) || isPaintClippedAway(element, style)
+    return (
+      CLIPS_OVERFLOW.test(style.overflow) ||
+      isOverflowClipper(element) ||
+      isPaintClippedAway(element, style)
+    )
   }
 
   const isForScreenReaders = (node, heading) => {
@@ -834,7 +839,7 @@ module.exports = (
 
   const readHeadingText = (element, textual) => {
     const words = wordCharacters(element)
-    if (!words || textual.visibility !== 'visible' || !hasPaintedOwnText(element)) return
+    if (!words || textual.visibility !== 'visible' || !hasPaintedOwnText(element)) return false
     const size = px(textual.fontSize)
     const heading = headingOf(element)
     if (heading && claimsTag(heading) && !(textHeadings[heading.tagName]?.size >= size)) {
@@ -842,6 +847,7 @@ module.exports = (
     }
     const isLargest = words >= MIN_HEADLINE_CHARACTERS && !(headline?.size >= size)
     if (isLargest && !element.closest(CODE_SELECTOR)) headline = textStyle(element, textual)
+    return true
   }
 
   const animationsAbove = root => {
@@ -1180,7 +1186,12 @@ module.exports = (
   const controlList = [...controls.values()].sort((a, b) => b.count - a.count || a.top - b.top)
   const stateControls = controlList.slice(0, MAX_STATE_CANDIDATES)
 
-  const styleEntries = map => entries(map).map(([key, characters]) => [JSON.parse(key), characters])
+  const styleEntries = () =>
+    entries(textStyles).map(([key, characters]) => [
+      JSON.parse(key),
+      characters,
+      linkStyles.get(key) || 0
+    ])
 
   const walked = {
     texts: entries(texts),
@@ -1192,8 +1203,7 @@ module.exports = (
     spacing: entries(spacing),
     maxWidths: entries(maxWidths),
     families: entries(families),
-    textStyles: styleEntries(textStyles),
-    linkStyles: styleEntries(linkStyles),
+    textStyles: styleEntries(),
     headings: { ...boxHeadings, ...textHeadings },
     headline,
     code,

@@ -141,21 +141,21 @@ test('missing headlines stay missing', t => {
   t.is(merged.headline, null)
 })
 
-test('link styles from a revealed section add to the page', t => {
+test('linked characters from a revealed section add to the page', t => {
   const pageLink = { ...BODY, size: 14 }
   const revealedLink = { ...BODY, size: 18 }
   const merged = mergeRevealed(
-    { linkStyles: [[pageLink, 10]], headings: {} },
+    { textStyles: [[pageLink, 20, 10]], headings: {} },
     {
-      linkStyles: [
-        [pageLink, 5],
-        [revealedLink, 7]
+      textStyles: [
+        [pageLink, 8, 5],
+        [revealedLink, 7, 7]
       ],
       headings: {}
     }
   )
-  t.deepEqual(merged.linkStyles, [
-    [pageLink, 15],
-    [revealedLink, 7]
+  t.deepEqual(merged.textStyles, [
+    [pageLink, 28, 15],
+    [revealedLink, 7, 7]
   ])
 })

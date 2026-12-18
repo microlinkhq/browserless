@@ -12,8 +12,7 @@ const TALLIES = [
   'spacing',
   'maxWidths',
   'families',
-  'textStyles',
-  'linkStyles'
+  'textStyles'
 ]
 const FIRST_FOUND = ['code', 'link', 'input', 'nav']
 
@@ -28,11 +27,11 @@ const byWeightThenKey = ([keyA, weightA], [keyB, weightB]) => {
 
 const mergeTally = (page, revealed) => {
   const merged = new Map()
-  for (const [key, weight] of [...page, ...revealed]) {
+  for (const [key, ...weights] of [...page, ...revealed]) {
     const id = keyOf(key)
     const entry = merged.get(id)
-    if (entry) entry[1] += weight
-    else merged.set(id, [key, weight])
+    if (!entry) merged.set(id, [key, ...weights])
+    else for (const [index, weight] of weights.entries()) entry[index + 1] += weight
   }
   return [...merged.values()].sort(byWeightThenKey).slice(0, MAX_TALLY_ENTRIES)
 }

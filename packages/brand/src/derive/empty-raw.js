@@ -16,7 +16,6 @@ module.exports = Object.freeze({
   maxWidths: [],
   families: [],
   textStyles: [],
-  linkStyles: [],
   headings: {},
   headline: null,
   code: null,
