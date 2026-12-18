@@ -17,6 +17,7 @@ const { AbortError } = pRetry
 
 const { SLOT } = createIsolatedFunction
 const createRunFunction = require('./function')
+const { isLookalikeProtocolError } = require('./protocol-error')
 const template = require('./template')
 const path = require('path')
 
@@ -61,17 +62,6 @@ const readDevice = async page => {
 }
 
 const isPageNotFound = error => error?.message === template.PAGE_NOT_FOUND
-
-const PUPPETEER_PROTOCOL_ERRORS = new Set([
-  'ProtocolError',
-  'TargetCloseError',
-  'ConnectionClosedError'
-])
-
-const isLookalikeProtocolError = error =>
-  typeof error?.message === 'string' &&
-  error.message.startsWith('Protocol error') &&
-  !PUPPETEER_PROTOCOL_ERRORS.has(error.name)
 
 const classify = error => (isLookalikeProtocolError(error) ? error : ensureError(error))
 

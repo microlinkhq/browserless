@@ -170,3 +170,4 @@ module.exports.isPageGone = isPageGone
 module.exports.isContextDestroyed = isContextDestroyed
 module.exports.isFrameGone = isFrameGone
 module.exports.isPageRangeOvershoot = isPageRangeOvershoot
+module.exports.getErrorMessage = getErrorMessage

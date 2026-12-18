@@ -1,0 +1,82 @@
+'use strict'
+
+const puppeteer = require('@cloudflare/puppeteer')
+const { default: test } = require('ava')
+
+const createFunction = require('..')({})
+
+const noBrowser = () => {
+  throw new Error('a browser should not start')
+}
+
+const PROTOCOL_ERRORS = Object.values(puppeteer).filter(
+  value => value === puppeteer.ProtocolError || value?.prototype instanceof puppeteer.ProtocolError
+)
+
+const run = (snippet, content) =>
+  createFunction(snippet, {
+    hostPage: { content },
+    getBrowserless: noBrowser,
+    timeout: 25000
+  })('https://example.com')
+
+const rejectWith = error => async () => {
+  throw error
+}
+
+const READ = '({ page }) => page.content()'
+
+for (const ProtocolError of PROTOCOL_ERRORS) {
+  test(`a ${ProtocolError.name} from a host page method is classified`, async t => {
+    const error = await t.throwsAsync(
+      run(READ, rejectWith(new ProtocolError('Protocol error (Page.navigate): boom')))
+    )
+
+    t.is(error.code, 'EPROTOCOL')
+    t.is(error.result.value.name, ProtocolError.name)
+  })
+}
+
+test('a host page lookalike is the function result', async t => {
+  const result = await run(READ, rejectWith(new Error('Protocol error: my own message')))
+
+  t.false(result.isFulfilled)
+  t.is(result.value.name, 'Error')
+})
+
+test('a host page method that rejects with nothing is the function result', async t => {
+  const result = await run(READ, rejectWith(undefined))
+
+  t.false(result.isFulfilled)
+})
+
+test('a value returned after catching a host protocol error is left alone', async t => {
+  const result = await run(
+    'async ({ page }) => { try { await page.content() } catch ({ message }) { return { message } } }',
+    rejectWith(new puppeteer.ProtocolError('Protocol error (Page.navigate): boom'))
+  )
+
+  t.true(result.isFulfilled)
+  t.deepEqual(result.value, { message: 'Protocol error (Page.navigate): boom' })
+})
+
+test('a lookalike carried in `error` is the function result', async t => {
+  const result = await createFunction(
+    "() => { throw Object.assign(new Error('mine'), { error: 'Protocol error: x' }) }",
+    { getBrowserless: noBrowser }
+  )('https://example.com')
+
+  t.false(result.isFulfilled)
+  t.is(result.value.message, 'mine')
+})
+
+test('a protocol error carried in `error` is classified', async t => {
+  const error = await t.throwsAsync(
+    createFunction(
+      "() => { throw Object.assign(new Error('mine'), { error: { name: 'ProtocolError', message: 'Protocol error (a.b): c' } }) }",
+      { getBrowserless: noBrowser, retry: 0 }
+    )('https://example.com')
+  )
+
+  t.is(error.code, 'EPROTOCOL')
+})
