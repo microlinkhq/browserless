@@ -13,8 +13,9 @@ import {
   releaseGate
 } from './release-gate.mjs'
 
-const cli = join(dirname(fileURLToPath(import.meta.url)), 'release-gate.mjs')
-const root = join(dirname(fileURLToPath(import.meta.url)), '..')
+const scripts = dirname(fileURLToPath(import.meta.url))
+const cli = join(scripts, 'release-gate.mjs')
+const root = join(scripts, '..')
 const workflow = readFileSync(join(root, '.github/workflows/main.yml'), 'utf8')
 
 const jobBlock = name => {
