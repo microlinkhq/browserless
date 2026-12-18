@@ -32,7 +32,7 @@ jobs:
         with:
           version: latest
       - name: Install
-        run: pnpm install
+        run: sh .github/workflows/install.sh
       - name: Contributors
         run: |
           git config --global user.email ${{ secrets.GIT_EMAIL }}
@@ -71,7 +71,7 @@ jobs:
         with:
           version: latest
       - name: Install
-        run: pnpm install
+        run: sh .github/workflows/install.sh
       - name: Lint
         run: pnpm lint
 
@@ -100,7 +100,7 @@ jobs:
         with:
           version: latest
       - name: Install
-        run: pnpm install
+        run: sh .github/workflows/install.sh
       - name: Install GL runtime
         # libgl1-mesa-dri ships on the ubuntu-24.04 runner; only install (and
         # refresh the index) on the off chance a future image drops it.
@@ -166,7 +166,7 @@ jobs:
         with:
           version: latest
       - name: Install
-        run: pnpm install
+        run: sh .github/workflows/install.sh
       - name: Sync master
         run: |
           git config --global user.email ${{ secrets.GIT_EMAIL }}

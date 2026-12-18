@@ -34,7 +34,7 @@ jobs:
       - uses: pnpm/action-setup@v6
         with:
           version: latest
-      - run: pnpm install
+      - run: sh .github/workflows/install.sh
       - run: pnpm lint
   test:
     name: Test ${{ matrix.package.name }}
@@ -55,7 +55,7 @@ jobs:
         with:
           version: latest
       - name: Install
-        run: pnpm install
+        run: sh .github/workflows/install.sh
       - name: Install GL runtime
         # libgl1-mesa-dri ships on the ubuntu-24.04 runner; only install (and
         # refresh the index) on the off chance a future image drops it.
