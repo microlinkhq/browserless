@@ -519,6 +519,45 @@ test('a path extension selects the screenshot type', async t => {
   }
 })
 
+test('a failed newer capture does not keep an older one from writing', async t => {
+  const { red } = await images()
+  const filepath = join(tmpdir(), `own-${process.pid}-falls.png`)
+  let releaseOlder
+  const olderGate = new Promise(resolve => {
+    releaseOlder = resolve
+  })
+  let olderStarted
+  const olderReady = new Promise(resolve => {
+    olderStarted = resolve
+  })
+  let first = true
+  const screenshot = async () => {
+    if (first) {
+      first = false
+      olderStarted()
+      await olderGate
+      return red
+    }
+    throw new Error('newer failed')
+  }
+  const older = createScreenshot({ goto: createGoto() })(createPage({ screenshot }))(
+    'https://example.com',
+    { codeScheme: false, path: filepath }
+  )
+  await olderReady
+  const error = await createScreenshot({ goto: createGoto() })(createPage({ screenshot }))(
+    'https://example.com',
+    { codeScheme: false, path: filepath }
+  ).then(
+    () => null,
+    reason => reason
+  )
+  t.is(error.message, 'newer failed')
+  releaseOlder()
+  const shot = await older
+  t.deepEqual(await readFile(filepath), shot)
+})
+
 test('an older viewport capture does not replace a newer file', async t => {
   const { red, green } = await images()
   const filepath = join(tmpdir(), `own-${process.pid}-order.png`)

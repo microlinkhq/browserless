@@ -231,12 +231,19 @@ const PRIVATE_FILE_MODE = 0o600
 
 const claimOutputPath = path => {
   const claim = Symbol(path)
-  pathClaims.set(path, claim)
+  pathClaims.set(path, { claim, previous: pathClaims.get(path) })
   return claim
 }
 
 const releaseOutputPath = (path, claim) => {
-  if (pathClaims.get(path) === claim) pathClaims.delete(path)
+  const entry = pathClaims.get(path)
+  if (entry?.claim !== claim) return
+  if (entry.previous === undefined) pathClaims.delete(path)
+  else pathClaims.set(path, entry.previous)
+}
+
+const dropOutputPath = (path, claim) => {
+  if (pathClaims.get(path)?.claim === claim) pathClaims.delete(path)
 }
 
 const outputPathClaimCount = () => pathClaims.size
@@ -274,14 +281,14 @@ const publishOutput = async (path, bytes, claim, pause) => {
     throw error
   }
   await enqueuePath(path, async () => {
-    if (pathClaims.get(path) !== claim) {
+    if (pathClaims.get(path)?.claim !== claim) {
       await discard()
       return
     }
     try {
       const mode = await destinationMode(path)
       if (mode !== PRIVATE_FILE_MODE) await fs.chmod(temporary, mode)
-      if (pathClaims.get(path) !== claim) {
+      if (pathClaims.get(path)?.claim !== claim) {
         await discard()
         return
       }
@@ -290,7 +297,7 @@ const publishOutput = async (path, bytes, claim, pause) => {
       await discard()
       throw error
     }
-    releaseOutputPath(path, claim)
+    dropOutputPath(path, claim)
   })
 }
 
