@@ -4,9 +4,11 @@ const { default: test } = require('ava')
 
 const { findScrollingLayers, forgetScrollingLayers } = require('../../src/page/scrolling-layers')
 const { renderDeferred } = require('../../src/page/deferred')
-const { openDocument } = require('./_page')
+const { afterLayout, openDocument } = require('./_page')
 
 const KEY = 'probe'
+const SETTLE_STEP_MS = 50
+const QUIET_STEPS = 6
 const TALL = '<div style="height:3000px;background:linear-gradient(#FFFFFF,#000000)"></div>'
 
 const layerPage = (children, script = '') =>
@@ -27,6 +29,22 @@ const isScrollingLayer = page =>
 
 const findLayers = page => page.evaluate(`(${findScrollingLayers})({ documentKey: '${KEY}' })`)
 
+const countSettleSteps = async page => {
+  await page.evaluate(stepMs => {
+    const schedule = window.setTimeout
+    window.settleSteps = 0
+    window.setTimeout = (callback, ms) => {
+      if (ms === stepMs) window.settleSteps++
+      return schedule(callback, ms)
+    }
+  }, SETTLE_STEP_MS)
+  await findLayers(page)
+  return page.evaluate(() => window.settleSteps)
+}
+
+const contentTop = page =>
+  page.evaluate(() => document.getElementById('content').getBoundingClientRect().top)
+
 test('a layer is followed through its tallest child, wherever that child sits', async t => {
   const { page } = await openDocument(
     t,
@@ -39,12 +57,72 @@ test('a layer is followed through its tallest child, wherever that child sits', 
   t.true(await isScrollingLayer(page))
 })
 
-test('a tall fixed layer that stays still is settled at once, not after the longest wait', async t => {
-  const { page } = await openDocument(t, layerPage(TALL))
-  const started = Date.now()
+const followsScrollAfter = delayMs => `<script>
+  window.addEventListener('scroll', () => {
+    const top = window.scrollY
+    setTimeout(() => {
+      document.getElementById('content').style.transform = 'translateY(' + -top + 'px)'
+    }, ${delayMs})
+  })
+</script>`
+
+const latePage = (t, delayMs) =>
+  openDocument(t, layerPage(`<div id="content">${TALL}</div>`, followsScrollAfter(delayMs)))
+
+for (const delayMs of [80, 150, 250]) {
+  test(`a layer whose scroll handler runs ${delayMs} ms late is followed and left where it was`, async t => {
+    const { page } = await latePage(t, delayMs)
+    await findLayers(page)
+    t.true(await isScrollingLayer(page))
+    t.is(await contentTop(page), 0)
+  })
+}
+
+test('a late layer on a page scrolled to its bottom just before is followed and left where it was', async t => {
+  const { page } = await latePage(t, 150)
+  const bottom = await page.evaluate(() => {
+    window.scrollTo(0, document.documentElement.scrollHeight)
+    return window.scrollY
+  })
+  await afterLayout(page)
   await findLayers(page)
-  const elapsed = Date.now() - started
-  t.true(elapsed < 1000, String(elapsed))
+  t.true(await isScrollingLayer(page))
+  t.is(await contentTop(page), -bottom)
+})
+
+test('a layer that moves part of the way, rests, then moves the rest is followed', async t => {
+  const { page } = await openDocument(
+    t,
+    layerPage(
+      `<div id="content">${TALL}</div>`,
+      `<script>
+        window.addEventListener('scroll', () => {
+          const top = window.scrollY
+          const moveTo = y => {
+            document.getElementById('content').style.transform = 'translateY(' + -y + 'px)'
+          }
+          setTimeout(() => moveTo(top / 4), 200)
+          setTimeout(() => moveTo(top), 400)
+        })
+      </script>`
+    )
+  )
+  await findLayers(page)
+  t.true(await isScrollingLayer(page))
+})
+
+test('a layer that follows at once is waited for only before the scroll', async t => {
+  const { page } = await openDocument(
+    t,
+    layerPage(`<div id="content">${TALL}</div>`, FOLLOWS_SCROLL)
+  )
+  const steps = await countSettleSteps(page)
+  t.true(steps < QUIET_STEPS * 2, String(steps))
+})
+
+test('a tall fixed layer that stays still is waited for twice, then found at rest at once', async t => {
+  const { page } = await openDocument(t, layerPage(TALL))
+  t.is(await countSettleSteps(page), QUIET_STEPS * 2 + 1)
   t.false(await isScrollingLayer(page))
 })
 
