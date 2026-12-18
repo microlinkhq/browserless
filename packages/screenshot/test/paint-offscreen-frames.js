@@ -355,6 +355,23 @@ test('a frame still stamps when the scroll restore leaves no time to remeasure',
   t.is(reads, 2)
 })
 
+test('a frame list that throws is empty', async t => {
+  const page = {
+    mainFrame: () => ({
+      isolatedRealm: () => ({
+        evaluateHandle () {
+          throw new Error('paint failed')
+        },
+        evaluate: async () => {}
+      })
+    })
+  }
+  t.deepEqual(
+    await paintOffscreenFrames(page, { goto: createGoto(), timeout: 5000, omitBackground: false }),
+    []
+  )
+})
+
 test('a frame list that arrives after discovery times out is disposed', async t => {
   let resolveList
   const list = {
