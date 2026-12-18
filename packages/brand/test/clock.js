@@ -17,6 +17,7 @@ const { servePage, LOREM } = require('./_fixture')
 const REVEALED = '#7C3AED'
 const SLOW_TIMERS_ALLOWANCE_MS = 2000
 const FRAME_MS = 16
+const REVEAL_EXTRACT_TIMEOUT = 60000
 
 const timerRevealPage = ({ delay = 400, duration = 2000, after = '' } = {}) => `<!doctype html>
 <body style="margin:0;background:#FFFFFF;font:16px Helvetica,sans-serif;color:#111111">
@@ -78,7 +79,8 @@ test('a reveal a script starts a moment after its screen and runs for seconds co
   const { page } = await openPage(t)
   await createBrand.installClock(page)
   await page.goto(await servePage(t, timerRevealPage()))
-  const { colors } = await createBrand.extract(page)
+  const { partial, colors } = await createBrand.extract(page, { timeout: REVEAL_EXTRACT_TIMEOUT })
+  t.false(partial, 'the extraction ran out of time before it read the reveal')
   t.true(usageOf(colors, REVEALED) > 0, JSON.stringify(colors.palette))
 })
 
