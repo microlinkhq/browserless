@@ -280,11 +280,11 @@ test('a background image without a browser theme centers the capture', async t =
   t.true(near(at(51, 51), SHOT_COLOR))
 })
 
-test('a frame never draws a negative size, however small the window', t => {
+test('a frame never draws a negative size, however small the window', async t => {
   const negativeSize = /(?:width|height|r)="-/
   for (let width = 1; width <= 120; width++) {
     for (const height of [1, 10, 60]) {
-      const { defs, body } = browserFrame('dark', { width, height, scale: 1 }).markup({
+      const { defs, body } = (await browserFrame('dark', { width, height, scale: 1 })).markup({
         left: 0,
         top: 0
       })

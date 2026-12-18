@@ -14,6 +14,7 @@ const { evaluateIsolated } = require('./evaluate-isolated')
 const waitForPrism = require('./pretty')
 const timeSpan = require('./time-span')
 const overlay = require('./overlay')
+const addressBarText = require('./overlay/address-bar-text')
 const paintOffscreenFrames = require('./paint-offscreen-frames')
 const { placeSnapshots } = paintOffscreenFrames
 const { assertWebpSide } = require('./webp-side')
@@ -417,6 +418,7 @@ const createPrepare = goto => {
     const probeOpts = probe(opts)
     let screenshot
     let screenshotScale
+    let screenshotUrl
     let retry = 0
     let isWhite = false
     let isReady = false
@@ -435,6 +437,7 @@ const createPrepare = goto => {
         async () => {
           await assertCaptureSide(page, probeOpts)
           screenshotScale = captureScale(page, probeOpts)
+          screenshotUrl = page.url()
           return page.screenshot(probeOpts)
         },
         {
@@ -465,7 +468,7 @@ const createPrepare = goto => {
       await goto.waitUntilAuto(page, { timeout: idleTimeout, credit: false })
     } while (!isReady)
 
-    return { screenshot, screenshotScale, isWhite, isReady, retry, scrolled }
+    return { screenshot, screenshotScale, screenshotUrl, isWhite, isReady, retry, scrolled }
   }
 
   return async (
@@ -632,9 +635,11 @@ const createScreenshot = ({ goto, ...gotoOpts }) => {
       if (opts.quality !== undefined && !isLossy(opts)) opts.quality = undefined
 
       let outputScale
+      let outputUrl
       const shoot = screenshotOpts => async () => {
         const captureOpts = await fullPageScreenshotOpts(page, screenshotOpts)
         outputScale = captureScale(page, captureOpts)
+        outputUrl = page.url()
         return {
           image: await page.screenshot(captureOpts),
           scale: captureOpts.clip?.scale ?? 1
@@ -657,14 +662,16 @@ const createScreenshot = ({ goto, ...gotoOpts }) => {
 
       const render = async (prepared, output) => {
         const step = outputStep(prepared)
-        const screenshot = step === undefined ? prepared.screenshot : await output(step)
+        const fromProbe = step === undefined
+        const screenshot = fromProbe ? prepared.screenshot : await output(step)
         const image =
           Object.keys(overlayOpts).length === 0
             ? screenshot
             : await overlay(screenshot, {
               ...opts,
               ...overlayOpts,
-              scale: step === undefined ? prepared.screenshotScale : outputScale
+              url: addressBarText(overlayOpts.url, fromProbe ? prepared.screenshotUrl : outputUrl),
+              scale: fromProbe ? prepared.screenshotScale : outputScale
             })
         return encodeScreenshot(image, encoding)
       }

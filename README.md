@@ -483,6 +483,7 @@ You can configure the overlay by specifying the following:
   - Hexadecimal/RGB/RGBA color codes, eg. `#c1c1c1`.
   - [CSS gradients](https://developer.mozilla.org/en-US/docs/Web/CSS/gradient), eg. `linear-gradient(225deg, #FF057C 0%, #8D0B93 50%, #321575 100%)`
   - Image URLs, eg. `https://picsum.photos/1920/1080`.
+- **url**: Text in the browser stencil's address bar: `true` for the hostname of the loaded page, or any string. Without it the address bar stays empty.
 
 ```js
 const buffer = await browserless.screenshot(url.toString(), {
