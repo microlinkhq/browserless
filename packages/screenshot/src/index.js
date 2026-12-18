@@ -927,7 +927,16 @@ const createCapture = goto => {
       finishReservation(reserved)
       throw error
     }
-    if (!inherited && destination !== null) opts.path = destination
+    if (!inherited && destination !== null) {
+      try {
+        opts.path = destination
+      } catch (error) {
+        if (error.name !== 'TypeError') {
+          finishReservation(reserved)
+          throw error
+        }
+      }
+    }
     const claim = inherited
       ? inheritedClaim
       : destination

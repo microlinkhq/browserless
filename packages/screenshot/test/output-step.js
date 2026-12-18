@@ -1341,11 +1341,64 @@ test('a trailing slash on the output path does not replace a file', async t => {
 })
 
 test('a trailing backslash is a filename when the platform is not windows', async t => {
+  if (process.platform === 'win32') {
+    const reason = await resolveOutputPath('shot.png\\').then(
+      () => null,
+      error => error
+    )
+    t.is(reason.code, 'ENOENT')
+    return
+  }
   const dir = dirname(await privateFile(t, 'holder.png'))
   const literal = join(dir, 'shot.png\\')
   await writeFile(literal, 'literal')
   const resolved = await resolveOutputPath(literal)
   t.is(await readFile(resolved, 'utf8'), 'literal')
+})
+
+test('a frozen output path still writes and can sweep published orders', async t => {
+  const { red } = await images()
+  const filepath = await privateFile(t, 'frozen.png')
+  const before = publishedPathCount()
+  const claimsBefore = outputPathClaimCount()
+  const opts = Object.freeze({ path: filepath })
+  const written = await createCapture(createGoto()).output(
+    createPage(),
+    { take: async () => red },
+    opts
+  )
+  t.is(opts.path, filepath)
+  t.deepEqual(await readFile(filepath), written)
+  t.is(outputPathClaimCount(), claimsBefore)
+  const other = await privateFile(t, 'after-frozen.png')
+  const claim = claimOutputPath(await resolveOutputPath(other))
+  await publishOutput(claim.file, red, claim)
+  await releaseOutputPath(claim.file, claim)
+  t.is(publishedPathCount(), before)
+})
+
+test('a path assignment that throws releases its reservation', async t => {
+  const { red } = await images()
+  const filepath = await privateFile(t, 'throw.png')
+  const before = publishedPathCount()
+  const opts = {}
+  Object.defineProperty(opts, 'path', {
+    configurable: true,
+    enumerable: true,
+    get: () => filepath,
+    set () {
+      throw new Error('frozen path')
+    }
+  })
+  const error = await t.throwsAsync(
+    createCapture(createGoto()).output(createPage(), { take: async () => red }, opts)
+  )
+  t.is(error.message, 'frozen path')
+  const other = await privateFile(t, 'after-throw.png')
+  const claim = claimOutputPath(await resolveOutputPath(other))
+  await publishOutput(claim.file, Buffer.from('x'), claim)
+  await releaseOutputPath(claim.file, claim)
+  t.is(publishedPathCount(), before)
 })
 
 test('a finished pdf is kept when a newer capture fails', async t => {
