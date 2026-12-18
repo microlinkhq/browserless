@@ -3,7 +3,7 @@
 const { readFile, readdir, stat, writeFile } = require('node:fs/promises')
 const fs = require('node:fs/promises')
 const { tmpdir } = require('node:os')
-const { basename, dirname, join } = require('node:path')
+const { basename, dirname, join, resolve } = require('node:path')
 
 const sharp = require('sharp')
 const { default: test } = require('ava')
@@ -1473,6 +1473,15 @@ test('a dangling symlink chain keeps every link and writes the final target', as
   t.true((await fs.lstat(shot)).isSymbolicLink())
   t.true((await fs.lstat(alias)).isSymbolicLink())
   t.is(await readFile(target, 'utf8'), 'png')
+})
+
+test('a missing directory resolves to the requested path', async t => {
+  const dir = await fs.mkdtemp(join(tmpdir(), `own-${process.pid}-missing-`))
+  t.teardown(() => fs.rm(dir, { recursive: true, force: true }))
+  const link = join(dir, 'link')
+  await fs.symlink(join(dir, 'gone'), link)
+  const filepath = join(link, 'shot.png')
+  t.is(await resolveOutputPath(filepath), resolve(filepath))
 })
 
 test('a symlink cycle is rejected', async t => {
