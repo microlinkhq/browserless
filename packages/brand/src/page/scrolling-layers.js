@@ -8,7 +8,7 @@ const findScrollingLayers = async ({ documentKey }) => {
   const MIN_FOLLOWED_SHARE = 0.5
   const SETTLE_STEP_MS = 50
   const MAX_SETTLE_MS = 600
-  const FOLLOW_QUIET_MS = 300
+  const QUIET_MS = 300
   const SETTLED_PX = 1
 
   const viewportHeight = window.innerHeight
@@ -57,7 +57,7 @@ const findScrollingLayers = async ({ documentKey }) => {
   const isStill = (tops, previous) =>
     tops.every((top, index) => Math.abs(top - previous[index]) < SETTLED_PX)
   const pause = () => new Promise(resolve => setTimeout(resolve, SETTLE_STEP_MS))
-  const settle = async (isPlaced, quietMs = SETTLE_STEP_MS) => {
+  const settle = async isPlaced => {
     let previous = topsOf()
     const stillFor = layers.map(() => 0)
     for (let waited = 0; waited < MAX_SETTLE_MS; waited += SETTLE_STEP_MS) {
@@ -67,7 +67,7 @@ const findScrollingLayers = async ({ documentKey }) => {
         stillFor[index] = isStill(layerTops, previous[index]) ? stillFor[index] + SETTLE_STEP_MS : 0
       })
       const placed = tops.every(
-        (layerTops, index) => isPlaced(layerTops, index) || stillFor[index] >= quietMs
+        (layerTops, index) => isPlaced(layerTops, index) || stillFor[index] >= QUIET_MS
       )
       previous = tops
       if (placed) return tops
@@ -88,7 +88,7 @@ const findScrollingLayers = async ({ documentKey }) => {
         (before[index][probe] - top) * Math.sign(step) >= Math.abs(step) * MIN_FOLLOWED_SHARE
     )
   window.scrollTo({ top: home.top + step, left: home.left, behavior: 'instant' })
-  const after = await settle(isFollowing, FOLLOW_QUIET_MS)
+  const after = await settle(isFollowing)
   if (!isCurrent()) return
   window.scrollTo({ ...home, behavior: 'instant' })
   await settle((tops, index) => isStill(tops, before[index]))
