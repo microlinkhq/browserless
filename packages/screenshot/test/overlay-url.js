@@ -163,11 +163,19 @@ test('a missing, blank or non string url has no label', async t => {
   for (const url of [undefined, false, true, '', '   ', '\u0001']) {
     t.is(await browserFrame.addressLabel(url, ADDRESS_BAR, 1), undefined)
   }
-  t.is(await browserFrame.addressLabel(' microlink.io ', ADDRESS_BAR, 1), 'microlink.io')
+  t.is((await browserFrame.addressLabel(' microlink.io ', ADDRESS_BAR, 1)).text, 'microlink.io')
+})
+
+test('the label starts on a whole device pixel, so it renders as measured', async t => {
+  for (const unit of [1, 2, 2.625, 3]) {
+    const { x } = await browserFrame.addressLabel('microlink.io', ADDRESS_BAR, unit)
+    const deviceX = (ADDRESS_BAR.x + x) * unit
+    t.true(Math.abs(deviceX - Math.round(deviceX)) < 1e-9, `${unit}x starts at ${deviceX}`)
+  }
 })
 
 test('a long url is cut between whole graphemes', async t => {
-  const label = await browserFrame.addressLabel(FAMILY.repeat(200), ADDRESS_BAR, 1)
+  const { text: label } = await browserFrame.addressLabel(FAMILY.repeat(200), ADDRESS_BAR, 1)
   t.true(label.endsWith(FAMILY + '\u2026'))
   t.is((label.length - 1) % FAMILY.length, 0)
 })

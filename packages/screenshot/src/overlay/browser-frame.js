@@ -124,7 +124,9 @@ const textElement = (attributes, text, colors) =>
     ADDRESS_TEXT.fontSize
   }" fill="${colors.text}">${escapeXml(text)}</text>`
 
-const inkWidth = async (text, room, unit) => {
+const NO_INK = { width: 0, left: 0 }
+
+const measureInk = async (text, room, unit) => {
   const margin = ADDRESS_TEXT.fontSize
   const width = Math.ceil(room * unit) + margin * 2
   const height = Math.ceil(ADDRESS_TEXT.fontSize * 2 * Math.max(unit, 1))
@@ -133,26 +135,44 @@ const inkWidth = async (text, room, unit) => {
     text,
     THEMES.light
   )}</g></svg>`
-  const { info } = await sharp(Buffer.from(svg))
-    .trim({ threshold: 0 })
+  const { data } = await sharp(Buffer.from(svg))
+    .extractChannel('alpha')
+    .raw()
     .toBuffer({ resolveWithObject: true })
-  return info.width === width ? 0 : info.width / unit
+  let first = width
+  let last = -1
+  data.forEach((alpha, index) => {
+    if (alpha === 0) return
+    const x = index % width
+    if (x < first) first = x
+    if (x > last) last = x
+  })
+  if (last < 0) return NO_INK
+  return { width: (last - first + 1) / unit, left: (first - margin) / unit }
 }
 
 const fitText = async (text, room, unit) => {
-  const fits = async candidate => (await inkWidth(candidate, room, unit)) <= room
-  if (await fits(text)) return text
+  const fitting = async candidate => {
+    const ink = await measureInk(candidate, room, unit)
+    return ink.width <= room ? { text: candidate, ink } : undefined
+  }
+  const whole = await fitting(text)
+  if (whole) return whole
   const graphemes = Array.from(GRAPHEMES.segment(text), ({ segment }) => segment)
-  const truncated = count => graphemes.slice(0, count).join('') + ELLIPSIS
+  let best
   let kept = 0
   let tooMany = graphemes.length
   while (tooMany - kept > 1) {
     const count = Math.min(Math.max(kept * 2, 1), Math.floor((kept + tooMany) / 2))
-    if (await fits(truncated(count))) kept = count
+    const fitted = await fitting(graphemes.slice(0, count).join('') + ELLIPSIS)
+    if (fitted) [kept, best] = [count, fitted]
     else tooMany = count
   }
-  return kept === 0 ? undefined : truncated(kept)
+  return best
 }
+
+const centeredOrigin = (box, ink, unit) =>
+  Math.round((box.x + (box.width - ink.width) / 2 - ink.left) * unit) / unit - box.x
 
 const addressLabel = async (url, box, unit) => {
   const text = typeof url === 'string' ? drawnText(url) : ''
@@ -161,7 +181,8 @@ const addressLabel = async (url, box, unit) => {
     (SVG_SIDE_LIMIT - ADDRESS_TEXT.fontSize * 2) / unit
   )
   if (!text || room <= 0) return
-  return fitText(text, room, unit)
+  const fitted = await fitText(text, room, unit)
+  return fitted && { text: fitted.text, x: centeredOrigin(box, fitted.ink, unit) }
 }
 
 const addressText = (box, label, colors) => {
@@ -169,8 +190,8 @@ const addressText = (box, label, colors) => {
   return `<svg x="${box.x}" y="${CONTROL.top}" width="${box.width}" height="${
     CONTROL.height
   }">${textElement(
-    `x="50%" y="${CONTROL.height / 2 + ADDRESS_TEXT.baseline}" text-anchor="middle"`,
-    label,
+    `x="${label.x}" y="${CONTROL.height / 2 + ADDRESS_TEXT.baseline}"`,
+    label.text,
     colors
   )}</svg>`
 }

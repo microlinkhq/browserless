@@ -19,7 +19,7 @@ const BOX = { x: 384, width: 512 }
 
 const measure = async url => {
   measuredTexts.length = 0
-  const label = await addressLabel(url, BOX, 1)
+  const label = (await addressLabel(url, BOX, 1))?.text
   return { label, measured: measuredTexts.map(text => Array.from(text).length) }
 }
 
