@@ -47,6 +47,7 @@ test('a host page lookalike is the function result', async t => {
 
   t.false(result.isFulfilled)
   t.is(result.value.name, 'Error')
+  t.is(result.value.message, 'Protocol error: my own message')
 })
 
 test('a host page method cannot reject the call by naming its error', async t => {
