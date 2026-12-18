@@ -3,6 +3,10 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [17.1.6](https://github.com/microlinkhq/browserless/compare/v17.1.5...v17.1.6) (2026-12-18)
+
+**Note:** Version bump only for package @browserless/ai
+
 ## [17.1.5](https://github.com/microlinkhq/browserless/compare/v17.1.4...v17.1.5) (2026-12-18)
 
 **Note:** Version bump only for package @browserless/ai

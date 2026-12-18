@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [17.1.6](https://github.com/microlinkhq/browserless/compare/v17.1.5...v17.1.6) (2026-12-18)
+
+### Bug Fixes
+
+* **goto:** keep a replayed animation on the virtual clock ([#1165](https://github.com/microlinkhq/browserless/issues/1165)) ([54943ef](https://github.com/microlinkhq/browserless/commit/54943ef26ce4430f5978d4f8ee09ce289392f93e))
+
 ## [17.1.5](https://github.com/microlinkhq/browserless/compare/v17.1.4...v17.1.5) (2026-12-18)
 
 **Note:** Version bump only for package @browserless/goto
