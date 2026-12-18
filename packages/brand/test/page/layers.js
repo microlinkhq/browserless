@@ -4,7 +4,7 @@ const { default: test } = require('ava')
 
 const { findScrollingLayers, forgetScrollingLayers } = require('../../src/page/scrolling-layers')
 const { renderDeferred } = require('../../src/page/deferred')
-const { openDocument } = require('./_page')
+const { afterLayout, openDocument } = require('./_page')
 
 const KEY = 'probe'
 const SETTLE_STEP_MS = 50
@@ -84,12 +84,7 @@ test('a late layer on a page scrolled to its bottom just before is followed and 
     window.scrollTo(0, document.documentElement.scrollHeight)
     return window.scrollY
   })
-  await page.evaluate(
-    () =>
-      new Promise(resolve =>
-        window.requestAnimationFrame(() => window.requestAnimationFrame(resolve))
-      )
-  )
+  await afterLayout(page)
   await findLayers(page)
   t.true(await isScrollingLayer(page))
   t.is(await contentTop(page), -bottom)
