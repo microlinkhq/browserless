@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url'
 
 export const SKIPPED_TEST_PREFIXES = ['chore(release):', 'docs:', 'ci:']
 export const CONTRIBUTORS_MESSAGE = 'build: contributors'
-export const SKIP_WORKFLOW_MARKERS = [
+const SKIP_WORKFLOW_MARKERS = [
   '[skip ci]',
   '[ci skip]',
   '[no ci]',

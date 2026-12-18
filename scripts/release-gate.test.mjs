@@ -9,7 +9,6 @@ import { fileURLToPath } from 'node:url'
 import {
   CONTRIBUTORS_MESSAGE,
   SKIPPED_TEST_PREFIXES,
-  SKIP_WORKFLOW_MARKERS,
   awaitingTests,
   releaseGate
 } from './release-gate.mjs'
@@ -69,7 +68,11 @@ for (const message of [
   'docs: a subject\n\nwith a body',
   CONTRIBUTORS_MESSAGE,
   'Build: Contributors',
-  ...SKIP_WORKFLOW_MARKERS.map(marker => `fix: a fix ${marker}`),
+  'fix: a fix [skip ci]',
+  'fix: a fix [ci skip]',
+  'fix: a fix [no ci]',
+  'fix: a fix [skip actions]',
+  'fix: a fix [actions skip]',
   'fix: a fix\n\nbody\n\n[skip ci]',
   'fix: a fix\n\n\nskip-checks: true',
   'fix: a fix\n\n\nco-authored-by: a <a@b.c>\nskip-checks:true'
