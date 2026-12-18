@@ -382,6 +382,79 @@ test('a fixed iframe inside a scrolling box is painted', async t => {
   ])
 })
 
+test('a fixed iframe is painted only inside a box that scrolls with the page', async t => {
+  const { extra } = await shoot(
+    t,
+    src => {
+      const fixed = id =>
+        frameTag({
+          src,
+          id,
+          height: 40,
+          width: 40,
+          border: 0,
+          style: 'position:fixed;top:1200px;left:0'
+        })
+      const wrap = (id, tag, style) => `<${tag} style="${style}">${fixed(id)}</${tag}>`
+      return (
+        wrap('inlineFilter', 'span', 'filter:opacity(1)') +
+        wrap('inlineBackdrop', 'span', 'backdrop-filter:blur(1px)') +
+        wrap('inlineWillFilter', 'span', 'will-change:filter') +
+        wrap('inlineWillBackdrop', 'span', 'will-change:backdrop-filter') +
+        wrap('inlineBlock', 'span', 'display:inline-block;transform:translateZ(0)') +
+        wrap('inlineFlex', 'div', 'display:inline-flex;transform:translateZ(0)') +
+        wrap('preserve', 'div', 'transform-style:preserve-3d') +
+        wrap('willStyle', 'div', 'will-change:transform-style') +
+        `<div style="display:contents;position:sticky;top:0"><div style="transform:translateZ(0)">${fixed(
+          'stickyContents'
+        )}</div></div>` +
+        `<div style="transform:translateZ(0)"><div style="position:sticky;top:0">${fixed(
+          'stickyInner'
+        )}</div></div>` +
+        wrap('inlineTransform', 'span', 'transform:translateZ(0)') +
+        wrap('spanTranslate', 'span', 'translate:1px') +
+        wrap('spanRotate', 'span', 'rotate:1deg') +
+        wrap('spanScale', 'span', 'scale:1.01') +
+        wrap('spanPerspective', 'span', 'perspective:1px') +
+        wrap('spanOffset', 'span', "offset-path:path('M 0 0');offset-anchor:0% 0%") +
+        wrap('spanVisibility', 'span', 'content-visibility:auto') +
+        wrap('spanPreserve', 'span', 'transform-style:preserve-3d') +
+        wrap('spanContain', 'span', 'contain:paint') +
+        wrap('spanWill', 'span', 'will-change:transform') +
+        wrap('spanWillPerspective', 'span', 'will-change:perspective') +
+        wrap('spanWillTranslate', 'span', 'will-change:translate') +
+        wrap('spanWillRotate', 'span', 'will-change:rotate') +
+        wrap('spanWillScale', 'span', 'will-change:scale') +
+        wrap('spanWillContain', 'span', 'will-change:contain') +
+        wrap('spanWillOffset', 'span', 'will-change:offset-path') +
+        wrap('spanWillVisibility', 'span', 'will-change:content-visibility') +
+        wrap('spanWillStyle', 'span', 'will-change:transform-style') +
+        wrap('flat', 'div', 'transform-style:flat') +
+        wrap('sticky', 'div', 'position:sticky;top:0;transform:translateZ(0)') +
+        `<div style="position:sticky;top:0"><div style="transform:translateZ(0)">${fixed(
+          'stickyOuter'
+        )}</div></div>` +
+        fixed('rootFilter') +
+        '<script>document.documentElement.style.filter="opacity(1)"</script>'
+      )
+    },
+    { waitUntil: 'load' },
+    { inspect: frameIds }
+  )
+  t.deepEqual(extra, [
+    'inlineFilter',
+    'inlineBackdrop',
+    'inlineWillFilter',
+    'inlineWillBackdrop',
+    'inlineBlock',
+    'inlineFlex',
+    'preserve',
+    'willStyle',
+    'stickyContents',
+    'stickyInner'
+  ])
+})
+
 test('a boxless ancestor does not pin or scroll a fixed iframe', async t => {
   const { extra } = await shoot(
     t,

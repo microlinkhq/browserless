@@ -21,53 +21,65 @@ const findOffscreenFrames = () => {
     return frames
   }
   const changed = value => Boolean(value) && value !== 'none'
-  const willChange = value =>
-    (value || '').split(',').some(part => {
-      const name = part.trim()
-      return (
-        name === 'transform' ||
-        name === 'perspective' ||
-        name === 'filter' ||
-        name === 'backdrop-filter' ||
-        name === 'translate' ||
-        name === 'rotate' ||
-        name === 'scale' ||
-        name === 'contain' ||
-        name === 'offset-path' ||
-        name === 'content-visibility'
-      )
-    })
-  const containingBlock = style =>
-    changed(style.transform) ||
-    changed(style.translate) ||
-    changed(style.rotate) ||
-    changed(style.scale) ||
-    changed(style.perspective) ||
-    changed(style.filter) ||
-    changed(style.backdropFilter) ||
-    changed(style.offsetPath) ||
-    style.contentVisibility === 'auto' ||
-    /\b(?:paint|strict|content|layout)\b/.test(style.contain || '') ||
-    willChange(style.willChange)
+  const named = (value, names) => (value || '').split(',').some(part => names.includes(part.trim()))
+  const generatesBox = style => style.display !== 'contents'
+  const transformable = style => generatesBox(style) && style.display !== 'inline'
+  const containingBlock = (node, style) => {
+    const filters =
+      generatesBox(style) &&
+      node !== document.documentElement &&
+      (changed(style.filter) ||
+        changed(style.backdropFilter) ||
+        named(style.willChange, ['filter', 'backdrop-filter']))
+    if (!transformable(style)) return filters
+    return (
+      filters ||
+      changed(style.transform) ||
+      changed(style.translate) ||
+      changed(style.rotate) ||
+      changed(style.scale) ||
+      changed(style.perspective) ||
+      changed(style.offsetPath) ||
+      style.contentVisibility === 'auto' ||
+      style.transformStyle === 'preserve-3d' ||
+      /\b(?:paint|strict|content|layout)\b/.test(style.contain || '') ||
+      named(style.willChange, [
+        'transform',
+        'perspective',
+        'translate',
+        'rotate',
+        'scale',
+        'contain',
+        'offset-path',
+        'content-visibility',
+        'transform-style'
+      ])
+    )
+  }
   const nextNode = node => {
     if (node.assignedSlot) return node.assignedSlot
     if (node.parentElement) return node.parentElement
     const root = node.getRootNode()
     return root && root.host ? root.host : null
   }
-  const generatesBox = style => style.display !== 'contents'
   const movesWithDocument = start => {
     let node = start
     while (node && node.nodeType === 1) {
       const style = window.getComputedStyle(node)
       if (generatesBox(style) && style.position === 'fixed') {
         let ancestor = nextNode(node)
+        let moves = false
         while (ancestor && ancestor.nodeType === 1) {
           const ancestorStyle = window.getComputedStyle(ancestor)
-          if (generatesBox(ancestorStyle) && containingBlock(ancestorStyle)) return true
+          if (!moves && generatesBox(ancestorStyle) && containingBlock(ancestor, ancestorStyle)) {
+            moves = true
+          }
+          if (moves && generatesBox(ancestorStyle) && ancestorStyle.position === 'sticky') {
+            return false
+          }
           ancestor = nextNode(ancestor)
         }
-        return false
+        return moves
       }
       node = nextNode(node)
       if (!node) return true
