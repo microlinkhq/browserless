@@ -585,6 +585,16 @@ test('settling after typing in a combobox ignores options already on screen', as
   t.true(elapsed < SUGGESTION_WAIT_LIMITS.autocompleteMs, `settled after ${elapsed} ms`)
 })
 
+test('settling after a combobox replaced itself still waits for its suggestions', async t => {
+  const page = await open(t, COMBOBOX)
+  const elapsed = await settleLongMs(page, 'fill', 'City', async () => {
+    await revealSuggestionWhenRead(page)
+    await page.$eval('input', input => input.replaceWith(input.cloneNode()))
+  })
+  t.is(await page.$eval('#suggestions', list => list.textContent), 'Zurich')
+  t.true(elapsed < SUGGESTION_WAIT_LIMITS.autocompleteMs, `settled after ${elapsed} ms`)
+})
+
 test('settling after typing finds suggestions outside an empty aria-controls root', async t => {
   const page = await open(
     t,

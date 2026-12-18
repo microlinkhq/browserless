@@ -30,16 +30,15 @@ const agentWorld = page => page.mainFrame?.().isolatedRealm?.() ?? page
 
 const inPage = (page, method, ...args) => agentWorld(page).evaluate(agentRuntime, method, ...args)
 
-const snapshotUnlessNavigating = page =>
-  inPage(page, 'snapshot').catch(error => {
-    if (isFrameGone(error)) return null
-    throw error
+const unlessNavigated = promise =>
+  promise.catch(error => {
+    if (!isFrameGone(error)) throw error
   })
 
 const observe = async page => {
   const deadline = Date.now() + DOCUMENT_READY_LIMIT_MS
   while (true) {
-    const state = await snapshotUnlessNavigating(page)
+    const state = await unlessNavigated(inPage(page, 'snapshot'))
     if (state) return state
     if (Date.now() >= deadline) {
       throw new BlockedError('unsupported_surface', 'No document body is available.')
@@ -62,12 +61,11 @@ const readStableOutline = async page => {
   return current
 }
 
-// Navigation can destroy the page context mid-wait; the next observation handles that.
 const settle = async (page, action) => {
-  await inPage(page, 'settled', action, SETTLE_LIMITS).catch(() => {})
-  await inPage(page, 'untilIdle', action, BUSY_LIMIT_MS, BUSY_POLL_MS).catch(() => {})
-  await inPage(page, 'waitForNavigation', action, NAVIGATION_LIMIT_MS, NAVIGATION_POLL_MS).catch(
-    () => {}
+  await unlessNavigated(inPage(page, 'settled', action, SETTLE_LIMITS))
+  await unlessNavigated(inPage(page, 'untilIdle', action, BUSY_LIMIT_MS, BUSY_POLL_MS))
+  await unlessNavigated(
+    inPage(page, 'waitForNavigation', action, NAVIGATION_LIMIT_MS, NAVIGATION_POLL_MS)
   )
 }
 

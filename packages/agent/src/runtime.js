@@ -618,7 +618,7 @@ module.exports = function agentRuntime (method, ...args) {
             .split(/\s+/)
             .filter(Boolean)
           const roots = controlled.length
-            ? controlled.map(id => field.getRootNode().getElementById(id)).filter(Boolean)
+            ? controlled.map(id => field.getRootNode().getElementById?.(id)).filter(Boolean)
             : [document]
           const owned = roots.flatMap(shownOptions)
           // Options can render outside an aria-controls root, including after that root already has an option.
