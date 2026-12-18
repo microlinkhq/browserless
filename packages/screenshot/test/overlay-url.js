@@ -16,13 +16,15 @@ const ADDRESS_BAR = { x: WIDTH * 0.3, width: WIDTH * 0.4, top: 7, height: 23 }
 const NARROW_WIDTH = 400
 const NARROW_ADDRESS_BAR = { x: 78, width: NARROW_WIDTH - 12 - 78, top: 7, height: 23 }
 const TAB = 0x09
+const codePoints = (first, last) =>
+  Array.from({ length: last - first + 1 }, (_, index) => first + index)
 const UNDRAWN_CHARS = [
-  ...Array.from({ length: 0x20 }, (_, codePoint) => codePoint).filter(
-    codePoint => codePoint !== TAB
-  ),
+  ...codePoints(0x00, 0x1f).filter(codePoint => codePoint !== TAB),
+  ...codePoints(0x7f, 0x9f),
   0xfffe,
   0xffff
 ]
+const FAMILY = '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}'
 
 const capture = (width = WIDTH) =>
   sharp({ create: { width, height: HEIGHT, channels: 3, background: '#fff' } })
@@ -73,7 +75,9 @@ const LONG_URLS = {
   m: 'm'.repeat(500),
   W: 'W'.repeat(500),
   i: 'i'.repeat(500),
-  'wide characters before narrow ones': '\u4e2d'.repeat(60) + 'i'.repeat(400)
+  'wide characters before narrow ones': '\u4e2d'.repeat(60) + 'i'.repeat(400),
+  'combining marks after wide letters': 'W'.repeat(80) + 'e\u0301'.repeat(400),
+  'thousands of characters': 'W'.repeat(5000)
 }
 
 for (const [name, url] of Object.entries(LONG_URLS)) {
@@ -103,6 +107,13 @@ test('control characters and noncharacters are dropped from the url', async t =>
   for (const codePoint of UNDRAWN_CHARS) {
     const url = `a${String.fromCharCode(codePoint)}b`
     t.deepEqual(differingPixels(plain, await titleBar(url)), [], codePoint.toString(16))
+  }
+})
+
+test('the characters around the C1 controls are drawn', async t => {
+  const plain = await titleBar('ab')
+  for (const url of ['a~b', 'a\u00a0b']) {
+    t.true(differingPixels(plain, await titleBar(url)).length > 0, url)
   }
 })
 
@@ -146,9 +157,54 @@ test('a window too narrow for any character leaves the address bar empty', async
 
 test('a missing, blank or non string url has no label', async t => {
   for (const url of [undefined, false, true, '', '   ', '\u0001']) {
-    t.is(await browserFrame.addressLabel(url), undefined)
+    t.is(await browserFrame.addressLabel(url, ADDRESS_BAR, 1), undefined)
   }
-  t.is((await browserFrame.addressLabel(' microlink.io ')).text, 'microlink.io')
+  t.is(await browserFrame.addressLabel(' microlink.io ', ADDRESS_BAR, 1), 'microlink.io')
+})
+
+test('a long url is cut between whole graphemes', async t => {
+  const label = await browserFrame.addressLabel(FAMILY.repeat(200), ADDRESS_BAR, 1)
+  t.true(label.endsWith(FAMILY + '\u2026'))
+  t.is((label.length - 1) % FAMILY.length, 0)
+})
+
+test('a window without room for text at 3x leaves the address bar empty', async t => {
+  const narrow = await sharp({
+    create: { width: 240, height: 30, channels: 3, background: '#fff' }
+  })
+    .png()
+    .toBuffer()
+  const framed = url => overlay(narrow, { browser: 'dark', margin: 0, scale: 3, url })
+  t.true((await framed('microlink.io')).equals(await framed()))
+})
+
+test('a long url at 2x is cut with an ellipsis that fits the address bar', async t => {
+  const bar2x = async url =>
+    sharp(await overlay(await capture(WIDTH * 2), { browser: 'dark', margin: 0, scale: 2, url }))
+      .extract({ left: 0, top: 0, width: WIDTH * 2, height: BAR_HEIGHT * 2 })
+      .raw()
+      .toBuffer({ resolveWithObject: true })
+  const xs = differingPixels(await bar2x(), await bar2x('i'.repeat(500))).map(({ x }) => x)
+  t.true(Math.min(...xs) > (ADDRESS_BAR.x + 4) * 2)
+  t.true(Math.max(...xs) < (ADDRESS_BAR.x + ADDRESS_BAR.width - 4) * 2)
+})
+
+test('a long url in a window wider than an svg can be measured still fits', async t => {
+  const tiny = await sharp({ create: { width: 2400, height: 10, channels: 3, background: '#fff' } })
+    .png()
+    .toBuffer()
+  const framed = await overlay(tiny, {
+    browser: 'dark',
+    margin: 0,
+    scale: 0.01,
+    url: 'W'.repeat(5000)
+  })
+  t.deepEqual(
+    await sharp(framed)
+      .metadata()
+      .then(({ width }) => width),
+    2400
+  )
 })
 
 test('url true reads the hostname of the page without www', t => {
@@ -166,33 +222,47 @@ test('a url that is not true is passed as given', t => {
   }
 })
 
-const shootBar = async (t, overlayOpts) => {
+const shootBar = async (t, overlayOpts, screenshotOpts = page => ({ waitUntil: 'load' })) => {
   const browserless = await getBrowserContext(t)
   const url = await runServer(t, ({ res }) => {
     res.setHeader('content-type', 'text/html')
     res.end('<html><body style="background:#fff"></body></html>')
   })
-  const buffer = await browserless.withPage(
-    (page, goto) => async () =>
-      createScreenshot({ goto })(page)(url, {
-        adblock: false,
-        timeout: 10000,
-        waitUntil: 'load',
-        viewport: { width: WIDTH, height: HEIGHT, deviceScaleFactor: 1 },
-        overlay: { browser: 'dark', margin: 0, ...overlayOpts }
-      })
-  )()
+  let finalUrl
+  const buffer = await browserless.withPage((page, goto) => async () => {
+    const screenshot = await createScreenshot({ goto })(page)(url, {
+      adblock: false,
+      timeout: 10000,
+      viewport: { width: WIDTH, height: HEIGHT, deviceScaleFactor: 1 },
+      overlay: { browser: 'dark', margin: 0, ...overlayOpts },
+      ...screenshotOpts(page, url)
+    })
+    finalUrl = page.url()
+    return screenshot
+  })()
   const bar = await sharp(buffer)
     .extract({ left: 0, top: 0, width: WIDTH, height: BAR_HEIGHT })
     .raw()
     .toBuffer({ resolveWithObject: true })
-  return { bar, hostname: new URL(url).hostname }
+  return { bar, hostname: new URL(url).hostname, finalUrl }
 }
 
 test('url true writes the hostname of the loaded page', async t => {
   const { bar, hostname } = await shootBar(t, { url: true })
   t.deepEqual(differingPixels(bar, await titleBar(hostname)), [])
   t.true(differingPixels(bar, await titleBar()).length > 50)
+})
+
+test('url true writes the hostname of the page that was captured, not of a later one', async t => {
+  const elsewhere = url => url.replace('127.0.0.1', 'localhost')
+  const { bar, hostname, finalUrl } = await shootBar(t, { url: true }, (page, url) => ({
+    isPageReady: async () => {
+      if (page.url() !== elsewhere(url)) await page.goto(elsewhere(url))
+      return true
+    }
+  }))
+  t.is(new URL(finalUrl).hostname, 'localhost')
+  t.deepEqual(differingPixels(bar, await titleBar(hostname)), [])
 })
 
 test('a url string is written as given', async t => {

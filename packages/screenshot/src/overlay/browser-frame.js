@@ -48,24 +48,14 @@ const MIN_TOOLBAR_WIDTH = 560
 const ADDRESS_BAR_SHARE = 0.4
 const ADDRESS_TEXT = {
   fontSize: 12,
-  fontSlack: 1.04,
   padding: 8,
   baseline: 4.2,
   fontFamily: "-apple-system, 'SF Pro Text', 'Helvetica Neue', Helvetica, Arial, sans-serif"
 }
 const ELLIPSIS = '\u2026'
-const FIRST_MEASURED_CHAR = 32
-const HELVETICA_ADVANCES = [
-  278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556,
-  556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556, 1015, 667, 667, 722, 722, 667,
-  611, 778, 722, 278, 500, 667, 556, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667,
-  667, 611, 278, 278, 278, 469, 556, 333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500,
-  222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584
-]
-const DEFAULT_ADVANCE = 600
-const WIDE_ADVANCE = 1000
-const FIRST_WIDE_CODE_POINT = 0x2e80
-const EM_UNITS = 1000
+const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+const SVG_SIDE_LIMIT = 32767
+const C1_CONTROLS = { first: '\u007F', last: '\u009F' }
 const XML_ENTITIES = { '&': '&amp;', '<': '&lt;', '>': '&gt;' }
 const XML_NONCHARACTERS = new Set(['\uFFFE', '\uFFFF'])
 const SHADOW = { blur: 20, offsetY: 16, opacity: 0.35, stops: 9 }
@@ -123,64 +113,64 @@ const addressBarBox = (width, hasToolbar) => {
 
 const escapeXml = text => text.replace(/[&<>]/g, char => XML_ENTITIES[char])
 
-const isDrawnChar = char => char >= ' ' && !XML_NONCHARACTERS.has(char)
+const isC1Control = char => char >= C1_CONTROLS.first && char <= C1_CONTROLS.last
+
+const isDrawnChar = char => char >= ' ' && !isC1Control(char) && !XML_NONCHARACTERS.has(char)
 
 const drawnText = url => Array.from(url.replaceAll('\t', ' ')).filter(isDrawnChar).join('').trim()
-
-const tableAdvance = char => {
-  const codePoint = char.codePointAt(0)
-  const measured = HELVETICA_ADVANCES[codePoint - FIRST_MEASURED_CHAR]
-  const units = measured ?? (codePoint >= FIRST_WIDE_CODE_POINT ? WIDE_ADVANCE : DEFAULT_ADVANCE)
-  return (units * ADDRESS_TEXT.fontSize) / EM_UNITS
-}
-
-const tableWidth = text => Array.from(text).reduce((sum, char) => sum + tableAdvance(char), 0)
 
 const textElement = (attributes, text, colors) =>
   `<text ${attributes} font-family="${ADDRESS_TEXT.fontFamily}" font-size="${
     ADDRESS_TEXT.fontSize
   }" fill="${colors.text}">${escapeXml(text)}</text>`
 
-const measureFontScale = async text => {
-  const estimate = tableWidth(text)
-  const height = ADDRESS_TEXT.fontSize * 2
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.ceil(
-    estimate * 2 + ADDRESS_TEXT.fontSize
-  )}" height="${height}">${textElement(
+const inkWidth = async (text, room, unit) => {
+  const margin = ADDRESS_TEXT.fontSize
+  const width = Math.ceil(room * unit) + margin * 2
+  const height = Math.ceil(ADDRESS_TEXT.fontSize * 2 * Math.max(unit, 1))
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><g transform="translate(${margin} 0) scale(${unit})">${textElement(
     `x="0" y="${ADDRESS_TEXT.fontSize * 1.5}"`,
     text,
     THEMES.light
-  )}</svg>`
-  const { info } = await sharp(Buffer.from(svg)).trim().toBuffer({ resolveWithObject: true })
-  return info.width / estimate
+  )}</g></svg>`
+  const { info } = await sharp(Buffer.from(svg))
+    .trim({ threshold: 0 })
+    .toBuffer({ resolveWithObject: true })
+  return info.width / unit
 }
 
-const addressLabel = async url => {
-  const text = typeof url === 'string' ? drawnText(url) : ''
-  return text ? { text, fontScale: await measureFontScale(text) } : undefined
-}
-
-const fitText = (text, width, fontScale) => {
-  const advance = char => tableAdvance(char) * fontScale * ADDRESS_TEXT.fontSlack
-  const room = width - ADDRESS_TEXT.padding * 2
-  const chars = Array.from(text)
-  const widths = chars.map(advance)
-  if (widths.reduce((sum, value) => sum + value, 0) <= room) return text
-  let used = advance(ELLIPSIS)
+const fitText = async (text, room, unit) => {
+  const fits = async candidate => (await inkWidth(candidate, room, unit)) <= room
+  if (await fits(text)) return text
+  const graphemes = Array.from(GRAPHEMES.segment(text), ({ segment }) => segment)
+  const truncated = count => graphemes.slice(0, count).join('') + ELLIPSIS
   let kept = 0
-  while (kept < chars.length && used + widths[kept] <= room) used += widths[kept++]
-  return kept === 0 ? '' : chars.slice(0, kept).join('') + ELLIPSIS
+  let tooMany = graphemes.length
+  while (tooMany - kept > 1) {
+    const count = Math.min(Math.max(kept * 2, 1), Math.floor((kept + tooMany) / 2))
+    if (await fits(truncated(count))) kept = count
+    else tooMany = count
+  }
+  return kept === 0 ? undefined : truncated(kept)
+}
+
+const addressLabel = async (url, box, unit) => {
+  const text = typeof url === 'string' ? drawnText(url) : ''
+  const room = Math.min(
+    box.width - ADDRESS_TEXT.padding * 2,
+    (SVG_SIDE_LIMIT - ADDRESS_TEXT.fontSize * 2) / unit
+  )
+  if (!text || room <= 0) return
+  return fitText(text, room, unit)
 }
 
 const addressText = (box, label, colors) => {
   if (!label) return ''
-  const fitted = fitText(label.text, box.width, label.fontScale)
-  if (!fitted) return ''
   return `<svg x="${box.x}" y="${CONTROL.top}" width="${box.width}" height="${
     CONTROL.height
   }">${textElement(
     `x="50%" y="${CONTROL.height / 2 + ADDRESS_TEXT.baseline}" text-anchor="middle"`,
-    fitted,
+    label,
     colors
   )}</svg>`
 }
@@ -190,9 +180,11 @@ const addressBar = (width, colors, hasToolbar, label) => {
   return control(box.x, box.width, colors) + addressText(box, label, colors)
 }
 
+const hasToolbarAt = width => width >= MIN_TOOLBAR_WIDTH
+
 const titleBar = (width, colors, label) => {
   const r = CORNER_RADIUS
-  const hasToolbar = width >= MIN_TOOLBAR_WIDTH
+  const hasToolbar = hasToolbarAt(width)
   return [
     `<path d="M0 ${BAR_HEIGHT}V${r}a${r} ${r} 0 0 1 ${r}-${r}H${
       width - r
@@ -277,10 +269,10 @@ const shadow = (width, height) => {
 const browserFrame = async (theme, { width, height, scale, url }) => {
   const colors = THEMES[theme]
   if (!colors) return
-  const label = await addressLabel(url)
   const barHeight = Math.max(Math.round(BAR_HEIGHT * scale), 1)
   const unit = barHeight / BAR_HEIGHT
   const windowWidth = width / unit
+  const label = await addressLabel(url, addressBarBox(windowWidth, hasToolbarAt(windowWidth)), unit)
   const windowHeight = (height + barHeight) / unit
   const windowShadow = shadow(windowWidth, windowHeight)
   const markup = ({ left, top }) => ({
