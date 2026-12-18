@@ -3,7 +3,7 @@
 const { readFile, readdir, stat, writeFile } = require('node:fs/promises')
 const fs = require('node:fs/promises')
 const { tmpdir } = require('node:os')
-const { basename, dirname, join, resolve } = require('node:path')
+const { basename, dirname, join, resolve, sep } = require('node:path')
 
 const debug = require('debug')
 const sharp = require('sharp')
@@ -1192,13 +1192,25 @@ test('an overlay without a path returns the image', async t => {
   t.deepEqual(shot.subarray(0, 4), Buffer.from([0x89, 0x50, 0x4e, 0x47]))
 })
 
+test('an overlay option cannot force object output without a path', async t => {
+  const { red } = await images()
+  const shot = await createScreenshot({ goto: createGoto() })(
+    createPage({ screenshot: async () => red })
+  )('https://example.com', {
+    codeScheme: false,
+    encoding: 'base64',
+    overlay: { background: '#fff', resolveWithObject: true }
+  })
+  t.is(typeof shot, 'string')
+  t.true(shot.startsWith('iVBOR'))
+})
+
 test('a finished pdf keeps the file from an older screenshot', async t => {
   const capture = createCapture(createGoto())
   const filepath = await privateFile(t, 'pdf.pdf')
-  await writeFile(filepath, 'pdf')
   const destination = await resolveOutputPath(filepath)
   const older = claimOutputPath(destination)
-  await capture.output(createPage(), { take: async () => Buffer.from('ok') }, { path: filepath })
+  await capture.output(createPage(), { take: async () => Buffer.from('pdf') }, { path: filepath })
   await publishOutput(destination, Buffer.from('shot'), older)
   t.is(await readFile(filepath, 'utf8'), 'pdf')
 })
@@ -1225,6 +1237,45 @@ test('a failed pdf lets an older screenshot write', async t => {
   t.is(error.message, 'pdf failed')
   await publishOutput(destination, Buffer.from('shot'), older)
   t.is(await readFile(filepath, 'utf8'), 'shot')
+})
+
+test('a capture that rejects without a reason still rejects', async t => {
+  const capture = createCapture(createGoto())
+  let rejected = false
+  try {
+    await capture.output(
+      createPage(),
+      {
+        take: () => {
+          // eslint-disable-next-line prefer-promise-reject-errors
+          return Promise.reject()
+        }
+      },
+      {}
+    )
+  } catch (error) {
+    rejected = true
+    t.is(error, undefined)
+  }
+  t.true(rejected)
+})
+
+test('a screenshot that rejects without a reason still rejects', async t => {
+  let rejected = false
+  try {
+    await createScreenshot({ goto: createGoto() })(
+      createPage({
+        screenshot: async () => {
+          // eslint-disable-next-line prefer-promise-reject-errors
+          return Promise.reject()
+        }
+      })
+    )('https://example.com', { codeScheme: false })
+  } catch (error) {
+    rejected = true
+    t.is(error, undefined)
+  }
+  t.true(rejected)
 })
 
 test('a viewport capture writes its file without giving the path to the browser', async t => {
@@ -1504,7 +1555,17 @@ test('a symlink parent that cannot be searched is rejected', async t => {
   const locked = join(dir, 'locked')
   await fs.mkdir(locked)
   await fs.chmod(locked, 0)
+  const realRealpath = fs.realpath
+  fs.realpath = async file => {
+    if (String(file).endsWith(`${sep}locked${sep}inner`)) {
+      const error = new Error(`EACCES: permission denied, realpath '${file}'`)
+      error.code = 'EACCES'
+      throw error
+    }
+    return realRealpath(file)
+  }
   t.teardown(async () => {
+    fs.realpath = realRealpath
     await fs.chmod(locked, 0o755)
     await fs.rm(dir, { recursive: true, force: true })
   })
@@ -1517,6 +1578,47 @@ test('a symlink parent that cannot be searched is rejected', async t => {
   t.is(error?.code, 'EACCES')
 })
 
+test('a trailing slash does not replace a file the symlink cannot open', async t => {
+  const dir = await fs.mkdtemp(join(tmpdir(), `own-${process.pid}-slash-`))
+  t.teardown(() => fs.rm(dir, { recursive: true, force: true }))
+  const file = join(dir, 'out.png')
+  await fs.writeFile(file, 'old')
+  const shot = join(dir, 'shot.png')
+  await fs.symlink('out.png/', shot)
+  const error = await resolveOutputPath(shot).then(
+    () => null,
+    reason => reason
+  )
+  t.is(error?.code, 'ENOTDIR')
+  t.is(await readFile(file, 'utf8'), 'old')
+})
+
+test('a trailing slash on a missing symlink target is missing', async t => {
+  const dir = await fs.mkdtemp(join(tmpdir(), `own-${process.pid}-slash-miss-`))
+  t.teardown(() => fs.rm(dir, { recursive: true, force: true }))
+  const shot = join(dir, 'shot.png')
+  await fs.symlink('missing.png/', shot)
+  const error = await resolveOutputPath(shot).then(
+    () => null,
+    reason => reason
+  )
+  t.is(error?.code, 'ENOENT')
+})
+
+test('a file symlink through a directory symlink shares the real path', async t => {
+  const dir = await fs.mkdtemp(join(tmpdir(), `own-${process.pid}-alias-`))
+  t.teardown(() => fs.rm(dir, { recursive: true, force: true }))
+  const real = join(dir, 'real')
+  await fs.mkdir(real)
+  await fs.symlink(real, join(dir, 'alias'))
+  const shot = join(dir, 'shot.png')
+  await fs.symlink('alias/out.png', shot)
+  const throughLink = await resolveOutputPath(shot)
+  const direct = await resolveOutputPath(join(real, 'out.png'))
+  t.is(throughLink, direct)
+  t.is(direct, join(await fs.realpath(dir), 'real', 'out.png'))
+})
+
 test('a dangling symlink chain keeps every link and writes the final target', async t => {
   const dir = await fs.mkdtemp(join(tmpdir(), `own-${process.pid}-chain-`))
   t.teardown(() => fs.rm(dir, { recursive: true, force: true }))
@@ -1526,7 +1628,7 @@ test('a dangling symlink chain keeps every link and writes the final target', as
   await fs.symlink(target, alias)
   await fs.symlink(alias, shot)
   const resolved = await resolveOutputPath(shot)
-  t.is(resolved, target)
+  t.is(resolved, join(await fs.realpath(dir), 'target.png'))
   const claim = claimOutputPath(resolved)
   await publishOutput(resolved, Buffer.from('png'), claim)
   t.true((await fs.lstat(shot)).isSymbolicLink())
@@ -1658,6 +1760,45 @@ test('a later capture owns the path when its resolution finishes first', async t
     await firstHasClaimed
     releaseSecond()
     await second
+    await first
+    t.deepEqual(await readFile(filepath), green)
+  } finally {
+    fs.realpath = realRealpath
+  }
+})
+
+test('an older capture does not overwrite a file a newer capture already published', async t => {
+  const { red, green } = await images()
+  const dir = await fs.mkdtemp(join(tmpdir(), `own-${process.pid}-late-`))
+  t.teardown(() => fs.rm(dir, { recursive: true, force: true }))
+  const filepath = join(dir, 'shot.png')
+  let calls = 0
+  let releaseFirst
+  const firstHeld = new Promise(resolve => {
+    releaseFirst = resolve
+  })
+  let firstWaiting
+  const firstIsWaiting = new Promise(resolve => {
+    firstWaiting = resolve
+  })
+  const realRealpath = fs.realpath
+  fs.realpath = async file => {
+    if (calls++ === 0) {
+      firstWaiting()
+      await firstHeld
+    }
+    return realRealpath(file)
+  }
+  const shoot = color =>
+    createScreenshot({ goto: createGoto() })(createPage({ screenshot: async () => color }))(
+      'https://example.com',
+      { codeScheme: false, path: filepath }
+    )
+  try {
+    const first = shoot(red)
+    await firstIsWaiting
+    await shoot(green)
+    releaseFirst()
     await first
     t.deepEqual(await readFile(filepath), green)
   } finally {

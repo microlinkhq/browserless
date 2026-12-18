@@ -1,10 +1,9 @@
 'use strict'
 
-const { mkdir, mkdtemp, readFile, rm, symlink, writeFile } = require('node:fs/promises')
+const { mkdir, mkdtemp, readFile, rm, symlink } = require('node:fs/promises')
 const { tmpdir } = require('node:os')
 const { join } = require('node:path')
 
-const { resolveOutputPath } = require('@browserless/screenshot')
 const { runServer, getBrowserContext } = require('@browserless/test')
 const { default: test } = require('ava')
 
@@ -69,15 +68,19 @@ test('the readiness probe is a cheap viewport jpeg that writes no file, even for
     }
   })
 
+  const dir = await mkdtemp(join(tmpdir(), `pdf-${process.pid}-probe-`))
+  t.teardown(() => rm(dir, { recursive: true, force: true }))
+  const filepath = join(dir, 'out.pdf')
   await createPdf({ goto: createGoto({ action: 500 }) })(page)('https://example.com', {
     timeout: 500,
     omitBackground: true,
-    path: '/tmp/out.pdf'
+    path: filepath
   })
 
   t.deepEqual(probes, [{ optimizeForSpeed: true, type: 'jpeg', quality: 30 }])
   t.is(printed[0].omitBackground, true)
-  t.is(printed[0].path, '/tmp/out.pdf')
+  t.is(printed[0].path, undefined)
+  t.is(await readFile(filepath, 'utf8'), 'pdf')
 })
 
 test('a ready page is scrolled as a full document before printing', async t => {
@@ -465,7 +468,6 @@ test('a frozen path still prints to the resolved file', async t => {
   const page = createPage({
     pdf: async options => {
       seen = options.path
-      await writeFile(options.path, 'pdf')
       return Buffer.from('pdf')
     }
   })
@@ -473,6 +475,39 @@ test('a frozen path still prints to the resolved file', async t => {
   await createPdf({ goto: createGoto({ action: 500 }) }).render(page, opts)
 
   t.is(opts.path, requested)
-  t.is(seen, await resolveOutputPath(requested))
+  t.is(seen, undefined)
   t.is(await readFile(join(real, 'out.pdf'), 'utf8'), 'pdf')
+})
+
+test('an older pdf does not overwrite a newer one', async t => {
+  const dir = await mkdtemp(join(tmpdir(), `pdf-${process.pid}-race-`))
+  t.teardown(() => rm(dir, { recursive: true, force: true }))
+  const filepath = join(dir, 'out.pdf')
+  let releaseOlder
+  const olderHeld = new Promise(resolve => {
+    releaseOlder = resolve
+  })
+  let olderWaiting
+  const olderIsWaiting = new Promise(resolve => {
+    olderWaiting = resolve
+  })
+  let older = true
+  const page = createPage({
+    pdf: async () => {
+      if (older) {
+        older = false
+        olderWaiting()
+        await olderHeld
+        return Buffer.from('older')
+      }
+      return Buffer.from('newer')
+    }
+  })
+  const render = createPdf({ goto: createGoto({ action: 500 }) }).render
+  const first = render(page, { path: filepath, timeout: 500 })
+  await olderIsWaiting
+  await render(page, { path: filepath, timeout: 500 })
+  releaseOlder()
+  await first
+  t.is(await readFile(filepath, 'utf8'), 'newer')
 })

@@ -30,7 +30,14 @@ const printOpts = ({
   ...opts
 }) => ({ ...opts, margin: getMargin(margin), printBackground, scale })
 
-const printStep = (page, opts) => ({ expand: true, take: () => page.pdf(printOpts(opts)) })
+const printStep = (page, opts) => ({
+  expand: true,
+  take: () => {
+    const printing = printOpts(opts)
+    delete printing.path
+    return page.pdf(printing)
+  }
+})
 
 const prepareOpts = ({
   waitUntil = PDF_DEFAULT_OPTS.waitUntil,
