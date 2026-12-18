@@ -9,7 +9,7 @@ const sharp = require('sharp')
 const { default: test } = require('ava')
 
 const createScreenshot = require('..')
-const { claimOutputPath, outputPathClaimCount, publishOutput } = createScreenshot
+const { claimOutputPath, outputPathClaimCount, publishOutput, releaseOutputPath } = createScreenshot
 const { CONTEXT_DESTROYED, createGoto, createPage, images } = require('@browserless/test/fake')
 
 const ACTION_BUDGET = 100
@@ -595,6 +595,225 @@ test('an older viewport capture does not replace a newer file', async t => {
   releaseOlder()
   await older
   t.deepEqual(await readFile(filepath), green)
+})
+
+test('a finished middle claim does not block an older writer', async t => {
+  const { red } = await images()
+  const filepath = join(tmpdir(), `own-${process.pid}-middle.png`)
+  const release = []
+  const ready = []
+  const gates = [0, 1, 2].map(() => new Promise(resolve => release.push(resolve)))
+  const started = [0, 1, 2].map(() => new Promise(resolve => ready.push(resolve)))
+  let turn = 0
+  const screenshot = async () => {
+    const index = turn++
+    ready[index]()
+    await gates[index]
+    if (index === 0) return red
+    throw new Error(`capture ${index} failed`)
+  }
+  const shoot = () =>
+    createScreenshot({ goto: createGoto() })(createPage({ screenshot }))('https://example.com', {
+      codeScheme: false,
+      path: filepath
+    })
+  const older = shoot()
+  await started[0]
+  const middle = shoot()
+  await started[1]
+  const newest = shoot()
+  await started[2]
+  release[1]()
+  const middleError = await middle.then(
+    () => null,
+    reason => reason
+  )
+  t.is(middleError.message, 'capture 1 failed')
+  release[2]()
+  const newestError = await newest.then(
+    () => null,
+    reason => reason
+  )
+  t.is(newestError.message, 'capture 2 failed')
+  release[0]()
+  const shot = await older
+  t.deepEqual(await readFile(filepath), shot)
+})
+
+test('a published file stays after a newer capture fails', async t => {
+  const { red, green } = await images()
+  const filepath = join(tmpdir(), `own-${process.pid}-stays.png`)
+  let releaseOlder
+  const olderGate = new Promise(resolve => {
+    releaseOlder = resolve
+  })
+  let olderStarted
+  const olderReady = new Promise(resolve => {
+    olderStarted = resolve
+  })
+  let releaseNewest
+  const newestGate = new Promise(resolve => {
+    releaseNewest = resolve
+  })
+  let newestStarted
+  const newestReady = new Promise(resolve => {
+    newestStarted = resolve
+  })
+  let turn = 0
+  const screenshot = async () => {
+    const index = turn++
+    if (index === 0) {
+      olderStarted()
+      await olderGate
+      return red
+    }
+    if (index === 1) return green
+    newestStarted()
+    await newestGate
+    throw new Error('newest failed')
+  }
+  const shoot = () =>
+    createScreenshot({ goto: createGoto() })(createPage({ screenshot }))('https://example.com', {
+      codeScheme: false,
+      path: filepath
+    })
+  const older = shoot()
+  await olderReady
+  let newest
+  const realRename = fs.rename
+  fs.rename = async (from, to) => {
+    if (to === filepath && newest === undefined) {
+      newest = shoot()
+      await newestReady
+    }
+    return realRename(from, to)
+  }
+  try {
+    await shoot()
+    t.deepEqual(await readFile(filepath), green)
+    releaseNewest()
+    const newestError = await newest.then(
+      () => null,
+      reason => reason
+    )
+    t.is(newestError.message, 'newest failed')
+    releaseOlder()
+    await older
+    t.deepEqual(await readFile(filepath), green)
+  } finally {
+    fs.rename = realRename
+  }
+})
+
+test('a finished writer does not drop a newer claim', async t => {
+  const { red, green } = await images()
+  const filepath = join(tmpdir(), `own-${process.pid}-newer.png`)
+  let releaseNewest
+  const newestGate = new Promise(resolve => {
+    releaseNewest = resolve
+  })
+  let newestStarted
+  const newestReady = new Promise(resolve => {
+    newestStarted = resolve
+  })
+  let turn = 0
+  const screenshot = async () => {
+    const index = turn++
+    if (index === 0) return green
+    newestStarted()
+    await newestGate
+    return red
+  }
+  const shoot = () =>
+    createScreenshot({ goto: createGoto() })(createPage({ screenshot }))('https://example.com', {
+      codeScheme: false,
+      path: filepath
+    })
+  let newest
+  const realRename = fs.rename
+  fs.rename = async (from, to) => {
+    if (to === filepath && newest === undefined) {
+      newest = shoot()
+      await newestReady
+    }
+    return realRename(from, to)
+  }
+  try {
+    const writer = await shoot()
+    t.deepEqual(writer, green)
+    t.deepEqual(await readFile(filepath), green)
+    releaseNewest()
+    const shot = await newest
+    t.deepEqual(shot, red)
+    t.deepEqual(await readFile(filepath), red)
+  } finally {
+    fs.rename = realRename
+  }
+})
+
+test('a claim that already left does not clear a newer one', async t => {
+  const filepath = join(tmpdir(), `own-${process.pid}-left.png`)
+  const claim = claimOutputPath(filepath)
+  let newer
+  const realRename = fs.rename
+  fs.rename = async (from, to) => {
+    newer = claimOutputPath(filepath)
+    releaseOutputPath(filepath, claim)
+    return realRename(from, to)
+  }
+  try {
+    await publishOutput(filepath, Buffer.from('old'), claim)
+    await publishOutput(filepath, Buffer.from('new'), newer)
+    t.is(await readFile(filepath, 'utf8'), 'new')
+  } finally {
+    fs.rename = realRename
+  }
+})
+
+test('a failed capture releases its claim', async t => {
+  const before = outputPathClaimCount()
+  const filepath = join(tmpdir(), `own-${process.pid}-gone.png`)
+  const error = await createScreenshot({ goto: createGoto() })(
+    createPage({
+      screenshot: async () => {
+        throw new Error('shot failed')
+      }
+    })
+  )('https://example.com', { codeScheme: false, path: filepath }).then(
+    () => null,
+    reason => reason
+  )
+  t.is(error.message, 'shot failed')
+  t.is(outputPathClaimCount(), before)
+})
+
+test('a claim released before publication does not write', async t => {
+  const filepath = join(tmpdir(), `own-${process.pid}-early.png`)
+  const claim = claimOutputPath(filepath)
+  await publishOutput(filepath, Buffer.from('late'), claim, async () => {
+    releaseOutputPath(filepath, claim)
+  })
+  const written = await readFile(filepath, 'utf8').then(
+    () => true,
+    () => false
+  )
+  t.false(written)
+})
+
+test('a claim released during rename still keeps its file', async t => {
+  const filepath = join(tmpdir(), `own-${process.pid}-sole.png`)
+  const claim = claimOutputPath(filepath)
+  const realRename = fs.rename
+  fs.rename = async (from, to) => {
+    releaseOutputPath(filepath, claim)
+    return realRename(from, to)
+  }
+  try {
+    await publishOutput(filepath, Buffer.from('kept'), claim)
+    t.is(await readFile(filepath, 'utf8'), 'kept')
+  } finally {
+    fs.rename = realRename
+  }
 })
 
 test('a viewport capture writes its file without giving the path to the browser', async t => {

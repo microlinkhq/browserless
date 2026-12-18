@@ -231,19 +231,34 @@ const PRIVATE_FILE_MODE = 0o600
 
 const claimOutputPath = path => {
   const claim = Symbol(path)
-  pathClaims.set(path, { claim, previous: pathClaims.get(path) })
+  const chain = pathClaims.get(path) ?? []
+  pathClaims.set(path, [...chain, claim])
   return claim
 }
 
 const releaseOutputPath = (path, claim) => {
-  const entry = pathClaims.get(path)
-  if (entry?.claim !== claim) return
-  if (entry.previous === undefined) pathClaims.delete(path)
-  else pathClaims.set(path, entry.previous)
+  const chain = pathClaims.get(path)
+  if (chain === undefined) return
+  const index = chain.indexOf(claim)
+  if (index === -1) return
+  const kept = chain.slice(0, index).concat(chain.slice(index + 1))
+  if (kept.length === 0) pathClaims.delete(path)
+  else pathClaims.set(path, kept)
 }
 
 const dropOutputPath = (path, claim) => {
-  if (pathClaims.get(path)?.claim === claim) pathClaims.delete(path)
+  const chain = pathClaims.get(path)
+  if (chain === undefined) return
+  const index = chain.indexOf(claim)
+  if (index === -1) return
+  const kept = chain.slice(index + 1)
+  if (kept.length === 0) pathClaims.delete(path)
+  else pathClaims.set(path, kept)
+}
+
+const ownsPath = (path, claim) => {
+  const chain = pathClaims.get(path)
+  return chain !== undefined && chain[chain.length - 1] === claim
 }
 
 const outputPathClaimCount = () => pathClaims.size
@@ -281,14 +296,14 @@ const publishOutput = async (path, bytes, claim, pause) => {
     throw error
   }
   await enqueuePath(path, async () => {
-    if (pathClaims.get(path)?.claim !== claim) {
+    if (!ownsPath(path, claim)) {
       await discard()
       return
     }
     try {
       const mode = await destinationMode(path)
       if (mode !== PRIVATE_FILE_MODE) await fs.chmod(temporary, mode)
-      if (pathClaims.get(path)?.claim !== claim) {
+      if (!ownsPath(path, claim)) {
         await discard()
         return
       }
@@ -737,6 +752,7 @@ const createScreenshot = ({ goto, ...gotoOpts }) => {
 
 module.exports = createScreenshot
 module.exports.claimOutputPath = claimOutputPath
+module.exports.releaseOutputPath = releaseOutputPath
 module.exports.publishOutput = publishOutput
 module.exports.outputPathClaimCount = outputPathClaimCount
 module.exports.createCapture = createCapture
