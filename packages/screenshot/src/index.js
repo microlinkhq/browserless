@@ -149,6 +149,13 @@ const isLossy = ({ type, path }) =>
 // clip so the PNG stays within this many device pixels.
 const FULL_PAGE_PNG_PIXELS = 40000000
 
+const CAPTURE_TYPES = { '.jpg': 'jpeg', '.jpeg': 'jpeg', '.png': 'png', '.webp': 'webp' }
+
+const withoutPath = ({ path, ...opts }) => {
+  const type = opts.type ?? CAPTURE_TYPES[extname(path ?? '').toLowerCase()]
+  return type === undefined ? opts : { ...opts, type }
+}
+
 const isWebp = ({ type, path }) =>
   type !== undefined ? type === 'webp' : extname(path ?? '').toLowerCase() === '.webp'
 
@@ -525,6 +532,8 @@ module.exports = ({ goto, ...gotoOpts }) => {
       } = {}
     ) => {
       if (opts.quality !== undefined && !isLossy(opts)) opts.quality = undefined
+      const hasOverlay = Object.keys(overlayOpts).length !== 0
+      const shotOpts = hasOverlay ? withoutPath(opts) : opts
 
       let outputScale
       let outputUrl
@@ -537,12 +546,12 @@ module.exports = ({ goto, ...gotoOpts }) => {
 
       const outputStep = ({ captureOpts, isReady }) => {
         if (waitUntil !== 'auto') {
-          return { expand: opts.fullPage, take: shoot({ ...opts, ...captureOpts }) }
+          return { expand: opts.fullPage, take: shoot({ ...shotOpts, ...captureOpts }) }
         }
         if (opts.fullPage) {
           return {
             expand: isReady,
-            take: shoot({ ...opts, fullPage: true }),
+            take: shoot({ ...shotOpts, fullPage: true }),
             budget: 'scroll'
           }
         }
@@ -552,19 +561,18 @@ module.exports = ({ goto, ...gotoOpts }) => {
         const step = outputStep(prepared)
         const fromProbe = step === undefined
         const screenshot = fromProbe ? prepared.screenshot : await output(step)
-        const image =
-          Object.keys(overlayOpts).length === 0
-            ? screenshot
-            : await overlay(screenshot, {
-              ...opts,
-              ...overlayOpts,
-              url: addressBarText(overlayOpts.url, fromProbe ? prepared.screenshotUrl : outputUrl),
-              scale: fromProbe ? prepared.screenshotScale : outputScale
-            })
+        const image = !hasOverlay
+          ? screenshot
+          : await overlay(screenshot, {
+            ...opts,
+            ...overlayOpts,
+            url: addressBarText(overlayOpts.url, fromProbe ? prepared.screenshotUrl : outputUrl),
+            scale: fromProbe ? prepared.screenshotScale : outputScale
+          })
         return encodeScreenshot(image, encoding)
       }
 
-      return capture(page, url, { ...opts, codeScheme, waitUntil, isPageReady }, { render })
+      return capture(page, url, { ...shotOpts, codeScheme, waitUntil, isPageReady }, { render })
     }
   }
 }
