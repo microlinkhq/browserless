@@ -2340,7 +2340,15 @@ for (const [name, script, expected = REPLAY_MS] of [
     'played again twice',
     onceFinished('animation.play(); animation.finished.then(() => { mark(); animation.play() })')
   ],
+  [
+    'played forward again once it was reversed to its start',
+    onceFinished('animation.reverse(); animation.finished.then(() => { mark(); animation.play() })')
+  ],
   ['reversed while running', midway('animation.reverse()'), REPLAY_MS / 2],
+  [
+    'restarted by a startTime write while running',
+    midway('animation.startTime = document.timeline.currentTime')
+  ],
   ['sped up while running', midway('animation.updatePlaybackRate(2)'), REPLAY_MS / 4],
   ['cancelled and played again while running', midway('animation.cancel(); animation.play()')],
   [
@@ -2763,6 +2771,28 @@ test('an animation that becomes driven by scroll follows it, and back', async t 
   t.true(typeof state.before === 'number')
   t.true(state.after - state.before > 300, JSON.stringify(state))
   t.is(state.nativeRate, 0)
+})
+
+test('a scroll-driven animation told to play keeps following the scroll', async t => {
+  const { state } = await captureInChrome(t, {
+    duration: 1500,
+    routes: {
+      '/': html(`<style>
+        @keyframes fade { from { opacity: 1 } to { opacity: 0 } }
+        .fade { animation: fade 5s linear }
+        .fade.driven { animation-timeline: scroll() }
+      </style><div id="stays" class="fade">a</div><div style="height:2000px"></div>
+      <script>${whenLoaded(`
+        stays.classList.add('driven')
+        setTimeout(() => {
+          stays.getAnimations()[0].play()
+          setTimeout(() => scrollTo(0, document.documentElement.scrollHeight), 100)
+        }, 100)
+      `)}</script>`)
+    },
+    inspect: () => window.getComputedStyle(document.querySelector('#stays')).opacity
+  })
+  t.is(state, '0')
 })
 
 test('a scroll-driven animation keeps a playback rate of zero', async t => {

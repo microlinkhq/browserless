@@ -167,12 +167,12 @@ const ANIMATION_REPLAY = `animation.finish = endAnimation;
   function isAtItsEnd() {
     var time = animation._timeweb_oldCurrentTime;
     if (playbackRate > 0) return time >= getAnimationDuration(animation) - ${ROUNDING_MS};
-    return playbackRate < 0 && time <= ${ROUNDING_MS};
+    return time <= ${ROUNDING_MS};
   }
 
   function retake(wasRunning) {
     animation._timeweb_oldPlaybackRate = playbackRate;
-    if (animation.playState === 'idle' || (ended && isAtItsEnd())) return;
+    if (ended && isAtItsEnd()) return;
     var time = animation._timeweb_oldCurrentTime;
     if (!wasRunning || time !== currentTime) {
       currentTime = time;
@@ -187,7 +187,7 @@ const ANIMATION_REPLAY = `animation.finish = endAnimation;
 
   function onClock(rate, act) {
     if (isFollowingScroll) return act();
-    var wasRunning = !ended && animation.playState === 'running';
+    var wasRunning = animation.playState === 'running';
     if (wasRunning && rate !== playbackRate) goToTime();
     animation._timeweb_oldPlaybackRate = playbackRate;
     try {
@@ -199,13 +199,9 @@ const ANIMATION_REPLAY = `animation.finish = endAnimation;
     }
   }
 
-  function rewind() {
-    animation._timeweb_oldCurrentTime = playbackRate < 0 ? getAnimationDuration(animation) : 0;
-  }
-
   var NEXT_RATES = {
     play: function () {
-      if (ended) rewind();
+      if (ended) animation._timeweb_oldCurrentTime = 0;
       return playbackRate;
     },
     reverse: function () { return -playbackRate; },
