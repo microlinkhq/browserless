@@ -23,7 +23,15 @@ const findOffscreenFrames = () => {
   const changed = value => Boolean(value) && value !== 'none'
   const named = (value, names) => (value || '').split(',').some(part => names.includes(part.trim()))
   const generatesBox = style => style.display !== 'contents'
-  const transformable = style => style.display !== 'inline'
+  const SVG_NAMESPACE = 'http://www.w3.org/2000/svg'
+  const transformable = (node, style) =>
+    style.display !== 'inline' || node.namespaceURI === SVG_NAMESPACE
+  const sticks = style =>
+    style.position === 'sticky' &&
+    (style.top !== 'auto' ||
+      style.right !== 'auto' ||
+      style.bottom !== 'auto' ||
+      style.left !== 'auto')
   const containingBlock = (node, style) => {
     if (!generatesBox(style)) return false
     const filters =
@@ -31,7 +39,7 @@ const findOffscreenFrames = () => {
       (changed(style.filter) ||
         changed(style.backdropFilter) ||
         named(style.willChange, ['filter', 'backdrop-filter']))
-    if (!transformable(style)) return filters
+    if (!transformable(node, style)) return filters
     return (
       filters ||
       changed(style.transform) ||
@@ -74,9 +82,7 @@ const findOffscreenFrames = () => {
           if (!moves && containingBlock(ancestor, ancestorStyle)) {
             moves = true
           }
-          if (moves && generatesBox(ancestorStyle) && ancestorStyle.position === 'sticky') {
-            return false
-          }
+          if (moves && generatesBox(ancestorStyle) && sticks(ancestorStyle)) return false
           ancestor = nextNode(ancestor)
         }
         return moves
@@ -152,6 +158,17 @@ const clampClip = clip => {
   return { x, y, width, height }
 }
 
+const roundClip = clip => {
+  const x = Math.round(clip.x)
+  const y = Math.round(clip.y)
+  return {
+    x,
+    y,
+    width: Math.round(clip.width + clip.x - x),
+    height: Math.round(clip.height + clip.y - y)
+  }
+}
+
 const paintFrame = async (page, element, { bounded, omitBackground }) => {
   const target = await bounded(() => element.evaluate(readContentBox))
   if (!target || target.width < 1 || target.height < 1) return null
@@ -161,7 +178,8 @@ const paintFrame = async (page, element, { bounded, omitBackground }) => {
     frame && (await bounded(() => frame.isolatedRealm().evaluate(nextPaint), MAX_FRAME_PAINT_MS))
   if (!isPainted) return null
   const clip = await bounded(() => element.evaluate(readContentBox))
-  const visible = clip && clampClip(clip)
+  const clamped = clip && clampClip(clip)
+  const visible = clamped && roundClip(clamped)
   if (!visible) return null
   const image = await bounded(() =>
     page.screenshot({

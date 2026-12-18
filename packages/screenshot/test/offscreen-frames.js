@@ -411,6 +411,10 @@ test('a fixed iframe is painted only inside a box that scrolls with the page', a
         `<div style="transform:translateZ(0)"><div style="position:sticky;top:0">${fixed(
           'stickyInner'
         )}</div></div>` +
+        wrap('stickyAuto', 'div', 'position:sticky;transform:translateZ(0)') +
+        `<svg width="200" height="200"><g style="transform:translateZ(0)"><foreignObject width="80" height="80">${fixed(
+          'svgGroup'
+        )}</foreignObject></g></svg>` +
         wrap('inlineTransform', 'span', 'transform:translateZ(0)') +
         wrap('spanTranslate', 'span', 'translate:1px') +
         wrap('spanRotate', 'span', 'rotate:1deg') +
@@ -431,6 +435,9 @@ test('a fixed iframe is painted only inside a box that scrolls with the page', a
         wrap('spanWillStyle', 'span', 'will-change:transform-style') +
         wrap('flat', 'div', 'transform-style:flat') +
         wrap('sticky', 'div', 'position:sticky;top:0;transform:translateZ(0)') +
+        wrap('stickyBottom', 'div', 'position:sticky;bottom:0;transform:translateZ(0)') +
+        wrap('stickyLeft', 'div', 'position:sticky;left:0;transform:translateZ(0)') +
+        wrap('stickyRight', 'div', 'position:sticky;right:0;transform:translateZ(0)') +
         `<div style="position:sticky;top:0"><div style="transform:translateZ(0)">${fixed(
           'stickyOuter'
         )}</div></div>` +
@@ -451,7 +458,9 @@ test('a fixed iframe is painted only inside a box that scrolls with the page', a
     'preserve',
     'willStyle',
     'stickyContents',
-    'stickyInner'
+    'stickyInner',
+    'stickyAuto',
+    'svgGroup'
   ])
 })
 

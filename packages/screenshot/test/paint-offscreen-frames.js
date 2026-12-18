@@ -120,6 +120,10 @@ test('a frame that crosses the page edge is stamped on the visible part', async 
     { box: { x: 8, y: 10, width: 1, height: 1 }, clip: { x: 8, y: 10, width: 1, height: 1 } },
     { box: { x: 4, y: -20, width: 6, height: 20 } },
     { box: { x: 4, y: -0.5, width: 2, height: 1.5 }, clip: { x: 4, y: 0, width: 2, height: 1 } },
+    {
+      box: { x: 10.7, y: 3.2, width: 4.4, height: 5.1 },
+      clip: { x: 11, y: 3, width: 4, height: 5 }
+    },
     { box: { x: 12, y: 10, width: 4, height: 4 }, dropSecondRead: true }
   ]
   const { page, handles } = createPage({
@@ -151,7 +155,7 @@ test('a frame that crosses the page edge is stamped on the visible part', async 
     clips.map(clip => ({ image: 'aW1n', clip }))
   )
   t.deepEqual(shots, clips)
-  t.deepEqual(scrolled, [0, 1, 2, 5, 6, 7, 8])
+  t.deepEqual(scrolled, [0, 1, 2, 5, 6, 7, 8, 9])
 })
 
 test('a paint stops once the time budget is spent', async t => {
