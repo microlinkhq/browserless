@@ -297,6 +297,120 @@ test('a frame list that times out is disposed and does not reject', async t => {
   t.deepEqual(scrolls, [])
 })
 
+test('a frame that moves before the base capture is not stamped', async t => {
+  const moves = [
+    { x: contentBox.x + 5 },
+    { y: contentBox.y + 40 },
+    { width: contentBox.width + 3 },
+    { height: contentBox.height + 3 }
+  ]
+  const { page, handles } = createPage({
+    frames: moves.map((_, index) => index),
+    screenshot: async () => 'aW1n'
+  })
+  handles.slice(0, moves.length).forEach((handle, index) => {
+    let reads = 0
+    handle.asElement().evaluate = async fn => {
+      if (fn.name === 'readContentBox') {
+        reads += 1
+        return reads < 3 ? contentBox : { ...contentBox, ...moves[index] }
+      }
+      if (fn.name === 'scrollToFirstRow') return true
+      throw new Error(`unexpected evaluate ${fn.name}`)
+    }
+  })
+  t.deepEqual(
+    await paintOffscreenFrames(page, { goto: createGoto(), timeout: 5000, omitBackground: false }),
+    []
+  )
+})
+
+test('a frame still stamps when the scroll restore leaves no time to remeasure', async t => {
+  let reads = 0
+  let shots = 0
+  const { page, handles } = createPage({
+    frames: [0],
+    screenshot: async () => {
+      shots += 1
+      return 'aW1n'
+    }
+  })
+  handles[0].asElement().evaluate = async fn => {
+    if (fn.name === 'readContentBox') {
+      reads += 1
+      return contentBox
+    }
+    if (fn.name === 'scrollToFirstRow') return true
+    throw new Error(`unexpected evaluate ${fn.name}`)
+  }
+  t.deepEqual(
+    await paintOffscreenFrames(page, {
+      goto: createGoto(),
+      timeout: 5000,
+      omitBackground: false,
+      clock: () => () => shots > 0 ? 100000 : 0
+    }),
+    [{ image: 'aW1n', clip: contentBox }]
+  )
+  t.is(reads, 2)
+})
+
+test('a frame list that arrives after discovery times out is disposed', async t => {
+  let resolveList
+  const list = {
+    disposed: 0,
+    dispose: async () => {
+      list.disposed += 1
+    }
+  }
+  const page = {
+    mainFrame: () => ({
+      isolatedRealm: () => ({
+        evaluateHandle: () =>
+          new Promise(resolve => {
+            resolveList = resolve
+          }),
+        evaluate: async () => {}
+      })
+    })
+  }
+  t.deepEqual(
+    await paintOffscreenFrames(page, { goto: createGoto(), timeout: 30, omitBackground: false }),
+    []
+  )
+  t.is(list.disposed, 0)
+  resolveList(list)
+  await Promise.resolve()
+  t.is(list.disposed, 1)
+})
+
+test('property handles that arrive after discovery times out are disposed', async t => {
+  let resolveProperties
+  const handle = {
+    disposed: 0,
+    asElement: () => null,
+    dispose: async () => {
+      handle.disposed += 1
+    }
+  }
+  const { page, list } = createPage({
+    frames: [],
+    screenshot: async () => {
+      t.fail('screenshot')
+    },
+    getProperties: () =>
+      new Promise(resolve => {
+        resolveProperties = resolve
+      })
+  })
+  await paintOffscreenFrames(page, { goto: createGoto(), timeout: 30, omitBackground: false })
+  t.is(handle.disposed, 0)
+  resolveProperties(new Map([['0', handle]]))
+  await Promise.resolve()
+  t.is(handle.disposed, 1)
+  t.is(list.disposed, 1)
+})
+
 test('a frame list that never arrives resolves empty', async t => {
   const { page } = createPage({
     frames: [],

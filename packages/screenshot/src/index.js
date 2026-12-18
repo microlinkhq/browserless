@@ -223,6 +223,13 @@ const assertCaptureSide = async (page, screenshotOpts) => {
 const captureScale = (page, captureOpts) =>
   deviceScaleFactor(page) * (clipsToViewport(captureOpts) ? 1 : captureOpts.clip?.scale ?? 1)
 
+const baseCaptureResizesViewport = async (page, opts) => {
+  if (opts.captureBeyondViewport !== false) return false
+  const size = await readDocumentSize(page)
+  if (size === null) return true
+  return fullPageScale(size.width, size.height, deviceScaleFactor(page)) === 1
+}
+
 const fullPageScreenshotOpts = async (page, screenshotOpts) => {
   if (!screenshotOpts.fullPage || screenshotOpts.clip) {
     await assertCaptureSide(page, screenshotOpts)
@@ -503,6 +510,7 @@ const createCapture = goto => {
             : { image: taken, scale: 1 }
         }
         if (!(expand && paint)) return (await capture()).image
+        if (await baseCaptureResizesViewport(page, opts)) return (await capture()).image
         const painted = await pReflect(
           paintOffscreenFrames(page, {
             goto,

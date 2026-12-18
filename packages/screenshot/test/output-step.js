@@ -109,6 +109,53 @@ for (const waitUntil of ['auto', 'load']) {
   })
 }
 
+test('a full page that resizes the viewport does not paint offscreen frames', async t => {
+  const page = createPage()
+  const seen = watchOffscreenPaint(page)
+  const goto = createGoto({ action: ACTION_BUDGET })
+  await createScreenshot({ goto })(page)('https://example.com', {
+    codeScheme: false,
+    fullPage: true,
+    captureBeyondViewport: false,
+    waitUntil: 'load'
+  })
+  t.deepEqual(seen, [])
+})
+
+test('a full page at capture scale still paints when the viewport stays put', async t => {
+  const page = createPage({
+    pageFunctions: {
+      readDocumentScrollSize: () => ({ width: 10000, height: 10000 })
+    }
+  })
+  const seen = watchOffscreenPaint(page)
+  const goto = createGoto({ action: ACTION_BUDGET })
+  await createScreenshot({ goto })(page)('https://example.com', {
+    codeScheme: false,
+    fullPage: true,
+    captureBeyondViewport: false,
+    waitUntil: 'load'
+  })
+  t.deepEqual(seen, [2])
+})
+
+test('a full page the viewport can hold does not paint when the viewport will grow', async t => {
+  const page = createPage({
+    pageFunctions: {
+      readDocumentScrollSize: () => ({ width: 800, height: 600 })
+    }
+  })
+  const seen = watchOffscreenPaint(page)
+  const goto = createGoto({ action: ACTION_BUDGET })
+  await createScreenshot({ goto })(page)('https://example.com', {
+    codeScheme: false,
+    fullPage: true,
+    captureBeyondViewport: false,
+    waitUntil: 'load'
+  })
+  t.deepEqual(seen, [])
+})
+
 test('a full page capture that never became ready does not paint offscreen frames', async t => {
   const page = createPage()
   const seen = watchOffscreenPaint(page)

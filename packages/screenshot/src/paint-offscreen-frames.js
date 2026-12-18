@@ -158,6 +158,21 @@ const clampClip = clip => {
   return { x, y, width, height }
 }
 
+const sameClip = (left, right) =>
+  left.x === right.x &&
+  left.y === right.y &&
+  left.width === right.width &&
+  left.height === right.height
+
+const releaseHandle = handle => {
+  if (handle && typeof handle.dispose === 'function') handle.dispose().catch(() => {})
+}
+
+const releaseHandles = map => {
+  if (!map || typeof map.values !== 'function') return
+  for (const handle of map.values()) releaseHandle(handle)
+}
+
 const roundClip = clip => {
   const x = Math.round(clip.x)
   const y = Math.round(clip.y)
@@ -209,34 +224,54 @@ const paintOffscreenFrames = async (page, { goto, timeout, omitBackground, clock
     return (await goto.run({ fn: Promise.resolve().then(start), timeout: slice })).value
   }
 
-  const list = await bounded(() =>
-    page.mainFrame().isolatedRealm().evaluateHandle(findOffscreenFrames)
-  )
-  if (!list) return []
-  const properties = await bounded(() => list.getProperties())
-  const handles = properties ? [...properties.values()] : []
+  let discovery
+  const list = await bounded(() => {
+    discovery = page.mainFrame().isolatedRealm().evaluateHandle(findOffscreenFrames)
+    return discovery
+  })
+  if (!list) {
+    if (discovery) discovery.then(releaseHandle).catch(() => {})
+    return []
+  }
+  let properties
+  const listed = await bounded(() => {
+    properties = list.getProperties()
+    return properties
+  })
+  if (!listed && properties) properties.then(releaseHandles).catch(() => {})
+  const handles = listed ? [...listed.values()] : []
   const elements = handles.map(handle => handle.asElement()).filter(Boolean)
 
-  const snapshots = []
+  const shots = []
   try {
     for (const element of elements) {
       if (remaining() <= 0) break
       const frame = await paintFrame(page, element, { bounded, omitBackground })
-      if (frame) snapshots.push(frame)
+      if (frame) shots.push({ element, frame })
     }
-    return snapshots
-  } finally {
     if (elements.length > 0) {
       await Promise.resolve()
         .then(() => goto.run({ fn: evaluateIsolated(page, scrollToTop), timeout: restoreTimeout }))
         .then(() => goto.run({ fn: evaluateIsolated(page, nextPaint), timeout: restoreTimeout }))
         .catch(() => {})
+    }
+    const snapshots = []
+    for (const { element, frame } of shots) {
+      const box = await bounded(() => element.evaluate(readContentBox))
+      const clamped = box && clampClip(box)
+      const visible = clamped && roundClip(clamped)
+      if (visible && sameClip(visible, frame.clip)) snapshots.push(frame)
+      else if (!box) snapshots.push(frame)
+    }
+    if (elements.length > 0) {
       debug('paintOffscreenFrames', {
         frames: elements.length,
         snapshots: snapshots.length,
         duration: duration()
       })
     }
+    return snapshots
+  } finally {
     await Promise.all([list, ...handles].map(handle => handle.dispose().catch(() => {})))
   }
 }
