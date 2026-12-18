@@ -31,9 +31,9 @@ const capture = (width = WIDTH) =>
     .png()
     .toBuffer()
 
-const titleBar = async (url, theme = 'dark', width = WIDTH) =>
-  sharp(await overlay(await capture(width), { browser: theme, margin: 0, scale: 1, url }))
-    .extract({ left: 0, top: 0, width, height: BAR_HEIGHT })
+const titleBar = async (url, { theme = 'dark', width = WIDTH, scale = 1 } = {}) =>
+  sharp(await overlay(await capture(width * scale), { browser: theme, margin: 0, scale, url }))
+    .extract({ left: 0, top: 0, width: width * scale, height: BAR_HEIGHT * scale })
     .raw()
     .toBuffer({ resolveWithObject: true })
 
@@ -57,8 +57,8 @@ const differingPixels = (a, b) => {
 for (const theme of ['dark', 'light']) {
   test(`a ${theme} frame writes the url inside the address bar`, async t => {
     const changed = differingPixels(
-      await titleBar(undefined, theme),
-      await titleBar('microlink.io', theme)
+      await titleBar(undefined, { theme }),
+      await titleBar('microlink.io', { theme })
     )
     t.true(changed.length > 50, 'the text is drawn')
     t.true(changed.every(inside(ADDRESS_BAR)))
@@ -127,8 +127,8 @@ test('a tab in the url is drawn as a space', async t => {
 
 test('a window without toolbar writes the url inside its address bar', async t => {
   const changed = differingPixels(
-    await titleBar(undefined, 'dark', NARROW_WIDTH),
-    await titleBar('microlink.io', 'dark', NARROW_WIDTH)
+    await titleBar(undefined, { width: NARROW_WIDTH }),
+    await titleBar('microlink.io', { width: NARROW_WIDTH })
   )
   t.true(changed.length > 50, 'the text is drawn')
   t.true(changed.every(inside(NARROW_ADDRESS_BAR)))
@@ -144,8 +144,8 @@ test('an empty or blank url leaves the address bar empty', async t => {
 test('a window too narrow for any character leaves the address bar empty', async t => {
   t.deepEqual(
     differingPixels(
-      await titleBar(undefined, 'dark', 100),
-      await titleBar('microlink.io', 'dark', 100)
+      await titleBar(undefined, { width: 100 }),
+      await titleBar('microlink.io', { width: 100 })
     ),
     []
   )
@@ -183,12 +183,11 @@ test('a window without room for text at 3x leaves the address bar empty', async 
 })
 
 test('a long url at 2x is cut with an ellipsis that fits the address bar', async t => {
-  const bar2x = async url =>
-    sharp(await overlay(await capture(WIDTH * 2), { browser: 'dark', margin: 0, scale: 2, url }))
-      .extract({ left: 0, top: 0, width: WIDTH * 2, height: BAR_HEIGHT * 2 })
-      .raw()
-      .toBuffer({ resolveWithObject: true })
-  const xs = differingPixels(await bar2x(), await bar2x('i'.repeat(500))).map(({ x }) => x)
+  const at2x = { scale: 2 }
+  const xs = differingPixels(
+    await titleBar(undefined, at2x),
+    await titleBar('i'.repeat(500), at2x)
+  ).map(({ x }) => x)
   t.true(Math.min(...xs) > (ADDRESS_BAR.x + 4) * 2)
   t.true(Math.max(...xs) < (ADDRESS_BAR.x + ADDRESS_BAR.width - 4) * 2)
 })
