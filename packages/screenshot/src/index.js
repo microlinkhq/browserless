@@ -13,6 +13,7 @@ const { evaluateIsolated } = require('./evaluate-isolated')
 const waitForPrism = require('./pretty')
 const timeSpan = require('./time-span')
 const overlay = require('./overlay')
+const addressBarText = require('./overlay/address-bar-text')
 const { assertWebpSide } = require('./webp-side')
 const {
   expandOverflow,
@@ -150,16 +151,6 @@ const FULL_PAGE_PNG_PIXELS = 40000000
 
 const isWebp = ({ type, path }) =>
   type !== undefined ? type === 'webp' : extname(path ?? '').toLowerCase() === '.webp'
-
-const hostname = href => {
-  try {
-    return new URL(href).hostname.replace(/^www\./, '')
-  } catch {
-    return undefined
-  }
-}
-
-const addressBarText = (url, page) => (url === true ? hostname(page.url()) : url)
 
 const deviceScaleFactor = page => page.viewport()?.deviceScaleFactor || 1
 
@@ -562,7 +553,7 @@ module.exports = ({ goto, ...gotoOpts }) => {
             : await overlay(screenshot, {
               ...opts,
               ...overlayOpts,
-              url: addressBarText(overlayOpts.url, page),
+              url: addressBarText(overlayOpts.url, page.url()),
               scale: step === undefined ? prepared.screenshotScale : outputScale
             })
         return encodeScreenshot(image, encoding)

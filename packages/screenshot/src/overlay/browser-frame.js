@@ -66,7 +66,8 @@ const DEFAULT_ADVANCE = 600
 const WIDE_ADVANCE = 1000
 const FIRST_WIDE_CODE_POINT = 0x2e80
 const EM_UNITS = 1000
-const XML_ENTITIES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }
+const XML_ENTITIES = { '&': '&amp;', '<': '&lt;', '>': '&gt;' }
+const XML_NONCHARACTERS = new Set(['\uFFFE', '\uFFFF'])
 const SHADOW = { blur: 20, offsetY: 16, opacity: 0.35, stops: 9 }
 
 const control = (x, width, colors) =>
@@ -120,7 +121,11 @@ const addressBarBox = (width, hasToolbar) => {
   return { x: Math.max((width - barWidth) / 2, TOOLBAR_LEFT.end + GAP), width: barWidth }
 }
 
-const escapeXml = text => text.replace(/[&<>"']/g, char => XML_ENTITIES[char])
+const escapeXml = text => text.replace(/[&<>]/g, char => XML_ENTITIES[char])
+
+const isDrawnChar = char => char >= ' ' && !XML_NONCHARACTERS.has(char)
+
+const drawnText = url => Array.from(url.replaceAll('\t', ' ')).filter(isDrawnChar).join('').trim()
 
 const tableAdvance = char => {
   const codePoint = char.codePointAt(0)
@@ -131,16 +136,12 @@ const tableAdvance = char => {
 
 const tableWidth = text => Array.from(text).reduce((sum, char) => sum + tableAdvance(char), 0)
 
-const addressTextOf = url => (typeof url === 'string' ? url.trim() : '')
-
 const textElement = (attributes, text, colors) =>
-  `<text ${attributes} font-family="${escapeXml(ADDRESS_TEXT.fontFamily)}" font-size="${
+  `<text ${attributes} font-family="${ADDRESS_TEXT.fontFamily}" font-size="${
     ADDRESS_TEXT.fontSize
   }" fill="${colors.text}">${escapeXml(text)}</text>`
 
-const measureFontScale = async url => {
-  const text = addressTextOf(url)
-  if (!text) return 1
+const measureFontScale = async text => {
   const estimate = tableWidth(text)
   const height = ADDRESS_TEXT.fontSize * 2
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.ceil(
@@ -150,12 +151,13 @@ const measureFontScale = async url => {
     text,
     THEMES.light
   )}</svg>`
-  try {
-    const { info } = await sharp(Buffer.from(svg)).trim().toBuffer({ resolveWithObject: true })
-    return estimate > 0 ? info.width / estimate : 1
-  } catch {
-    return 1
-  }
+  const { info } = await sharp(Buffer.from(svg)).trim().toBuffer({ resolveWithObject: true })
+  return info.width / estimate
+}
+
+const addressLabel = async url => {
+  const text = typeof url === 'string' ? drawnText(url) : ''
+  return text ? { text, fontScale: await measureFontScale(text) } : undefined
 }
 
 const fitText = (text, width, fontScale) => {
@@ -170,9 +172,9 @@ const fitText = (text, width, fontScale) => {
   return kept === 0 ? '' : chars.slice(0, kept).join('') + ELLIPSIS
 }
 
-const addressText = (box, url, fontScale, colors) => {
-  const text = addressTextOf(url)
-  const fitted = text && fitText(text, box.width, fontScale)
+const addressText = (box, label, colors) => {
+  if (!label) return ''
+  const fitted = fitText(label.text, box.width, label.fontScale)
   if (!fitted) return ''
   return `<svg x="${box.x}" y="${CONTROL.top}" width="${box.width}" height="${
     CONTROL.height
@@ -183,14 +185,12 @@ const addressText = (box, url, fontScale, colors) => {
   )}</svg>`
 }
 
-const addressBar = (width, colors, hasToolbar, address) => {
+const addressBar = (width, colors, hasToolbar, label) => {
   const box = addressBarBox(width, hasToolbar)
-  return (
-    control(box.x, box.width, colors) + addressText(box, address.url, address.fontScale, colors)
-  )
+  return control(box.x, box.width, colors) + addressText(box, label, colors)
 }
 
-const titleBar = (width, colors, address) => {
+const titleBar = (width, colors, label) => {
   const r = CORNER_RADIUS
   const hasToolbar = width >= MIN_TOOLBAR_WIDTH
   return [
@@ -205,7 +205,7 @@ const titleBar = (width, colors, address) => {
         }" r="${LIGHT_RADIUS}" fill="${fill}" stroke="#000" stroke-opacity="0.12" stroke-width="0.5"/>`
     ),
     hasToolbar ? leftToolbar(colors) + rightToolbar(width, colors) : '',
-    addressBar(width, colors, hasToolbar, address)
+    addressBar(width, colors, hasToolbar, label)
   ].join('')
 }
 
@@ -274,9 +274,10 @@ const shadow = (width, height) => {
   return { defs: defs.join(''), body: body.join('') }
 }
 
-const browserFrame = (theme, { width, height, scale, url, fontScale = 1 }) => {
+const browserFrame = async (theme, { width, height, scale, url }) => {
   const colors = THEMES[theme]
   if (!colors) return
+  const label = await addressLabel(url)
   const barHeight = Math.max(Math.round(BAR_HEIGHT * scale), 1)
   const unit = barHeight / BAR_HEIGHT
   const windowWidth = width / unit
@@ -291,11 +292,11 @@ const browserFrame = (theme, { width, height, scale, url, fontScale = 1 }) => {
       `<g transform="translate(${left} ${top}) scale(${unit})">` +
       windowShadow.body +
       `<rect width="${windowWidth}" height="${windowHeight}" rx="${CORNER_RADIUS}" fill="${colors.window}"/>` +
-      `<g clip-path="url(#frame-window)">${titleBar(windowWidth, colors, { url, fontScale })}</g>` +
+      `<g clip-path="url(#frame-window)">${titleBar(windowWidth, colors, label)}</g>` +
       '</g>'
   })
   return { barHeight, markup }
 }
 
 module.exports = browserFrame
-module.exports.measureFontScale = measureFontScale
+module.exports.addressLabel = addressLabel
