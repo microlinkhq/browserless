@@ -2282,43 +2282,127 @@ const REPLAY_MS = 400
 const SLOW_STEP_MS = 60
 const FRAME_MS = 1000 / 30
 
-for (const [name, restart] of [
-  ['played again', 'animation.play()'],
-  ['reversed', 'animation.reverse()'],
-  ['rewound', 'animation.currentTime = 0']
-]) {
-  test(`an animation ${name} once it finished replays on the capture clock, not the wall clock`, async t => {
-    const { state } = await captureInChrome(t, {
-      duration: 1500,
-      routes: {
-        '/': html(`${BOX}<script>
-          const realNow = () => new Event('real').timeStamp
-          const slowStep = () => {
-            const until = realNow() + ${SLOW_STEP_MS}
-            while (realNow() < until) {}
-            requestAnimationFrame(slowStep)
-          }
-          window.finishes = []
-          const animation = box.animate([{ opacity: 1 }, { opacity: 0 }], {
-            duration: ${REPLAY_MS},
-            fill: 'both'
-          })
-          animation.pause()
-          animation.addEventListener('finish', () => { finishes.push(performance.now()) })
-          animation.finished.then(() => {
-            window.restartAt = performance.now()
-            ${restart}
-            requestAnimationFrame(slowStep)
-          })
-          ${whenLoaded('animation.play()', 0)}
-        </script>`)
-      },
-      inspect: () => ({
-        replayMs: Math.max(...window.finishes) - window.restartAt,
-        finishes: window.finishes.length
-      })
+const replayInChrome = (t, script) =>
+  captureInChrome(t, {
+    duration: 1500,
+    routes: {
+      '/': html(`${BOX}<script>
+        const realNow = () => new Event('real').timeStamp
+        const slowStep = () => {
+          const until = realNow() + ${SLOW_STEP_MS}
+          while (realNow() < until) {}
+          requestAnimationFrame(slowStep)
+        }
+        window.finishes = []
+        const animation = box.animate([{ opacity: 1 }, { opacity: 0 }], {
+          duration: ${REPLAY_MS},
+          fill: 'both'
+        })
+        animation.pause()
+        animation.addEventListener('finish', () => { finishes.push(performance.now()) })
+        const mark = () => {
+          window.restartAt = performance.now()
+          requestAnimationFrame(slowStep)
+        }
+        ${script}
+        ${whenLoaded('animation.play()', 0)}
+      </script>`)
+    },
+    inspect: () => ({
+      replayMs: Math.max(...window.finishes) - window.restartAt,
+      finishes: window.finishes.length,
+      opacity: Number(window.getComputedStyle(document.getElementById('box')).opacity),
+      playState: document.getAnimations()[0]?.playState ?? 'idle',
+      heldTime: window.heldTime?.()
     })
-    t.true(Math.abs(state.replayMs - REPLAY_MS) <= 2 * FRAME_MS, JSON.stringify(state))
+  })
+
+const onceFinished = code => `animation.finished.then(() => { mark(); ${code} })`
+const midway = code => `{ ${whenLoaded(`mark(); ${code}`, REPLAY_MS / 2)} }`
+
+for (const [name, script, expected = REPLAY_MS] of [
+  ['played again once it finished', onceFinished('animation.play()')],
+  ['reversed once it finished', onceFinished('animation.reverse()')],
+  ['rewound once it finished', onceFinished('animation.currentTime = 0')],
+  ['cancelled and played again', onceFinished('animation.cancel(); animation.play()')],
+  [
+    'restarted by a startTime write',
+    onceFinished('animation.startTime = document.timeline.currentTime')
+  ],
+  ['turned around by playbackRate', onceFinished('animation.playbackRate = -1')],
+  [
+    'released from a zero rate it was rewound at',
+    onceFinished(
+      'animation.playbackRate = 0; animation.currentTime = 0; setTimeout(() => { mark(); animation.playbackRate = 1 }, 100)'
+    )
+  ],
+  [
+    'played again twice',
+    onceFinished('animation.play(); animation.finished.then(() => { mark(); animation.play() })')
+  ],
+  ['reversed while running', midway('animation.reverse()'), REPLAY_MS / 2],
+  ['sped up while running', midway('animation.updatePlaybackRate(2)'), REPLAY_MS / 4],
+  ['cancelled and played again while running', midway('animation.cancel(); animation.play()')],
+  [
+    'told to play on every tick while it runs',
+    `{ ${whenLoaded(
+      'mark(); const ticking = setInterval(() => animation.playState === "finished" ? clearInterval(ticking) : animation.play(), 10)',
+      0
+    )} }`
+  ],
+  [
+    'given a rate the browser refuses',
+    midway('try { animation.playbackRate = NaN } catch (_) {}'),
+    REPLAY_MS / 2
+  ]
+]) {
+  test(`an animation ${name} ends on the capture clock, not the wall clock`, async t => {
+    const { state } = await replayInChrome(t, script)
+    t.true(Math.abs(state.replayMs - expected) <= 2 * FRAME_MS, JSON.stringify(state))
+  })
+}
+
+for (const [name, script, expected] of [
+  ['sought to the end it already reached', onceFinished(`animation.currentTime = ${REPLAY_MS}`), 1],
+  [
+    'sought to the start it reversed to',
+    onceFinished(
+      'animation.reverse(); animation.finished.then(() => { animation.currentTime = 0 })'
+    ),
+    2
+  ],
+  [
+    'sought within a rounding error of its end',
+    onceFinished(`animation.currentTime = ${REPLAY_MS} - 1e-6`),
+    1
+  ],
+  ['finished by the page', midway('animation.finish()'), 1]
+]) {
+  test(`an animation ${name} does not finish again`, async t => {
+    const { state } = await replayInChrome(t, script)
+    t.is(state.finishes, expected, JSON.stringify(state))
+  })
+}
+
+test('a rate change between two frames keeps the time already played', async t => {
+  const { state } = await replayInChrome(
+    t,
+    `{ ${whenLoaded('mark(); animation.playbackRate = 0', (REPLAY_MS + FRAME_MS) / 2)} }
+    window.heldTime = () => animation.currentTime`
+  )
+  t.true(Math.abs(state.heldTime - (REPLAY_MS + FRAME_MS) / 2) <= 2, JSON.stringify(state))
+})
+
+for (const [name, script] of [
+  [
+    'finished',
+    onceFinished('animation.cancel(); setTimeout(() => { animation.playbackRate = -1 }, 100)')
+  ],
+  ['running', midway('animation.cancel(); animation.playbackRate = -1')]
+]) {
+  test(`a cancelled ${name} animation given a new rate stays cancelled`, async t => {
+    const { state } = await replayInChrome(t, script)
+    t.like(state, { playState: 'idle', opacity: 1 }, JSON.stringify(state))
   })
 }
 
