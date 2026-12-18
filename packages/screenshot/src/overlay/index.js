@@ -3,46 +3,53 @@
 const svgGradient = require('svg-gradient')
 const isHttpUrl = require('is-url-http')
 const sharp = require('sharp')
-const { extname, resolve } = require('path')
+const { extname } = require('path')
 const got = require('@kikobeats/got')
 
 const { assertWebpSide } = require('../webp-side')
+const browserFrame = require('./browser-frame')
 
-const toPx = str => `${str}px`
-
-const toPercentage = input => {
-  if (typeof input === 'number') return input
-  if (input.includes('%')) return input.replace('%', '') / 100
-  return input
-}
-
-const getBackground = async (bg = 'transparent', { margin = 0.2, viewport }) => {
-  if (isHttpUrl(bg)) return got(bg).buffer()
-
-  if (!bg.includes('gradient')) {
-    bg = `linear-gradient(45deg, ${bg} 0%, ${bg} 100%)`
-  }
-
-  const { width, height, deviceScaleFactor = 1 } = viewport
-
-  const totalWidth = width * deviceScaleFactor
-  const totalHeight = height * deviceScaleFactor
-  const marginPercentage = toPercentage(margin)
-
-  const overlayViewport = {
-    width: toPx(totalWidth + (totalWidth * marginPercentage) / 2),
-    height: toPx(totalHeight + totalHeight * marginPercentage)
-  }
-
-  return Buffer.from(svgGradient(bg, overlayViewport))
-}
-
-const BROWSER_THEMES = {
-  dark: resolve(__dirname, 'dark.png'),
-  light: resolve(__dirname, 'light.png')
-}
-
+const DEFAULT_MARGIN = 0.2
 const MIN_ENCODER_QUALITY = 1
+
+const toRatio = input =>
+  typeof input === 'string' && input.includes('%') ? input.replace('%', '') / 100 : Number(input)
+
+const svgDocument = ({ width, height }, { defs, body }) =>
+  Buffer.from(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><defs>${defs}</defs>${body}</svg>`
+  )
+
+const colorFill = (background, { width, height }) =>
+  svgGradient(
+    background.includes('gradient')
+      ? background
+      : `linear-gradient(45deg, ${background} 0%, ${background} 100%)`,
+    { width: `${width}px`, height: `${height}px` }
+  )
+
+const NO_FRAMING = { defs: '', body: '' }
+
+const compose = async ({ background, canvas, frame, barHeight, screenshot, left, top }) => {
+  const framing = frame ? frame.markup({ left, top }) : NO_FRAMING
+  const shot = { input: screenshot, left, top: top + barHeight }
+
+  if (!isHttpUrl(background)) {
+    const body = colorFill(background || 'transparent', canvas) + framing.body
+    return sharp(svgDocument(canvas, { defs: framing.defs, body })).composite([shot])
+  }
+
+  const layers = frame ? [{ input: svgDocument(canvas, framing) }, shot] : [shot]
+  return sharp(await got(background).buffer())
+    .resize(canvas.width, canvas.height, { fit: 'cover' })
+    .composite(layers)
+}
+
+const layout = ({ width, height, margin }) => {
+  const left = Math.round((width * margin) / 4)
+  const top = Math.round((height * margin) / 2)
+  return { left, top, canvas: { width: width + left * 2, height: height + top * 2 } }
+}
 
 const outputFormat = ({ type, path }) => {
   const extension = extname(path ?? '').slice(1)
@@ -58,19 +65,21 @@ const encoderQuality = quality => {
 
 module.exports = async (
   screenshot,
-  { browser: theme, background, margin, path, quality, type, viewport }
+  { browser: theme, background, margin = DEFAULT_MARGIN, path, quality, type, scale = 1 }
 ) => {
-  const browserOverlay = BROWSER_THEMES[theme]
+  const { width, height } = await sharp(screenshot).metadata()
+  const frame = browserFrame(theme, { width, height, scale })
+  const barHeight = frame ? frame.barHeight : 0
+  const { left, top, canvas } = layout({
+    width,
+    height: height + barHeight,
+    margin: toRatio(margin)
+  })
 
-  const inputs = browserOverlay
-    ? [{ input: browserOverlay }, { input: screenshot }]
-    : [{ input: screenshot }]
-
-  const bg = await getBackground(background, { margin, viewport })
   const format = outputFormat({ type, path })
-  const image = sharp(bg)
-  if (format === 'webp') assertWebpSide(await image.metadata())
+  if (format === 'webp') assertWebpSide(canvas)
 
-  const encoded = image.composite(inputs).toFormat(format, { quality: encoderQuality(quality) })
+  const image = await compose({ background, canvas, frame, barHeight, screenshot, left, top })
+  const encoded = image.toFormat(format, { quality: encoderQuality(quality) })
   return path ? encoded.toFile(path) : encoded.toBuffer()
 }

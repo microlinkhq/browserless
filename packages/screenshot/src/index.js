@@ -204,10 +204,12 @@ const readDocumentSize = async page => {
   return width > 0 && height > 0 ? size.value : null
 }
 
+const clipsToViewport = ({ captureBeyondViewport }) => captureBeyondViewport === false
+
 const captureArea = async (page, { clip, captureBeyondViewport, fullPage }) => {
   if (!clip) return fullPage ? readDocumentSize(page) : page.viewport()
   const rounded = roundClip(clip)
-  if (captureBeyondViewport !== false) return rounded
+  if (!clipsToViewport({ captureBeyondViewport })) return rounded
   return intersectClip(rounded, await evaluateIsolated(page, readVisualViewport))
 }
 
@@ -217,6 +219,9 @@ const assertCaptureSide = async (page, screenshotOpts) => {
   if (area === null) return
   assertWebpSide(imageDimensions(area, (area.scale ?? 1) * deviceScaleFactor(page)))
 }
+
+const captureScale = (page, captureOpts) =>
+  deviceScaleFactor(page) * (clipsToViewport(captureOpts) ? 1 : captureOpts.clip?.scale ?? 1)
 
 const fullPageScreenshotOpts = async (page, screenshotOpts) => {
   if (!screenshotOpts.fullPage || screenshotOpts.clip) {
@@ -339,6 +344,7 @@ const createPrepare = goto => {
     const elapsed = timeSpan()
     const probeOpts = probe(opts)
     let screenshot
+    let screenshotScale
     let retry = 0
     let isWhite = false
     let isReady = false
@@ -356,6 +362,7 @@ const createPrepare = goto => {
       screenshot = await captureWithNavigationRetry(
         async () => {
           await assertCaptureSide(page, probeOpts)
+          screenshotScale = captureScale(page, probeOpts)
           return page.screenshot(probeOpts)
         },
         {
@@ -386,7 +393,7 @@ const createPrepare = goto => {
       await goto.waitUntilAuto(page, { timeout: idleTimeout, credit: false })
     } while (!isReady)
 
-    return { screenshot, isWhite, isReady, retry, scrolled }
+    return { screenshot, screenshotScale, isWhite, isReady, retry, scrolled }
   }
 
   return async (
@@ -546,8 +553,10 @@ module.exports = ({ goto, ...gotoOpts }) => {
     ) => {
       if (opts.quality !== undefined && !isLossy(opts)) opts.quality = undefined
 
+      let outputScale
       const shoot = screenshotOpts => async () => {
         const captureOpts = await fullPageScreenshotOpts(page, screenshotOpts)
+        outputScale = captureScale(page, captureOpts)
         return {
           image: await page.screenshot(captureOpts),
           scale: captureOpts.clip?.scale ?? 1
@@ -574,7 +583,11 @@ module.exports = ({ goto, ...gotoOpts }) => {
         const image =
           Object.keys(overlayOpts).length === 0
             ? screenshot
-            : await overlay(screenshot, { ...opts, ...overlayOpts, viewport: page.viewport() })
+            : await overlay(screenshot, {
+              ...opts,
+              ...overlayOpts,
+              scale: step === undefined ? prepared.screenshotScale : outputScale
+            })
         return encodeScreenshot(image, encoding)
       }
 
