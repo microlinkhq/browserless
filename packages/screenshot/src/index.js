@@ -561,14 +561,14 @@ module.exports = ({ goto, ...gotoOpts }) => {
         const step = outputStep(prepared)
         const fromProbe = step === undefined
         const screenshot = fromProbe ? prepared.screenshot : await output(step)
-        const image = !hasOverlay
-          ? screenshot
-          : await overlay(screenshot, {
+        const image = hasOverlay
+          ? await overlay(screenshot, {
             ...opts,
             ...overlayOpts,
             url: addressBarText(overlayOpts.url, fromProbe ? prepared.screenshotUrl : outputUrl),
             scale: fromProbe ? prepared.screenshotScale : outputScale
           })
+          : screenshot
         return encodeScreenshot(image, encoding)
       }
 
