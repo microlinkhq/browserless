@@ -27,7 +27,7 @@ const readOr = (read, fallback) => {
 }
 
 const protocolNameOf = error => {
-  const name = error?.name
+  const { name } = Object(error)
   return PUPPETEER_PROTOCOL_ERRORS.has(name) ? name : ''
 }
 
