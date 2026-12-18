@@ -719,7 +719,7 @@ for (const [name, reply] of Object.entries({
 
 test('extract ignores the goal options it never uses', async t => {
   const models = mockModels([])
-  const goalOnly = { maxSteps: 0, maxDecisions: 0, waitMs: -1, decisions: {} }
+  const goalOnly = { maxSteps: 0, maxDecisions: 0, waitMs: -1, decisions: {}, evaluator: {} }
   const result = await extract(new Page(), INSTRUCTION, undefined, {
     text: models.text,
     ...goalOnly
