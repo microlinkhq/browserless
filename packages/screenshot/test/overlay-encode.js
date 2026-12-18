@@ -8,16 +8,15 @@ const sharp = require('sharp')
 
 const overlay = require('../src/overlay')
 
-const VIEWPORT = { deviceScaleFactor: 1, height: 30, width: 40 }
-const TALL = { deviceScaleFactor: 1, height: 14000, width: 1280 }
+const TALL = { width: 1280, height: 14000 }
 const SIDE_LIMIT =
   'EIMAGESIZE, Screenshot is 1408x16800 pixels, over the 16383 pixel side limit of WebP'
 
-const screenshot = () =>
+const screenshot = ({ width = 20, height = 20 } = {}) =>
   sharp({
     create: {
-      width: 20,
-      height: 20,
+      width,
+      height,
       channels: 3,
       background: { r: 200, g: 40, b: 40 }
     }
@@ -29,7 +28,6 @@ const encode = (shot, opts) =>
   overlay(shot, {
     background: '#c84',
     margin: 0,
-    viewport: VIEWPORT,
     ...opts
   })
 
@@ -87,11 +85,10 @@ test('a .WEBP overlay path past the side limit fails with EIMAGESIZE', async t =
   const filepath = join(tmpdir(), `overlay-encode-${process.pid}.WEBP`)
   t.teardown(() => rm(filepath, { force: true }))
   const error = await t.throwsAsync(
-    encode(await screenshot(), {
+    encode(await screenshot(TALL), {
       background: '#fff',
       margin: 0.2,
-      path: filepath,
-      viewport: TALL
+      path: filepath
     }),
     { code: 'EIMAGESIZE' }
   )
@@ -100,11 +97,10 @@ test('a .WEBP overlay path past the side limit fails with EIMAGESIZE', async t =
 
 test('an overlay type WEBP past the side limit fails with EIMAGESIZE', async t => {
   const error = await t.throwsAsync(
-    encode(await screenshot(), {
+    encode(await screenshot(TALL), {
       background: '#fff',
       margin: 0.2,
-      type: 'WEBP',
-      viewport: TALL
+      type: 'WEBP'
     }),
     { code: 'EIMAGESIZE' }
   )
