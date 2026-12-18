@@ -2337,6 +2337,18 @@ for (const [name, script, expected = REPLAY_MS] of [
       }, fill: 'both' })`
     )
   ],
+  [
+    'lengthened once it finished',
+    onceFinished(`animation.effect.updateTiming({ duration: ${REPLAY_MS * 2} })`)
+  ],
+  [
+    'lengthened after it was given another effect',
+    onceFinished(
+      `animation.effect = new KeyframeEffect(box, [{ opacity: 1 }, { opacity: 0 }], { duration: ${REPLAY_MS}, fill: 'both' }); animation.effect.updateTiming({ duration: ${
+        REPLAY_MS * 2
+      } })`
+    )
+  ],
   ['turned around by playbackRate', onceFinished('animation.playbackRate = -1')],
   [
     'released from a zero rate it was rewound at',
@@ -2818,6 +2830,33 @@ test('a scroll-driven animation told to play keeps following the scroll', async 
     inspect: () => window.getComputedStyle(document.querySelector('#stays')).opacity
   })
   t.is(state, '0')
+})
+
+test('a scroll-driven animation keeps a rate set while it followed the scroll', async t => {
+  const { state } = await captureInChrome(t, {
+    duration: 1500,
+    routes: {
+      '/': html(`<style>
+        @keyframes fade { from { opacity: 1 } to { opacity: 0 } }
+        .fade { animation: fade 5s linear }
+        .fade.driven { animation-timeline: scroll() }
+      </style><div id="returns" class="fade">b</div><div style="height:2000px"></div>
+      <script>${whenLoaded(`
+        const current = () => returns.getAnimations()[0].currentTime
+        returns.classList.add('driven')
+        setTimeout(() => {
+          returns.getAnimations()[0].updatePlaybackRate(3)
+          returns.classList.remove('driven')
+          setTimeout(() => {
+            window.before = current()
+            setTimeout(() => { window.after = current() }, 200)
+          }, 100)
+        }, 100)
+      `)}</script>`)
+    },
+    inspect: () => window.after - window.before
+  })
+  t.true(Math.abs(state - 600) <= 100, String(state))
 })
 
 test('a scroll-driven animation keeps a playback rate of zero', async t => {

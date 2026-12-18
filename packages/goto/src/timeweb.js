@@ -186,7 +186,11 @@ const ANIMATION_REPLAY = `animation.finish = endAnimation;
   }
 
   function onClock(rate, act) {
-    if (isFollowingScroll) return act();
+    if (isFollowingScroll) {
+      var followed = act();
+      playbackRate = rate;
+      return followed;
+    }
     var wasRunning = animation.playState === 'running';
     if (animation.effect && rate !== playbackRate) goToTime();
     animation._timeweb_oldPlaybackRate = playbackRate;
@@ -199,9 +203,23 @@ const ANIMATION_REPLAY = `animation.finish = endAnimation;
     }
   }
 
+  function rewindIfEnded() {
+    if (ended) animation._timeweb_oldCurrentTime = 0;
+  }
+
+  function followEffectTiming() {
+    var effect = animation.effect;
+    if (!effect) return;
+    var updateTiming = effect.updateTiming;
+    effect.updateTiming = function () {
+      var args = arguments;
+      return onClock(playbackRate, function () { return updateTiming.apply(effect, args); });
+    };
+  }
+
   var NEXT_RATES = {
     play: function () {
-      if (ended) animation._timeweb_oldCurrentTime = 0;
+      rewindIfEnded();
       return playbackRate;
     },
     reverse: function () { return -playbackRate; },
@@ -226,9 +244,12 @@ const ANIMATION_REPLAY = `animation.finish = endAnimation;
       },
       set: function (value) {
         onClock(playbackRate, function () { native.set.call(animation, value); });
+        if (name === 'effect') followEffectTiming();
       }
     });
-  });`
+  });
+
+  followEffectTiming();`
 
 const ANIMATION_SEEK = `set: function (time) {
         lastUpdated = virtualNow();
