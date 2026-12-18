@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [17.1.1](https://github.com/microlinkhq/browserless/compare/v17.1.0...v17.1.1) (2026-12-18)
+
+### Bug Fixes
+
+* **screenshot:** write path only after the overlay succeeds ([#1150](https://github.com/microlinkhq/browserless/issues/1150)) ([c631dae](https://github.com/microlinkhq/browserless/commit/c631daefd0afea213ae1df63cf8a0bfeb0273db1))
+
 ## [17.1.0](https://github.com/microlinkhq/browserless/compare/v17.0.3...v17.1.0) (2026-12-18)
 
 ### Features
