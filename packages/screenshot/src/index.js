@@ -149,6 +149,13 @@ const isLossy = ({ type, path }) =>
 // clip so the PNG stays within this many device pixels.
 const FULL_PAGE_PNG_PIXELS = 40000000
 
+const CAPTURE_TYPES = { '.jpg': 'jpeg', '.jpeg': 'jpeg', '.webp': 'webp' }
+
+const withoutPath = ({ path, ...opts }) => ({
+  ...opts,
+  type: opts.type ?? CAPTURE_TYPES[extname(path ?? '').toLowerCase()]
+})
+
 const isWebp = ({ type, path }) =>
   type !== undefined ? type === 'webp' : extname(path ?? '').toLowerCase() === '.webp'
 
@@ -253,19 +260,15 @@ const encodeScreenshot = (image, encoding) => {
 
 const PROBE_OPTS = { optimizeForSpeed: true, type: 'jpeg', quality: 30 }
 
-const ALPHA_TYPES = new Set(['png', 'webp'])
-
 const viewportCapture = ({
   captureBeyondViewport,
   clip,
   fromSurface,
   omitBackground,
-  optimizeForSpeed,
-  type
+  optimizeForSpeed
 }) => ({
   omitBackground,
   fullPage: false,
-  ...(ALPHA_TYPES.has(type) ? { type } : {}),
   ...(clip !== undefined ? { clip } : {}),
   ...(fromSurface !== undefined ? { fromSurface } : {}),
   ...(captureBeyondViewport !== undefined ? { captureBeyondViewport } : {}),
@@ -525,6 +528,8 @@ module.exports = ({ goto, ...gotoOpts }) => {
       } = {}
     ) => {
       if (opts.quality !== undefined && !isLossy(opts)) opts.quality = undefined
+      const hasOverlay = Object.keys(overlayOpts).length !== 0
+      const shotOpts = hasOverlay ? withoutPath(opts) : opts
 
       let outputScale
       let outputUrl
@@ -537,12 +542,12 @@ module.exports = ({ goto, ...gotoOpts }) => {
 
       const outputStep = ({ captureOpts, isReady }) => {
         if (waitUntil !== 'auto') {
-          return { expand: opts.fullPage, take: shoot({ ...opts, ...captureOpts }) }
+          return { expand: opts.fullPage, take: shoot({ ...shotOpts, ...captureOpts }) }
         }
         if (opts.fullPage) {
           return {
             expand: isReady,
-            take: shoot({ ...opts, fullPage: true }),
+            take: shoot({ ...shotOpts, fullPage: true }),
             budget: 'scroll'
           }
         }
@@ -552,19 +557,18 @@ module.exports = ({ goto, ...gotoOpts }) => {
         const step = outputStep(prepared)
         const fromProbe = step === undefined
         const screenshot = fromProbe ? prepared.screenshot : await output(step)
-        const image =
-          Object.keys(overlayOpts).length === 0
-            ? screenshot
-            : await overlay(screenshot, {
-              ...opts,
-              ...overlayOpts,
-              url: addressBarText(overlayOpts.url, fromProbe ? prepared.screenshotUrl : outputUrl),
-              scale: fromProbe ? prepared.screenshotScale : outputScale
-            })
+        const image = hasOverlay
+          ? await overlay(screenshot, {
+            ...opts,
+            ...overlayOpts,
+            url: addressBarText(overlayOpts.url, fromProbe ? prepared.screenshotUrl : outputUrl),
+            scale: fromProbe ? prepared.screenshotScale : outputScale
+          })
+          : screenshot
         return encodeScreenshot(image, encoding)
       }
 
-      return capture(page, url, { ...opts, codeScheme, waitUntil, isPageReady }, { render })
+      return capture(page, url, { ...shotOpts, codeScheme, waitUntil, isPageReady }, { render })
     }
   }
 }
