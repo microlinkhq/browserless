@@ -2361,8 +2361,12 @@ for (const [name, script, expected = REPLAY_MS] of [
     onceFinished('animation.play(); animation.finished.then(() => { mark(); animation.play() })')
   ],
   [
-    'played forward again once it was reversed to its start',
+    'played again once it was reversed to its start',
     onceFinished('animation.reverse(); animation.finished.then(() => { mark(); animation.play() })')
+  ],
+  [
+    'played right after a seek to its end while running',
+    midway(`animation.currentTime = ${REPLAY_MS} - 1e-6; animation.play()`)
   ],
   ['reversed while running', midway('animation.reverse()'), REPLAY_MS / 2],
   [
@@ -2454,7 +2458,8 @@ for (const [name, script] of [
     'finished',
     onceFinished('animation.cancel(); setTimeout(() => { animation.playbackRate = -1 }, 100)')
   ],
-  ['running', midway('animation.cancel(); animation.playbackRate = -1')]
+  ['running', midway('animation.cancel(); animation.playbackRate = -1')],
+  ['running, sped up,', midway('animation.cancel(); animation.playbackRate = 2')]
 ]) {
   test(`a cancelled ${name} animation given a new rate stays cancelled`, async t => {
     const { state } = await replayInChrome(t, script)

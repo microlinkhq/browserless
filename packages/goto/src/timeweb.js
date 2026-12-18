@@ -202,8 +202,8 @@ const ANIMATION_REPLAY = `animation.finish = endAnimation;
     }
   }
 
-  function rewindIfEnded() {
-    if (ended) animation._timeweb_oldCurrentTime = 0;
+  function rewindIfAtItsEnd() {
+    if (animation.effect && isAtItsEnd()) animation._timeweb_oldCurrentTime = 0;
   }
 
   var followedEffects = new WeakSet();
@@ -221,7 +221,7 @@ const ANIMATION_REPLAY = `animation.finish = endAnimation;
 
   var NEXT_RATES = {
     play: function () {
-      rewindIfEnded();
+      rewindIfAtItsEnd();
       return playbackRate;
     },
     reverse: function () { return -playbackRate; },
