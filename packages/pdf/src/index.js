@@ -54,7 +54,10 @@ module.exports = ({ goto, ...gotoOpts } = {}) => {
 
   pdf.prepare = (page, url, opts = {}) =>
     capture.prepare(page, url, prepareOpts(opts), PREPARE_CONTROL)
-  pdf.render = (page, opts = {}) => capture.output(page, printStep(page, opts), opts)
+  pdf.render = (page, opts = {}) => {
+    const printing = { ...opts }
+    return capture.output(page, printStep(page, printing), printing)
+  }
   return pdf
 }
 

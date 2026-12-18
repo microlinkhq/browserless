@@ -5,7 +5,6 @@ const createGoto = require('@browserless/goto')
 const fs = require('node:fs/promises')
 const path = require('node:path')
 const { extname } = path
-const sharp = require('sharp')
 const pReflect = require('p-reflect').default
 
 const captureWithNavigationRetry = require('./capture-with-navigation-retry')
@@ -229,15 +228,35 @@ const captureScale = (page, captureOpts) =>
 const pathClaims = new Map()
 const pathQueues = new Map()
 let partSerial = 0
+let claimSequence = 0
 const PRIVATE_FILE_MODE = 0o600
 const FILE_NAME_LIMIT = 255
 const STAGING_ATTEMPTS = 8
 
-const claimOutputPath = path => {
-  const claim = Symbol(path)
-  const chain = pathClaims.get(path) ?? []
-  pathClaims.set(path, [...chain, claim])
+const reserveOutputClaim = () => ({ order: ++claimSequence })
+
+const claimOutputPath = (file, reserved) => {
+  const claim = reserved ?? reserveOutputClaim()
+  const chain = pathClaims.get(file) ?? []
+  const insertAt = chain.findIndex(existing => existing.order > claim.order)
+  pathClaims.set(
+    file,
+    insertAt === -1
+      ? [...chain, claim]
+      : [...chain.slice(0, insertAt), claim, ...chain.slice(insertAt)]
+  )
   return claim
+}
+
+const removeClaim = (file, claim) => {
+  const chain = pathClaims.get(file)
+  if (chain === undefined) return
+  const index = chain.indexOf(claim)
+  if (index === -1) return
+  const kept = chain.slice(0, index).concat(chain.slice(index + 1))
+  if (kept.length === 0) pathClaims.delete(file)
+  else pathClaims.set(file, kept)
+  return kept[kept.length - 1]
 }
 
 const stagedOutput = new Map()
@@ -311,20 +330,25 @@ const resolveOutputPath = async file => {
     if (error.code !== 'ENOENT') throw error
     directory = path.dirname(resolved)
   }
-  const destination = path.join(directory, path.basename(resolved))
-  try {
-    const info = await fs.lstat(destination)
+  let destination = path.join(directory, path.basename(resolved))
+  const seen = new Set()
+  for (;;) {
+    let info
+    try {
+      info = await fs.lstat(destination)
+    } catch (error) {
+      if (error.code === 'ENOENT') return destination
+      throw error
+    }
     if (!info.isSymbolicLink()) return destination
-  } catch (error) {
-    if (error.code === 'ENOENT') return destination
-    throw error
+    if (seen.has(destination)) {
+      const error = new Error(`ELOOP: too many symbolic links encountered, open '${destination}'`)
+      error.code = 'ELOOP'
+      throw error
+    }
+    seen.add(destination)
+    destination = path.resolve(path.dirname(destination), await fs.readlink(destination))
   }
-  try {
-    return await fs.realpath(destination)
-  } catch (error) {
-    if (error.code !== 'ENOENT') throw error
-  }
-  return path.resolve(directory, await fs.readlink(destination))
 }
 
 const destinationMode = async file => {
@@ -337,14 +361,12 @@ const destinationMode = async file => {
 }
 
 const assertReplaceable = async file => {
-  let handle
   try {
-    handle = await fs.open(file, 'r+')
+    await fs.access(file, fs.constants.W_OK)
   } catch (error) {
     if (error.code === 'ENOENT') return
     throw error
   }
-  await handle.close()
 }
 
 const sliceToBytes = (value, maxBytes) => {
@@ -390,11 +412,16 @@ const commitStaged = async (file, claim, temporary) => {
   return true
 }
 
+const promoteAfter = async (file, claim) => {
+  const next = removeClaim(file, claim)
+  if (next !== undefined && stagedOutput.has(next)) await publishStaged(file, next)
+}
+
 const publishStaged = (file, claim) => {
   const pending = stagedOutput.get(claim)
   if (pending === undefined) return
   if (pending.publishing) return pending.publishing
-  pending.publishing = enqueuePath(file, async () => {
+  const attempt = enqueuePath(file, async () => {
     if (!ownsPath(file, claim)) {
       pending.publishing = false
       return
@@ -409,6 +436,13 @@ const publishStaged = (file, claim) => {
       throw error
     }
   })
+  pending.publishing = attempt.then(
+    value => value,
+    async error => {
+      await promoteAfter(file, claim)
+      throw error
+    }
+  )
   return pending.publishing
 }
 
@@ -422,15 +456,21 @@ const publishOutput = async (file, bytes, claim, pause) => {
     await discard()
     throw error
   }
-  const published = await enqueuePath(file, async () => {
-    if (!ownsPath(file, claim)) return false
-    try {
-      return await commitStaged(file, claim, temporary)
-    } catch (error) {
-      await discard()
-      throw error
-    }
-  })
+  let published = false
+  try {
+    published = await enqueuePath(file, async () => {
+      if (!ownsPath(file, claim)) return false
+      try {
+        return await commitStaged(file, claim, temporary)
+      } catch (error) {
+        await discard()
+        throw error
+      }
+    })
+  } catch (error) {
+    await promoteAfter(file, claim)
+    throw error
+  }
   if (published) return
   if (claimState(file, claim) === 'gone') {
     await discard()
@@ -744,6 +784,7 @@ const createCapture = goto => {
     opts = {},
     inheritedClaim
   ) => {
+    const reserved = inheritedClaim === undefined && opts.path ? reserveOutputClaim() : null
     const destination =
       inheritedClaim === undefined && opts.path ? await resolveOutputPath(opts.path) : null
     if (destination !== null) opts.path = destination
@@ -751,7 +792,7 @@ const createCapture = goto => {
       inheritedClaim !== undefined
         ? inheritedClaim
         : destination
-          ? claimOutputPath(destination)
+          ? claimOutputPath(destination, reserved)
           : null
     const releaseClaim = inheritedClaim === undefined && claim !== null
     let settled = false
@@ -789,14 +830,26 @@ const createCapture = goto => {
       },
       { page, goto, timeout: OUTPUT_BUDGETS[budget](opts.timeout) }
     )
-    return Promise.resolve(run).finally(async () => {
-      if (!releaseClaim) return
-      if (settled && !paint) {
-        await unlinkStaged(dropOutputPath(destination, claim))
-        return
+    let failure
+    let result
+    try {
+      result = await run
+    } catch (error) {
+      failure = error
+    }
+    let publishError
+    if (releaseClaim) {
+      try {
+        if (settled && !paint) await unlinkStaged(dropOutputPath(destination, claim))
+        else await releaseOutputPath(destination, claim)
+      } catch (error) {
+        publishError = error
+        debug('publish', error.message)
       }
-      await releaseOutputPath(destination, claim)
-    })
+    }
+    if (failure !== undefined) throw failure
+    if (publishError !== undefined) throw publishError
+    return result
   }
 
   const capture = (page, url, opts, { render, claim, ...control }) =>
@@ -827,8 +880,9 @@ const createScreenshot = ({ goto, ...gotoOpts }) => {
       } = {}
     ) => {
       if (opts.quality !== undefined && !isLossy(opts)) opts.quality = undefined
+      const reserved = opts.path ? reserveOutputClaim() : null
       const destination = opts.path ? await resolveOutputPath(opts.path) : null
-      const claim = destination ? claimOutputPath(destination) : null
+      const claim = destination ? claimOutputPath(destination, reserved) : null
 
       let outputScale
       let outputUrl
@@ -866,31 +920,47 @@ const createScreenshot = ({ goto, ...gotoOpts }) => {
           overlayOpts.type ??
           opts.type ??
           (typeof opts.path === 'string' ? screenshotType(opts.path) : undefined)
-        const image = hasOverlay
+        const overlaid = hasOverlay
           ? await overlay(shot, {
             ...opts,
             ...overlayOpts,
             path: undefined,
             ...(overlayType !== undefined ? { type: overlayType } : {}),
             url: addressBarText(overlayOpts.url, fromProbe ? prepared.screenshotUrl : outputUrl),
-            scale: fromProbe ? prepared.screenshotScale : outputScale
+            scale: fromProbe ? prepared.screenshotScale : outputScale,
+            ...(destination !== null ? { resolveWithObject: true } : {})
           })
           : shot
+        const image = hasOverlay && destination !== null ? overlaid.data : overlaid
         if (claim !== null) await publishOutput(destination, image, claim)
-        if (hasOverlay && destination !== null) return sharp(image).metadata()
+        if (hasOverlay && destination !== null) return overlaid.info
         return encodeScreenshot(image, encoding)
       }
 
+      let failure
+      let result
       try {
-        return await capture(
+        result = await capture(
           page,
           url,
           { ...opts, codeScheme, waitUntil, isPageReady },
           { render, claim }
         )
-      } finally {
-        if (claim !== null) await releaseOutputPath(destination, claim)
+      } catch (error) {
+        failure = error
       }
+      let publishError
+      if (claim !== null) {
+        try {
+          await releaseOutputPath(destination, claim)
+        } catch (error) {
+          publishError = error
+          debug('publish', error.message)
+        }
+      }
+      if (failure !== undefined) throw failure
+      if (publishError !== undefined) throw publishError
+      return result
     }
   }
 }

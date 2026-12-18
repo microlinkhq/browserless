@@ -65,7 +65,17 @@ const encoderQuality = quality => {
 
 module.exports = async (
   screenshot,
-  { browser: theme, background, margin = DEFAULT_MARGIN, path, quality, type, scale = 1, url }
+  {
+    browser: theme,
+    background,
+    margin = DEFAULT_MARGIN,
+    path,
+    quality,
+    type,
+    scale = 1,
+    url,
+    resolveWithObject = false
+  }
 ) => {
   const { width, height } = await sharp(screenshot).metadata()
   const frame = await browserFrame(theme, { width, height, scale, url })
@@ -81,5 +91,7 @@ module.exports = async (
 
   const image = await compose({ background, canvas, frame, barHeight, screenshot, left, top })
   const encoded = image.toFormat(format, { quality: encoderQuality(quality) })
-  return path ? encoded.toFile(path) : encoded.toBuffer()
+  if (path) return encoded.toFile(path)
+  if (resolveWithObject) return encoded.toBuffer({ resolveWithObject: true })
+  return encoded.toBuffer()
 }

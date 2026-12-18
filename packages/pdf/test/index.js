@@ -1,5 +1,10 @@
 'use strict'
 
+const { mkdir, mkdtemp, readFile, rm, symlink, writeFile } = require('node:fs/promises')
+const { tmpdir } = require('node:os')
+const { join } = require('node:path')
+
+const { resolveOutputPath } = require('@browserless/screenshot')
 const { runServer, getBrowserContext } = require('@browserless/test')
 const { default: test } = require('ava')
 
@@ -445,4 +450,29 @@ test('a pdf retried after a navigation prints the expanded document', async t =>
   t.true(buffer.length > 0)
   t.is(attempts, 2)
   t.is(printedOverflow, 'visible')
+})
+
+test('a frozen path still prints to the resolved file', async t => {
+  const dir = await mkdtemp(join(tmpdir(), `pdf-${process.pid}-`))
+  t.teardown(() => rm(dir, { recursive: true, force: true }))
+  const real = join(dir, 'real')
+  await mkdir(real)
+  const link = join(dir, 'link')
+  await symlink(real, link)
+  const requested = join(link, 'out.pdf')
+  const opts = Object.freeze({ path: requested, timeout: 500 })
+  let seen
+  const page = createPage({
+    pdf: async options => {
+      seen = options.path
+      await writeFile(options.path, 'pdf')
+      return Buffer.from('pdf')
+    }
+  })
+
+  await createPdf({ goto: createGoto({ action: 500 }) }).render(page, opts)
+
+  t.is(opts.path, requested)
+  t.is(seen, await resolveOutputPath(requested))
+  t.is(await readFile(join(real, 'out.pdf'), 'utf8'), 'pdf')
 })
