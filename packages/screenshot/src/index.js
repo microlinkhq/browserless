@@ -398,7 +398,7 @@ const withRealParent = async destination => {
 const hasDirectorySuffix = file =>
   file.endsWith('/') ||
   file.endsWith('/.') ||
-  (/^[A-Za-z]:[\\/]/.test(file) && (file.endsWith('\\') || file.endsWith('\\.')))
+  (process.platform === 'win32' && (file.endsWith('\\') || file.endsWith('\\.')))
 
 const resolveOutputPath = async file => {
   if (hasDirectorySuffix(file)) {
@@ -612,7 +612,7 @@ const publishOutput = async (file, bytes, claim, pause) => {
   }
   stagedOutput.set(
     claim,
-    canStage ? { temporary, publishing: false } : { bytes, publishing: false }
+    canStage ? { temporary, publishing: false } : { bytes: Buffer.from(bytes), publishing: false }
   )
   if (claimState(file, claim) === 'owner') return publishStaged(file, claim)
 }

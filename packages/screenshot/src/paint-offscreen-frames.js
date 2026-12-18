@@ -186,7 +186,15 @@ const roundClip = clip => {
 
 const CLIP_BACKGROUND = { r: 0, g: 0, b: 0, a: 0 }
 
-const releaseClipSession = async (page, slot) => {
+const settleWithin = (work, budget) => {
+  let timer
+  const limit = new Promise(resolve => {
+    timer = setTimeout(resolve, budget)
+  })
+  return Promise.race([work, limit]).finally(() => clearTimeout(timer))
+}
+
+const releaseClipSession = async (page, slot, budget = MAX_FRAME_PAINT_MS) => {
   slot.cancelled = true
   const session = slot.session
   if (session === undefined || slot.released) return
@@ -196,11 +204,12 @@ const releaseClipSession = async (page, slot) => {
     slot.transparent && primary && typeof primary.send === 'function'
       ? primary.send('Emulation.setDefaultBackgroundColorOverride', {}).catch(() => {})
       : undefined
-  await session.detach().catch(() => {})
-  if (clear !== undefined) await clear
+  const detach = session.detach().catch(() => {})
+  const cleanup = clear === undefined ? detach : Promise.all([detach, clear])
+  await settleWithin(cleanup, budget)
 }
 
-const captureClip = async (page, clip, omitBackground, slot) => {
+const captureClip = async (page, clip, omitBackground, slot, cleanupBudget) => {
   if (typeof page.createCDPSession !== 'function') {
     return page.screenshot({
       captureBeyondViewport: true,
@@ -212,11 +221,11 @@ const captureClip = async (page, clip, omitBackground, slot) => {
   }
   const session = await page.createCDPSession()
   slot.session = session
-  if (slot.cancelled) return releaseClipSession(page, slot)
+  if (slot.cancelled) return releaseClipSession(page, slot, cleanupBudget())
   if (omitBackground) {
     slot.transparent = true
     await session.send('Emulation.setDefaultBackgroundColorOverride', { color: CLIP_BACKGROUND })
-    if (slot.cancelled) return releaseClipSession(page, slot)
+    if (slot.cancelled) return releaseClipSession(page, slot, cleanupBudget())
   }
   const { data } = await session.send('Page.captureScreenshot', {
     format: 'png',
@@ -228,7 +237,7 @@ const captureClip = async (page, clip, omitBackground, slot) => {
   return data
 }
 
-const paintFrame = async (page, element, { bounded, omitBackground }) => {
+const paintFrame = async (page, element, { bounded, omitBackground, cleanupBudget }) => {
   const target = await bounded(() => element.evaluate(readContentBox))
   if (!target || target.width < 1 || target.height < 1) return null
   if (!(await bounded(() => element.evaluate(scrollToFirstRow, target.x, target.y)))) return null
@@ -245,12 +254,12 @@ const paintFrame = async (page, element, { bounded, omitBackground }) => {
   let image
   try {
     image = await bounded(() => {
-      attempt = captureClip(page, visible, omitBackground, slot)
+      attempt = captureClip(page, visible, omitBackground, slot, cleanupBudget)
       return attempt
     })
   } finally {
     if (attempt) attempt.catch(() => {})
-    await releaseClipSession(page, slot)
+    await releaseClipSession(page, slot, cleanupBudget())
   }
   if (!image) return null
   return { image, clip: visible }
@@ -293,7 +302,11 @@ const paintOffscreenFrames = async (page, { goto, timeout, omitBackground, clock
   try {
     for (const element of elements) {
       if (remaining() <= 0) break
-      const frame = await paintFrame(page, element, { bounded, omitBackground })
+      const frame = await paintFrame(page, element, {
+        bounded,
+        omitBackground,
+        cleanupBudget: () => Math.max(1, Math.min(restoreTimeout, remaining()))
+      })
       if (frame) shots.push({ element, frame })
     }
     if (elements.length > 0) {

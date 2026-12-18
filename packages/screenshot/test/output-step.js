@@ -1317,16 +1317,35 @@ test('a trailing slash on the output path does not replace a file', async t => {
   } finally {
     fs.stat = realStat
   }
-  const windowsSlash = await resolveOutputPath('C:\\temp\\shot.png\\').then(
-    () => null,
-    reason => reason
-  )
-  t.is(windowsSlash.code, 'ENOENT')
-  const windowsDot = await resolveOutputPath('C:\\temp\\shot.png\\.').then(
-    () => null,
-    reason => reason
-  )
-  t.is(windowsDot.code, 'ENOENT')
+  const currentPlatform = process.platform
+  Object.defineProperty(process, 'platform', { value: 'win32' })
+  try {
+    const windowsSlash = await resolveOutputPath('C:\\temp\\shot.png\\').then(
+      () => null,
+      reason => reason
+    )
+    t.is(windowsSlash.code, 'ENOENT')
+    const windowsDot = await resolveOutputPath('C:\\temp\\shot.png\\.').then(
+      () => null,
+      reason => reason
+    )
+    t.is(windowsDot.code, 'ENOENT')
+    const relativeSlash = await resolveOutputPath('shot.png\\').then(
+      () => null,
+      reason => reason
+    )
+    t.is(relativeSlash.code, 'ENOENT')
+  } finally {
+    Object.defineProperty(process, 'platform', { value: currentPlatform })
+  }
+})
+
+test('a trailing backslash is a filename when the platform is not windows', async t => {
+  const dir = dirname(await privateFile(t, 'holder.png'))
+  const literal = join(dir, 'shot.png\\')
+  await writeFile(literal, 'literal')
+  const resolved = await resolveOutputPath(literal)
+  t.is(await readFile(resolved, 'utf8'), 'literal')
 })
 
 test('a finished pdf is kept when a newer capture fails', async t => {
@@ -1719,10 +1738,25 @@ const readOnlyDirectory = async (t, name) => {
   return filepath
 }
 
+const writtenFile = async (filepath, contents) => {
+  await writeFile(filepath, contents)
+  await fs.chmod(filepath, 0o644)
+}
+
+const lockParent = async (t, filepath) => {
+  const directory = dirname(filepath)
+  await fs.chmod(directory, 0o555)
+  const denied = await fs.access(directory, fs.constants.W_OK).then(
+    () => null,
+    reason => reason
+  )
+  t.is(denied && denied.code, 'EACCES')
+}
+
 test('a writable file in a read-only directory is still replaced', async t => {
   const filepath = await readOnlyDirectory(t, 'ro.png')
-  await writeFile(filepath, 'old', { mode: 0o644 })
-  await fs.chmod(dirname(filepath), 0o555)
+  await writtenFile(filepath, 'old')
+  await lockParent(t, filepath)
   await publishOutput(filepath, Buffer.from('new'), claimOutputPath(filepath))
   t.is(await readFile(filepath, 'utf8'), 'new')
   t.is((await stat(filepath)).mode & 0o777, 0o644)
@@ -1731,8 +1765,8 @@ test('a writable file in a read-only directory is still replaced', async t => {
 
 test('a newer capture replaces a staged write in a read-only directory', async t => {
   const filepath = await readOnlyDirectory(t, 'ro-newer.png')
-  await writeFile(filepath, 'old', { mode: 0o644 })
-  await fs.chmod(dirname(filepath), 0o555)
+  await writtenFile(filepath, 'old')
+  await lockParent(t, filepath)
   const older = claimOutputPath(filepath)
   let newer
   await publishOutput(filepath, Buffer.from('staged'), older, async () => {
@@ -1743,9 +1777,24 @@ test('a newer capture replaces a staged write in a read-only directory', async t
   t.is(await readFile(filepath, 'utf8'), 'staged')
 })
 
+test('a staged write in a read-only directory keeps its own bytes', async t => {
+  const filepath = await readOnlyDirectory(t, 'ro-copy.png')
+  await writtenFile(filepath, 'old')
+  await lockParent(t, filepath)
+  const older = claimOutputPath(filepath)
+  const bytes = Buffer.from('staged')
+  let newer
+  await publishOutput(filepath, bytes, older, async () => {
+    newer = claimOutputPath(filepath)
+  })
+  bytes.fill(0)
+  await releaseOutputPath(filepath, newer)
+  t.is(await readFile(filepath, 'utf8'), 'staged')
+})
+
 test('a missing file in a read-only directory is rejected', async t => {
   const filepath = await readOnlyDirectory(t, 'ro-missing.png')
-  await fs.chmod(dirname(filepath), 0o555)
+  await lockParent(t, filepath)
   const error = await publishOutput(filepath, Buffer.from('x'), claimOutputPath(filepath)).then(
     () => null,
     reason => reason
@@ -1764,8 +1813,8 @@ const chmodError = (realChmod, filepath, code) => async (file, mode) => {
 
 test('a file whose mode cannot be changed is still published', async t => {
   const filepath = await readOnlyDirectory(t, 'ro-chmod.png')
-  await writeFile(filepath, 'old', { mode: 0o644 })
-  await fs.chmod(dirname(filepath), 0o555)
+  await writtenFile(filepath, 'old')
+  await lockParent(t, filepath)
   const older = claimOutputPath(filepath)
   let newer
   await publishOutput(filepath, Buffer.from('older'), older, async () => {
@@ -1784,8 +1833,8 @@ test('a file whose mode cannot be changed is still published', async t => {
 
 test('a mode change that fails for another reason still rejects', async t => {
   const filepath = await readOnlyDirectory(t, 'ro-eio.png')
-  await writeFile(filepath, 'old', { mode: 0o644 })
-  await fs.chmod(dirname(filepath), 0o555)
+  await writtenFile(filepath, 'old')
+  await lockParent(t, filepath)
   const realChmod = fs.chmod
   fs.chmod = chmodError(realChmod, filepath, 'EIO')
   try {

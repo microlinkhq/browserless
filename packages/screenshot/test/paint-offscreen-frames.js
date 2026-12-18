@@ -692,7 +692,8 @@ test('a clip capture waits until the background override is cleared', async t =>
   const paint = paintOffscreenFrames(page, {
     goto: createGoto(),
     timeout: 5000,
-    omitBackground: true
+    omitBackground: true,
+    clock: () => () => 0
   })
   const winner = await Promise.race([
     paint.then(() => 'returned'),
@@ -787,7 +788,8 @@ test('a timed out clip capture is detached before the painter returns', async t 
   const shots = await paintOffscreenFrames(page, {
     goto: createGoto(),
     timeout: 400,
-    omitBackground: true
+    omitBackground: true,
+    clock: () => () => 0
   })
   t.true(Date.now() - started < 2000, String(Date.now() - started))
   t.deepEqual(shots, [])
@@ -850,7 +852,12 @@ test('a clip session that opens after the slice does not capture', async t => {
       }
     }))
   t.deepEqual(
-    await paintOffscreenFrames(page, { goto: createGoto(), timeout: 300, omitBackground: false }),
+    await paintOffscreenFrames(page, {
+      goto: createGoto(),
+      timeout: 300,
+      omitBackground: false,
+      clock: () => () => 0
+    }),
     []
   )
   open()
@@ -886,7 +893,12 @@ test('a transparent clip that finishes after the slice does not capture', async 
     }
   })
   t.deepEqual(
-    await paintOffscreenFrames(page, { goto: createGoto(), timeout: 300, omitBackground: true }),
+    await paintOffscreenFrames(page, {
+      goto: createGoto(),
+      timeout: 300,
+      omitBackground: true,
+      clock: () => () => 0
+    }),
     []
   )
   finishColor()
@@ -918,9 +930,67 @@ test('a timed out clip without a transparent background does not clear it', asyn
   const shots = await paintOffscreenFrames(page, {
     goto: createGoto(),
     timeout: 400,
-    omitBackground: false
+    omitBackground: false,
+    clock: () => () => 0
   })
   t.deepEqual(shots, [])
   t.true(detached)
   t.deepEqual(cleared, [])
+})
+
+const paintOrHung = (page, options) =>
+  Promise.race([
+    paintOffscreenFrames(page, options),
+    new Promise(resolve => setTimeout(() => resolve('hung'), 2000))
+  ])
+
+test('a clip detach that never finishes does not hold the painter', async t => {
+  const { page } = createPage({
+    frames: [0],
+    screenshot: async () => {
+      t.fail('screenshot')
+    }
+  })
+  page.createCDPSession = async () => ({
+    send: async method => {
+      if (method === 'Page.captureScreenshot') return { data: 'aW1n' }
+    },
+    detach: () => new Promise(() => {})
+  })
+  t.deepEqual(
+    await paintOrHung(page, {
+      goto: createGoto(),
+      timeout: 5000,
+      omitBackground: false,
+      clock: () => () => 0
+    }),
+    [{ image: 'aW1n', clip: contentBox }]
+  )
+})
+
+test('a clip background reset that never finishes does not hold the painter', async t => {
+  const { page } = createPage({
+    frames: [0],
+    screenshot: async () => {
+      t.fail('screenshot')
+    }
+  })
+  page._client = () => ({
+    send: () => new Promise(() => {})
+  })
+  page.createCDPSession = async () => ({
+    send: async method => {
+      if (method === 'Page.captureScreenshot') return { data: 'aW1n' }
+    },
+    detach: async () => {}
+  })
+  t.deepEqual(
+    await paintOrHung(page, {
+      goto: createGoto(),
+      timeout: 5000,
+      omitBackground: true,
+      clock: () => () => 0
+    }),
+    [{ image: 'aW1n', clip: contentBox }]
+  )
 })
