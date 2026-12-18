@@ -1,6 +1,6 @@
 'use strict'
 
-const { readFile } = require('node:fs/promises')
+const { readFile, readdir, writeFile } = require('node:fs/promises')
 const { tmpdir } = require('node:os')
 const { join } = require('node:path')
 
@@ -8,6 +8,7 @@ const sharp = require('sharp')
 const { default: test } = require('ava')
 
 const createScreenshot = require('..')
+const { claimOutputPath, publishOutput } = createScreenshot
 const { CONTEXT_DESTROYED, createGoto, createPage, images } = require('@browserless/test/fake')
 
 const ACTION_BUDGET = 100
@@ -376,4 +377,35 @@ test('a composited full page replaces the file written before the snapshots', as
   )
   t.deepEqual(await readFile(filepath), shot)
   t.deepEqual(await pixel(shot, 4, 0), [255, 0, 0])
+})
+
+test('a capture that is still the latest writes its file', async t => {
+  const filepath = join(tmpdir(), `own-${process.pid}-live.png`)
+  const claim = claimOutputPath(filepath)
+  await publishOutput(filepath, Buffer.from('live'), claim)
+  t.is(await readFile(filepath, 'utf8'), 'live')
+  t.is(claimOutputPath(filepath), 1)
+})
+
+test('a newer capture keeps the path when an older one finishes after it', async t => {
+  const filepath = join(tmpdir(), `own-${process.pid}-late.png`)
+  const older = claimOutputPath(filepath)
+  const newer = claimOutputPath(filepath)
+  await publishOutput(filepath, Buffer.from('new'), newer)
+  await publishOutput(filepath, Buffer.from('old'), older)
+  t.is(await readFile(filepath, 'utf8'), 'new')
+})
+
+test('a capture superseded while its file is written does not replace the newer bytes', async t => {
+  const filepath = join(tmpdir(), `own-${process.pid}-gap.png`)
+  const older = claimOutputPath(filepath)
+  await publishOutput(filepath, Buffer.from('stale'), older, async () => {
+    await writeFile(filepath, 'live')
+    claimOutputPath(filepath)
+  })
+  t.is(await readFile(filepath, 'utf8'), 'live')
+  const leftover = (await readdir(tmpdir())).filter(
+    name => name.includes(`own-${process.pid}-gap`) && name.endsWith('.part')
+  )
+  t.deepEqual(leftover, [])
 })

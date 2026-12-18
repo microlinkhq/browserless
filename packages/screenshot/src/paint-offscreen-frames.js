@@ -257,11 +257,19 @@ const paintOffscreenFrames = async (page, { goto, timeout, omitBackground, clock
     }
     const snapshots = []
     for (const { element, frame } of shots) {
-      const box = await bounded(() => element.evaluate(readContentBox))
+      const slice = Math.min(budget, remaining())
+      if (slice < 1) {
+        snapshots.push(frame)
+        continue
+      }
+      const measured = await goto.run({
+        fn: Promise.resolve().then(() => element.evaluate(readContentBox)),
+        timeout: slice
+      })
+      const box = measured.isRejected ? null : measured.value
       const clamped = box && clampClip(box)
       const visible = clamped && roundClip(clamped)
       if (visible && sameClip(visible, frame.clip)) snapshots.push(frame)
-      else if (!box) snapshots.push(frame)
     }
     if (elements.length > 0) {
       debug('paintOffscreenFrames', {

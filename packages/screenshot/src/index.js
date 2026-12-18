@@ -2,7 +2,7 @@
 
 const debug = require('debug-logfmt')('browserless:screenshot')
 const createGoto = require('@browserless/goto')
-const { writeFile } = require('node:fs/promises')
+const { rename, unlink, writeFile } = require('node:fs/promises')
 const { extname } = require('node:path')
 const pReflect = require('p-reflect').default
 
@@ -222,6 +222,26 @@ const assertCaptureSide = async (page, screenshotOpts) => {
 
 const captureScale = (page, captureOpts) =>
   deviceScaleFactor(page) * (clipsToViewport(captureOpts) ? 1 : captureOpts.clip?.scale ?? 1)
+
+const pathClaims = new Map()
+
+const claimOutputPath = path => {
+  const claim = (pathClaims.get(path) || 0) + 1
+  pathClaims.set(path, claim)
+  return claim
+}
+
+const publishOutput = async (path, bytes, claim, pause) => {
+  const temporary = `${path}.${process.pid}.${claim}.part`
+  await writeFile(temporary, bytes)
+  if (pause) await pause()
+  if (pathClaims.get(path) !== claim) {
+    await unlink(temporary).catch(() => {})
+    return
+  }
+  await rename(temporary, path)
+  if (pathClaims.get(path) === claim) pathClaims.delete(path)
+}
 
 const baseCaptureResizesViewport = async (page, opts) => {
   if (opts.captureBeyondViewport !== false) return false
@@ -499,8 +519,9 @@ const createCapture = goto => {
       readyTimeout: READY_BUDGETS[readyBudget] ?? readyTimeout
     })
 
-  const output = (page, { expand = false, paint = false, take, budget = 'action' }, opts = {}) =>
-    captureWithNavigationRetry(
+  const output = (page, { expand = false, paint = false, take, budget = 'action' }, opts = {}) => {
+    const claim = opts.path ? claimOutputPath(opts.path) : null
+    return captureWithNavigationRetry(
       async () => {
         if (expand) await pReflect(expandOverflow(page))
         const capture = async () => {
@@ -526,11 +547,12 @@ const createCapture = goto => {
           scale: taken.scale,
           quality: opts.quality
         })
-        if (opts.path) await writeFile(opts.path, placed)
+        if (claim !== null) await publishOutput(opts.path, placed, claim)
         return placed
       },
       { page, goto, timeout: OUTPUT_BUDGETS[budget](opts.timeout) }
     )
+  }
 
   const capture = (page, url, opts, { render, ...control }) =>
     dismissDialogs(page, async () =>
@@ -543,7 +565,7 @@ const createCapture = goto => {
   return capture
 }
 
-module.exports = ({ goto, ...gotoOpts }) => {
+const createScreenshot = ({ goto, ...gotoOpts }) => {
   goto = goto || createGoto(gotoOpts)
   const capture = createCapture(goto)
 
@@ -604,6 +626,9 @@ module.exports = ({ goto, ...gotoOpts }) => {
   }
 }
 
+module.exports = createScreenshot
+module.exports.claimOutputPath = claimOutputPath
+module.exports.publishOutput = publishOutput
 module.exports.createCapture = createCapture
 module.exports.isWhiteScreenshot = isWhiteScreenshot
 module.exports.SCREENSHOT_DEFAULT_OPTS = SCREENSHOT_DEFAULT_OPTS

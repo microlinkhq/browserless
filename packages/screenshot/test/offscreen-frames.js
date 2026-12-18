@@ -180,6 +180,21 @@ test('a cross-origin iframe in an open shadow root below the viewport is painted
   t.deepEqual(await pixelAt(png, BORDER + 1, GAP + BORDER + 1), RED)
 })
 
+test('a fixed iframe inside a transformed box is painted at its document position', async t => {
+  const { png, backgrounds } = await shoot(
+    t,
+    src =>
+      `<div style="height:${GAP}px"></div><div style="transform:translateZ(0)">${frameTag({
+        src,
+        height: 80,
+        style: 'position:fixed;top:0'
+      })}</div>`,
+    { waitUntil: 'load' }
+  )
+  t.deepEqual(backgrounds, [false])
+  t.deepEqual(await pixelAt(png, BORDER + 1, GAP + BORDER + 1), RED)
+})
+
 test('a same-origin iframe below the viewport is the frame itself', async t => {
   const { png, scrollY, backgrounds, extra } = await shoot(
     t,

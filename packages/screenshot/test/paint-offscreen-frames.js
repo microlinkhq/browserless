@@ -325,6 +325,27 @@ test('a frame that moves before the base capture is not stamped', async t => {
   )
 })
 
+test('a frame that is gone before the base capture is not stamped', async t => {
+  let reads = 0
+  const { page, handles } = createPage({
+    frames: [0],
+    screenshot: async () => 'aW1n'
+  })
+  handles[0].asElement().evaluate = async fn => {
+    if (fn.name === 'readContentBox') {
+      reads += 1
+      if (reads > 2) throw new Error('detached')
+      return contentBox
+    }
+    if (fn.name === 'scrollToFirstRow') return true
+    throw new Error(`unexpected evaluate ${fn.name}`)
+  }
+  t.deepEqual(
+    await paintOffscreenFrames(page, { goto: createGoto(), timeout: 5000, omitBackground: false }),
+    []
+  )
+})
+
 test('a frame still stamps when the scroll restore leaves no time to remeasure', async t => {
   let reads = 0
   let shots = 0
