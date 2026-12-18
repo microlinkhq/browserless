@@ -176,7 +176,7 @@ const fitText = async ({ graphemes, complete }, room, unit) => {
     if (fitted) [kept, best] = [count, fitted]
     else tooMany = count
   }
-  return best
+  return best ?? fitting(ELLIPSIS)
 }
 
 const labelGraphemes = url => {
@@ -197,7 +197,7 @@ const addressLabel = async (url, box, unit) => {
     box.width - ADDRESS_TEXT.padding * 2,
     (SVG_SIDE_LIMIT - measureMargin(unit) * 3) / unit
   )
-  if (label.graphemes.length === 0 || room <= 0) return
+  if ((label.complete && label.graphemes.length === 0) || room <= 0) return
   const fitted = await fitText(label, room, unit)
   return fitted && { text: fitted.text, x: centeredOrigin(box, fitted.ink, unit) }
 }

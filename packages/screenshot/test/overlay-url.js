@@ -225,6 +225,17 @@ test('a url past 2048 characters is cut there with an ellipsis, between whole gr
   t.is((await browserFrame.addressLabel('i'.repeat(2048), wide, 1)).text, 'i'.repeat(2048))
 })
 
+test('an address bar with room for no character but the ellipsis draws the ellipsis', async t => {
+  const tight = { x: 0, width: 28 }
+  t.is((await browserFrame.addressLabel('WWWW', tight, 1)).text, '\u2026')
+  t.is((await browserFrame.addressLabel('W', tight, 1)).text, 'W')
+  t.is(
+    (await browserFrame.addressLabel('a' + '\u0301'.repeat(3000), ADDRESS_BAR, 1)).text,
+    '\u2026'
+  )
+  t.is(await browserFrame.addressLabel('WWWW', { x: 0, width: 18 }, 1), undefined)
+})
+
 test('a long url is cut between whole graphemes', async t => {
   const { text: label } = await browserFrame.addressLabel(FAMILY.repeat(200), ADDRESS_BAR, 1)
   t.true(label.endsWith(FAMILY + '\u2026'))
