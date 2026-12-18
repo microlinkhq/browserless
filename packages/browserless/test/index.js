@@ -1048,16 +1048,44 @@ test('a call that times out between attempts does not start another', async t =>
   t.is(state.contextsOpened, 1)
 })
 
-test('destroyContext resolves when the browser never launched', async t => {
+const createUnlaunchableBrowser = t => {
+  let launches = 0
   const { browser } = createFakeBrowser(t, {
     spawnDelay: () => {
+      launches++
       throw new Error('launch failed')
     }
   })
+  return { browser, launches: () => launches }
+}
+
+test('destroyContext resolves when the browser never launched', async t => {
+  const { browser } = createUnlaunchableBrowser(t)
   const browserless = await browser.createContext()
-  await t.throwsAsync(browserless.context(), { message: 'launch failed' })
 
   await t.notThrowsAsync(browserless.destroyContext())
+})
+
+test('destroyContext does not relaunch for a context that never opened', async t => {
+  const { browser, launches } = createUnlaunchableBrowser(t)
+  const browserless = await browser.createContext()
+  await t.throwsAsync(browserless.context(), { message: 'launch failed' })
+  const launchesBefore = launches()
+
+  await browserless.destroyContext()
+
+  t.is(launches(), launchesBefore)
+})
+
+test('a closed browser opens no context', async t => {
+  const { browser, state } = createFakeBrowser(t)
+  await browser.close()
+  const browserless = await browser.createContext({
+    proxyServer: 'http://user:secret@127.0.0.1:8080'
+  })
+
+  await t.throwsAsync(browserless.context(), { code: 'EBRWSRCONTEXTCONNRESET' })
+  t.is(state.contextsOpened, 0)
 })
 
 test('a second destroyContext waits for the first', async t => {

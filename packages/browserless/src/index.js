@@ -143,7 +143,7 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
     let forwardedContextOpts
     const forwardContextOpts = () => {
       const forwarding = isClosed
-        ? Promise.resolve(contextOpts)
+        ? Promise.reject(contextDisconnected())
         : forwardProxy(contextOpts, { mode: launchOpts.mode })
       forwardedContextOpts = forwarding
       forwarders.add(forwarding)
@@ -347,7 +347,7 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
 
       try {
         const [browserProcess] = await Promise.all([
-          getBrowser().catch(() => {}),
+          closingGenerations.length > 0 ? getBrowser().catch(() => {}) : undefined,
           ...closingGenerations.map(closeGeneration)
         ])
         debug('destroyContext', {
