@@ -43,9 +43,15 @@ const MAX_STACK_NAMES = 16
 
 const squash = family => family.toLowerCase().replace(/[\s_-]/g, '')
 
-const isSameFace = (a, b, declared) =>
-  a.toLowerCase() === b.toLowerCase() ||
-  (squash(a) === squash(b) && !(declared.has(a) && declared.has(b)))
+const lowerCased = families => new Set(families.map(family => family.toLowerCase()))
+
+const isSameFace = (a, b, declared) => {
+  const [lowerA, lowerB] = [a.toLowerCase(), b.toLowerCase()]
+  return (
+    lowerA === lowerB ||
+    (squash(a) === squash(b) && !(declared.has(lowerA) && declared.has(lowerB)))
+  )
+}
 
 const splitStack = stack =>
   stack
@@ -59,9 +65,9 @@ const isSystemStack = families => SYSTEM_FAMILIES.has((families[0] || '').toLowe
 const renderedFamily = (stack, { loaded, declared }) => {
   const families = splitStack(stack)
   if (isSystemStack(families)) return 'system-ui'
-  const face = families.find(family => loaded.has(family))
+  const face = families.find(family => loaded.has(family.toLowerCase()))
   if (face) return families.find(family => isSameFace(family, face, declared))
-  return families.find(family => !declared.has(family)) ?? null
+  return families.find(family => !declared.has(family.toLowerCase())) ?? null
 }
 
 const toScaleEntry = (style, fontSet) =>
@@ -288,8 +294,8 @@ module.exports = (untrusted, { fontFaces = [] } = {}) => {
   const patches = patchFamilies(raw.fonts)
   const typefaces = raw.fonts.filter(face => !patches.has(cleanFamily(face.family)))
   const fontSet = {
-    loaded: new Set(typefaces.filter(face => face.loaded).map(face => cleanFamily(face.family))),
-    declared: new Set(raw.fonts.map(face => cleanFamily(face.family)))
+    loaded: lowerCased(typefaces.filter(face => face.loaded).map(face => cleanFamily(face.family))),
+    declared: lowerCased(raw.fonts.map(face => cleanFamily(face.family)))
   }
   const scale = toScale(raw, fontSet)
   return { fonts: toFonts(raw, scale, fontSet, fontFaces), scale }

@@ -105,6 +105,7 @@ module.exports = (
     clipsThrough,
     containingBlockOf,
     forgetClipRects,
+    hasPaintedOwnText,
     hasPaintedText,
     intersect,
     isClippedOut,
@@ -220,7 +221,9 @@ module.exports = (
   const paintsClippedText = element => {
     for (let node = element; node; node = parentOf(node)) {
       const style = settledStyle(node)
-      if (style.backgroundClip === 'text' && paintsBackground(style)) return true
+      if (!isBoxless(style) && style.backgroundClip === 'text' && paintsBackground(style)) {
+        return true
+      }
     }
     return false
   }
@@ -764,7 +767,8 @@ module.exports = (
   }
 
   const readBoxlessText = element => {
-    if (!isBoxless(window.getComputedStyle(element)) || !hasReadableText(element)) return
+    if (!isBoxless(window.getComputedStyle(element)) || !ownTextNodes(element).length) return
+    if (!isOpaqueEnough(parentOf(element))) return
     const textual = textStyleOf(element, settledStyle(element))
     if (textPaint(textual) !== null || paintsClippedText(element)) {
       readHeadingText(element, textual)
@@ -811,7 +815,7 @@ module.exports = (
 
   const readHeadingText = (element, textual) => {
     const words = wordCharacters(element)
-    if (!words || !paintedTextLength(element) || !hasPaintedText(element)) return
+    if (!words || textual.visibility !== 'visible' || !hasPaintedOwnText(element)) return
     const size = px(textual.fontSize)
     const heading = headingOf(element)
     if (heading && claimsTag(heading) && !(textHeadings[heading.tagName]?.size >= size)) {

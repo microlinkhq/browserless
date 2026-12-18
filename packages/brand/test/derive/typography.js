@@ -518,3 +518,13 @@ test('declared names that differ only in letter case are one family', t => {
   )
   t.deepEqual(fonts[0].weights, [400, 700])
 })
+
+test('a stack spelling in another letter case takes the loaded declared face', t => {
+  const { scale } = deriveTypography(
+    raw({
+      textStyles: [[style({ family: 'brand, sans-serif' }), 900]],
+      fonts: [{ family: 'Brand', weight: '400', style: 'normal', unicodeRange: '', loaded: true }]
+    })
+  )
+  t.is(scale.body.font, 'brand')
+})

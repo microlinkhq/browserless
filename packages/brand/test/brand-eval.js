@@ -206,3 +206,76 @@ test('text indented off the page is not the headline because a child of it shows
   )
   t.is(scale.h1, null)
 })
+
+const boxlessHeading = (heading, styles) =>
+  headingPage(`<h1 style="display:contents;font:56px Display">${heading}</h1>`, styles)
+
+test('a heading with no box inside a fade-in that has not started is read', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      '<div style="animation:fade 600s 600s both"><h1 style="display:contents;font:56px Display">Fading in headline</h1></div>',
+      '@keyframes fade{from{opacity:0}to{opacity:1}}'
+    )
+  )
+  t.is(scale.h1?.size, 56)
+})
+
+test('a heading with no box inside a faded out container is not read', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      '<div style="opacity:0"><h1 style="display:contents;font:56px Display">Never shown</h1></div>'
+    )
+  )
+  t.is(scale.h1, null)
+})
+
+test('hidden text of a heading with no box is not read because a child of it shows', async t => {
+  const { scale } = await readHtml(
+    t,
+    boxlessHeading(
+      'Hidden headline<span style="visibility:visible;font-size:20px">Shown note</span>',
+      'h1{visibility:hidden}'
+    )
+  )
+  t.is(scale.h1?.size, 20)
+})
+
+test('a background on an element with no box paints none of its text', async t => {
+  const { scale } = await readHtml(
+    t,
+    boxlessHeading('Nothing is painted here', `h1{${gradient};${clipped};${unfilled}}`)
+  )
+  t.is(scale.h1, null)
+})
+
+for (const [name, text, size] of [
+  [
+    'split around a child and indented away is not the headline',
+    'Before<p style="font:16px/24px Body;text-indent:0;margin:0">Shown child paragraph</p>After',
+    null
+  ]
+]) {
+  test(`own text ${name}`, async t => {
+    const { scale } = await readHtml(
+      t,
+      `<!doctype html><meta charset="utf-8"><div style="font:64px/64px Display;text-indent:-10000px">${text}</div><p style="font:16px/24px Body">${LOREM.repeat(
+        4
+      )}</p>`
+    )
+    t.is(scale.h1?.size ?? null, size)
+  })
+}
+
+test('own text with only a sliver on screen is not the headline', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      `<div style="font:64px/64px Display;white-space:nowrap;width:max-content;margin-left:-9000px">${'Long marquee words '.repeat(
+        20
+      )}</div>`
+    )
+  )
+  t.is(scale.h1, null)
+})
