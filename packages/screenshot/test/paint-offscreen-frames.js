@@ -669,6 +669,60 @@ test('a jpeg keeps the page where the snapshot is transparent', async t => {
   t.deepEqual(await pixel(placed, 24, 8), [0, 0, 254])
 })
 
+test('a clip capture waits until the background override is cleared', async t => {
+  let finish
+  const gate = new Promise(resolve => {
+    finish = resolve
+  })
+  const { page } = createPage({
+    frames: [0],
+    screenshot: async () => {
+      t.fail('screenshot')
+    }
+  })
+  page._client = () => ({
+    send: () => gate
+  })
+  page.createCDPSession = async () => ({
+    send: async method => {
+      if (method === 'Page.captureScreenshot') return { data: 'aW1n' }
+    },
+    detach: async () => {}
+  })
+  const paint = paintOffscreenFrames(page, {
+    goto: createGoto(),
+    timeout: 5000,
+    omitBackground: true
+  })
+  const winner = await Promise.race([
+    paint.then(() => 'returned'),
+    new Promise(resolve => setTimeout(() => resolve('waiting'), 80))
+  ])
+  t.is(winner, 'waiting')
+  finish()
+  t.deepEqual(await paint, [{ image: 'aW1n', clip: contentBox }])
+})
+
+test('a clip capture ignores a browser client that cannot send', async t => {
+  const { page } = createPage({
+    frames: [0],
+    screenshot: async () => {
+      t.fail('screenshot')
+    }
+  })
+  page._client = () => ({})
+  page.createCDPSession = async () => ({
+    send: async method => {
+      if (method === 'Page.captureScreenshot') return { data: 'aW1n' }
+    },
+    detach: async () => {}
+  })
+  t.deepEqual(
+    await paintOffscreenFrames(page, { goto: createGoto(), timeout: 5000, omitBackground: true }),
+    [{ image: 'aW1n', clip: contentBox }]
+  )
+})
+
 test('a clip capture uses its own session and detaches it', async t => {
   const commands = []
   let detached = 0
