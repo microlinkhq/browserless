@@ -3,14 +3,20 @@
 const { readFile, readdir, stat, writeFile } = require('node:fs/promises')
 const fs = require('node:fs/promises')
 const { tmpdir } = require('node:os')
-const { join } = require('node:path')
+const { basename, join } = require('node:path')
 
 const sharp = require('sharp')
 const { default: test } = require('ava')
 
 const createScreenshot = require('..')
-const { claimOutputPath, createCapture, outputPathClaimCount, publishOutput, releaseOutputPath } =
-  createScreenshot
+const {
+  claimOutputPath,
+  createCapture,
+  outputPathClaimCount,
+  publishOutput,
+  releaseOutputPath,
+  resolveOutputPath
+} = createScreenshot
 const { CONTEXT_DESTROYED, createGoto, createPage, images } = require('@browserless/test/fake')
 
 const ACTION_BUDGET = 100
@@ -683,7 +689,7 @@ test('a published file stays after a newer capture fails', async t => {
   let newest
   const realRename = fs.rename
   fs.rename = async (from, to) => {
-    if (to === filepath && newest === undefined) {
+    if (basename(String(to)) === basename(filepath) && newest === undefined) {
       newest = shoot()
       await newestReady
     }
@@ -733,7 +739,7 @@ test('a finished writer does not drop a newer claim', async t => {
   let newest
   const realRename = fs.rename
   fs.rename = async (from, to) => {
-    if (to === filepath && newest === undefined) {
+    if (basename(String(to)) === basename(filepath) && newest === undefined) {
       newest = shoot()
       await newestReady
     }
@@ -898,6 +904,48 @@ test('a staging file keeps a private mode when umask strips it', async t => {
   t.is((await stat(filepath)).mode & 0o777, 0o600)
 })
 
+test('a staged publish waits for the write already in flight', async t => {
+  const filepath = join(tmpdir(), `own-${process.pid}-inflight.png`)
+  const older = claimOutputPath(filepath)
+  let newer
+  await publishOutput(filepath, Buffer.from('kept'), older, async () => {
+    newer = claimOutputPath(filepath)
+  })
+  let releaseRename
+  const renameGate = new Promise(resolve => {
+    releaseRename = resolve
+  })
+  let enteredRename
+  const entered = new Promise(resolve => {
+    enteredRename = resolve
+  })
+  const realRename = fs.rename
+  fs.rename = async (from, to) => {
+    if (to === filepath) {
+      enteredRename()
+      await renameGate
+    }
+    return realRename(from, to)
+  }
+  try {
+    const first = releaseOutputPath(filepath, newer)
+    await entered
+    let secondResolved = false
+    const second = releaseOutputPath(filepath, older).then(() => {
+      secondResolved = true
+    })
+    await new Promise(resolve => setImmediate(resolve))
+    t.false(secondResolved)
+    releaseRename()
+    await first
+    await second
+    t.true(secondResolved)
+    t.is(await readFile(filepath, 'utf8'), 'kept')
+  } finally {
+    fs.rename = realRename
+  }
+})
+
 test('a long destination name still gets a staging file', async t => {
   const dir = await fs.mkdtemp(join(tmpdir(), `own-${process.pid}-long-`))
   const filepath = join(dir, `${'a'.repeat(251)}.png`)
@@ -905,6 +953,50 @@ test('a long destination name still gets a staging file', async t => {
   try {
     await publishOutput(filepath, Buffer.from('png'), claim)
     t.is(await readFile(filepath, 'utf8'), 'png')
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('a multibyte destination name still gets a staging file', async t => {
+  const dir = await fs.mkdtemp(join(tmpdir(), `own-${process.pid}-bytes-`))
+  const filepath = join(dir, `x${'🎨'.repeat(61)}.png`)
+  const claim = claimOutputPath(filepath)
+  const realWrite = fs.writeFile
+  const stagingNames = []
+  fs.writeFile = async (file, bytes, options) => {
+    if (options?.flag === 'wx') stagingNames.push(basename(String(file)))
+    return realWrite(file, bytes, options)
+  }
+  try {
+    await publishOutput(filepath, Buffer.from('png'), claim)
+    t.is(await readFile(filepath, 'utf8'), 'png')
+    t.true(stagingNames.length > 0)
+    for (const name of stagingNames) {
+      t.true(Buffer.byteLength(name) <= 255)
+      t.false(name.includes('\uFFFD'))
+    }
+  } finally {
+    fs.writeFile = realWrite
+    await fs.rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('a symlinked directory shares one claim', async t => {
+  const dir = await fs.mkdtemp(join(tmpdir(), `own-${process.pid}-dirlink-`))
+  const real = join(dir, 'real')
+  await fs.mkdir(real)
+  const link = join(dir, 'link')
+  await fs.symlink(real, link)
+  try {
+    const viaLink = await resolveOutputPath(join(link, 'shot.png'))
+    const viaReal = await resolveOutputPath(join(real, 'shot.png'))
+    t.is(viaLink, viaReal)
+    const older = claimOutputPath(viaLink)
+    const newer = claimOutputPath(viaReal)
+    await publishOutput(viaReal, Buffer.from('new'), newer)
+    await publishOutput(viaLink, Buffer.from('old'), older)
+    t.is(await readFile(viaReal, 'utf8'), 'new')
   } finally {
     await fs.rm(dir, { recursive: true, force: true })
   }
@@ -1048,6 +1140,43 @@ test('an older overlay does not replace a newer file', async t => {
   t.deepEqual(await readFile(filepath), green)
 })
 
+const lossyOverlay = async (extension, type) => {
+  const { red } = await images()
+  const filepath = join(tmpdir(), `own-${process.pid}-overlay-${extension}.${extension}`)
+  const info = await createScreenshot({ goto: createGoto() })(
+    createPage({ screenshot: async () => red })
+  )('https://example.com', {
+    codeScheme: false,
+    path: filepath,
+    ...(type ? { type } : {}),
+    overlay: { background: '#fff' }
+  })
+  return { info, file: await readFile(filepath) }
+}
+
+test('an overlay written to a lossy path keeps that type', async t => {
+  const jpeg = buffer => buffer[0] === 0xff && buffer[1] === 0xd8
+  const webp = buffer =>
+    buffer.toString('ascii', 0, 4) === 'RIFF' && buffer.toString('ascii', 8, 12) === 'WEBP'
+  const jpg = await lossyOverlay('jpg')
+  t.is(jpg.info.format, 'jpeg')
+  t.true(jpeg(jpg.file))
+  const dotted = await lossyOverlay('jpeg')
+  t.is(dotted.info.format, 'jpeg')
+  t.true(jpeg(dotted.file))
+  const encoded = await lossyOverlay('webp')
+  t.is(encoded.info.format, 'webp')
+  t.true(webp(encoded.file))
+})
+
+test('an overlay type wins over the path extension', async t => {
+  const shot = await lossyOverlay('png', 'webp')
+  t.is(shot.info.format, 'webp')
+  t.true(
+    shot.file.toString('ascii', 0, 4) === 'RIFF' && shot.file.toString('ascii', 8, 12) === 'WEBP'
+  )
+})
+
 test('an overlay without a path returns the image', async t => {
   const { red } = await images()
   const shot = await createScreenshot({ goto: createGoto() })(
@@ -1061,16 +1190,18 @@ test('a finished pdf keeps the file from an older screenshot', async t => {
   const capture = createCapture(createGoto())
   const filepath = join(tmpdir(), `own-${process.pid}-pdf.pdf`)
   await writeFile(filepath, 'pdf')
-  const older = claimOutputPath(filepath)
+  const destination = await resolveOutputPath(filepath)
+  const older = claimOutputPath(destination)
   await capture.output(createPage(), { take: async () => Buffer.from('ok') }, { path: filepath })
-  await publishOutput(filepath, Buffer.from('shot'), older)
+  await publishOutput(destination, Buffer.from('shot'), older)
   t.is(await readFile(filepath, 'utf8'), 'pdf')
 })
 
 test('a failed pdf lets an older screenshot write', async t => {
   const capture = createCapture(createGoto())
   const filepath = join(tmpdir(), `own-${process.pid}-pdf-fail.pdf`)
-  const older = claimOutputPath(filepath)
+  const destination = await resolveOutputPath(filepath)
+  const older = claimOutputPath(destination)
   const error = await capture
     .output(
       createPage(),
@@ -1086,7 +1217,7 @@ test('a failed pdf lets an older screenshot write', async t => {
       reason => reason
     )
   t.is(error.message, 'pdf failed')
-  await publishOutput(filepath, Buffer.from('shot'), older)
+  await publishOutput(destination, Buffer.from('shot'), older)
   t.is(await readFile(filepath, 'utf8'), 'shot')
 })
 

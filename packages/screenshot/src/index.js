@@ -247,7 +247,8 @@ const releaseOutputPath = async (file, claim) => {
   const chain = pathClaims.get(file)
   const index = chain === undefined ? -1 : chain.indexOf(claim)
   if (index === -1) return
-  if (pending !== undefined) return
+  if (pending !== undefined && index !== chain.length - 1) return
+  if (pending !== undefined) return publishStaged(file, claim)
   const kept = chain.slice(0, index).concat(chain.slice(index + 1))
   if (kept.length === 0) pathClaims.delete(file)
   else pathClaims.set(file, kept)
@@ -303,19 +304,27 @@ const enqueuePath = (file, work) => {
 
 const resolveOutputPath = async file => {
   const resolved = path.resolve(file)
+  let directory
   try {
-    const info = await fs.lstat(resolved)
-    if (!info.isSymbolicLink()) return resolved
+    directory = await fs.realpath(path.dirname(resolved))
   } catch (error) {
-    if (error.code === 'ENOENT') return resolved
+    if (error.code !== 'ENOENT') throw error
+    directory = path.dirname(resolved)
+  }
+  const destination = path.join(directory, path.basename(resolved))
+  try {
+    const info = await fs.lstat(destination)
+    if (!info.isSymbolicLink()) return destination
+  } catch (error) {
+    if (error.code === 'ENOENT') return destination
     throw error
   }
   try {
-    return await fs.realpath(resolved)
+    return await fs.realpath(destination)
   } catch (error) {
     if (error.code !== 'ENOENT') throw error
   }
-  return path.resolve(path.dirname(resolved), await fs.readlink(resolved))
+  return path.resolve(directory, await fs.readlink(destination))
 }
 
 const destinationMode = async file => {
@@ -338,14 +347,22 @@ const assertReplaceable = async file => {
   await handle.close()
 }
 
+const sliceToBytes = (value, maxBytes) => {
+  const bytes = Buffer.from(value)
+  if (bytes.length <= maxBytes) return value
+  let end = maxBytes
+  while (end > 0 && (bytes[end] & 0xc0) === 0x80) end--
+  return bytes.toString('utf8', 0, end)
+}
+
 const createStagingFile = async (destination, bytes) => {
   const directory = path.dirname(destination)
   const base = path.basename(destination)
   let lastError
   for (let attempt = 0; attempt < STAGING_ATTEMPTS; attempt++) {
     const suffix = `.${process.pid}.${++partSerial}.part`
-    const room = FILE_NAME_LIMIT - suffix.length
-    const stem = base.length <= room ? base : base.slice(0, room)
+    const room = FILE_NAME_LIMIT - Buffer.byteLength(suffix)
+    const stem = Buffer.byteLength(base) <= room ? base : sliceToBytes(base, room)
     const temporary = path.join(directory, `${stem}${suffix}`)
     try {
       await fs.writeFile(temporary, bytes, { mode: PRIVATE_FILE_MODE, flag: 'wx' })
@@ -375,9 +392,9 @@ const commitStaged = async (file, claim, temporary) => {
 
 const publishStaged = (file, claim) => {
   const pending = stagedOutput.get(claim)
-  if (pending === undefined || pending.publishing) return
-  pending.publishing = true
-  return enqueuePath(file, async () => {
+  if (pending === undefined) return
+  if (pending.publishing) return pending.publishing
+  pending.publishing = enqueuePath(file, async () => {
     if (!ownsPath(file, claim)) {
       pending.publishing = false
       return
@@ -392,6 +409,7 @@ const publishStaged = (file, claim) => {
       throw error
     }
   })
+  return pending.publishing
 }
 
 const publishOutput = async (file, bytes, claim, pause) => {
@@ -844,11 +862,16 @@ const createScreenshot = ({ goto, ...gotoOpts }) => {
         const fromProbe = step === undefined
         const shot = fromProbe ? prepared.screenshot : await output(step)
         const hasOverlay = Object.keys(overlayOpts).length > 0
+        const overlayType =
+          overlayOpts.type ??
+          opts.type ??
+          (typeof opts.path === 'string' ? screenshotType(opts.path) : undefined)
         const image = hasOverlay
           ? await overlay(shot, {
             ...opts,
             ...overlayOpts,
             path: undefined,
+            ...(overlayType !== undefined ? { type: overlayType } : {}),
             url: addressBarText(overlayOpts.url, fromProbe ? prepared.screenshotUrl : outputUrl),
             scale: fromProbe ? prepared.screenshotScale : outputScale
           })
