@@ -274,7 +274,7 @@ test('WAIT on a page that keeps changing waits and is never stale', async t => {
 })
 
 const NAVIGATION_ERROR = 'Execution context was destroyed, most likely because of a navigation.'
-const PAGE_ERROR = 'Evaluation failed: ReferenceError: settleProbe is not defined'
+const PAGE_ERROR = 'settleProbe is not defined'
 const SETTLE_STEPS = ['settled', 'untilIdle', 'waitForNavigation']
 
 for (const step of SETTLE_STEPS) {
