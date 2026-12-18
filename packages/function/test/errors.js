@@ -69,7 +69,7 @@ test('a protocol error Puppeteer raised is classified and keeps the rejected res
   t.true(!!error.result.profiling)
 })
 
-test('a destroyed context keeps its original message on the rejected result', async t => {
+test('a destroyed context keeps its original message on the non-serialized result', async t => {
   const error = await t.throwsAsync(
     browserlessFunction('async ({ page }) => { await page.close(); return page.title() }', {
       getBrowserless: () => browserless,
@@ -82,17 +82,5 @@ test('a destroyed context keeps its original message on the rejected result', as
   t.false(error.result.isFulfilled)
   t.is(error.result.value.message, 'Execution context was destroyed')
   t.true(!!error.result.profiling)
-})
-
-test('the rejected result is not serialized with the error', async t => {
-  const error = await t.throwsAsync(
-    browserlessFunction('async ({ page }) => { await page.close(); return page.title() }', {
-      getBrowserless: () => browserless,
-      retry: 0,
-      timeout: 120000
-    })(fileUrl)
-  )
-
-  t.true(!!error.result)
   t.false(Object.keys(error).includes('result'))
 })
