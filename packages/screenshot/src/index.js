@@ -149,12 +149,12 @@ const isLossy = ({ type, path }) =>
 // clip so the PNG stays within this many device pixels.
 const FULL_PAGE_PNG_PIXELS = 40000000
 
-const CAPTURE_TYPES = { '.jpg': 'jpeg', '.jpeg': 'jpeg', '.png': 'png', '.webp': 'webp' }
+const CAPTURE_TYPES = { '.jpg': 'jpeg', '.jpeg': 'jpeg', '.webp': 'webp' }
 
-const withoutPath = ({ path, ...opts }) => {
-  const type = opts.type ?? CAPTURE_TYPES[extname(path ?? '').toLowerCase()]
-  return type === undefined ? opts : { ...opts, type }
-}
+const withoutPath = ({ path, ...opts }) => ({
+  ...opts,
+  type: opts.type ?? CAPTURE_TYPES[extname(path ?? '').toLowerCase()]
+})
 
 const isWebp = ({ type, path }) =>
   type !== undefined ? type === 'webp' : extname(path ?? '').toLowerCase() === '.webp'

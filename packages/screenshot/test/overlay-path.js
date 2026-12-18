@@ -109,11 +109,15 @@ test('a full page .jpg path with an overlay writes a jpeg', async t => {
   t.is((await sharp(filepath).metadata()).format, 'jpeg')
 })
 
-for (const ext of ['.jpeg', '.JPG']) {
-  test(`a ${ext} path with quality and an overlay writes a jpeg`, async t => {
+for (const [ext, format] of [
+  ['.jpeg', 'jpeg'],
+  ['.JPG', 'jpeg'],
+  ['.webp', 'webp']
+]) {
+  test(`a ${ext} path with quality and an overlay writes a ${format}`, async t => {
     const filepath = tmpFile(t, ext)
     await shoot(t, { path: filepath, quality: 80 })
-    t.is((await sharp(filepath).metadata()).format, 'jpeg')
+    t.is((await sharp(filepath).metadata()).format, format)
   })
 }
 
