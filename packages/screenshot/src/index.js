@@ -396,6 +396,14 @@ const withRealParent = async destination => {
 }
 
 const resolveOutputPath = async file => {
+  if (file.endsWith(path.sep) || file.endsWith(`${path.sep}.`)) {
+    const info = await fs.stat(file)
+    if (info.isDirectory()) {
+      const error = new Error(`EISDIR: illegal operation on a directory, open '${file}'`)
+      error.code = 'EISDIR'
+      throw error
+    }
+  }
   const resolved = path.resolve(file)
   let directory
   try {
@@ -899,7 +907,6 @@ const createCapture = goto => {
             : { image: taken, scale: 1 }
         }
         const deliver = async image => {
-          settled = true
           if (
             destination !== null &&
             claim !== null &&
@@ -908,6 +915,7 @@ const createCapture = goto => {
             await publishOutput(destination, image, claim)
             if (stagedOutput.has(claim)) keptStage = true
           }
+          settled = true
           return image
         }
         if (!(expand && paint)) return deliver((await capture()).image)

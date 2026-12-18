@@ -1206,6 +1206,105 @@ test('an overlay option cannot force object output without a path', async t => {
   t.true(shot.startsWith('iVBOR'))
 })
 
+test('a failed publish does not drop an older staged screenshot', async t => {
+  const capture = createCapture(createGoto())
+  const filepath = await privateFile(t, 'stage.pdf')
+  let releaseOlder
+  const olderHeld = new Promise(resolve => {
+    releaseOlder = resolve
+  })
+  let olderWaiting
+  const olderIsWaiting = new Promise(resolve => {
+    olderWaiting = resolve
+  })
+  const older = capture.output(
+    createPage(),
+    {
+      take: async () => {
+        olderWaiting()
+        await olderHeld
+        return Buffer.from('shot')
+      }
+    },
+    { path: filepath }
+  )
+  await olderIsWaiting
+  let releaseNewer
+  const newerHeld = new Promise(resolve => {
+    releaseNewer = resolve
+  })
+  let newerWaiting
+  const newerIsWaiting = new Promise(resolve => {
+    newerWaiting = resolve
+  })
+  const newer = capture.output(
+    createPage(),
+    {
+      take: async () => {
+        newerWaiting()
+        await newerHeld
+        return Buffer.from('pdf')
+      }
+    },
+    { path: filepath }
+  )
+  await newerIsWaiting
+  releaseOlder()
+  await older
+  const realWriteFile = fs.writeFile
+  fs.writeFile = async (file, data, options) => {
+    if (Buffer.isBuffer(data) && data.toString() === 'pdf') {
+      const error = new Error('EIO')
+      error.code = 'EIO'
+      throw error
+    }
+    return realWriteFile(file, data, options)
+  }
+  try {
+    releaseNewer()
+    const error = await newer.then(
+      () => null,
+      reason => reason
+    )
+    t.is(error.code, 'EIO')
+    t.is(await readFile(filepath, 'utf8'), 'shot')
+  } finally {
+    fs.writeFile = realWriteFile
+  }
+})
+
+test('a trailing slash on the output path does not replace a file', async t => {
+  const { red } = await images()
+  const filepath = await privateFile(t, 'slash.png')
+  await writeFile(filepath, 'old')
+  const error = await createScreenshot({ goto: createGoto() })(
+    createPage({ screenshot: async () => red })
+  )('https://example.com', { codeScheme: false, path: `${filepath}/` }).then(
+    () => null,
+    reason => reason
+  )
+  t.is(error.code, 'ENOTDIR')
+  t.is(await readFile(filepath, 'utf8'), 'old')
+  const dotError = await resolveOutputPath(`${filepath}/.`).then(
+    () => null,
+    reason => reason
+  )
+  t.is(dotError.code, 'ENOTDIR')
+  t.is(await readFile(filepath, 'utf8'), 'old')
+  const missing = `${filepath}.missing/`
+  const missingError = await resolveOutputPath(missing).then(
+    () => null,
+    reason => reason
+  )
+  t.is(missingError.code, 'ENOENT')
+  const directory = dirname(filepath)
+  const directoryError = await resolveOutputPath(`${directory}${sep}`).then(
+    () => null,
+    reason => reason
+  )
+  t.is(directoryError.code, 'EISDIR')
+})
+
 test('a finished pdf is kept when a newer capture fails', async t => {
   const capture = createCapture(createGoto())
   const filepath = await privateFile(t, 'kept.pdf')
