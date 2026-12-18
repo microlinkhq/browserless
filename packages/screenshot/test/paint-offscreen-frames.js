@@ -105,6 +105,25 @@ test('a paint disposes every handle, restores scroll, and copies the clip', asyn
   t.true(handles.slice(0, 3).every(handle => handle.asElement().disposed === 1))
 })
 
+test('a hung handle dispose does not hold the capture', async t => {
+  const { page, list } = createPage({ frames: [] })
+  let started = false
+  list.dispose = () => {
+    started = true
+    return new Promise(() => {})
+  }
+  const result = await Promise.race([
+    paintOffscreenFrames(page, {
+      goto: createGoto(),
+      timeout: 30,
+      omitBackground: false
+    }),
+    new Promise(resolve => setTimeout(() => resolve('hung'), 400))
+  ])
+  t.deepEqual(result, [])
+  t.true(started)
+})
+
 test('a frame that crosses the page edge is stamped on the visible part', async t => {
   const shots = []
   const scrolled = []

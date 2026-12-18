@@ -2,7 +2,7 @@
 
 const debug = require('debug-logfmt')('browserless:screenshot')
 const createGoto = require('@browserless/goto')
-const { rename, unlink, writeFile } = require('node:fs/promises')
+const fs = require('node:fs/promises')
 const { extname } = require('node:path')
 const pReflect = require('p-reflect').default
 
@@ -224,7 +224,9 @@ const captureScale = (page, captureOpts) =>
   deviceScaleFactor(page) * (clipsToViewport(captureOpts) ? 1 : captureOpts.clip?.scale ?? 1)
 
 const pathClaims = new Map()
+const pathQueues = new Map()
 let partSerial = 0
+const PRIVATE_FILE_MODE = 0o600
 
 const claimOutputPath = path => {
   const claim = Symbol(path)
@@ -238,16 +240,47 @@ const releaseOutputPath = (path, claim) => {
 
 const outputPathClaimCount = () => pathClaims.size
 
+const enqueuePath = (path, work) => {
+  const previous = pathQueues.get(path) || Promise.resolve()
+  const run = previous.catch(() => {}).then(work)
+  const settled = run.then(
+    () => {},
+    () => {}
+  )
+  pathQueues.set(path, settled)
+  return run.finally(() => {
+    if (pathQueues.get(path) === settled) pathQueues.delete(path)
+  })
+}
+
+const destinationMode = async path => {
+  try {
+    return (await fs.stat(path)).mode & 0o777
+  } catch (error) {
+    if (error.code === 'ENOENT') return PRIVATE_FILE_MODE
+    throw error
+  }
+}
+
 const publishOutput = async (path, bytes, claim, pause) => {
   const temporary = `${path}.${process.pid}.${++partSerial}.part`
-  await writeFile(temporary, bytes)
+  await fs.writeFile(temporary, bytes, { mode: PRIVATE_FILE_MODE })
   if (pause) await pause()
-  if (pathClaims.get(path) !== claim) {
-    await unlink(temporary).catch(() => {})
-    return
-  }
-  await rename(temporary, path)
-  releaseOutputPath(path, claim)
+  await enqueuePath(path, async () => {
+    if (pathClaims.get(path) !== claim) {
+      await fs.unlink(temporary).catch(() => {})
+      return
+    }
+    try {
+      const mode = await destinationMode(path)
+      if (mode !== PRIVATE_FILE_MODE) await fs.chmod(temporary, mode)
+      await fs.rename(temporary, path)
+    } catch (error) {
+      await fs.unlink(temporary).catch(() => {})
+      throw error
+    }
+    releaseOutputPath(path, claim)
+  })
 }
 
 const baseCaptureResizesViewport = async (page, opts) => {

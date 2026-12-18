@@ -285,7 +285,9 @@ const paintOffscreenFrames = async (page, { goto, timeout, omitBackground, clock
     }
     return snapshots
   } finally {
-    await Promise.all([list, ...handles].map(handle => handle.dispose().catch(() => {})))
+    const dispose = Promise.all([list, ...handles].map(handle => handle.dispose().catch(() => {})))
+    const slice = Math.min(restoreTimeout, budget - duration())
+    if (slice >= 1) await goto.run({ fn: dispose, timeout: slice })
   }
 }
 

@@ -1,6 +1,7 @@
 'use strict'
 
-const { readFile, readdir, writeFile } = require('node:fs/promises')
+const { readFile, readdir, stat, writeFile } = require('node:fs/promises')
+const fs = require('node:fs/promises')
 const { tmpdir } = require('node:os')
 const { join } = require('node:path')
 
@@ -437,6 +438,44 @@ test('a newer capture keeps the path when an older one finishes after it', async
   await publishOutput(filepath, Buffer.from('new'), newer)
   await publishOutput(filepath, Buffer.from('old'), older)
   t.is(await readFile(filepath, 'utf8'), 'new')
+})
+
+test('a published file keeps the mode of a private destination', async t => {
+  const filepath = join(tmpdir(), `own-${process.pid}-mode.png`)
+  await writeFile(filepath, 'prior', { mode: 0o644 })
+  const claim = claimOutputPath(filepath)
+  let temporaryMode
+  await publishOutput(filepath, Buffer.from('png'), claim, async () => {
+    const name = (await readdir(tmpdir())).find(
+      entry => entry.includes(`own-${process.pid}-mode`) && entry.endsWith('.part')
+    )
+    temporaryMode = (await stat(join(tmpdir(), name))).mode & 0o777
+  })
+  t.is(temporaryMode, 0o600)
+  t.is((await stat(filepath)).mode & 0o777, 0o644)
+  t.is(await readFile(filepath, 'utf8'), 'png')
+})
+
+test('an older rename cannot replace a newer publication', async t => {
+  const filepath = join(tmpdir(), `own-${process.pid}-race.png`)
+  const older = claimOutputPath(filepath)
+  const realRename = fs.rename
+  let pending
+  fs.rename = async (from, to) => {
+    if (!pending) {
+      const newer = claimOutputPath(filepath)
+      pending = publishOutput(filepath, Buffer.from('new'), newer)
+      await Promise.race([pending, new Promise(resolve => setTimeout(resolve, 200))])
+    }
+    return realRename(from, to)
+  }
+  try {
+    await publishOutput(filepath, Buffer.from('old'), older)
+    await pending
+    t.is(await readFile(filepath, 'utf8'), 'new')
+  } finally {
+    fs.rename = realRename
+  }
 })
 
 test('a capture superseded while its file is written does not replace the newer bytes', async t => {
