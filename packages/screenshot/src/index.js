@@ -151,6 +151,16 @@ const FULL_PAGE_PNG_PIXELS = 40000000
 const isWebp = ({ type, path }) =>
   type !== undefined ? type === 'webp' : extname(path ?? '').toLowerCase() === '.webp'
 
+const hostname = href => {
+  try {
+    return new URL(href).hostname.replace(/^www\./, '')
+  } catch {
+    return undefined
+  }
+}
+
+const addressBarText = (url, page) => (url === true ? hostname(page.url()) : url)
+
 const deviceScaleFactor = page => page.viewport()?.deviceScaleFactor || 1
 
 const imageDimensions = ({ width, height }, scale) => ({
@@ -552,6 +562,7 @@ module.exports = ({ goto, ...gotoOpts }) => {
             : await overlay(screenshot, {
               ...opts,
               ...overlayOpts,
+              url: addressBarText(overlayOpts.url, page),
               scale: step === undefined ? prepared.screenshotScale : outputScale
             })
         return encodeScreenshot(image, encoding)
