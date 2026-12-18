@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [17.1.5](https://github.com/microlinkhq/browserless/compare/v17.1.4...v17.1.5) (2026-12-18)
+
+### Bug Fixes
+
+* **screenshot:** retry a page or browser gone during the element wait ([#1164](https://github.com/microlinkhq/browserless/issues/1164)) ([4eb5edb](https://github.com/microlinkhq/browserless/commit/4eb5edb0d8d95927acd563457d6a75510a6e691f))
+
 ## [17.1.4](https://github.com/microlinkhq/browserless/compare/v17.1.3...v17.1.4) (2026-12-18)
 
 ### Bug Fixes
