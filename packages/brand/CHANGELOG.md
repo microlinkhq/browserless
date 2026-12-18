@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [17.1.3](https://github.com/microlinkhq/browserless/compare/v17.1.2...v17.1.3) (2026-12-18)
+
+### Bug Fixes
+
+* **brand:** wait for a late scroll handler before ruling a layer out ([#1157](https://github.com/microlinkhq/browserless/issues/1157)) ([7592aa6](https://github.com/microlinkhq/browserless/commit/7592aa6d69f3157d8b15fd0738f08bd4f9aaff94))
+
 ## [17.1.2](https://github.com/microlinkhq/browserless/compare/v17.1.1...v17.1.2) (2026-12-18)
 
 **Note:** Version bump only for package @browserless/brand
