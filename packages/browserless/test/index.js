@@ -1088,6 +1088,29 @@ test('destroyContext does not relaunch a disconnected browser', async t => {
   t.is(state.spawned, 1)
 })
 
+test('destroyContext does not wait for a relaunch no context needs', async t => {
+  let isLaunchSlow = false
+  const { browser } = createFakeBrowser(t, {
+    spawnDelay: () => {
+      if (!isLaunchSlow) throw new Error('launch failed')
+      return 2000
+    }
+  })
+  const browserless = await browser.createContext()
+  await t.throwsAsync(browserless.context(), { message: 'launch failed' })
+  isLaunchSlow = true
+  const relaunch = browser.browser()
+  await setImmediate()
+
+  const outcome = await Promise.race([
+    browserless.destroyContext().then(() => 'destroyed'),
+    setTimeout(500, 'waiting')
+  ])
+  await relaunch
+
+  t.is(outcome, 'destroyed')
+})
+
 test('a handle rejects page() and context() once the browser is closed', async t => {
   const { browser, state } = createFakeBrowser(t)
   const browserless = await browser.createContext()

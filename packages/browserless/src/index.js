@@ -346,14 +346,8 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
       if (!closingContextOpts) return
 
       try {
-        const [browserProcess] = await Promise.all([
-          browserProcessPromise.catch(() => {}),
-          ...closingGenerations.map(closeGeneration)
-        ])
-        debug('destroyContext', {
-          pid: browserProcess && driver.pid(browserProcess),
-          contexts: closingGenerations.length
-        })
+        await Promise.all(closingGenerations.map(closeGeneration))
+        debug('destroyContext', { contexts: closingGenerations.length })
       } finally {
         forwarders.delete(closingContextOpts)
         await closeForwarder(closingContextOpts)
