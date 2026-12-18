@@ -55,13 +55,16 @@ const findOffscreenFrames = () => {
     const root = node.getRootNode()
     return root && root.host ? root.host : null
   }
+  const generatesBox = style => style.display !== 'contents'
   const movesWithDocument = start => {
     let node = start
     while (node && node.nodeType === 1) {
-      if (window.getComputedStyle(node).position === 'fixed') {
+      const style = window.getComputedStyle(node)
+      if (generatesBox(style) && style.position === 'fixed') {
         let ancestor = nextNode(node)
         while (ancestor && ancestor.nodeType === 1) {
-          if (containingBlock(window.getComputedStyle(ancestor))) return true
+          const ancestorStyle = window.getComputedStyle(ancestor)
+          if (generatesBox(ancestorStyle) && containingBlock(ancestorStyle)) return true
           ancestor = nextNode(ancestor)
         }
         return false

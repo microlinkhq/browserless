@@ -382,6 +382,71 @@ test('a fixed iframe inside a scrolling box is painted', async t => {
   ])
 })
 
+test('a boxless ancestor does not pin or scroll a fixed iframe', async t => {
+  const { extra } = await shoot(
+    t,
+    src =>
+      `<div style="height:${GAP}px"></div>` +
+      `<div style="display:contents;position:fixed">${frameTag({
+        src,
+        id: 'contentsFixed',
+        height: 40,
+        width: 40,
+        border: 0
+      })}</div>` +
+      `<div style="display:contents;filter:opacity(1)">${frameTag({
+        src,
+        id: 'contentsFilter',
+        height: 40,
+        width: 40,
+        border: 0,
+        style: 'position:fixed;top:1200px;left:0'
+      })}</div>` +
+      `<div id="hFixed">${frameTag({
+        src,
+        id: 'slotFixed',
+        height: 40,
+        width: 40,
+        border: 0
+      })}</div>` +
+      `<div id="hTranslate">${frameTag({
+        src,
+        id: 'slotTranslate',
+        height: 40,
+        width: 40,
+        border: 0,
+        style: 'position:fixed;top:1200px;left:80px'
+      })}</div>` +
+      `<div id="hBox">${frameTag({
+        src,
+        id: 'slotBox',
+        height: 40,
+        width: 40,
+        border: 0,
+        style: 'position:fixed;top:1200px;left:160px'
+      })}</div>` +
+      `<div id="hPin">${frameTag({
+        src,
+        id: 'slotPin',
+        height: 40,
+        width: 40,
+        border: 0
+      })}</div>` +
+      `<script>
+        const shadow = (id, html) => {
+          document.getElementById(id).attachShadow({ mode: 'open' }).innerHTML = html
+        }
+        shadow('hFixed', '<div style="height:${GAP}px"></div><slot style="position:fixed;top:0"></slot>')
+        shadow('hTranslate', '<slot style="translate:1px"></slot>')
+        shadow('hBox', '<slot style="display:block;transform:translateZ(0)"></slot>')
+        shadow('hPin', '<slot style="display:block;position:fixed;top:800px"></slot>')
+      </script>`,
+    { waitUntil: 'load' },
+    { inspect: frameIds }
+  )
+  t.deepEqual(extra, ['contentsFixed', 'slotFixed', 'slotBox'])
+})
+
 test('a fixed iframe is left where the viewport shows it', async t => {
   const { extra } = await shoot(
     t,
