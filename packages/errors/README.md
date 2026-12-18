@@ -84,6 +84,7 @@ Predicates classify an error before or after it is normalized:
 ```js
 errors.isFrameGone(rawError)           // a navigation or detach replaced the frame — transient
 errors.isContextDestroyed(rawError)    // frame gone, or target or session closed — transient
+errors.isPageGone(rawError)            // context destroyed, or the browser connection closed
 errors.isPageRangeOvershoot(rawError)  // range starts past the last page — deterministic
 errors.isRetryable(error)              // normalized error that `withPage` retries on a fresh context
 ```

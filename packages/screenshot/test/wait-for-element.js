@@ -109,9 +109,21 @@ const duringElementWait = (page, endWait) => {
 
 const closePage = page => page.close()
 
+const closePageBeforeWait = page => {
+  const waitForSelector = page.waitForSelector.bind(page)
+  page.waitForSelector = async (...args) => {
+    await page.close()
+    return waitForSelector(...args)
+  }
+}
+
 const crashBrowser = async page => page.browser().process().kill('SIGKILL')
 
-const shootElementEndingFirstWait = async (t, browserless, { endWait, waitUntil }) => {
+const shootElementEndingFirstWait = async (
+  t,
+  browserless,
+  { endWait, startWait = page => duringElementWait(page, endWait), waitUntil }
+) => {
   const url = await runServer(t, ({ req, res }) => {
     res.setHeader('content-type', 'text/html')
     res.end(req.url.includes('retried') ? VISIBLE_CARD : MISSING_CARD)
@@ -119,7 +131,7 @@ const shootElementEndingFirstWait = async (t, browserless, { endWait, waitUntil 
   const attempts = []
   const screenshot = browserless.withPage((page, goto) => async () => {
     const isFirstAttempt = attempts.push(page) === 1
-    if (isFirstAttempt) duringElementWait(page, endWait)
+    if (isFirstAttempt) startWait(page)
     return createScreenshot({ goto })(page)(isFirstAttempt ? url : `${url}retried`, {
       adblock: false,
       element: '#card',
@@ -151,6 +163,24 @@ for (const waitUntil of ['load', 'auto']) {
     t.is(attempts.length, 2)
   })
 }
+
+test('a page closed before the element wait starts is retried on a fresh page', async t => {
+  const browserless = await getBrowserContext(t, { retry: 1 })
+  const { screenshot, attempts } = await shootElementEndingFirstWait(t, browserless, {
+    startWait: closePageBeforeWait,
+    waitUntil: 'load'
+  })
+  t.true(Buffer.isBuffer(await screenshot))
+  t.is(attempts.length, 2)
+})
+
+test('a connection closed during the element wait is not reported as not visible', async t => {
+  const page = createPage([new Error('Connection closed.')])
+  await t.throwsAsync(
+    createScreenshot({ goto: createGoto() })(page)('https://example.com', { element: '#card' }),
+    { message: 'Connection closed.' }
+  )
+})
 
 test('a browser crash during the element wait is retried on a fresh browser', async t => {
   const browser = createBrowser()

@@ -69,6 +69,7 @@ const FRAME_GONE_MESSAGES = [
   'execution context is not available in detached frame',
   'frame was detached',
   'frame got detached',
+  'waiting failed: frame detached',
   'attempted to use detached frame',
   'not attached to an active page',
   'cannot find context with specified id'
@@ -111,6 +112,8 @@ const isConnectionClosed = rawError => getErrorMessage(rawError).startsWith('Con
 const isPageRangeOvershoot = rawError =>
   getErrorMessage(rawError).includes('Page range exceeds page count')
 
+const isPageGone = rawError => isConnectionClosed(rawError) || isContextDestroyed(rawError)
+
 browserlessError.ensureError = rawError => {
   if (isObject(rawError) && rawError.__parsed) return rawError
 
@@ -120,7 +123,7 @@ browserlessError.ensureError = rawError => {
 
   const errorMessage = getErrorMessage(error)
 
-  if (isConnectionClosed(error) || isContextDestroyed(error)) {
+  if (isPageGone(error)) {
     return browserlessError.contextDisconnected()
   }
 
@@ -157,6 +160,7 @@ const isRetryable = error => RETRYABLE_CODES.has(error?.code)
 module.exports = browserlessError
 module.exports.isBrowserlessError = isBrowserlessError
 module.exports.isRetryable = isRetryable
+module.exports.isPageGone = isPageGone
 module.exports.isContextDestroyed = isContextDestroyed
 module.exports.isFrameGone = isFrameGone
 module.exports.isPageRangeOvershoot = isPageRangeOvershoot

@@ -1,7 +1,7 @@
 'use strict'
 
 const debug = require('debug-logfmt')('browserless:screenshot')
-const { isContextDestroyed } = require('@browserless/errors')
+const { isPageGone } = require('@browserless/errors')
 const createGoto = require('@browserless/goto')
 const fs = require('node:fs/promises')
 const path = require('node:path')
@@ -127,7 +127,7 @@ const readElementClip = async (page, element) => {
 
 const findPageGone = error => {
   let cause = error
-  while (cause && !isContextDestroyed(cause)) cause = cause.cause
+  while (cause && !isPageGone(cause)) cause = cause.cause
   return cause
 }
 
