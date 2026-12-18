@@ -613,6 +613,16 @@ test('a family spelled with an underscore takes the spaced name in the stack', t
   t.is(scale.body.font, 'Brand Sans')
 })
 
+test('a page collected without link styles still reads its body', t => {
+  const { scale } = deriveTypography(
+    raw({
+      linkStyles: undefined,
+      textStyles: [[style({ size: 16 }), 900]]
+    })
+  )
+  t.is(scale.body.size, 16)
+})
+
 test('a headline family past the length cap is cut', t => {
   const { scale } = deriveTypography(
     raw({

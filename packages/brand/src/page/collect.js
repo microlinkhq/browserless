@@ -804,7 +804,7 @@ module.exports = (
     if (!FLOATING_POSITION.test(style.position)) return false
     const { width, height } = element.getBoundingClientRect()
     const isDot =
-      CLIPS_OVERFLOW.test(style.overflow) && (width <= MAX_DOT_SIZE || height <= MAX_DOT_SIZE)
+      CLIPS_OVERFLOW.test(style.overflow) && width <= MAX_DOT_SIZE && height <= MAX_DOT_SIZE
     return isDot || isPaintClippedAway(element, style)
   }
 

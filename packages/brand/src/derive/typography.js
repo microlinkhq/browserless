@@ -117,7 +117,7 @@ const pickBody = (textStyles, linkStyles) => {
   return mostUsed(prose, () => true) ?? dominant
 }
 
-const toScale = ({ textStyles, linkStyles = [], headings, headline, code }, fontSet) => {
+const toScale = ({ textStyles, linkStyles, headings, headline, code }, fontSet) => {
   const body = pickBody(textStyles, linkStyles)
   const { H2: h2, H3: h3, H4: h4 } = headings
   const h1 = headings.H1 ?? (body && headline?.size > body.size ? headline : null)
