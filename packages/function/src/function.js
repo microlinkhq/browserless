@@ -4,7 +4,7 @@ const { SLOT } = require('isolated-function')
 const net = require('node:net')
 
 const template = require('./template')
-const { keepProtocolNames } = require('./protocol-error')
+const { sendProtocolNames } = require('./protocol-error')
 
 // `new URL()` drops a scheme's default port, so `ws://127.0.0.1:80` has an
 // empty `url.port`. The port is still in the raw authority. An endpoint that
@@ -89,7 +89,6 @@ module.exports =
         })
         : source
       const host = template.exposedHost(hostPage, extendPage)
-      const bridge = host && keepProtocolNames(host)
       const fn = isolatedFunction(program, {
         ...vmOptsRest,
         ...(Array.isArray(vmOptsRest.hosts) && {
@@ -97,15 +96,14 @@ module.exports =
         }),
         ...(ssrf && { ssrf }),
         ...(copies === 1 && { slot: code }),
-        ...(bridge && { host: bridge.methods }),
+        ...(host && { host: sendProtocolNames(host) }),
         allow: {
           ...vmOptsAllow,
           permissions: [...(vmOptsAllow.permissions || []), ...permissions]
         },
         throwError: false
       })
-      const result = fn(url, browserWSEndpoint, opts)
-      return bridge ? result.then(bridge.restore) : result
+      return fn(url, browserWSEndpoint, opts)
     }
 
 module.exports.buildTemplate = template

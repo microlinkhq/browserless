@@ -16,30 +16,28 @@ const isLookalikeProtocolError = error => {
   )
 }
 
-const keepProtocolNames = host => {
-  const rejected = new Map()
-
-  const methods = Object.fromEntries(
+const sendProtocolNames = host =>
+  Object.fromEntries(
     Object.entries(host).map(([name, method]) => [
       name,
       async (...args) => {
         try {
-          return await method(...args)
+          return await method.apply(host, args)
         } catch (error) {
-          if (PUPPETEER_PROTOCOL_ERRORS.has(error?.name)) rejected.set(error.message, error.name)
-          throw error
+          if (!PUPPETEER_PROTOCOL_ERRORS.has(error?.name)) throw error
+          throw new Error(`puppeteer-error:${error.name}:${error.message}`)
         }
       }
     ])
   )
 
-  const restore = result => {
-    const name = !result.isFulfilled && rejected.get(result.value.message)
-    if (name) result.value.name = name
-    return result
-  }
-
-  return { methods, restore }
+const receiveProtocolName = answer => {
+  const named = answer.catch(error => {
+    const [, name, message] = /^puppeteer-error:(\w+):([^]*)$/.exec(error.message) ?? []
+    throw name ? Object.assign(new Error(message), { name }) : error
+  })
+  named.catch(() => {})
+  return named
 }
 
-module.exports = { isLookalikeProtocolError, keepProtocolNames }
+module.exports = { isLookalikeProtocolError, sendProtocolNames, receiveProtocolName }

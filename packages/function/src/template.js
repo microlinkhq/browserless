@@ -1,5 +1,6 @@
 'use strict'
 
+const { receiveProtocolName } = require('./protocol-error')
 const walk = require('acorn-walk')
 const acorn = require('acorn')
 
@@ -238,15 +239,15 @@ const exposedHost = (hostPage, extendPage) => {
   return Object.keys(host).length ? host : undefined
 }
 
-const applyHostPage = (hostPage, extendPage) =>
-  Object.keys(exposedHost(hostPage, extendPage) || {})
-    .map(
-      name =>
-        `page[${JSON.stringify(name)}] = (...args) => globalThis.__isolated_host(${JSON.stringify(
-          name
-        )}, args)`
-    )
-    .join('\n      ')
+const applyHostPage = (hostPage, extendPage) => {
+  const names = Object.keys(exposedHost(hostPage, extendPage) || {})
+  if (!names.length) return ''
+  const methods = names.map(name => {
+    const key = JSON.stringify(name)
+    return `page[${key}] = (...args) => receiveProtocolName(globalThis.__isolated_host(${key}, args))`
+  })
+  return [`const receiveProtocolName = ${receiveProtocolName}`, ...methods].join('\n      ')
+}
 
 // _response is a plain JSON object serialized via isolated-function;
 // wrap each value as a method to match Puppeteer's HTTPResponse API.

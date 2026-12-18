@@ -3,6 +3,8 @@
 const puppeteer = require('@cloudflare/puppeteer')
 const { default: test } = require('ava')
 
+const buildTemplate = require('../src/template')
+
 const createFunction = require('..')({})
 
 const noBrowser = () => {
@@ -61,14 +63,61 @@ test('a host page method that rejects with nothing is the function result', asyn
   t.false(result.isFulfilled)
 })
 
-test('a value returned after catching a host protocol error is left alone', async t => {
+const rejectProtocol = rejectWith(
+  new puppeteer.ProtocolError('Protocol error (Page.navigate): boom')
+)
+
+const catching = body =>
+  `async ({ page }) => { try { await page.content() } catch (error) { ${body} } }`
+
+test('the function sees the name and message of a host protocol error', async t => {
   const result = await run(
-    'async ({ page }) => { try { await page.content() } catch ({ message }) { return { message } } }',
-    rejectWith(new puppeteer.ProtocolError('Protocol error (Page.navigate): boom'))
+    catching('return { name: error.name, message: error.message }'),
+    rejectProtocol
   )
 
-  t.true(result.isFulfilled)
-  t.deepEqual(result.value, { message: 'Protocol error (Page.navigate): boom' })
+  t.deepEqual(result.value, {
+    name: 'ProtocolError',
+    message: 'Protocol error (Page.navigate): boom'
+  })
+})
+
+test('an error reusing the message of a host protocol error is the function result', async t => {
+  const result = await run(catching('throw new Error(error.message)'), rejectProtocol)
+
+  t.false(result.isFulfilled)
+  t.is(result.value.name, 'Error')
+})
+
+test('a host protocol error rethrown under `error` is classified', async t => {
+  const error = await t.throwsAsync(
+    run(catching("throw Object.assign(new Error('wrapped'), { error })"), rejectProtocol)
+  )
+
+  t.is(error.code, 'EPROTOCOL')
+})
+
+test('a host rejection the function never awaits does not fail the run', async t => {
+  const result = await run(
+    'async ({ page }) => { page.content(); await new Promise(resolve => setTimeout(resolve, 300)); return 1 }',
+    rejectProtocol
+  )
+
+  t.is(result.value, 1)
+})
+
+test('a host page method keeps its receiver', async t => {
+  const result = await createFunction(READ, {
+    hostPage: {
+      title: () => 'unused',
+      content () {
+        return Object.keys(this).join()
+      }
+    },
+    getBrowserless: noBrowser
+  })('https://example.com')
+
+  t.is(result.value, 'title,content')
 })
 
 test('a lookalike carried in `error` is the function result', async t => {
@@ -109,4 +158,8 @@ test('a `result` the thrown error already carries is replaced and not serialized
 
   t.false(error.result.isFulfilled)
   t.false(Object.keys(error).includes('result'))
+})
+
+test('a template without host page methods carries no host error decoder', t => {
+  t.false(buildTemplate('CODE', { usesPage: true }).includes('receiveProtocolName'))
 })
