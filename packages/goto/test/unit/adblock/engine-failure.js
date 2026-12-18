@@ -42,7 +42,9 @@ test('an adblock engine that failed to load leaves interception the caller enabl
   const navigate = browserless.withPage((page, goto) => async () => {
     await page.setRequestInterception(true)
     page.on('request', req => {
-      if (req.resourceType() === 'document') { documentActions.push(req.interceptResolutionState().action) }
+      if (req.resourceType() === 'document') {
+        documentActions.push(req.interceptResolutionState().action)
+      }
       return req.continue(req.continueRequestOverrides(), 0)
     })
     await goto(page, { url: new URL('/first', url).href })

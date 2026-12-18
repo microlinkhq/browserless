@@ -1,9 +1,19 @@
 'use strict'
 
+const { mkdtemp, rm } = require('node:fs/promises')
+const { tmpdir } = require('node:os')
+const { join } = require('node:path')
+
 const { default: test } = require('ava')
 
 const createScreenshot = require('..')
 const { CONTEXT_DESTROYED, createGoto, createPage, images } = require('@browserless/test/fake')
+
+const privateFile = async (t, name) => {
+  const dir = await mkdtemp(join(tmpdir(), `white-${process.pid}-`))
+  t.teardown(() => rm(dir, { recursive: true, force: true }))
+  return join(dir, name)
+}
 
 const sequence = shots => {
   let calls = 0
@@ -144,7 +154,7 @@ test('a fullPage readiness probe is a cheap viewport jpeg that writes no file, t
   await createScreenshot({ goto: createGoto() })(page)('https://example.com', {
     codeScheme: false,
     fullPage: true,
-    path: '/tmp/out.jpg',
+    path: await privateFile(t, 'out.jpg'),
     quality: 80
   })
 
@@ -152,7 +162,7 @@ test('a fullPage readiness probe is a cheap viewport jpeg that writes no file, t
   t.is(screenshot.seen.length, 2)
   t.deepEqual(probe, { optimizeForSpeed: true, type: 'jpeg', quality: 30 })
   t.is(output.fullPage, true)
-  t.is(output.path, '/tmp/out.jpg')
+  t.is(output.path, undefined)
   t.is(output.quality, 80)
 })
 
@@ -166,7 +176,7 @@ test('a fullPage probe keeps a transparent background, which a jpeg cannot hold'
       codeScheme: false,
       fullPage: true,
       omitBackground: true,
-      path: '/tmp/out.png'
+      path: await privateFile(t, 'out.png')
     }
   )
 
@@ -194,7 +204,7 @@ test('a transparent fullPage probe keeps the capture options a jpeg would drop',
         codeScheme: false,
         fullPage: true,
         omitBackground: true,
-        path: '/tmp/out.png',
+        path: await privateFile(t, `out-${type}.png`),
         quality: 80,
         type,
         ...kept
@@ -203,7 +213,7 @@ test('a transparent fullPage probe keeps the capture options a jpeg would drop',
 
     t.deepEqual(screenshot.seen[0], { omitBackground: true, fullPage: false, ...kept })
     t.is(screenshot.seen[1].quality, type === 'png' ? undefined : 80)
-    t.is(screenshot.seen[1].path, '/tmp/out.png')
+    t.is(screenshot.seen[1].path, undefined)
   }
 })
 
@@ -217,7 +227,7 @@ test('a transparent fullPage probe captures in png while the output keeps its jp
       codeScheme: false,
       fullPage: true,
       omitBackground: true,
-      path: '/tmp/out.jpg',
+      path: await privateFile(t, 'out.jpg'),
       quality: 80,
       type: 'jpeg'
     }
@@ -226,7 +236,7 @@ test('a transparent fullPage probe captures in png while the output keeps its jp
   t.deepEqual(screenshot.seen[0], { omitBackground: true, fullPage: false })
   t.is(screenshot.seen[1].type, 'jpeg')
   t.is(screenshot.seen[1].omitBackground, true)
-  t.is(screenshot.seen[1].path, '/tmp/out.jpg')
+  t.is(screenshot.seen[1].path, undefined)
   t.is(screenshot.seen[1].quality, 80)
 })
 
@@ -236,12 +246,12 @@ test('a viewport screenshot is the readiness probe and keeps its path and qualit
 
   const result = await createScreenshot({ goto: createGoto() })(createPage({ screenshot }))(
     'https://example.com',
-    { codeScheme: false, path: '/tmp/out.jpg', quality: 80 }
+    { codeScheme: false, path: await privateFile(t, 'out.jpg'), quality: 80 }
   )
 
   t.deepEqual(result, red)
   t.is(screenshot.seen.length, 1)
-  t.is(screenshot.seen[0].path, '/tmp/out.jpg')
+  t.is(screenshot.seen[0].path, undefined)
   t.is(screenshot.seen[0].quality, 80)
 })
 

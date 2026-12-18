@@ -279,7 +279,7 @@ When `waitUntil: 'auto'` (the default), the package:
 3. Waits for fonts to load and for rendered images in the viewport to decode
 4. Takes a screenshot
 5. If the screenshot is blank/white, retries with additional waiting
-6. For `fullPage`, scrolls the whole document so lazy content below the fold loads, then captures it
+6. For `fullPage`, scrolls the whole document so lazy content below the fold loads, paints the cross-origin iframes Chromium leaves blank outside the viewport, then captures it
 
 This ensures JavaScript-rendered content is fully loaded.
 

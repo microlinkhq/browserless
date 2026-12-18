@@ -1,5 +1,10 @@
 'use strict'
 
+const fs = require('node:fs/promises')
+const { mkdir, mkdtemp, readFile, rm, symlink } = require('node:fs/promises')
+const { tmpdir } = require('node:os')
+const { join } = require('node:path')
+
 const { runServer, getBrowserContext } = require('@browserless/test')
 const { default: test } = require('ava')
 
@@ -10,6 +15,13 @@ const {
   images,
   withNavigation
 } = require('@browserless/test/fake')
+
+const {
+  claimOutputPath,
+  publishOutput,
+  publishedPathCount,
+  resolveOutputPath
+} = require('@browserless/screenshot')
 
 const createPdf = require('..')
 
@@ -64,15 +76,19 @@ test('the readiness probe is a cheap viewport jpeg that writes no file, even for
     }
   })
 
+  const dir = await mkdtemp(join(tmpdir(), `pdf-${process.pid}-probe-`))
+  t.teardown(() => rm(dir, { recursive: true, force: true }))
+  const filepath = join(dir, 'out.pdf')
   await createPdf({ goto: createGoto({ action: 500 }) })(page)('https://example.com', {
     timeout: 500,
     omitBackground: true,
-    path: '/tmp/out.pdf'
+    path: filepath
   })
 
   t.deepEqual(probes, [{ optimizeForSpeed: true, type: 'jpeg', quality: 30 }])
   t.is(printed[0].omitBackground, true)
-  t.is(printed[0].path, '/tmp/out.pdf')
+  t.is(printed[0].path, undefined)
+  t.is(await readFile(filepath, 'utf8'), 'pdf')
 })
 
 test('a ready page is scrolled as a full document before printing', async t => {
@@ -328,6 +344,49 @@ test('pdf.prepare and pdf.render still print in two steps', async t => {
   t.false(page.listeners.has('dialog'))
 })
 
+test('a pdf does not snapshot offscreen iframes onto the document', async t => {
+  const { red } = await images()
+  const element = {
+    evaluate: async fn => {
+      if (fn.name === 'readContentBox') return { x: 4, y: 800, width: 4, height: 4 }
+      if (fn.name === 'scrollToFirstRow') return true
+      throw new Error(`unexpected evaluate ${fn.name}`)
+    },
+    contentFrame: async () => ({
+      isolatedRealm: () => ({
+        evaluate: async fn => fn.name === 'nextPaint'
+      })
+    })
+  }
+  let clips = 0
+  const page = createPage({
+    screenshot: async opts => {
+      if (opts.encoding === 'base64') clips += 1
+      return red
+    },
+    pdf: async () => Buffer.from('%PDF-1.4')
+  })
+  const evaluate = page.mainFrame().isolatedRealm().evaluate
+  page.mainFrame = () => ({
+    isolatedRealm: () => ({
+      evaluate,
+      evaluateHandle: async () => ({
+        getProperties: async () =>
+          new Map([['0', { asElement: () => element, dispose: async () => {} }]]),
+        dispose: async () => {}
+      })
+    })
+  })
+  const buffer = await createPdf({ goto: createGoto({ action: 500 }) })(page)(
+    'https://example.com',
+    {
+      timeout: 500
+    }
+  )
+  t.deepEqual(buffer, Buffer.from('%PDF-1.4'))
+  t.is(clips, 0)
+})
+
 test('a page that finishes rendering after load is printed finished', async t => {
   const url = await runServer(t, ({ res }) => {
     res.setHeader('content-type', 'text/html')
@@ -402,4 +461,129 @@ test('a pdf retried after a navigation prints the expanded document', async t =>
   t.true(buffer.length > 0)
   t.is(attempts, 2)
   t.is(printedOverflow, 'visible')
+})
+
+test('a frozen path still prints to the resolved file', async t => {
+  const dir = await mkdtemp(join(tmpdir(), `pdf-${process.pid}-`))
+  t.teardown(() => rm(dir, { recursive: true, force: true }))
+  const real = join(dir, 'real')
+  await mkdir(real)
+  const link = join(dir, 'link')
+  await symlink(real, link)
+  const requested = join(link, 'out.pdf')
+  const opts = Object.freeze({ path: requested, timeout: 500 })
+  let seen
+  const page = createPage({
+    pdf: async options => {
+      seen = options.path
+      return Buffer.from('pdf')
+    }
+  })
+
+  await createPdf({ goto: createGoto({ action: 500 }) }).render(page, opts)
+
+  t.is(opts.path, requested)
+  t.is(seen, undefined)
+  t.is(await readFile(join(real, 'out.pdf'), 'utf8'), 'pdf')
+})
+
+test('an older pdf does not overwrite a newer one', async t => {
+  const dir = await mkdtemp(join(tmpdir(), `pdf-${process.pid}-race-`))
+  t.teardown(() => rm(dir, { recursive: true, force: true }))
+  const filepath = join(dir, 'out.pdf')
+  let releaseOlder
+  const olderHeld = new Promise(resolve => {
+    releaseOlder = resolve
+  })
+  let olderWaiting
+  const olderIsWaiting = new Promise(resolve => {
+    olderWaiting = resolve
+  })
+  let older = true
+  const page = createPage({
+    pdf: async () => {
+      if (older) {
+        older = false
+        olderWaiting()
+        await olderHeld
+        return Buffer.from('older')
+      }
+      return Buffer.from('newer')
+    }
+  })
+  const render = createPdf({ goto: createGoto({ action: 500 }) }).render
+  const first = render(page, { path: filepath, timeout: 500 })
+  await olderIsWaiting
+  await render(page, { path: filepath, timeout: 500 })
+  releaseOlder()
+  await first
+  t.is(await readFile(filepath, 'utf8'), 'newer')
+})
+
+test('a pdf whose path cannot be resolved releases its reservation', async t => {
+  const dir = await mkdtemp(join(tmpdir(), `pdf-${process.pid}-denied-`))
+  t.teardown(() => rm(dir, { recursive: true, force: true }))
+  const filepath = join(dir, 'out.pdf')
+  const destination = await resolveOutputPath(filepath)
+  const before = publishedPathCount()
+  const realRealpath = fs.realpath
+  fs.realpath = async () => {
+    const error = new Error('EACCES')
+    error.code = 'EACCES'
+    throw error
+  }
+  try {
+    const error = await createPdf({ goto: createGoto({ action: 500 }) })(createPage())(
+      'https://example.com',
+      { path: filepath, timeout: 500 }
+    ).then(
+      () => null,
+      reason => reason
+    )
+    t.is(error.code, 'EACCES')
+  } finally {
+    fs.realpath = realRealpath
+  }
+  await publishOutput(destination, Buffer.from('a'), claimOutputPath(destination))
+  t.true(publishedPathCount() <= before)
+})
+
+test('a pdf claims its file before navigation', async t => {
+  const dir = await mkdtemp(join(tmpdir(), `pdf-${process.pid}-nav-`))
+  t.teardown(() => rm(dir, { recursive: true, force: true }))
+  const filepath = join(dir, 'out.pdf')
+  let releaseNavigation
+  const navigationHeld = new Promise(resolve => {
+    releaseNavigation = resolve
+  })
+  let navigationWaiting
+  const navigationIsWaiting = new Promise(resolve => {
+    navigationWaiting = resolve
+  })
+  const goto = createGoto({ action: 500 })
+  const run = goto.run
+  let stalled = false
+  goto.run = async options => {
+    if (!stalled) {
+      stalled = true
+      navigationWaiting()
+      await navigationHeld
+    }
+    return run(options)
+  }
+  const older = createPage({
+    pdf: async () => Buffer.from('older')
+  })
+  const pdf = createPdf({ goto })
+  const first = pdf(older)('https://example.com', { path: filepath, timeout: 500 })
+  await navigationIsWaiting
+  await pdf.render(
+    createPage({
+      pdf: async () => Buffer.from('newer')
+    }),
+    { path: filepath, timeout: 500 }
+  )
+  releaseNavigation()
+  await first
+  t.is(await readFile(filepath, 'utf8'), 'newer')
 })
