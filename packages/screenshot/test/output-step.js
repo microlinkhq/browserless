@@ -456,6 +456,26 @@ test('a published file keeps the mode of a private destination', async t => {
   t.is(await readFile(filepath, 'utf8'), 'png')
 })
 
+test('a claim taken while the destination mode is read is not overwritten', async t => {
+  const filepath = join(tmpdir(), `own-${process.pid}-stat.png`)
+  const older = claimOutputPath(filepath)
+  const realStat = fs.stat
+  fs.stat = async (...args) => {
+    if (args[0] === filepath) claimOutputPath(filepath)
+    return realStat(...args)
+  }
+  try {
+    await publishOutput(filepath, Buffer.from('old'), older)
+    const written = await readFile(filepath, 'utf8').then(
+      () => true,
+      () => false
+    )
+    t.false(written)
+  } finally {
+    fs.stat = realStat
+  }
+})
+
 test('an older rename cannot replace a newer publication', async t => {
   const filepath = join(tmpdir(), `own-${process.pid}-race.png`)
   const older = claimOutputPath(filepath)

@@ -267,16 +267,21 @@ const publishOutput = async (path, bytes, claim, pause) => {
   await fs.writeFile(temporary, bytes, { mode: PRIVATE_FILE_MODE })
   if (pause) await pause()
   await enqueuePath(path, async () => {
+    const discard = () => fs.unlink(temporary).catch(() => {})
     if (pathClaims.get(path) !== claim) {
-      await fs.unlink(temporary).catch(() => {})
+      await discard()
       return
     }
     try {
       const mode = await destinationMode(path)
       if (mode !== PRIVATE_FILE_MODE) await fs.chmod(temporary, mode)
+      if (pathClaims.get(path) !== claim) {
+        await discard()
+        return
+      }
       await fs.rename(temporary, path)
     } catch (error) {
-      await fs.unlink(temporary).catch(() => {})
+      await discard()
       throw error
     }
     releaseOutputPath(path, claim)
