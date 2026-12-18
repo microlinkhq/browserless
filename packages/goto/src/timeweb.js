@@ -187,17 +187,16 @@ const ANIMATION_REPLAY = `animation.finish = endAnimation;
 
   function onClock(rate, act) {
     if (isFollowingScroll) {
-      var followed = act();
+      act();
       playbackRate = rate;
-      return followed;
+      return;
     }
     var wasRunning = animation.playState === 'running';
     if (animation.effect && rate !== playbackRate) goToTime();
     animation._timeweb_oldPlaybackRate = playbackRate;
     try {
-      var result = act();
+      act();
       playbackRate = rate;
-      return result;
     } finally {
       retake(wasRunning);
     }
@@ -213,7 +212,7 @@ const ANIMATION_REPLAY = `animation.finish = endAnimation;
     var updateTiming = effect.updateTiming;
     effect.updateTiming = function () {
       var args = arguments;
-      return onClock(playbackRate, function () { return updateTiming.apply(effect, args); });
+      onClock(playbackRate, function () { updateTiming.apply(effect, args); });
     };
   }
 
@@ -230,8 +229,8 @@ const ANIMATION_REPLAY = `animation.finish = endAnimation;
     var native = animation[name];
     animation[name] = function () {
       var args = arguments;
-      return onClock(NEXT_RATES[name].apply(null, args), function () {
-        return native.apply(animation, args);
+      onClock(NEXT_RATES[name].apply(null, args), function () {
+        native.apply(animation, args);
       });
     };
   });
