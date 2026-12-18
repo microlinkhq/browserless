@@ -2,6 +2,7 @@
 
 const { getBrowserContext, runServer } = require('@browserless/test')
 const { default: test } = require('ava')
+const { createRequire } = require('module')
 
 const createLighthouse = require('..')
 
@@ -24,6 +25,17 @@ test('default configuration', async t => {
   const report = await lighthouse(t)(url)
   t.true(report.audits['screenshot-thumbnails'].details.items.length > 0)
   t.snapshot(report.configSettings)
+})
+
+test('a run leaves the host debug namespaces enabled', async t => {
+  const debug = createRequire(require.resolve('lighthouse/core/index.cjs'))('debug')
+  const hostNamespaces = debug.namespaces
+  debug.enable('host')
+  t.teardown(() => debug.enable(hostNamespaces))
+  const url = await servePage(t)
+  await lighthouse(t)(url, { onlyAudits: ['accessibility'] })
+  t.true(debug('host').enabled)
+  t.false(debug('LH:status').enabled)
 })
 
 test('customize default configuration', async t => {
