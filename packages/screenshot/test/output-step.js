@@ -14,6 +14,7 @@ const {
   claimOutputPath,
   createCapture,
   outputPathClaimCount,
+  publishedPathCount,
   publishOutput,
   releaseOutputPath,
   resolveOutputPath
@@ -1203,6 +1204,102 @@ test('an overlay option cannot force object output without a path', async t => {
   })
   t.is(typeof shot, 'string')
   t.true(shot.startsWith('iVBOR'))
+})
+
+test('a finished pdf is kept when a newer capture fails', async t => {
+  const capture = createCapture(createGoto())
+  const filepath = await privateFile(t, 'kept.pdf')
+  const destination = await resolveOutputPath(filepath)
+  let releasePdf
+  const pdfHeld = new Promise(resolve => {
+    releasePdf = resolve
+  })
+  let pdfWaiting
+  const pdfIsWaiting = new Promise(resolve => {
+    pdfWaiting = resolve
+  })
+  const printing = capture.output(
+    createPage(),
+    {
+      take: async () => {
+        pdfWaiting()
+        await pdfHeld
+        return Buffer.from('pdf')
+      }
+    },
+    { path: filepath }
+  )
+  await pdfIsWaiting
+  const newer = claimOutputPath(destination)
+  releasePdf()
+  await printing
+  await releaseOutputPath(destination, newer)
+  t.is(await readFile(filepath, 'utf8'), 'pdf')
+})
+
+test('a path that cannot be resolved releases its reservation', async t => {
+  const filepath = await privateFile(t, 'locked.png')
+  const destination = await resolveOutputPath(filepath)
+  const before = publishedPathCount()
+  const realRealpath = fs.realpath
+  const denied = async () => {
+    const error = new Error('EACCES')
+    error.code = 'EACCES'
+    throw error
+  }
+  fs.realpath = denied
+  try {
+    const screenshotError = await createScreenshot({ goto: createGoto() })(
+      createPage({ screenshot: async () => Buffer.from('png') })
+    )('https://example.com', { codeScheme: false, path: filepath }).then(
+      () => null,
+      reason => reason
+    )
+    t.is(screenshotError.code, 'EACCES')
+    const outputError = await createCapture(createGoto())
+      .output(createPage(), { take: async () => Buffer.from('pdf') }, { path: filepath })
+      .then(
+        () => null,
+        reason => reason
+      )
+    t.is(outputError.code, 'EACCES')
+  } finally {
+    fs.realpath = realRealpath
+  }
+  await publishOutput(destination, Buffer.from('a'), claimOutputPath(destination))
+  t.true(publishedPathCount() <= before)
+})
+
+test('a published path is forgotten once nothing is writing it', async t => {
+  const first = await privateFile(t, 'forget-a.png')
+  const second = await privateFile(t, 'forget-b.png')
+  const destinationA = await resolveOutputPath(first)
+  const destinationB = await resolveOutputPath(second)
+  const before = publishedPathCount()
+  await publishOutput(destinationA, Buffer.from('a'), claimOutputPath(destinationA))
+  const mid = publishedPathCount()
+  t.true(mid <= before)
+  await publishOutput(destinationB, Buffer.from('b'), claimOutputPath(destinationB))
+  t.is(publishedPathCount(), mid)
+})
+
+test('a failed overlay leaves the previous file in place', async t => {
+  const { red } = await images()
+  const filepath = await privateFile(t, 'overlay-fail.png')
+  await writeFile(filepath, 'kept')
+  const error = await createScreenshot({ goto: createGoto() })(
+    createPage({ screenshot: async () => red })
+  )('https://example.com', {
+    codeScheme: false,
+    overlay: { background: 1 },
+    path: filepath,
+    waitUntil: 'load'
+  }).then(
+    () => null,
+    reason => reason
+  )
+  t.truthy(error)
+  t.is(await readFile(filepath, 'utf8'), 'kept')
 })
 
 test('a finished pdf keeps the file from an older screenshot', async t => {

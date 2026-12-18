@@ -2,7 +2,15 @@
 
 const createGoto = require('@browserless/goto')
 
-const { createCapture, SCREENSHOT_DEFAULT_OPTS } = require('@browserless/screenshot')
+const {
+  claimOutputPath,
+  createCapture,
+  finishReservation,
+  releaseOutputPath,
+  reserveOutputClaim,
+  resolveOutputPath,
+  SCREENSHOT_DEFAULT_OPTS
+} = require('@browserless/screenshot')
 
 const PDF_DEFAULT_OPTS = {
   margin: '0.35cm',
@@ -53,11 +61,41 @@ module.exports = ({ goto, ...gotoOpts } = {}) => {
 
   const pdf =
     page =>
-      (url, opts = {}) =>
-        capture(page, url, prepareOpts(opts), {
-          ...PREPARE_CONTROL,
-          render: (prepared, output) => output(printStep(page, opts))
-        })
+      async (url, opts = {}) => {
+        const printing = prepareOpts(opts)
+        const reserved = printing.path ? reserveOutputClaim() : null
+        let claim = null
+        let failed = false
+        let failure
+        let result
+        try {
+          if (reserved) {
+            const destination = await resolveOutputPath(printing.path)
+            claim = claimOutputPath(destination, reserved)
+            claim.publish = true
+          }
+          result = await capture(page, url, printing, {
+            ...PREPARE_CONTROL,
+            ...(claim ? { claim } : {}),
+            render: (prepared, output) => output(printStep(page, opts))
+          })
+        } catch (error) {
+          failed = true
+          failure = error
+          if (claim === null) finishReservation(reserved)
+        }
+        let publishError
+        if (claim !== null) {
+          try {
+            await releaseOutputPath(claim.file, claim)
+          } catch (error) {
+            publishError = error
+          }
+        }
+        if (failed) throw failure
+        if (publishError !== undefined) throw publishError
+        return result
+      }
 
   pdf.prepare = (page, url, opts = {}) =>
     capture.prepare(page, url, prepareOpts(opts), PREPARE_CONTROL)

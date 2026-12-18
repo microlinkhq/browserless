@@ -1,5 +1,6 @@
 'use strict'
 
+const fs = require('node:fs/promises')
 const { mkdir, mkdtemp, readFile, rm, symlink } = require('node:fs/promises')
 const { tmpdir } = require('node:os')
 const { join } = require('node:path')
@@ -14,6 +15,13 @@ const {
   images,
   withNavigation
 } = require('@browserless/test/fake')
+
+const {
+  claimOutputPath,
+  publishOutput,
+  publishedPathCount,
+  resolveOutputPath
+} = require('@browserless/screenshot')
 
 const createPdf = require('..')
 
@@ -508,6 +516,74 @@ test('an older pdf does not overwrite a newer one', async t => {
   await olderIsWaiting
   await render(page, { path: filepath, timeout: 500 })
   releaseOlder()
+  await first
+  t.is(await readFile(filepath, 'utf8'), 'newer')
+})
+
+test('a pdf whose path cannot be resolved releases its reservation', async t => {
+  const dir = await mkdtemp(join(tmpdir(), `pdf-${process.pid}-denied-`))
+  t.teardown(() => rm(dir, { recursive: true, force: true }))
+  const filepath = join(dir, 'out.pdf')
+  const destination = await resolveOutputPath(filepath)
+  const before = publishedPathCount()
+  const realRealpath = fs.realpath
+  fs.realpath = async () => {
+    const error = new Error('EACCES')
+    error.code = 'EACCES'
+    throw error
+  }
+  try {
+    const error = await createPdf({ goto: createGoto({ action: 500 }) })(createPage())(
+      'https://example.com',
+      { path: filepath, timeout: 500 }
+    ).then(
+      () => null,
+      reason => reason
+    )
+    t.is(error.code, 'EACCES')
+  } finally {
+    fs.realpath = realRealpath
+  }
+  await publishOutput(destination, Buffer.from('a'), claimOutputPath(destination))
+  t.true(publishedPathCount() <= before)
+})
+
+test('a pdf claims its file before navigation', async t => {
+  const dir = await mkdtemp(join(tmpdir(), `pdf-${process.pid}-nav-`))
+  t.teardown(() => rm(dir, { recursive: true, force: true }))
+  const filepath = join(dir, 'out.pdf')
+  let releaseNavigation
+  const navigationHeld = new Promise(resolve => {
+    releaseNavigation = resolve
+  })
+  let navigationWaiting
+  const navigationIsWaiting = new Promise(resolve => {
+    navigationWaiting = resolve
+  })
+  const goto = createGoto({ action: 500 })
+  const run = goto.run
+  let stalled = false
+  goto.run = async options => {
+    if (!stalled) {
+      stalled = true
+      navigationWaiting()
+      await navigationHeld
+    }
+    return run(options)
+  }
+  const older = createPage({
+    pdf: async () => Buffer.from('older')
+  })
+  const pdf = createPdf({ goto })
+  const first = pdf(older)('https://example.com', { path: filepath, timeout: 500 })
+  await navigationIsWaiting
+  await pdf.render(
+    createPage({
+      pdf: async () => Buffer.from('newer')
+    }),
+    { path: filepath, timeout: 500 }
+  )
+  releaseNavigation()
   await first
   t.is(await readFile(filepath, 'utf8'), 'newer')
 })

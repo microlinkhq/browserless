@@ -230,14 +230,33 @@ const pathQueues = new Map()
 const publishedOrder = new Map()
 let partSerial = 0
 let claimSequence = 0
+let reservedOutstanding = 0
 const PRIVATE_FILE_MODE = 0o600
 const FILE_NAME_LIMIT = 255
 const STAGING_ATTEMPTS = 8
 
-const reserveOutputClaim = () => ({ order: ++claimSequence })
+const sweepPublishedOrders = () => {
+  if (reservedOutstanding !== 0) return
+  for (const file of publishedOrder.keys()) {
+    if (!pathClaims.has(file)) publishedOrder.delete(file)
+  }
+}
+
+const reserveOutputClaim = () => {
+  reservedOutstanding += 1
+  return { order: ++claimSequence }
+}
+
+const finishReservation = claim => {
+  if (claim == null || claim.done) return
+  claim.done = true
+  reservedOutstanding -= 1
+  sweepPublishedOrders()
+}
 
 const claimOutputPath = (file, reserved) => {
   const claim = reserved ?? reserveOutputClaim()
+  claim.file = file
   const chain = pathClaims.get(file) ?? []
   const insertAt = chain.findIndex(existing => existing.order > claim.order)
   pathClaims.set(
@@ -246,6 +265,7 @@ const claimOutputPath = (file, reserved) => {
       ? [...chain, claim]
       : [...chain.slice(0, insertAt), claim, ...chain.slice(insertAt)]
   )
+  finishReservation(claim)
   return claim
 }
 
@@ -257,23 +277,28 @@ const removeClaim = (file, claim) => {
   const kept = chain.slice(0, index).concat(chain.slice(index + 1))
   if (kept.length === 0) pathClaims.delete(file)
   else pathClaims.set(file, kept)
+  sweepPublishedOrders()
   return kept[kept.length - 1]
 }
 
 const stagedOutput = new Map()
 
 const releaseOutputPath = async (file, claim) => {
-  const pending = stagedOutput.get(claim)
-  const chain = pathClaims.get(file)
-  const index = chain === undefined ? -1 : chain.indexOf(claim)
-  if (index === -1) return
-  if (pending !== undefined && index !== chain.length - 1) return
-  if (pending !== undefined) return publishStaged(file, claim)
-  const kept = chain.slice(0, index).concat(chain.slice(index + 1))
-  if (kept.length === 0) pathClaims.delete(file)
-  else pathClaims.set(file, kept)
-  const next = kept[kept.length - 1]
-  if (next !== undefined && stagedOutput.has(next)) return publishStaged(file, next)
+  try {
+    const pending = stagedOutput.get(claim)
+    const chain = pathClaims.get(file)
+    const index = chain === undefined ? -1 : chain.indexOf(claim)
+    if (index === -1) return
+    if (pending !== undefined && index !== chain.length - 1) return
+    if (pending !== undefined) return publishStaged(file, claim)
+    const kept = chain.slice(0, index).concat(chain.slice(index + 1))
+    if (kept.length === 0) pathClaims.delete(file)
+    else pathClaims.set(file, kept)
+    const next = kept[kept.length - 1]
+    if (next !== undefined && stagedOutput.has(next)) return publishStaged(file, next)
+  } finally {
+    sweepPublishedOrders()
+  }
 }
 
 const dropOutputPath = (file, claim) => {
@@ -285,6 +310,7 @@ const dropOutputPath = (file, claim) => {
   const kept = chain.slice(index + 1)
   if (kept.length === 0) pathClaims.delete(file)
   else pathClaims.set(file, kept)
+  sweepPublishedOrders()
   return removed.flatMap(item => {
     const pending = stagedOutput.get(item)
     if (pending === undefined) return []
@@ -317,6 +343,8 @@ const claimState = (file, claim) => {
 }
 
 const outputPathClaimCount = () => pathClaims.size
+
+const publishedPathCount = () => publishedOrder.size
 
 const enqueuePath = (file, work) => {
   const previous = pathQueues.get(file) || Promise.resolve()
@@ -842,18 +870,26 @@ const createCapture = goto => {
     opts = {},
     inheritedClaim
   ) => {
-    const reserved = inheritedClaim === undefined && opts.path ? reserveOutputClaim() : null
-    const destination =
-      inheritedClaim === undefined && opts.path ? await resolveOutputPath(opts.path) : null
-    if (destination !== null) opts.path = destination
-    const claim =
-      inheritedClaim !== undefined
-        ? inheritedClaim
-        : destination
-          ? claimOutputPath(destination, reserved)
-          : null
-    const releaseClaim = inheritedClaim === undefined && claim !== null
+    const inherited = inheritedClaim != null
+    const reserved = !inherited && opts.path ? reserveOutputClaim() : null
+    let destination = null
+    try {
+      if (inherited) destination = inheritedClaim.publish ? inheritedClaim.file : null
+      else if (opts.path) destination = await resolveOutputPath(opts.path)
+    } catch (error) {
+      finishReservation(reserved)
+      throw error
+    }
+    if (!inherited && destination !== null) opts.path = destination
+    const claim = inherited
+      ? inheritedClaim
+      : destination
+        ? claimOutputPath(destination, reserved)
+        : null
+    if (reserved && claim === null) finishReservation(reserved)
+    const releaseClaim = !inherited && claim !== null
     let settled = false
+    let keptStage = false
     const run = captureWithNavigationRetry(
       async () => {
         if (expand) await pReflect(expandOverflow(page))
@@ -871,6 +907,7 @@ const createCapture = goto => {
             (Buffer.isBuffer(image) || ArrayBuffer.isView(image))
           ) {
             await publishOutput(destination, image, claim)
+            if (stagedOutput.has(claim)) keptStage = true
           }
           return image
         }
@@ -907,7 +944,7 @@ const createCapture = goto => {
     let publishError
     if (releaseClaim) {
       try {
-        if (settled && !paint) await unlinkStaged(dropOutputPath(destination, claim))
+        if (settled && !paint && !keptStage) await unlinkStaged(dropOutputPath(destination, claim))
         else await releaseOutputPath(destination, claim)
       } catch (error) {
         publishError = error
@@ -948,7 +985,13 @@ const createScreenshot = ({ goto, ...gotoOpts }) => {
     ) => {
       if (opts.quality !== undefined && !isLossy(opts)) opts.quality = undefined
       const reserved = opts.path ? reserveOutputClaim() : null
-      const destination = opts.path ? await resolveOutputPath(opts.path) : null
+      let destination = null
+      try {
+        if (opts.path) destination = await resolveOutputPath(opts.path)
+      } catch (error) {
+        finishReservation(reserved)
+        throw error
+      }
       const claim = destination ? claimOutputPath(destination, reserved) : null
 
       let outputScale
@@ -1040,6 +1083,9 @@ module.exports.releaseOutputPath = releaseOutputPath
 module.exports.resolveOutputPath = resolveOutputPath
 module.exports.publishOutput = publishOutput
 module.exports.outputPathClaimCount = outputPathClaimCount
+module.exports.publishedPathCount = publishedPathCount
+module.exports.reserveOutputClaim = reserveOutputClaim
+module.exports.finishReservation = finishReservation
 module.exports.createCapture = createCapture
 module.exports.isWhiteScreenshot = isWhiteScreenshot
 module.exports.SCREENSHOT_DEFAULT_OPTS = SCREENSHOT_DEFAULT_OPTS
