@@ -205,7 +205,6 @@ module.exports = (
   const HEADING_TAGS = /^H[1-4]$/
   const WORD_CHARACTER = /[\p{L}\p{N}]/gu
   const MIN_HEADLINE_CHARACTERS = 3
-  const MAX_DOT_SIZE = 1
   const CLIPS_OVERFLOW = /^(?:hidden|clip)$/
 
   const isSeeThrough = color => toHex(color) === null
@@ -802,10 +801,7 @@ module.exports = (
   const isScreenReaderBox = element => {
     const style = settledStyle(element)
     if (!FLOATING_POSITION.test(style.position)) return false
-    const { width, height } = element.getBoundingClientRect()
-    const isDot =
-      CLIPS_OVERFLOW.test(style.overflow) && width <= MAX_DOT_SIZE && height <= MAX_DOT_SIZE
-    return isDot || isPaintClippedAway(element, style)
+    return CLIPS_OVERFLOW.test(style.overflow) || isPaintClippedAway(element, style)
   }
 
   const isForScreenReaders = (node, heading) => {
