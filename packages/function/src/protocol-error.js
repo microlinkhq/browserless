@@ -16,6 +16,16 @@ const isLookalikeProtocolError = error => {
   )
 }
 
+const frameRejection = error => {
+  const protocolName = PUPPETEER_PROTOCOL_ERRORS.has(error?.name) ? error.name : ''
+  try {
+    const message = error instanceof Error ? error.message : String(error)
+    return new Error(`host-error:${protocolName}:${message}`)
+  } catch {
+    return error
+  }
+}
+
 const sendProtocolNames = host =>
   Object.fromEntries(
     Object.entries(host).map(([name, method]) => [
@@ -24,9 +34,7 @@ const sendProtocolNames = host =>
         try {
           return await method.apply(host, args)
         } catch (error) {
-          const protocolName = PUPPETEER_PROTOCOL_ERRORS.has(error?.name) ? error.name : ''
-          const message = error instanceof Error ? error.message : String(error)
-          throw new Error(`host-error:${protocolName}:${message}`)
+          throw frameRejection(error)
         }
       }
     ])

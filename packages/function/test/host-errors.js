@@ -128,6 +128,12 @@ test('a host page method that rejects with a string keeps it as the message', as
   t.is(result.value.message, 'boom')
 })
 
+test('a host rejection that has no string form keeps the bridge description', async t => {
+  const result = await run(READ, rejectWith(Object.create(null)))
+
+  t.is(result.value.message, 'the host failed with a value that cannot be described')
+})
+
 test('a rejection the bridge raises itself reaches the function as it is', async t => {
   const result = await run('({ page }) => page.content(1n)', async () => 'unused')
 
