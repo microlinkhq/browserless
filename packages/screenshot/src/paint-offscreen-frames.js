@@ -9,6 +9,28 @@ const timeSpan = require('./time-span')
 const MAX_PAINT_MS = 5000
 const MAX_FRAME_PAINT_MS = 1000
 const RESTORE_CALLS = 2
+const RASTER_PIXELS = 40000000
+
+const fullPageScale = (width, height, dpr) => {
+  const deviceWidth = Math.ceil(width * dpr)
+  const deviceHeight = Math.ceil(height * dpr)
+  if (deviceWidth * deviceHeight <= RASTER_PIXELS) return 1
+  const precision = 1 / Math.max(deviceWidth, deviceHeight)
+  let low = 0
+  let high = 1
+  while (high - low > precision) {
+    const scale = (low + high) / 2
+    const used = Math.ceil(deviceWidth * scale) * Math.ceil(deviceHeight * scale)
+    if (used <= RASTER_PIXELS) low = scale
+    else high = scale
+  }
+  return low
+}
+
+const deviceScaleFactor = page => {
+  if (typeof page.viewport !== 'function') return 1
+  return page.viewport()?.deviceScaleFactor || 1
+}
 
 // Chromium does not render the part of a cross-origin iframe that falls
 // outside the viewport, and a full page capture does not count as inside it.
@@ -210,10 +232,12 @@ const releaseClipSession = async (page, slot, budget = MAX_FRAME_PAINT_MS) => {
 }
 
 const captureClip = async (page, clip, omitBackground, slot, cleanupBudget) => {
+  const scale = fullPageScale(clip.width, clip.height, deviceScaleFactor(page))
+  const shot = scale === 1 ? clip : { ...clip, scale }
   if (typeof page.createCDPSession !== 'function') {
     return page.screenshot({
       captureBeyondViewport: true,
-      clip,
+      clip: shot,
       encoding: 'base64',
       omitBackground,
       type: 'png'
@@ -232,7 +256,7 @@ const captureClip = async (page, clip, omitBackground, slot, cleanupBudget) => {
     optimizeForSpeed: false,
     fromSurface: true,
     captureBeyondViewport: true,
-    clip: { x: clip.x, y: clip.y, width: clip.width, height: clip.height, scale: 1 }
+    clip: { x: clip.x, y: clip.y, width: clip.width, height: clip.height, scale }
   })
   return data
 }
@@ -301,7 +325,6 @@ const paintOffscreenFrames = async (page, { goto, timeout, omitBackground, clock
   const shots = []
   try {
     for (const element of elements) {
-      if (remaining() <= 0) break
       const frame = await paintFrame(page, element, {
         bounded,
         omitBackground,
@@ -351,11 +374,20 @@ const paintOffscreenFrames = async (page, { goto, timeout, omitBackground, clock
   }
 }
 
+const outputEdges = (clip, factor) => {
+  const left = Math.round(clip.x * factor)
+  const right = Math.round((clip.x + clip.width) * factor)
+  const top = Math.round(clip.y * factor)
+  const bottom = Math.round((clip.y + clip.height) * factor)
+  return { left, top, width: right - left, height: bottom - top }
+}
+
 const frameOverlay = async (frame, { dpr, scale, width, height }) => {
-  const rawLeft = Math.round(frame.clip.x * dpr * scale)
-  const rawTop = Math.round(frame.clip.y * dpr * scale)
-  const rawWidth = Math.max(1, Math.round(frame.clip.width * dpr * scale))
-  const rawHeight = Math.max(1, Math.round(frame.clip.height * dpr * scale))
+  const edges = outputEdges(frame.clip, dpr * scale)
+  const rawLeft = edges.left
+  const rawTop = edges.top
+  const rawWidth = edges.width
+  const rawHeight = edges.height
   const cropLeft = Math.max(0, -rawLeft)
   const cropTop = Math.max(0, -rawTop)
   const left = Math.max(0, rawLeft)
@@ -405,4 +437,5 @@ const placeSnapshots = async (shot, frames, { dpr, scale, quality }) => {
 
 module.exports = paintOffscreenFrames
 module.exports.findOffscreenFrames = findOffscreenFrames
+module.exports.fullPageScale = fullPageScale
 module.exports.placeSnapshots = placeSnapshots

@@ -6,7 +6,7 @@ const { default: test } = require('ava')
 const sharp = require('sharp')
 
 const paintOffscreenFrames = require('../src/paint-offscreen-frames')
-const { placeSnapshots } = paintOffscreenFrames
+const { fullPageScale, placeSnapshots } = paintOffscreenFrames
 
 const contentBox = { x: 10, y: 800, width: 100, height: 80 }
 
@@ -178,18 +178,97 @@ test('a frame that crosses the page edge is stamped on the visible part', async 
   t.deepEqual(scrolled, [0, 1, 2, 5, 6, 7, 8, 9])
 })
 
+test('a huge iframe is captured below the raster budget', async t => {
+  const shots = []
+  const box = { x: 0, y: 900, width: 5000, height: 20000 }
+  const { page, handles } = createPage({
+    frames: [0],
+    screenshot: async opts => {
+      shots.push(opts.clip)
+      return 'aW1n'
+    }
+  })
+  handles[0].asElement().evaluate = async fn => {
+    if (fn.name === 'readContentBox') return box
+    if (fn.name === 'scrollToFirstRow') return true
+    throw new Error(`unexpected evaluate ${fn.name}`)
+  }
+  page.viewport = () => ({ deviceScaleFactor: 2 })
+  const [frame] = await paintOffscreenFrames(page, {
+    goto: createGoto(),
+    timeout: 5000,
+    omitBackground: false
+  })
+  t.deepEqual(frame.clip, box)
+  const { scale } = shots[0]
+  t.true(scale < 1)
+  const pixels = Math.ceil(box.width * 2 * scale) * Math.ceil(box.height * 2 * scale)
+  t.true(pixels <= 40000000)
+  t.true(pixels > 39000000)
+})
+
+test('a stalled raster scale stays inside the pixel budget', t => {
+  const width = 1616
+  const height = 24791
+  const scale = fullPageScale(width, height, 1)
+  const pixels = Math.ceil(width * scale) * Math.ceil(height * scale)
+  t.true(scale < 1)
+  t.true(pixels <= 40000000)
+  t.true(pixels > 39000000)
+})
+
+test('a huge iframe on its own session stays inside the pixel budget', async t => {
+  const clips = []
+  const box = { x: 0, y: 900, width: 5000, height: 20000 }
+  const { page, handles } = createPage({
+    frames: [0],
+    screenshot: async () => {
+      t.fail('screenshot')
+    }
+  })
+  handles[0].asElement().evaluate = async fn => {
+    if (fn.name === 'readContentBox') return box
+    if (fn.name === 'scrollToFirstRow') return true
+    throw new Error(`unexpected evaluate ${fn.name}`)
+  }
+  page.viewport = () => ({ deviceScaleFactor: 2 })
+  page.createCDPSession = async () => ({
+    send: async (method, params) => {
+      if (method === 'Page.captureScreenshot') {
+        clips.push(params.clip)
+        return { data: 'aW1n' }
+      }
+    },
+    detach: async () => {}
+  })
+  const [frame] = await paintOffscreenFrames(page, {
+    goto: createGoto(),
+    timeout: 5000,
+    omitBackground: false
+  })
+  t.deepEqual(frame.clip, box)
+  const { scale } = clips[0]
+  t.true(scale < 1)
+  const pixels = Math.ceil(box.width * 2 * scale) * Math.ceil(box.height * 2 * scale)
+  t.true(pixels <= 40000000)
+  t.true(pixels > 39000000)
+})
+
 test('a paint stops once the time budget is spent', async t => {
   let shots = 0
   const { page, scrolls } = createPage({
     frames: [0, 1, 2],
     screenshot: async () => {
       shots += 1
-      const start = Date.now()
-      while (Date.now() - start < 40) Date.now()
       return 'aW1n'
     }
   })
-  await paintOffscreenFrames(page, { goto: createGoto(), timeout: 180, omitBackground: false })
+  await paintOffscreenFrames(page, {
+    goto: createGoto(),
+    timeout: 180,
+    omitBackground: false,
+    clock: () => () => shots >= 2 ? 1000 : 0
+  })
   t.is(shots, 2)
   t.deepEqual(scrolls, ['scrollToTop', 'nextPaint'])
 })
@@ -312,7 +391,12 @@ test('a frame list that times out is disposed and does not reject', async t => {
     },
     getProperties: () => new Promise(() => {})
   })
-  await paintOffscreenFrames(page, { goto: createGoto(), timeout: 30, omitBackground: false })
+  await paintOffscreenFrames(page, {
+    goto: createGoto(),
+    timeout: 30,
+    omitBackground: false,
+    clock: () => () => 0
+  })
   t.is(list.disposed, 1)
   t.deepEqual(scrolls, [])
 })
@@ -463,7 +547,12 @@ test('a frame list that arrives after discovery times out is disposed', async t 
     })
   }
   t.deepEqual(
-    await paintOffscreenFrames(page, { goto: createGoto(), timeout: 30, omitBackground: false }),
+    await paintOffscreenFrames(page, {
+      goto: createGoto(),
+      timeout: 30,
+      omitBackground: false,
+      clock: () => () => 0
+    }),
     []
   )
   t.is(list.disposed, 0)
@@ -491,7 +580,12 @@ test('property handles that arrive after discovery times out are disposed', asyn
         resolveProperties = resolve
       })
   })
-  await paintOffscreenFrames(page, { goto: createGoto(), timeout: 30, omitBackground: false })
+  await paintOffscreenFrames(page, {
+    goto: createGoto(),
+    timeout: 30,
+    omitBackground: false,
+    clock: () => () => 0
+  })
   t.is(handle.disposed, 0)
   resolveProperties(new Map([['0', handle]]))
   await Promise.resolve()
@@ -513,7 +607,12 @@ test('a frame list that never arrives resolves empty', async t => {
     })
   })
   t.deepEqual(
-    await paintOffscreenFrames(page, { goto: createGoto(), timeout: 30, omitBackground: false }),
+    await paintOffscreenFrames(page, {
+      goto: createGoto(),
+      timeout: 30,
+      omitBackground: false,
+      clock: () => () => 0
+    }),
     []
   )
 })
@@ -589,6 +688,21 @@ test('a refused frame is drawn inside the capture at its scaled box', async t =>
   t.deepEqual(await pixel(shrunk, 4, 2), [255, 255, 255])
   t.deepEqual(await pixel(shrunk, 2, 1), [255, 255, 255])
   t.deepEqual(await pixel(shrunk, 2, 4), [255, 255, 255])
+
+  const narrow = await placeSnapshots(
+    page,
+    [{ image: red, clip: { x: 1, y: 0, width: 3, height: 2 } }],
+    { dpr: 1, scale: 0.5 }
+  )
+  t.deepEqual(await pixel(narrow, 1, 0), [255, 0, 0])
+  t.deepEqual(await pixel(narrow, 2, 0), [255, 255, 255])
+
+  const collapsed = await placeSnapshots(
+    page,
+    [{ image: red, clip: { x: 0.1, y: 0, width: 0.2, height: 2 } }],
+    { dpr: 1, scale: 1 }
+  )
+  t.deepEqual(await pixel(collapsed, 0, 0), [255, 255, 255])
 })
 
 test('a composited lossy image keeps the asked quality', async t => {

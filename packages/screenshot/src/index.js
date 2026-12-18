@@ -17,7 +17,7 @@ const timeSpan = require('./time-span')
 const overlay = require('./overlay')
 const addressBarText = require('./overlay/address-bar-text')
 const paintOffscreenFrames = require('./paint-offscreen-frames')
-const { placeSnapshots } = paintOffscreenFrames
+const { fullPageScale, placeSnapshots } = paintOffscreenFrames
 const { assertWebpSide } = require('./webp-side')
 const {
   expandOverflow,
@@ -146,17 +146,6 @@ const isLossy = ({ type, path }) =>
   type !== undefined
     ? LOSSY_TYPES.has(type)
     : LOSSY_EXTENSIONS.has(extname(path ?? '').toLowerCase())
-
-// PNG of a ~150 megapixel full page encodes past the free-plan browser budget
-// (wuling.com/carDetail, 30k CSS px at 2x: ~9s locally, still open at 28s in
-// production). JPEG of that surface comes back empty from Chrome. Scale the
-// clip so the PNG stays within this many device pixels.
-const FULL_PAGE_PNG_PIXELS = 40000000
-
-const fullPageScale = (width, height, dpr) => {
-  const pixels = Math.ceil(width * dpr) * Math.ceil(height * dpr)
-  return Math.min(1, Math.sqrt(FULL_PAGE_PNG_PIXELS / pixels))
-}
 
 const isWebp = ({ type, path }) =>
   type !== undefined ? type === 'webp' : extname(path ?? '').toLowerCase() === '.webp'
