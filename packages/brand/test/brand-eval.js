@@ -347,6 +347,44 @@ test('a heading takes the larger text inside it', async t => {
   t.is(scale.h1?.size, 48)
 })
 
+test('clipped text over a gradient with one opaque stop is read', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      `<h1 style="font:64px Display;background:linear-gradient(transparent,#f00);${clipped};${unfilled}">One opaque stop</h1>`
+    )
+  )
+  t.is(scale.h1?.size, 64)
+})
+
+test('clipped text with no background image is not a heading', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(`<h1 style="font:64px Display;${clipped};${unfilled}">Nothing is painted here</h1>`)
+  )
+  t.is(scale.h1, null)
+})
+
+test('a later image layer repeats a single text clip', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      `<h1 style="font:64px Display;background-image:linear-gradient(transparent,transparent),linear-gradient(#f00,#00f);${clipped};${unfilled}">Second layer paints</h1>`
+    )
+  )
+  t.is(scale.h1?.size, 64)
+})
+
+test('text clipped to an image url is read', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      `<h1 style="font:64px Display;background-image:url(x.png);${clipped};${unfilled}">Painted by the image</h1>`
+    )
+  )
+  t.is(scale.h1?.size, 64)
+})
+
 test('a heading with no box is read from the ancestor that paints it', async t => {
   const { scale } = await readHtml(
     t,

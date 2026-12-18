@@ -212,7 +212,7 @@ module.exports = (
 
   const isSeeThroughImage = image => {
     const colors = maskColors(image)
-    return !image.includes('url(') && colors.length > 0 && colors.every(isSeeThrough)
+    return !image.includes('url(') && colors.every(isSeeThrough)
   }
 
   const backgroundLayers = value => {
@@ -236,9 +236,7 @@ module.exports = (
     const isTextLayer = index => clips[index % clips.length] === 'text'
     return (
       (isTextLayer(images.length - 1) && !isSeeThrough(backgroundColor)) ||
-      images.some(
-        (image, index) => isTextLayer(index) && image !== 'none' && !isSeeThroughImage(image)
-      )
+      images.some((image, index) => isTextLayer(index) && !isSeeThroughImage(image))
     )
   }
 
