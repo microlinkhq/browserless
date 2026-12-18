@@ -301,11 +301,11 @@ const { rules, cost, timing } = await profiling()
 ```
 
 Like `goal`, it does not throw for an extraction that fails, only when it is
-called wrong: no page, an empty instruction, an invalid option next to an
-instruction, or rules the built-in engine cannot run. Rules passed on their own
-to a custom engine are not checked here; rules passed with an instruction always
-are, since this package fills them in. `data` is whatever the rules engine
-returned.
+called wrong: no page, an empty instruction, an invalid `text`, `reasoning` or
+`timeout` next to an instruction, or rules the built-in engine cannot run. Rules
+passed on their own to a custom engine are not checked here; rules passed with
+an instruction always are, since this package fills them in. `data` is whatever
+the rules engine returned.
 `rules` are the rules that ran, so the ones a model wrote can be stored and
 passed to `page.extract(rules)` next time without a request. `cost` and
 `timing` have the same fields as for `goal`; with rules of your own they report
