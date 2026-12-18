@@ -35,6 +35,7 @@ jobs:
           git config --global user.name ${{ secrets.GIT_USERNAME }}
           pnpm run contributors
       - name: Push changes
+        continue-on-error: true
         run: |
           git push origin ${{ github.head_ref }}
 
@@ -149,6 +150,7 @@ jobs:
     concurrency:
       group: release-${{ github.ref }}
       cancel-in-progress: false
+      queue: max
     steps:
       - name: Checkout
         uses: actions/checkout@v7

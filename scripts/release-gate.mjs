@@ -4,21 +4,38 @@ import { appendFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 
 export const SKIPPED_TEST_PREFIXES = ['chore(release):', 'docs:', 'ci:']
-export const CONTRIBUTORS_SUBJECT = 'build: contributors'
+export const CONTRIBUTORS_MESSAGE = 'build: contributors'
+export const SKIP_WORKFLOW_MARKERS = [
+  '[skip ci]',
+  '[ci skip]',
+  '[no ci]',
+  '[skip actions]',
+  '[actions skip]'
+]
+const SKIP_CHECKS_TRAILER = /\n\n\n(?:[\w-]+:.*\n)*skip-checks: ?true$/
 
-const runSkipsTests = subject =>
-  subject === CONTRIBUTORS_SUBJECT ||
-  SKIPPED_TEST_PREFIXES.some(prefix => subject.startsWith(prefix))
+const runSkipsTests = message => {
+  const caseless = message.toLowerCase()
+  return (
+    caseless === CONTRIBUTORS_MESSAGE ||
+    SKIPPED_TEST_PREFIXES.some(prefix => caseless.startsWith(prefix)) ||
+    SKIP_WORKFLOW_MARKERS.some(marker => message.includes(marker)) ||
+    SKIP_CHECKS_TRAILER.test(message)
+  )
+}
 
-export const awaitingTests = subjects => subjects.filter(subject => !runSkipsTests(subject))
+export const awaitingTests = messages => messages.filter(message => !runSkipsTests(message))
 
-const newerSubjects = (testedSha, cwd) =>
-  execFileSync('git', ['log', '--format=%s', `${testedSha}..HEAD`], { cwd, encoding: 'utf8' })
-    .split('\n')
-    .filter(Boolean)
+const newerMessages = (testedSha, cwd) =>
+  execFileSync('git', ['log', '-z', '--format=%B', `${testedSha}..HEAD`], { cwd, encoding: 'utf8' })
+    .split('\0')
+    .slice(0, -1)
+    .map(message => message.trimEnd())
 
 export const releaseGate = (testedSha, cwd = process.cwd()) => {
-  const pending = awaitingTests(newerSubjects(testedSha, cwd))
+  const pending = awaitingTests(newerMessages(testedSha, cwd)).map(
+    message => message.split('\n')[0]
+  )
   return { release: pending.length === 0, pending }
 }
 
@@ -27,7 +44,7 @@ const main = ([testedSha]) => {
   const { release, pending } = releaseGate(testedSha)
   if (!release) {
     console.log(
-      `::notice::Not releasing ${testedSha}: ${pending.length} newer commit(s) on master are still to be tested, and the run of the newest releases them. Newest: ${pending[0]}`
+      `::notice::Not releasing ${testedSha}: ${pending.length} newer commit(s) on master were not tested by this run, so a later tested run releases them. Newest: ${pending[0]}`
     )
   }
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `release=${release}\n`)
