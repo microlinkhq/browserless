@@ -385,6 +385,26 @@ test('text clipped to an image url is read', async t => {
   t.is(scale.h1?.size, 64)
 })
 
+test('a comma inside an image url stays in that layer', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      `<h1 style="font:64px Display;background-image:url(&quot;x.png?a=1,b=2&quot;),image(rgb(255,0,0));background-clip:border-box,text;-webkit-background-clip:border-box,text;${unfilled}">Comma inside the url</h1>`
+    )
+  )
+  t.is(scale.h1?.size, 64)
+})
+
+test('a later equal-size text does not replace the heading', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      '<h1 style="font:48px Display">Alpha <span style="font:48px Other">Beta</span></h1>'
+    )
+  )
+  t.is(scale.h1?.font, 'Display')
+})
+
 test('a heading with no box is read from the ancestor that paints it', async t => {
   const { scale } = await readHtml(
     t,
