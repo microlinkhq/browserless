@@ -1298,3 +1298,14 @@ test('boxless text read before its section reveals is not counted again', async 
   )
   t.deepEqual(revealed.families, [])
 })
+
+test('the sliver of a masked text that pokes into view is not counted', async t => {
+  const { run } = await openDocument(
+    t,
+    `<div style="width:200px;overflow:hidden"><div style="white-space:nowrap;width:max-content;font:64px Helvetica,sans-serif;color:#111111">${'Long marquee words '.repeat(
+      200
+    )}</div></div>`
+  )
+  const { families } = await run(collect, OPTIONS)
+  t.deepEqual(families, [])
+})
