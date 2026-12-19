@@ -116,3 +116,13 @@ test('a failed teardown keeps the error the run threw', async t => {
   })
   t.is(await t.throwsAsync(run('https://example.com')), error)
 })
+
+test('overlapping runs each get their report without a retry', async t => {
+  const url = await servePage(t)
+  const runOnce = () =>
+    createLighthouse(() => getBrowserContext(t, { retry: 0 }))(url, {
+      onlyAudits: ['accessibility']
+    })
+  const reports = await Promise.all([runOnce(), runOnce(), runOnce()])
+  reports.forEach(report => t.deepEqual(report.configSettings.onlyAudits, ['accessibility']))
+})
