@@ -513,7 +513,7 @@ module.exports = (
     return escaped
   }
 
-  const isClippedAway = node => isPaintClippedAway(node, window.getComputedStyle(node))
+  const isClippedAway = node => isPaintClippedAway(node, settledStyle(node))
 
   const withoutLegacyClip = style => ({
     clipPath: style.clipPath,
@@ -543,7 +543,8 @@ module.exports = (
     SKIP_TAGS.has(node.tagName) ||
     node.parentElement?.namespaceURI === 'http://www.w3.org/2000/svg' ||
     hasNoBox(node) ||
-    isClippedAway(node)
+    isClippedAway(node) ||
+    settledStyle(node).contentVisibility === 'hidden'
 
   function * walk (root) {
     const clippers = []
@@ -551,7 +552,7 @@ module.exports = (
       if (isRevealedScope && isReadElsewhere(node)) {
         return window.NodeFilter.FILTER_REJECT
       }
-      if (isWipedAway(node)) {
+      if (isWipedAway(node) && isClippedAway(node)) {
         clippers.push(node)
         if (!isRevealedScope) recordWiped(node)
         return window.NodeFilter.FILTER_REJECT
@@ -800,7 +801,7 @@ module.exports = (
 
   const isScreenReaderBox = element => {
     const style = settledStyle(element)
-    if (isPaintClippedAway(element, style)) return true
+    if (isPaintClippedAway(element, style) || style.contentVisibility === 'hidden') return true
     if (!FLOATING_POSITION.test(style.position)) return false
     return isOverflowClipper(element)
   }
@@ -812,8 +813,46 @@ module.exports = (
     return false
   }
 
+  const clipHides = (node, style) =>
+    (unmaskedRoot === null || clipsThrough(node, unmaskedRoot)) && isPaintClippedAway(node, style)
+
+  const paintHiddenNow = element => {
+    for (let node = element; node; node = parentOf(node)) {
+      const style = window.getComputedStyle(node)
+      if (clipHides(node, style) || style.contentVisibility === 'hidden') return true
+    }
+    return false
+  }
+
+  const paintHiddenAtEnd = element => {
+    for (let node = element; node; node = parentOf(node)) {
+      const style = settledStyle(node)
+      if (clipHides(node, style) || style.contentVisibility === 'hidden') return true
+    }
+    return false
+  }
+
+  const textHasRects = (element, own) => {
+    const range = document.createRange()
+    const nodes = own ? ownTextNodes(element) : textNodesOf(element)
+    let scanned = 0
+    for (const node of nodes) {
+      if (++scanned > MAX_READABLE_TEXT_SCAN) return false
+      if (!node.nodeValue.trim()) continue
+      range.selectNodeContents(node)
+      if (range.getClientRects().length) return true
+    }
+    return false
+  }
+
+  const paintsHeadingText = (element, painted, own) => {
+    if (paintHiddenAtEnd(element)) return false
+    if (painted(element)) return true
+    return paintHiddenNow(element) && textHasRects(element, own)
+  }
+
   const hasShownHeadingText = heading => {
-    if (!hasPaintedText(heading)) return false
+    if (!paintsHeadingText(heading, hasPaintedText, false)) return false
     const range = document.createRange()
     let scanned = 0
     for (const node of textNodesOf(heading)) {
@@ -835,7 +874,13 @@ module.exports = (
 
   const readHeadingText = (element, textual) => {
     const words = wordCharacters(element)
-    if (!words || textual.visibility !== 'visible' || !hasPaintedOwnText(element)) return false
+    if (
+      !words ||
+      textual.visibility !== 'visible' ||
+      !paintsHeadingText(element, hasPaintedOwnText, true)
+    ) {
+      return false
+    }
     const size = px(textual.fontSize)
     const heading = headingOf(element)
     if (heading && claimsTag(heading) && !(textHeadings[heading.tagName]?.size >= size)) {
@@ -949,7 +994,7 @@ module.exports = (
       const masked = maskedPlace(element, rect)
       if (masked) {
         recordMasked(element, rect, masked)
-        continue
+        if (!(paintHiddenNow(element) && !paintHiddenAtEnd(element))) continue
       }
     }
     if (!isOnPage(rect)) continue

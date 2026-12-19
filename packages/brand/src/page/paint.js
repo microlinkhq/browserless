@@ -374,6 +374,8 @@ module.exports = function createPaint () {
     'backgroundColor',
     'backgroundImage',
     'backgroundClip',
+    'clip',
+    'contentVisibility',
     'color',
     'borderTopColor',
     'boxShadow',
