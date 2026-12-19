@@ -88,6 +88,29 @@ test.serial('a prebuilt full build is marked before the function runs', async t 
   t.true(optionsSeen[0])
 })
 
+test.serial('a prebuilt source that already matches the full build is not rebuilt', async t => {
+  const builds = []
+  const original = runFunction.buildTemplate
+  runFunction.buildTemplate = (code, options) => {
+    builds.push(code)
+    return original(code, options)
+  }
+  t.teardown(() => {
+    runFunction.buildTemplate = original
+  })
+
+  const source = original(SLOT, { usesPage: false, needsBrowser: false, fullBuild: true })
+  const isolatedFunction = program => async () => ({ isFulfilled: true, value: program })
+  await runFunction(isolatedFunction)({
+    url: 'https://example.com',
+    code: "() => require('lodash')",
+    usesPage: false,
+    source
+  })
+
+  t.deepEqual(builds, [])
+})
+
 test.serial('a direct run with no prebuilt source builds through buildTemplate', async t => {
   const builds = overrideBuildTemplate(t, "page.ping = async () => 'overridden'")
   const isolatedFunction = program => async () => ({ isFulfilled: true, value: program })

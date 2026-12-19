@@ -310,6 +310,63 @@ test('a wrapped method that returns nothing still returns it', async t => {
   )
 })
 
+test('overlapping page calls restore the stack limit', async t => {
+  t.is(
+    await runStub(
+      'async ({ page }) => { Error.stackTraceLimit = 0; await Promise.all([page.slow(), page.slow()]); return Error.stackTraceLimit }',
+      { slow: () => new Promise(resolve => setTimeout(resolve, 20)) }
+    ),
+    0
+  )
+})
+
+test('a returned object whose then is not a function stays an object', async t => {
+  t.deepEqual(
+    await runStub('async ({ page }) => (await page.box()).plain()', {
+      box () {
+        return Object.create({
+          plain () {
+            return { then: 1, ok: true }
+          }
+        })
+      }
+    }),
+    { then: 1, ok: true }
+  )
+})
+
+test('a page that is not an object is passed through without wrapping', async t => {
+  for (const page of ['1', 'null']) {
+    const source = template(`({ page }) => page === ${page}`, {
+      usesPage: true,
+      needsBrowser: false
+    }).replace('const page = {}', `const page = ${page}`)
+    const fn = new Function(`return (${source})`)()
+    t.true(await fn('https://example.com', undefined, {}))
+  }
+})
+
+test('a full build does not recompile the function when require is missing', async t => {
+  const source = template("() => { throw new Error('marked') }", {
+    usesPage: false,
+    fullBuild: true
+  })
+  const fn = new Function('require', `return (${source})`)(undefined)
+  const error = await t.throwsAsync(fn('https://example.com', undefined, {}))
+  t.false(error.stack.includes('eval at markUserFunction'))
+})
+
+test('a full build does not recompile a value that is not a function', async t => {
+  const source = template('({ toString () { return "() => 7" } })', {
+    usesPage: false,
+    fullBuild: true
+  })
+  const fn = new Function('require', `return (${source})`)(() => {})
+  await t.throwsAsync(fn('https://example.com', undefined, {}), {
+    message: 'markUserFunction(...) is not a function'
+  })
+})
+
 test('a synchronous throw from a wrapped method restores the stack limit', async t => {
   t.is(
     await runStub(
@@ -589,6 +646,7 @@ test('a builtin the shell builder does not keep needs a full build', t => {
   t.true(template.needsFullBuild('() => require(1)'))
   t.true(template.needsFullBuild('() => DEFINED', { define: { DEFINED: '1' } }))
   t.true(template.needsFullBuild('() => 1', { flag: Symbol('x') }))
+  t.true(template.needsFullBuild('() => 1', { plugin: function plugin () {} }))
   t.false(template.needsFullBuild('not valid !!!'))
 })
 
