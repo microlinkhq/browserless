@@ -654,7 +654,7 @@ module.exports = function createPaint () {
       .some(keyframe => METRIC_PROPERTIES.some(property => property in keyframe))
 
   const ancestorMetricAnimations = (element, pseudo) => {
-    if (pseudo || revealedScope) return []
+    if (revealedScope) return []
     const animations = []
     for (let node = parentOf(element); node; node = parentOf(node)) {
       animations.push(
@@ -689,7 +689,7 @@ module.exports = function createPaint () {
   const measureAtAnimationEnd = (element, measure) => {
     const holds = []
     try {
-      for (let node = element; node; node = revealedScope ? null : parentOf(node)) {
+      for (let node = element; node; node = parentOf(node)) {
         holdAnimationsAtEnd(node, null, holds)
       }
       return measure()
