@@ -861,8 +861,10 @@ module.exports = (
     for (const node of textNodesOf(heading)) {
       if (++scanned > MAX_READABLE_TEXT_SCAN) return false
       if (!isTextShown(node)) continue
+      const parent = flatParentOf(node)
+      if (paintHiddenAtEnd(parent)) continue
       range.selectNodeContents(node)
-      if (range.getClientRects().length && !isForScreenReaders(flatParentOf(node), heading)) {
+      if (range.getClientRects().length && !isForScreenReaders(parent, heading)) {
         return true
       }
     }

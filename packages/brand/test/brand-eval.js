@@ -755,6 +755,35 @@ test('text inside content visibility hidden is not the body', async t => {
   t.is(scale.body?.font, 'Body')
 })
 
+for (const [name, frames] of [
+  ['opacity', 'from{opacity:1}to{opacity:0}'],
+  ['visibility', 'from{visibility:visible}to{visibility:hidden}'],
+  ['collapsed visibility', 'from{visibility:visible}to{visibility:collapse}']
+]) {
+  test(`a heading whose child ${name} animation ends hidden is not a heading`, async t => {
+    const { scale } = await readHtml(
+      t,
+      headingPage(
+        '<h1 style="font:48px Display"><span style="display:inline-block;animation:hide 600s forwards">Acme Corporation</span></h1>',
+        `@keyframes hide{${frames}}`
+      )
+    )
+    t.is(scale.h1, null)
+  })
+}
+
+for (const overflow of ['hidden', 'clip']) {
+  test(`a label one pixel tall with overflow-y ${overflow} is not a heading`, async t => {
+    const { scale } = await readHtml(
+      t,
+      headingPage(
+        `<h1 style="font:48px Display;height:60px"><span style="display:inline-block;overflow-x:visible;overflow-y:${overflow};width:200px;height:1px">Acme Corporation</span></h1>`
+      )
+    )
+    t.is(scale.h1, null)
+  })
+}
+
 test('a heading label after 500 unshown text nodes is not read', async t => {
   const hidden = '<span style="visibility:hidden">x</span>'.repeat(500)
   const { scale } = await readHtml(
