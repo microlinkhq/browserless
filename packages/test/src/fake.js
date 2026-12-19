@@ -53,7 +53,8 @@ const PAGE_FUNCTION_DEFAULTS = {
   scrollDocument: () => undefined,
   scrollToTop: () => undefined,
   scrollViewportAndBack: () => undefined,
-  waitForDomStability: () => undefined
+  waitForDomStability: () => undefined,
+  writePrettyHtml: () => undefined
 }
 
 const COMPOSED_PAGE_FUNCTION = /\nreturn \((?:async )?function (\w+)/
@@ -116,7 +117,7 @@ const createPage = ({
 const createGoto = ({
   action = 1000,
   loadTimeout,
-  response = { headers: () => ({}) },
+  response = { headers: () => ({}), url: () => 'about:blank' },
   waitUntilAutoDelay = 0
 } = {}) => {
   const goto = async (page, { waitUntilAuto } = {}) => {

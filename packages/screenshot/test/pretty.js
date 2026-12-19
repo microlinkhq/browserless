@@ -1,10 +1,18 @@
 'use strict'
 
-const { getPage } = require('@browserless/test')
+const { getBrowserContext, getPage } = require('@browserless/test')
 
 const { default: test } = require('ava')
+const { readFileSync } = require('fs')
+const http = require('http')
+const vm = require('vm')
 
+const addressBarText = require('../src/overlay/address-bar-text')
+const createScreenshot = require('..')
+const getHtml = require('../src/pretty/html')
+const sharp = require('sharp')
 const pretty = require('../src/pretty')
+const { evaluateIsolated } = require('../src/evaluate-isolated')
 
 test('prettify `application/json`', async t => {
   const page = await getPage(t)
@@ -168,4 +176,425 @@ test('`animations: false` disables animations on the prettified page', async t =
 
 test('`animations: true` keeps animations on the prettified page', async t => {
   t.is(await prettyAnimationDuration(t, { animations: true }), '2s')
+})
+
+const SANDBOXED_RESPONSE_CSP = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+
+const DRACULA_BACKGROUND = 'rgb(40, 42, 54)'
+
+const servePrettyResponse = async (t, { body, contentType, csp }) => {
+  const server = http.createServer((req, res) => {
+    res.setHeader('content-type', contentType)
+    if (csp) res.setHeader('content-security-policy', csp)
+    res.end(body)
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.teardown(() => server.close())
+  return `http://127.0.0.1:${server.address().port}/`
+}
+
+const prettyPageState = page =>
+  page.evaluate(() => ({
+    background: window.getComputedStyle(document.querySelector('pre')).backgroundColor,
+    tokens: document.querySelectorAll('.token').length,
+    text: document.body.innerText
+  }))
+
+test('a response whose CSP forbids scripts still gets the theme background', async t => {
+  const page = await getPage(t)
+  const url = await servePrettyResponse(t, {
+    body: "import got from 'got'",
+    contentType: 'text/plain; charset=utf-8',
+    csp: SANDBOXED_RESPONSE_CSP
+  })
+  const response = await page.goto(url)
+
+  await pretty(page, response, { codeScheme: 'dracula' })
+
+  const { background, text } = await prettyPageState(page)
+  t.is(background, DRACULA_BACKGROUND)
+  t.false(text.includes('<!DOCTYPE'))
+})
+
+test('a JSON response is highlighted after navigation', async t => {
+  const page = await getPage(t)
+  const url = await servePrettyResponse(t, {
+    body: JSON.stringify({ hello: 'world' }),
+    contentType: 'application/json; charset=utf-8'
+  })
+  const response = await page.goto(url)
+
+  await pretty(page, response, { codeScheme: 'dracula' })
+
+  const { background, tokens, text } = await prettyPageState(page)
+  t.is(background, DRACULA_BACKGROUND)
+  t.true(tokens > 0)
+  t.false(text.includes('<!DOCTYPE'))
+  t.regex(text, /"hello": "world"/)
+  t.is(await page.evaluate(() => document.readyState), 'complete')
+})
+
+test('a JSON response whose CSP forbids scripts is still highlighted', async t => {
+  const page = await getPage(t)
+  const url = await servePrettyResponse(t, {
+    body: JSON.stringify({ hello: 'world' }),
+    contentType: 'application/json; charset=utf-8',
+    csp: SANDBOXED_RESPONSE_CSP
+  })
+  const response = await page.goto(url)
+
+  await pretty(page, response, { codeScheme: 'dracula' })
+
+  const { background, tokens, text } = await prettyPageState(page)
+  t.is(background, DRACULA_BACKGROUND)
+  t.true(tokens > 0)
+  t.false(text.includes('<!DOCTYPE'))
+})
+
+const HTTP_THEME_BACKGROUND = 'rgb(1, 2, 3)'
+const HTTP_THEME_DELAY_MS = 400
+const HTTP_THEME_WRITE_BUDGET_MS = 2000
+const HTTP_THEME_CSS = `pre[class*="language-"] { background: ${HTTP_THEME_BACKGROUND} !important; }`
+
+const serveHttpTheme = async (t, { delayMs = 0, status = 200, hang = false } = {}) => {
+  const server = http.createServer((req, res) => {
+    if (hang) return
+    const send = () => {
+      res.statusCode = status
+      res.setHeader('content-type', 'text/css')
+      res.setHeader('cache-control', 'max-age=3600')
+      res.end(status === 200 ? HTTP_THEME_CSS : 'missing')
+    }
+    if (delayMs > 0) setTimeout(send, delayMs)
+    else send()
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.teardown(() => {
+    server.closeAllConnections()
+    server.close()
+  })
+  return `http://127.0.0.1:${server.address().port}/theme.css`
+}
+
+test('an HTTP theme stylesheet is applied on a JSON navigation', async t => {
+  const page = await getPage(t)
+  const url = await servePrettyResponse(t, {
+    body: JSON.stringify({ hello: 'world' }),
+    contentType: 'application/json; charset=utf-8'
+  })
+  const themeUrl = await serveHttpTheme(t, { delayMs: HTTP_THEME_DELAY_MS })
+  const response = await page.goto(url)
+  const started = Date.now()
+
+  await pretty(page, response, { codeScheme: themeUrl })
+
+  t.true(Date.now() - started < HTTP_THEME_WRITE_BUDGET_MS)
+  const { background, tokens, text } = await prettyPageState(page)
+  t.is(background, HTTP_THEME_BACKGROUND)
+  t.true(tokens > 0)
+  t.false(text.includes('<!DOCTYPE'))
+})
+
+test('an already loaded theme stylesheet does not stall the pretty wait', async t => {
+  const page = await getPage(t)
+  const themeUrl = await serveHttpTheme(t)
+  await page.setContent(
+    `<!DOCTYPE html><html><head><link rel="stylesheet" href="${themeUrl}"></head><body></body></html>`
+  )
+  await page.waitForFunction(() => {
+    const link = document.querySelector('link[rel="stylesheet"]')
+    return Boolean(link && link.sheet)
+  })
+
+  let timer
+  try {
+    await Promise.race([
+      evaluateIsolated(page, pretty.waitForStylesheets),
+      new Promise((resolve, reject) => {
+        timer = setTimeout(
+          () => reject(new Error('stylesheet wait stalled')),
+          HTTP_THEME_WRITE_BUDGET_MS
+        )
+      })
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
+
+  t.true(await page.evaluate(() => Boolean(document.querySelector('link[rel="stylesheet"]').sheet)))
+})
+
+test('a missing HTTP theme stylesheet does not stall pretty', async t => {
+  const page = await getPage(t)
+  const url = await servePrettyResponse(t, {
+    body: JSON.stringify({ hello: 'world' }),
+    contentType: 'application/json; charset=utf-8'
+  })
+  const themeUrl = await serveHttpTheme(t, { status: 404 })
+  const response = await page.goto(url)
+
+  let timer
+  try {
+    await Promise.race([
+      pretty(page, response, { codeScheme: themeUrl }),
+      new Promise((resolve, reject) => {
+        timer = setTimeout(
+          () => reject(new Error('missing stylesheet stalled pretty')),
+          HTTP_THEME_WRITE_BUDGET_MS
+        )
+      })
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
+
+  const { tokens, text } = await prettyPageState(page)
+  t.true(tokens > 0)
+  t.false(text.includes('<!DOCTYPE'))
+  t.regex(text, /"hello": "world"/)
+})
+
+test('a hanging HTTP theme stylesheet does not stall pretty past timeout', async t => {
+  const page = await getPage(t)
+  const url = await servePrettyResponse(t, {
+    body: JSON.stringify({ hello: 'world' }),
+    contentType: 'application/json; charset=utf-8'
+  })
+  const themeUrl = await serveHttpTheme(t, { hang: true })
+  const response = await page.goto(url)
+
+  let timer
+  try {
+    await Promise.race([
+      pretty(page, response, { timeout: 400, codeScheme: themeUrl }),
+      new Promise((resolve, reject) => {
+        timer = setTimeout(
+          () => reject(new Error('hanging stylesheet stalled pretty')),
+          HTTP_THEME_WRITE_BUDGET_MS
+        )
+      })
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
+
+  const { tokens, text } = await prettyPageState(page)
+  t.true(tokens > 0)
+  t.false(text.includes('<!DOCTYPE'))
+})
+
+test('a hanging HTTP theme stylesheet does not stall pretty when timeout is omitted', async t => {
+  const page = await getPage(t)
+  const url = await servePrettyResponse(t, {
+    body: JSON.stringify({ hello: 'world' }),
+    contentType: 'application/json; charset=utf-8'
+  })
+  const themeUrl = await serveHttpTheme(t, { hang: true })
+  const response = await page.goto(url)
+  const started = Date.now()
+
+  await pretty(page, response, { codeScheme: themeUrl })
+
+  t.true(Date.now() - started < 35000)
+  const { tokens, text } = await prettyPageState(page)
+  t.true(tokens > 0)
+  t.false(text.includes('<!DOCTYPE'))
+})
+
+test('a hanging HTTP theme stylesheet returns when timeout is 0', async t => {
+  const page = await getPage(t)
+  const url = await servePrettyResponse(t, {
+    body: JSON.stringify({ hello: 'world' }),
+    contentType: 'application/json; charset=utf-8'
+  })
+  const themeUrl = await serveHttpTheme(t, { hang: true })
+  const response = await page.goto(url)
+
+  let timer
+  try {
+    await Promise.race([
+      pretty(page, response, { timeout: 0, codeScheme: themeUrl }),
+      new Promise((resolve, reject) => {
+        timer = setTimeout(
+          () => reject(new Error('timeout 0 stalled pretty')),
+          HTTP_THEME_WRITE_BUDGET_MS
+        )
+      })
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
+
+  const { tokens, text } = await prettyPageState(page)
+  t.true(tokens > 0)
+  t.false(text.includes('<!DOCTYPE'))
+})
+
+const PRETTY_PATH_RESPONSES = {
+  'text/xml': {},
+  'application/xml': {},
+  'TEXT/XML': {},
+  'image/svg+xml': {},
+  'application/xhtml+xml': {},
+  'application/json': {
+    csp: "require-trusted-types-for 'script'; trusted-types 'none'"
+  },
+  'application/ld+json': { csp: "default-src 'none'" }
+}
+
+for (const [contentType, { csp }] of Object.entries(PRETTY_PATH_RESPONSES)) {
+  test(`a \`${contentType}\` response ${csp ?? 'without CSP'} is prettified`, async t => {
+    const page = await getPage(t)
+    const url = await servePrettyResponse(t, { body: '{"hello":"world"}', contentType, csp })
+    const response = await page.goto(url)
+
+    await pretty(page, response, { codeScheme: 'dracula' })
+
+    const { background, tokens } = await prettyPageState(page)
+    t.is(background, DRACULA_BACKGROUND)
+    t.true(tokens > 0)
+  })
+}
+
+const PUBLIC_THEME_URL = 'https://theme.example.com/theme.css'
+
+test('an HTTP theme applies when the response CSP blocks external stylesheets', async t => {
+  const page = await getPage(t)
+  const url = await servePrettyResponse(t, {
+    body: '{"hello":"world"}',
+    contentType: 'application/json',
+    csp: SANDBOXED_RESPONSE_CSP
+  })
+  const response = await page.goto(url)
+  await page.setRequestInterception(true)
+  page.on('request', request =>
+    request.url() === PUBLIC_THEME_URL
+      ? request.respond({ contentType: 'text/css', body: HTTP_THEME_CSS })
+      : request.continue()
+  )
+
+  await pretty(page, response, { codeScheme: PUBLIC_THEME_URL })
+
+  t.is((await prettyPageState(page)).background, HTTP_THEME_BACKGROUND)
+})
+
+test('a response without CSP keeps its URL', async t => {
+  const page = await getPage(t)
+  const url = await servePrettyResponse(t, { body: '{}', contentType: 'application/json' })
+  const response = await page.goto(url)
+
+  await pretty(page, response, { codeScheme: 'dracula' })
+
+  t.is(page.url(), url)
+})
+
+test('markup inside a JSON value stays text', async t => {
+  const page = await getPage(t)
+  const url = await servePrettyResponse(t, {
+    body: JSON.stringify({ a: '</code></pre><img src=x>' }),
+    contentType: 'application/json'
+  })
+  const response = await page.goto(url)
+
+  await pretty(page, response, { codeScheme: 'dracula' })
+
+  t.is(await page.evaluate(() => document.querySelectorAll('img').length), 0)
+  t.true((await prettyPageState(page)).text.includes('</code></pre><img src=x>'))
+})
+
+const LARGE_JSON = Array.from({ length: 2000 }, (_, id) => ({ id, ok: true, tags: ['a', null] }))
+
+const codeOf = html => html.slice(html.indexOf('<code'), html.indexOf('</code>'))
+
+test('highlighting a large payload yields to the event loop without changing its tokens', async t => {
+  let ticks = 0
+  let pending = true
+  const tick = () => {
+    ticks++
+    if (pending) setImmediate(tick)
+  }
+  setImmediate(tick)
+
+  const html = await getHtml(LARGE_JSON, { contentType: 'json', theme: '' })
+  pending = false
+
+  t.true(ticks > 2)
+  const tokensOf = async items => {
+    const markup = await getHtml(items, { contentType: 'json', theme: '' })
+    return codeOf(markup).match(/class="token/g).length
+  }
+  const one = await tokensOf(LARGE_JSON.slice(0, 1))
+  const perItem = (await tokensOf(LARGE_JSON.slice(0, 2))) - one
+  t.is(codeOf(html).match(/class="token/g).length, one + perItem * (LARGE_JSON.length - 1))
+})
+
+test('the address bar names the response host when the page was rewritten', t => {
+  t.is(addressBarText(true, 'about:blank', 'https://www.example.com/a.json'), 'example.com')
+  t.is(addressBarText(true, 'https://other.com/', 'https://example.com/'), 'other.com')
+  t.is(addressBarText('custom', 'about:blank', 'https://example.com/'), 'custom')
+})
+
+test('user styles still reach the capture when the theme stylesheet hangs', async t => {
+  const url = await servePrettyResponse(t, { body: '{}', contentType: 'application/json' })
+  const themeUrl = await serveHttpTheme(t, { hang: true })
+  const browserless = await getBrowserContext(t)
+
+  const image = await browserless.withPage(
+    (page, goto) => async () =>
+      createScreenshot({ goto })(page)(url, {
+        codeScheme: themeUrl,
+        styles: ['html, body, pre { background: rgb(255, 0, 0) !important }']
+      })
+  )()
+
+  const { data } = await sharp(image).raw().toBuffer({ resolveWithObject: true })
+  t.deepEqual([...data.subarray(0, 3)], [255, 0, 0])
+})
+
+test('a document that is still parsing is replaced, not appended to', async t => {
+  const page = await getPage(t)
+  const server = http.createServer((req, res) => {
+    res.setHeader('content-type', 'text/html; charset=utf-8')
+    res.write(`unfinished response ${' '.repeat(64 * 1024)}`)
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.teardown(() => {
+    server.closeAllConnections()
+    server.close()
+  })
+  const navigation = page.goto(`http://127.0.0.1:${server.address().port}/`).catch(() => {})
+  t.teardown(() => navigation)
+  await page.waitForFunction(() => document.body?.innerText.includes('unfinished response'))
+  const response = {
+    headers: () => ({ 'content-type': 'text/plain' }),
+    text: async () => 'complete response'
+  }
+
+  await pretty(page, response, { codeScheme: 'dracula' })
+
+  const { background, text } = await prettyPageState(page)
+  t.is(background, DRACULA_BACKGROUND)
+  t.is(text.trim(), 'complete response')
+})
+
+test('chunked highlighting matches highlighting the whole payload', async t => {
+  const sandbox = { module: { exports: {} } }
+  vm.runInNewContext(readFileSync(require.resolve('../src/pretty/prism'), 'utf8'), sandbox)
+  const { highlight, languages } = sandbox.module.exports
+  const items = Array.from({ length: 1000 }, () => ({
+    'key /* open': 'a `template` /* comment',
+    values: [-1.5e9, null, true, {}]
+  }))
+
+  const code = codeOf(await getHtml(items, { contentType: 'json', theme: '' })).replace(
+    /^<code class="language-js">/,
+    ''
+  )
+  const plain = code
+    .replace(/<[^>]+>/g, '')
+    .replace(/&lt;/g, '<')
+    .replace(/&amp;/g, '&')
+
+  t.true(plain.split('\n').length > 2000)
+  t.is(code, highlight(plain, languages.js, 'js'))
 })

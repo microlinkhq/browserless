@@ -273,10 +273,16 @@ test('codeScheme prettifies a code response and leaves an html page alone', asyn
     const response =
       body === undefined
         ? undefined
-        : { headers: () => ({ 'content-type': contentType }), text: async () => body }
+        : {
+            headers: () => ({ 'content-type': contentType }),
+            text: async () => body,
+            url: () => 'https://example.com'
+          }
     const page = createPage({
-      setContent: async () => {
-        rendered += 1
+      pageFunctions: {
+        writePrettyHtml: () => {
+          rendered += 1
+        }
       }
     })
     await createScreenshot({ goto: createGoto({ response }) })(page)('https://example.com', {

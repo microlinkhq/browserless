@@ -7,4 +7,5 @@ const hostname = href => {
   return host && domainToUnicode(host).replace(/^www\./, '')
 }
 
-module.exports = (url, pageUrl) => (url === true ? hostname(pageUrl) : url)
+module.exports = (url, pageUrl, responseUrl) =>
+  url === true ? hostname((pageUrl === 'about:blank' && responseUrl) || pageUrl) : url

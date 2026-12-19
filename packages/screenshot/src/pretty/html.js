@@ -3,6 +3,10 @@
 'use strict'
 
 const mapValuesDeep = require('map-values-deep')
+const { readFileSync } = require('fs')
+const path = require('path')
+const vm = require('vm')
+const { setImmediate: yieldToEventLoop } = require('timers/promises')
 
 const resetCSS = `<style>
   * {
@@ -72,15 +76,39 @@ const compactText = payload => {
 const content = (payload, contentType) =>
   contentType === 'json' ? compactJSON(payload) : compactText(payload)
 
-const language = contentType => (contentType === 'json' ? 'language-js' : 'language-text')
+const grammarName = contentType => (contentType === 'json' ? 'js' : 'text')
+
+const HIGHLIGHT_CHUNK_LINES = 2000
+
+let prism
+
+const loadPrism = () => {
+  const sandbox = { module: { exports: {} } }
+  vm.runInNewContext(readFileSync(path.resolve(__dirname, 'prism.js'), 'utf8'), sandbox)
+  return sandbox.module.exports
+}
+
+const highlight = async (code, grammar) => {
+  prism = prism || loadPrism()
+  const lines = code.split('\n')
+  const chunks = []
+  for (let start = 0; start < lines.length; start += HIGHLIGHT_CHUNK_LINES) {
+    if (start > 0) await yieldToEventLoop()
+    const chunk = lines.slice(start, start + HIGHLIGHT_CHUNK_LINES).join('\n')
+    chunks.push(prism.highlight(chunk, prism.languages[grammar], grammar))
+  }
+  return chunks.join('\n')
+}
 
 const escapeHtml = str =>
   str.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
-module.exports = (payload, { contentType, prism, theme }) => {
-  const css = `${resetCSS}\n${theme}`
-  const lang = language(contentType)
-  const code = escapeHtml(content(payload, contentType))
+module.exports = async (payload, { contentType, theme }) => {
+  const themeIsLink = theme.startsWith('<link')
+  const css = themeIsLink ? resetCSS : `${resetCSS}\n${theme}`
+  const grammar = grammarName(contentType)
+  const lang = `language-${grammar}`
+  const code = await highlight(content(payload, contentType), grammar)
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -89,8 +117,9 @@ module.exports = (payload, { contentType, prism, theme }) => {
   ${css}
 </head>
 <body id="screenshot">
-  <pre><code class="${lang}">${code}</code></pre>
-  <script>${prism}</script>
+  <pre class="${lang}" tabindex="0"><code class="${lang}">${code}</code></pre>${
+    themeIsLink ? `\n  ${theme}` : ''
+  }
 </body>
 </html>`
 }

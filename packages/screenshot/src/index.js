@@ -718,7 +718,7 @@ const createPrepare = goto => {
 
     if (codeScheme && response) {
       tasks.push({
-        fn: () => waitForPrism(page, response, opts),
+        fn: () => waitForPrism(page, response, { ...opts, stylesheetTimeout: timeout / 2 }),
         debug: 'beforeScreenshot:waitForPrism'
       })
     }
@@ -1090,7 +1090,11 @@ const createScreenshot = ({ goto, ...gotoOpts }) => {
             ...overlayOpts,
             path: undefined,
             ...(overlayType !== undefined ? { type: overlayType } : {}),
-            url: addressBarText(overlayOpts.url, fromProbe ? prepared.screenshotUrl : outputUrl),
+            url: addressBarText(
+              overlayOpts.url,
+              fromProbe ? prepared.screenshotUrl : outputUrl,
+              prepared.response?.url()
+            ),
             scale: fromProbe ? prepared.screenshotScale : outputScale,
             resolveWithObject: destination !== null
           })
