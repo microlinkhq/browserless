@@ -85,6 +85,7 @@ module.exports = (
     animationsUnder,
     isSeekable,
     seekToEnd,
+    measureAtAnimationEnd,
     isClippedAway: isPaintClippedAway,
     removesPaint,
     isBoxless,
@@ -208,9 +209,75 @@ module.exports = (
 
   const isSeeThrough = color => toHex(color) === null
 
+  const MAX_CLIP_IMAGE_PIXELS = 1000000
+  const clipImagePaint = new Map()
+
+  const urlsIn = value => {
+    const urls = []
+    let index = 0
+    while ((index = value.indexOf('url(', index)) !== -1) {
+      let cursor = index + 4
+      while (value[cursor] === ' ') cursor++
+      const quote = value[cursor] === '"' || value[cursor] === "'" ? value[cursor++] : ''
+      let url = ''
+      if (quote) {
+        while (cursor < value.length && value[cursor] !== quote) {
+          if (value[cursor] === '\\') cursor++
+          url += value[cursor++] ?? ''
+        }
+      } else {
+        while (cursor < value.length && value[cursor] !== ')') url += value[cursor++]
+        url = url.trim()
+      }
+      if (url) urls.push(url)
+      index = cursor + 1
+    }
+    return urls
+  }
+
+  const clipImages = globalThis[`${candidatesKey}:clipImages`] ?? {}
+
+  const imagePaints = url => {
+    if (clipImagePaint.has(url)) return clipImagePaint.get(url)
+    if (url in clipImages) {
+      clipImagePaint.set(url, clipImages[url])
+      return clipImages[url]
+    }
+    const image = new window.Image()
+    image.src = url
+    let painted = true
+    if (image.complete) {
+      painted = image.naturalWidth > 0 && image.naturalHeight > 0
+      if (painted && image.naturalWidth * image.naturalHeight <= MAX_CLIP_IMAGE_PIXELS) {
+        const canvas = document.createElement('canvas')
+        canvas.width = image.naturalWidth
+        canvas.height = image.naturalHeight
+        const context = canvas.getContext('2d')
+        context.drawImage(image, 0, 0)
+        try {
+          const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data
+          painted = false
+          for (let offset = 3; offset < pixels.length; offset += 4) {
+            if (pixels[offset] !== 0) {
+              painted = true
+              break
+            }
+          }
+        } catch {
+          painted = true
+        }
+      }
+    }
+    clipImagePaint.set(url, painted)
+    return painted
+  }
+
   const isSeeThroughImage = image => {
-    const colors = maskColors(image)
-    return !image.includes('url(') && colors.every(isSeeThrough)
+    if (image.includes('url(')) {
+      const urls = urlsIn(image)
+      return urls.length > 0 && urls.every(url => !imagePaints(url))
+    }
+    return maskColors(image).every(isSeeThrough)
   }
 
   const backgroundLayers = value => {
@@ -270,14 +337,20 @@ module.exports = (
   const entries = map => [...map.entries()].sort(byWeightThenKey).slice(0, maxTallyEntries)
 
   const normalLineHeight = (element, style) => {
-    const [node] = ownTextNodes(element)
-    if (node) {
-      const range = document.createRange()
-      range.selectNodeContents(node)
-      const [line] = range.getClientRects()
-      if (line?.height > 0) return px(line.height)
+    const measure = () => {
+      const [node] = ownTextNodes(element)
+      if (node) {
+        const range = document.createRange()
+        range.selectNodeContents(node)
+        const [line] = range.getClientRects()
+        if (line?.height > 0) return px(line.height)
+      }
+      return px(parseFloat(style.fontSize) * FALLBACK_LINE_HEIGHT)
     }
-    return px(parseFloat(style.fontSize) * FALLBACK_LINE_HEIGHT)
+    if (px(style.fontSize) !== px(window.getComputedStyle(element).fontSize)) {
+      return measureAtAnimationEnd(element, measure)
+    }
+    return measure()
   }
 
   const capFamily = family => {
@@ -813,8 +886,41 @@ module.exports = (
     style.contentVisibility === 'hidden' ||
     (!isRevealedScope && parseFloat(style.opacity) < MIN_OPACITY)
 
-  const paintHidden = (element, styleOf) => {
+  const showsThroughHidden = (element, ancestor) => {
+    const { style } = ancestor
+    const previous = style.getPropertyValue('visibility')
+    const priority = style.getPropertyPriority('visibility')
+    style.setProperty('visibility', 'hidden', 'important')
+    try {
+      return window.getComputedStyle(element).visibility === 'visible'
+    } finally {
+      if (previous) style.setProperty('visibility', previous, priority)
+      else style.removeProperty('visibility')
+    }
+  }
+
+  const visibilityHidden = (element, styleOf) => {
     if (styleOf(element).visibility !== 'visible') return true
+    for (let ancestor = parentOf(element); ancestor; ancestor = parentOf(ancestor)) {
+      if (styleOf(ancestor).visibility === 'visible') continue
+      if (!showsThroughHidden(element, ancestor)) return true
+    }
+    return false
+  }
+
+  const settledOpacity = (element, styleOf) => {
+    let opacity = 1
+    for (let node = element; node; node = parentOf(node)) {
+      const style = styleOf(node)
+      if (isBoxless(style)) continue
+      opacity *= parseFloat(style.opacity) * filterOpacity(style.filter)
+    }
+    return opacity
+  }
+
+  const paintHidden = (element, styleOf) => {
+    if (visibilityHidden(element, styleOf)) return true
+    if (!isRevealedScope && settledOpacity(element, styleOf) < MIN_OPACITY) return true
     for (let node = element; node; node = parentOf(node)) {
       const style = styleOf(node)
       if (clipHides(node, style) || paintGone(style)) return true
@@ -852,6 +958,12 @@ module.exports = (
       if (!isTextShown(node)) continue
       const parent = flatParentOf(node)
       if (paintHiddenAtEnd(parent)) continue
+      if (
+        textPaint(textStyleOf(parent, settledStyle(parent))) === null &&
+        !paintsClippedText(parent)
+      ) {
+        continue
+      }
       range.selectNodeContents(node)
       if (range.getClientRects().length && !isForScreenReaders(parent, heading)) {
         return true

@@ -48,6 +48,8 @@ const headingPage = (heading, styles = '') =>
 
 const gradient = 'background:linear-gradient(90deg,#f00,#00f)'
 const clipped = '-webkit-background-clip:text;background-clip:text'
+const opaquePixel =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP4z8DwHwAFAAH/VscvDQAAAABJRU5ErkJggg=='
 const unfilled = '-webkit-text-fill-color:transparent'
 
 for (const [site, font, size] of [
@@ -264,6 +266,16 @@ test('a heading with no box inside a faded out container is not read', async t =
   t.is(scale.h1, null)
 })
 
+test('a heading with no box under faint ancestors is not read', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      '<div style="opacity:0.2"><div style="opacity:0.2"><h1 style="display:contents;font:48px Display">Acme Corporation</h1></div></div>'
+    )
+  )
+  t.is(scale.h1, null)
+})
+
 test('hidden text of a heading with no box is not read because a child of it shows', async t => {
   const { scale } = await readHtml(
     t,
@@ -412,20 +424,58 @@ test('text clipped to an image url is read', async t => {
   const { scale } = await readHtml(
     t,
     headingPage(
-      `<h1 style="font:64px Display;background-image:url(x.png);${clipped};${unfilled}">Painted by the image</h1>`
+      `<h1 style="font:64px Display;background-image:url(${opaquePixel});${clipped};${unfilled}">Painted by the image</h1>`
     )
   )
   t.is(scale.h1?.size, 64)
+})
+
+test('text clipped to a missing image is not read', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      `<h1 style="font:64px Display;background-image:url(x.png);${clipped};${unfilled}">Missing image</h1>`
+    )
+  )
+  t.is(scale.h1, null)
+})
+
+test('text clipped to a transparent image is not read', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      `<h1 id="clip" style="font:64px Display;${clipped};${unfilled}">Transparent image</h1><script>const canvas=document.createElement("canvas");canvas.width=8;canvas.height=8;document.getElementById("clip").style.backgroundImage="url("+canvas.toDataURL()+")"</script>`
+    )
+  )
+  t.is(scale.h1, null)
 })
 
 test('a comma inside an image url stays in that layer', async t => {
   const { scale } = await readHtml(
     t,
     headingPage(
-      `<h1 style="font:64px Display;background-image:url(&quot;x.png?a=1,b=2&quot;),image(rgb(255,0,0));background-clip:border-box,text;-webkit-background-clip:border-box,text;${unfilled}">Comma inside the url</h1>`
+      `<h1 style="font:64px Display;background-image:url(&quot;${opaquePixel}&quot;),image(rgb(255,0,0));background-clip:border-box,text;-webkit-background-clip:border-box,text;${unfilled}">Comma inside the url</h1>`
     )
   )
   t.is(scale.h1?.size, 64)
+})
+
+test('a heading whose only text paints nothing is not read', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      '<h1 style="font:48px Display;color:#111"><span style="-webkit-text-fill-color:transparent">Acme Corporation</span></h1>'
+    )
+  )
+  t.is(scale.h1, null)
+})
+
+test('a heading whose text is a link is read', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage('<h1 style="font:48px Display"><a href="/x">Acme Corporation</a></h1>')
+  )
+  t.is(scale.h1?.size, 48)
 })
 
 test('a later equal-size text does not replace the heading', async t => {
@@ -602,6 +652,17 @@ test('a heading whose visibility animation ends hidden is not a heading', async 
     t,
     headingPage(
       '<h1 style="font:48px Display;animation:hide 600s forwards">Acme Corporation</h1>',
+      '@keyframes hide{from{visibility:visible}to{visibility:hidden}}'
+    )
+  )
+  t.is(scale.h1, null)
+})
+
+test('a heading whose wrapper visibility animation ends hidden is not a heading', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      '<h1 style="font:48px Display"><span style="animation:hide 600s forwards"><span>Acme Corporation</span></span></h1>',
       '@keyframes hide{from{visibility:visible}to{visibility:hidden}}'
     )
   )
@@ -848,6 +909,38 @@ test('a heading whose letter spacing animation ends wider is read at that spacin
     )
   )
   t.is(scale.h1?.letterSpacing, 4)
+})
+
+test('a heading whose font animation ends in authored units is read in pixels', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      '<h1 style="font:16px Display;animation:grow 600s forwards">Acme Corporation</h1>',
+      '@keyframes grow{from{font-size:16px}to{font-size:3em;font-weight:bold;line-height:1.5;letter-spacing:0.1em}}'
+    )
+  )
+  t.is(scale.h1?.size, 48)
+  t.is(scale.h1?.weight, 700)
+  t.is(scale.h1?.lineHeight, 72)
+  t.is(scale.h1?.letterSpacing, 4.8)
+})
+
+test('a heading whose normal line height follows an animated font size', async t => {
+  const settled = await readHtml(
+    t,
+    headingPage(
+      '<h1 style="font-family:Display;font-size:48px;font-weight:400;line-height:normal">Acme Corporation</h1>'
+    )
+  )
+  const animated = await readHtml(
+    t,
+    headingPage(
+      '<h1 style="font-family:Display;font-size:16px;font-weight:400;line-height:normal;animation:grow 600s forwards">Acme Corporation</h1>',
+      '@keyframes grow{from{font-size:16px}to{font-size:48px}}'
+    )
+  )
+  t.is(animated.scale.h1?.size, 48)
+  t.is(animated.scale.h1?.lineHeight, settled.scale.h1?.lineHeight)
 })
 
 test('a heading whose text fill animation ends opaque is read', async t => {
