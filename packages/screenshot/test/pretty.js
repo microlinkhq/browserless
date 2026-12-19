@@ -175,26 +175,70 @@ const SANDBOXED_RESPONSE_CSP = "default-src 'none'; style-src 'unsafe-inline'; s
 
 const DRACULA_BACKGROUND = 'rgb(40, 42, 54)'
 
-const serveSandboxedText = async (t, body) => {
+const servePrettyResponse = async (t, { body, contentType, csp }) => {
   const server = http.createServer((req, res) => {
-    res.setHeader('content-type', 'text/plain; charset=utf-8')
-    res.setHeader('content-security-policy', SANDBOXED_RESPONSE_CSP)
+    res.setHeader('content-type', contentType)
+    if (csp) res.setHeader('content-security-policy', csp)
     res.end(body)
   })
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   t.teardown(() => server.close())
-  return `http://127.0.0.1:${server.address().port}/index.js`
+  return `http://127.0.0.1:${server.address().port}/`
 }
+
+const prettyPageState = page =>
+  page.evaluate(() => ({
+    background: window.getComputedStyle(document.querySelector('pre')).backgroundColor,
+    tokens: document.querySelectorAll('.token').length,
+    text: document.body.innerText
+  }))
 
 test('a response whose CSP forbids scripts still gets the theme background', async t => {
   const page = await getPage(t)
-  const url = await serveSandboxedText(t, "import got from 'got'")
+  const url = await servePrettyResponse(t, {
+    body: "import got from 'got'",
+    contentType: 'text/plain; charset=utf-8',
+    csp: SANDBOXED_RESPONSE_CSP
+  })
   const response = await page.goto(url)
 
   await pretty(page, response, { codeScheme: 'dracula' })
 
-  const background = await page.evaluate(
-    () => window.getComputedStyle(document.querySelector('pre')).backgroundColor
-  )
+  const { background, text } = await prettyPageState(page)
   t.is(background, DRACULA_BACKGROUND)
+  t.false(text.includes('<!DOCTYPE'))
+})
+
+test('a JSON response is highlighted after navigation', async t => {
+  const page = await getPage(t)
+  const url = await servePrettyResponse(t, {
+    body: JSON.stringify({ hello: 'world' }),
+    contentType: 'application/json; charset=utf-8'
+  })
+  const response = await page.goto(url)
+
+  await pretty(page, response, { codeScheme: 'dracula' })
+
+  const { background, tokens, text } = await prettyPageState(page)
+  t.is(background, DRACULA_BACKGROUND)
+  t.true(tokens > 0)
+  t.false(text.includes('<!DOCTYPE'))
+  t.regex(text, /"hello": "world"/)
+})
+
+test('a JSON response whose CSP forbids scripts is still highlighted', async t => {
+  const page = await getPage(t)
+  const url = await servePrettyResponse(t, {
+    body: JSON.stringify({ hello: 'world' }),
+    contentType: 'application/json; charset=utf-8',
+    csp: SANDBOXED_RESPONSE_CSP
+  })
+  const response = await page.goto(url)
+
+  await pretty(page, response, { codeScheme: 'dracula' })
+
+  const { background, tokens, text } = await prettyPageState(page)
+  t.is(background, DRACULA_BACKGROUND)
+  t.true(tokens > 0)
+  t.false(text.includes('<!DOCTYPE'))
 })

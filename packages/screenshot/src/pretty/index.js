@@ -5,6 +5,7 @@ const isHtmlContent = require('is-html-content')
 const mime = require('mime').default
 
 const timeSpan = require('../time-span')
+const { evaluateIsolated } = require('../evaluate-isolated')
 const getTheme = require('./theme')
 const getHtml = require('./html')
 
@@ -28,6 +29,21 @@ const JSONParse = input => {
   }
 }
 
+const writePrettyHtml = markup => {
+  document.open('text/html')
+  document.write(markup)
+  document.close()
+  return Promise.all(
+    [...document.querySelectorAll('link[rel="stylesheet"]')].map(link => {
+      if (link.sheet) return Promise.resolve()
+      return new Promise(resolve => {
+        link.addEventListener('load', resolve, { once: true })
+        link.addEventListener('error', resolve, { once: true })
+      })
+    })
+  )
+}
+
 module.exports = async (
   page,
   response,
@@ -49,7 +65,7 @@ module.exports = async (
   if (!PRETTY_CONTENT_TYPES.includes(contentType)) return
   const timePretty = timeSpan()
   const html = getHtml(content, { contentType, theme })
-  await page.setContent(html)
+  await evaluateIsolated(page, writePrettyHtml, html)
   await inject(page, { timeout, animations, modules, scripts, styles })
 
   debug('pretty', { duration: timePretty() })

@@ -106,7 +106,7 @@ module.exports = (payload, { contentType, theme }) => {
   ${css}
 </head>
 <body id="screenshot">
-  <pre class="${lang}"><code class="${lang}">${code}</code></pre>
+  <pre class="${lang}" tabindex="0"><code class="${lang}">${code}</code></pre>
 </body>
 </html>`
 }

@@ -53,7 +53,8 @@ const PAGE_FUNCTION_DEFAULTS = {
   scrollDocument: () => undefined,
   scrollToTop: () => undefined,
   scrollViewportAndBack: () => undefined,
-  waitForDomStability: () => undefined
+  waitForDomStability: () => undefined,
+  writePrettyHtml: () => undefined
 }
 
 const COMPOSED_PAGE_FUNCTION = /\nreturn \((?:async )?function (\w+)/
