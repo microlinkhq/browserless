@@ -361,6 +361,16 @@ test('a user error worded like a lost page after a dynamic require is the functi
   t.is(result.value.message, 'Session closed')
 })
 
+test('a page call restores the stack limit the function set', async t => {
+  const result = await browserlessFunction(
+    'async ({ page }) => { Error.stackTraceLimit = 0; await page.title(); return Error.stackTraceLimit }',
+    { getBrowserless: () => browserless, timeout: 120000 }
+  )(fileUrl)
+
+  t.true(result.isFulfilled)
+  t.is(result.value, 0)
+})
+
 test('an error whose stack is not a string is not treated as a function throw', t => {
   t.false(isThrownByFunction({ name: 'Error', message: 'Session closed', stack: 1 }))
   t.true(
