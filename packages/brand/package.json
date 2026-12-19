@@ -2,7 +2,7 @@
   "name": "@browserless/brand",
   "description": "Extract the design of any website: colors, typography, spacing, radius, shadows, breakpoints and components with hover and focus states.",
   "homepage": "https://browserless.js.org",
-  "version": "17.1.11",
+  "version": "17.1.12",
   "main": "src",
   "author": {
     "email": "hello@microlink.io",
