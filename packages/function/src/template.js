@@ -79,10 +79,20 @@ const parse = code => {
   return ast
 }
 
+let cachedSlot
+let cachedSlotAst
+const parseSlot = code => {
+  if (code === cachedSlot) return cachedSlotAst
+  const ast = acorn.parse(`(${code}\n)`, { ecmaVersion: 2023, sourceType: 'module' })
+  cachedSlot = code
+  cachedSlotAst = ast
+  return ast
+}
+
 const needsFullBuild = (code, esbuild) => {
   let ast
   try {
-    ast = acorn.parse(`(${code}\n)`, { ecmaVersion: 2023, sourceType: 'module' })
+    ast = parseSlot(code)
   } catch {
     return false
   }

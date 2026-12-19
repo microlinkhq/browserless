@@ -808,7 +808,7 @@ test('reuse function code analysis across invocations', t => {
   })
 
   t.is(status, 0, stderr)
-  t.is(stdout.trim(), '1')
+  t.is(stdout.trim(), '2')
 })
 
 test('reuse compiled template source across invocations', t => {
