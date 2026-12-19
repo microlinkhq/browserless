@@ -220,6 +220,31 @@ test.serial('a settled run stops listening to its page', async t => {
   t.is(page.listenerCount('close'), 0)
 })
 
+test.serial('a run that settles within the grace clears its timer', async t => {
+  const { setTimeout: realSetTimeout, clearTimeout: realClearTimeout } = global
+  const graceTimers = new Set()
+  t.teardown(() =>
+    Object.assign(global, { setTimeout: realSetTimeout, clearTimeout: realClearTimeout })
+  )
+  global.setTimeout = (fn, ms) => {
+    const timer = realSetTimeout(fn, ms)
+    if (ms === 5000) graceTimers.add(timer)
+    return timer
+  }
+  global.clearTimeout = timer => {
+    graceTimers.delete(timer)
+    realClearTimeout(timer)
+  }
+  const page = openPage()
+  const run = withScriptedLighthouse(t, async url => {
+    page.close()
+    return { lhr: url }
+  })
+  await run('first', page)
+  await new Promise(resolve => setImmediate(resolve))
+  t.is(graceTimers.size, 0)
+})
+
 test.serial('a failed run lets the next one start', async t => {
   const run = withScriptedLighthouse(t, async url => {
     if (url === 'first') throw new Error('boom')
