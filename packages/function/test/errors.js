@@ -259,6 +259,61 @@ test('a call-time esbuild plugin still leaves a user error as the function resul
   t.is(result.value.message, 'Session closed')
 })
 
+test('a lost keyboard call Puppeteer raised after the function cleared stack frames is still classified', async t => {
+  const error = await t.throwsAsync(
+    browserlessFunction(
+      'async ({ page }) => { Error.stackTraceLimit = 0; await page.close(); return page.keyboard.press("a") }',
+      { getBrowserless: () => browserless, retry: 0, timeout: 120000 }
+    )(fileUrl)
+  )
+
+  t.is(error.code, 'EBRWSRCONTEXTCONNRESET')
+})
+
+test('a lost mouse call Puppeteer raised after the function cleared stack frames is still classified', async t => {
+  const error = await t.throwsAsync(
+    browserlessFunction(
+      'async ({ page }) => { Error.stackTraceLimit = 0; await page.close(); return page.mouse.click(0, 0) }',
+      { getBrowserless: () => browserless, retry: 0, timeout: 120000 }
+    )(fileUrl)
+  )
+
+  t.is(error.code, 'EBRWSRCONTEXTCONNRESET')
+})
+
+test('a lost element handle Puppeteer raised after the function cleared stack frames is still classified', async t => {
+  const error = await t.throwsAsync(
+    browserlessFunction(
+      'async ({ page }) => { const element = await page.$("html"); Error.stackTraceLimit = 0; await page.close(); return element.click() }',
+      { getBrowserless: () => browserless, retry: 0, timeout: 120000 }
+    )(fileUrl)
+  )
+
+  t.is(error.code, 'EBRWSRCONTEXTCONNRESET')
+})
+
+test('a lost frame from frames Puppeteer raised after the function cleared stack frames is still classified', async t => {
+  const error = await t.throwsAsync(
+    browserlessFunction(
+      'async ({ page }) => { const frame = page.frames()[0]; Error.stackTraceLimit = 0; await page.close(); return frame.title() }',
+      { getBrowserless: () => browserless, retry: 0, timeout: 120000 }
+    )(fileUrl)
+  )
+
+  t.is(error.code, 'EBRWSRCONTEXTCONNRESET')
+})
+
+test('a lost frame Puppeteer raised after the function cleared stack frames is still classified', async t => {
+  const error = await t.throwsAsync(
+    browserlessFunction(
+      'async ({ page }) => { Error.stackTraceLimit = 0; await page.close(); return page.mainFrame().title() }',
+      { getBrowserless: () => browserless, retry: 0, timeout: 120000 }
+    )(fileUrl)
+  )
+
+  t.is(error.code, 'EBRWSRCONTEXTCONNRESET')
+})
+
 test('a lost page Puppeteer raised after the function cleared stack frames is still classified', async t => {
   const error = await t.throwsAsync(
     browserlessFunction(

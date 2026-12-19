@@ -345,30 +345,68 @@ const markUserFunctionSource = fullBuild => `
         }`
 
 const KEEP_PAGE_STACKS = `
+        const stackState = globalThis.__functionStack || (globalThis.__functionStack = { depth: 0, saved: 0 })
+        const enterStack = () => {
+          if (stackState.depth === 0) stackState.saved = Error.stackTraceLimit
+          if (Error.stackTraceLimit < 10) Error.stackTraceLimit = 10
+          stackState.depth++
+        }
+        const leaveStack = () => {
+          stackState.depth--
+          if (stackState.depth === 0) Error.stackTraceLimit = stackState.saved
+        }
+        const wrappedProtos = new WeakSet()
+        const wrapCall = (original, receiver) => function (...args) {
+          enterStack()
+          let result
+          try {
+            result = receiver ? original.apply(receiver, args) : original.apply(this, args)
+          } catch (error) {
+            leaveStack()
+            throw error
+          }
+          if (result && typeof result.then === 'function') {
+            result.finally(leaveStack).catch(() => {})
+            result.then(wrapValue, () => {}).catch(() => {})
+            return result
+          }
+          leaveStack()
+          wrapValue(result)
+          return result
+        }
+        const wrapPrototype = value => {
+          if (!value || typeof value !== 'object') return
+          let proto = Object.getPrototypeOf(value)
+          while (proto && proto !== Object.prototype && proto !== Array.prototype) {
+            if (!wrappedProtos.has(proto)) {
+              wrappedProtos.add(proto)
+              for (const key of Reflect.ownKeys(proto)) {
+                if (key === 'constructor' || key === 'then') continue
+                const desc = Object.getOwnPropertyDescriptor(proto, key)
+                if (!desc || typeof desc.value !== 'function') continue
+                if (!desc.writable && !desc.configurable) continue
+                Object.defineProperty(proto, key, { ...desc, value: wrapCall(desc.value) })
+              }
+            }
+            proto = Object.getPrototypeOf(proto)
+          }
+        }
+        const wrapValue = value => {
+          if (Array.isArray(value)) {
+            for (const item of value) wrapValue(item)
+            return
+          }
+          wrapPrototype(value)
+        }
         const stackedPage = page && typeof page === 'object'
           ? new Proxy(page, {
             get (target, prop) {
               const member = Reflect.get(target, prop, target)
-              if (typeof member !== 'function') return member
-              return function (...args) {
-                const limit = Error.stackTraceLimit
-                if (limit < 10) Error.stackTraceLimit = 10
-                let result
-                try {
-                  result = member.apply(target, args)
-                } catch (error) {
-                  Error.stackTraceLimit = limit
-                  throw error
-                }
-                if (result && typeof result.then === 'function') {
-                  result.finally(() => {
-                    Error.stackTraceLimit = limit
-                  }).catch(() => {})
-                  return result
-                }
-                Error.stackTraceLimit = limit
-                return result
+              if (typeof member !== 'function') {
+                wrapValue(member)
+                return member
               }
+              return wrapCall(member, target)
             }
           })
           : page`

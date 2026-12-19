@@ -470,6 +470,23 @@ test('a builtin the shell builder does not keep needs a full build', t => {
   t.false(template.needsFullBuild("() => require('node:fs')"))
 })
 
+test('full builds follow the shell builder for every Node builtin', t => {
+  const path = require('path')
+  const { builtinModules } = require('module')
+  const shells = require(path.join(
+    path.dirname(require.resolve('isolated-function')),
+    'compile/shells.js'
+  ))
+  const names = new Set(builtinModules)
+  for (const name of builtinModules) {
+    names.add(name.startsWith('node:') ? name.slice(5) : `node:${name}`)
+  }
+  for (const name of names) {
+    const code = `() => require(${JSON.stringify(name)})`
+    t.is(template.needsFullBuild(code), shells.needsFullBuild(code), name)
+  }
+})
+
 test('parse errors do not reuse a previous AST', t => {
   t.true(template.isUsingPage('({ page }) => page.title()'))
   t.throws(() => template.isUsingPage('not valid !!!'), { instanceOf: SyntaxError })
