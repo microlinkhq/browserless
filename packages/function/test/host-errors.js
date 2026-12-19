@@ -279,3 +279,12 @@ test('an error the function throws naming itself a ProtocolError is the function
   t.false(result.isFulfilled)
   t.is(result.value.name, 'ProtocolError')
 })
+
+test('a protocol-shaped object the function throws is the function result', async t => {
+  const result = await runWithoutPage(
+    "() => { throw { name: 'ProtocolError', message: 'Protocol error (a.b): c' } }"
+  )
+
+  t.false(result.isFulfilled)
+  t.is(result.value.message, 'Protocol error (a.b): c')
+})

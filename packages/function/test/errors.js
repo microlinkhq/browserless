@@ -89,7 +89,19 @@ const LOST_PAGE_MESSAGES = [
   'Session closed',
   'Connection closed',
   'frame was detached',
-  'Execution context was destroyed'
+  'Execution context was destroyed',
+  'Execution context is not available in detached frame',
+  'Attempted to use detached Frame',
+  'not attached to an active page',
+  'Cannot find context with specified id',
+  'waitForFunction failed: frame got detached',
+  'Waiting failed: frame detached',
+  'Protocol error (Target.createTarget): Failed to find browser context with id',
+  'Protocol error (Page.captureScreenshot): Target closed',
+  'Requesting main frame too early',
+  'Evaluation failed: nope',
+  'Cannot read properties of undefined',
+  'foo is not defined'
 ]
 
 for (const message of LOST_PAGE_MESSAGES) {
@@ -116,6 +128,95 @@ test('a user error worded like a lost page from a helper of the function is its 
 
   t.false(result.isFulfilled)
   t.is(result.value.message, 'Session closed')
+})
+
+test('a user error worded like a lost page thrown as a string is the function result', async t => {
+  const result = await browserlessFunction("() => { throw 'Session closed' }", {
+    getBrowserless: () => browserless,
+    retry: 2
+  })(fileUrl)
+
+  t.false(result.isFulfilled)
+  t.is(result.value.message, 'Non-error value: Session closed')
+})
+
+test('a user error worded like a lost page thrown as a plain object is the function result', async t => {
+  const result = await browserlessFunction("() => { throw { message: 'Session closed' } }", {
+    getBrowserless: () => browserless,
+    retry: 2
+  })(fileUrl)
+
+  t.false(result.isFulfilled)
+  t.is(result.value.message, 'Session closed')
+})
+
+test('a user error whose stack was removed is the function result', async t => {
+  const result = await browserlessFunction(
+    "() => { const error = new Error('Session closed'); delete error.stack; throw error }",
+    { getBrowserless: () => browserless, retry: 2 }
+  )(fileUrl)
+
+  t.false(result.isFulfilled)
+  t.is(result.value.message, 'Session closed')
+})
+
+test('a user error thrown with no stack frames is the function result', async t => {
+  const result = await browserlessFunction(
+    "() => { Error.stackTraceLimit = 0; throw new Error('Session closed') }",
+    { getBrowserless: () => browserless, retry: 2 }
+  )(fileUrl)
+
+  t.false(result.isFulfilled)
+  t.is(result.value.message, 'Session closed')
+})
+
+test('a user error worded like a lost page on a full build is the function result', async t => {
+  const result = await browserlessFunction(
+    "() => { require('lodash'); throw new Error('Session closed') }",
+    {
+      getBrowserless: () => browserless,
+      retry: 2,
+      vmOpts: { allow: { dependencies: ['lodash'] } }
+    }
+  )(fileUrl)
+
+  t.false(result.isFulfilled)
+  t.is(result.value.message, 'Session closed')
+})
+
+test('a user error worded like a lost page after a dynamic import is the function result', async t => {
+  const result = await browserlessFunction(
+    "async () => { await import('node:fs'); throw new Error('Session closed') }",
+    { getBrowserless: () => browserless, retry: 2 }
+  )(fileUrl)
+
+  t.false(result.isFulfilled)
+  t.is(result.value.message, 'Session closed')
+})
+
+test('a user error worded like a lost page when extendPage mentions the slot is the function result', async t => {
+  const result = await browserlessFunction(
+    "({ page }) => { page.slotMention(); throw new Error('Session closed') }",
+    {
+      getBrowserless: () => browserless,
+      retry: 2,
+      extendPage: { slotMention: () => '__ISOLATED_FUNCTION_SLOT__' }
+    }
+  )(fileUrl)
+
+  t.false(result.isFulfilled)
+  t.is(result.value.message, 'Session closed')
+})
+
+test('a lost page Puppeteer raised on a full build is still classified', async t => {
+  const error = await t.throwsAsync(
+    browserlessFunction(
+      "async ({ page }) => { await import('node:fs'); await page.close(); return page.title() }",
+      { getBrowserless: () => browserless, retry: 0, timeout: 120000 }
+    )(fileUrl)
+  )
+
+  t.is(error.code, 'EBRWSRCONTEXTCONNRESET')
 })
 
 test('a lost page Puppeteer raised and the function rethrew is still classified', async t => {

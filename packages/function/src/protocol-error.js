@@ -17,12 +17,18 @@ const isLookalikeProtocolError = error => {
 }
 
 const FUNCTION_CODE_FRAME = '(eval at '
+const HOST_REBUILT_STACK = 'serialize-error'
 
 const topFrameOf = stack => stack.split('\n').find(line => line.trimStart().startsWith('at '))
 
 const isThrownByFunction = error => {
-  const { stack } = Object(error.error ?? error)
-  return typeof stack === 'string' && !!topFrameOf(stack)?.includes(FUNCTION_CODE_FRAME)
+  const thrown = Object(error.error ?? error)
+  if (thrown.name === 'NonError') return true
+  const { stack } = thrown
+  if (typeof stack !== 'string') return false
+  const top = topFrameOf(stack)
+  if (!top) return true
+  return top.includes(FUNCTION_CODE_FRAME) || top.includes(HOST_REBUILT_STACK)
 }
 
 const INDESCRIBABLE = 'the host failed with a value that cannot be described'

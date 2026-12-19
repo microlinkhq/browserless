@@ -239,6 +239,19 @@ const exposedHost = (hostPage, extendPage) => {
   return Object.keys(host).length ? host : undefined
 }
 
+const MARK_USER_FUNCTION = `
+        const markUserFunction = fn => {
+          if (typeof require !== 'function' || typeof fn !== 'function') return fn
+          return new Function(
+            'exports',
+            'require',
+            'module',
+            '__filename',
+            '__dirname',
+            'return(' + fn.toString() + '\\n)'
+          ).call(exports, exports, require, module, __filename, __dirname)
+        }`
+
 const applyHostPage = (hostPage, extendPage) =>
   Object.keys(exposedHost(hostPage, extendPage) || {})
     .map(
@@ -338,13 +351,15 @@ const template = (code, usesPageOrOpts) => {
     .join('\n      ')
   const prelude = exposedHost(hostPage, extendPage)
     ? `${withResponse}
-    ;(${receiveProtocolNames})()`
-    : withResponse
+    ;(${receiveProtocolNames})()
+    ${MARK_USER_FUNCTION}`
+    : `${withResponse}
+    ${MARK_USER_FUNCTION}`
 
   if (!usesPage) {
     return `async (url, _, opts) => {
     ${prelude}
-    return (${code})(toInput({ response }))
+    return (markUserFunction(${code}))(toInput({ response }))
   }`
   }
 
@@ -353,7 +368,7 @@ const template = (code, usesPageOrOpts) => {
     ${prelude}
     const page = {}
     ${extensions}
-    return (${code})(toInput({ page, response }))
+    return (markUserFunction(${code}))(toInput({ page, response }))
   }`
   }
 
@@ -381,7 +396,7 @@ const template = (code, usesPageOrOpts) => {
           }
         }
         ${extensions}
-        return await (${code})(toInput({ page, response }))
+        return await (markUserFunction(${code}))(toInput({ page, response }))
       } finally {
         await timed('disconnect', () => browser.disconnect())
       }
