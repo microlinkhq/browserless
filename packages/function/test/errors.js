@@ -237,6 +237,39 @@ test('a lost page Puppeteer raised on a full build is still classified', async t
   t.is(error.code, 'EBRWSRCONTEXTCONNRESET')
 })
 
+test('a user error worded like a lost page after require of a builtin the shell does not keep is the function result', async t => {
+  const result = await browserlessFunction(
+    "() => { require('assert'); throw new Error('Session closed') }",
+    { getBrowserless: () => browserless, retry: 2 }
+  )(fileUrl)
+
+  t.false(result.isFulfilled)
+  t.is(result.value.message, 'Session closed')
+})
+
+test('a call-time esbuild plugin still leaves a user error as the function result', async t => {
+  const result = await browserlessFunction("() => { throw new Error('Session closed') }", {
+    getBrowserless: () => browserless,
+    retry: 2
+  })(fileUrl, {
+    vmOpts: { esbuild: { plugins: [{ name: 'probe', setup () {} }] } }
+  })
+
+  t.false(result.isFulfilled)
+  t.is(result.value.message, 'Session closed')
+})
+
+test('a lost page Puppeteer raised after the function cleared stack frames is still classified', async t => {
+  const error = await t.throwsAsync(
+    browserlessFunction(
+      'async ({ page }) => { Error.stackTraceLimit = 0; await page.close(); return page.title() }',
+      { getBrowserless: () => browserless, retry: 0, timeout: 120000 }
+    )(fileUrl)
+  )
+
+  t.is(error.code, 'EBRWSRCONTEXTCONNRESET')
+})
+
 test('a lost page Puppeteer raised and the function rethrew is still classified', async t => {
   const error = await t.throwsAsync(
     browserlessFunction(

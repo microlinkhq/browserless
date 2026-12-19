@@ -201,7 +201,7 @@ test('stub-page template passes url to the user function', async t => {
     needsBrowser: false,
     extendPage: { html: '<p>hi</p>' }
   })
-  t.true(source.includes('toInput({ page, response })'))
+  t.true(source.includes('toInput({ page: stackedPage, response })'))
   t.false(source.includes('puppeteer'))
   const fn = new Function(`return (${source})`)()
   t.deepEqual(
@@ -462,6 +462,12 @@ test('reuse page usage analysis to avoid parsing code twice', t => {
 
   t.is(status, 0, stderr)
   t.is(stdout.trim(), '1')
+})
+
+test('a builtin the shell builder does not keep needs a full build', t => {
+  t.true(template.needsFullBuild("() => require('assert')"))
+  t.false(template.needsFullBuild("() => require('fs')"))
+  t.false(template.needsFullBuild("() => require('node:fs')"))
 })
 
 test('parse errors do not reuse a previous AST', t => {

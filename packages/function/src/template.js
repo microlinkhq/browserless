@@ -3,6 +3,71 @@
 const { receiveProtocolNames } = require('./protocol-error')
 const walk = require('acorn-walk')
 const acorn = require('acorn')
+const { builtinModules } = require('node:module')
+
+const SHELL_BUILTINS = [
+  'crypto',
+  'dgram',
+  'diagnostics_channel',
+  'dns',
+  'dns/promises',
+  'domain',
+  'events',
+  'fs',
+  'fs/promises',
+  'http',
+  'http2',
+  'https',
+  'inspector',
+  'inspector/promises',
+  'module',
+  'net',
+  'os',
+  'path',
+  'path/posix',
+  'path/win32',
+  'perf_hooks',
+  'process',
+  'punycode',
+  'querystring',
+  'readline',
+  'readline/promises',
+  'repl',
+  'stream',
+  'stream/consumers',
+  'stream/promises',
+  'stream/web',
+  'string_decoder',
+  'timers',
+  'timers/promises',
+  'tls',
+  'trace_events',
+  'tty',
+  'url',
+  'util',
+  'util/types',
+  'v8',
+  'vm',
+  'wasi',
+  'worker_threads',
+  'zlib'
+]
+
+const BARE_BUILTINS = new Set(builtinModules.filter(name => !name.startsWith('node:')))
+
+const NODE_PROTOCOL_ONLY = new Set([
+  'ffi',
+  ...builtinModules
+    .filter(name => name.startsWith('node:'))
+    .map(name => name.slice('node:'.length))
+    .filter(name => !BARE_BUILTINS.has(name))
+])
+
+const isShellBuiltin = moduleName => {
+  const bare = moduleName.startsWith('node:') ? moduleName.slice('node:'.length) : moduleName
+  if (moduleName.startsWith('node:') && NODE_PROTOCOL_ONLY.has(bare)) return true
+  return SHELL_BUILTINS.includes(bare)
+}
 
 let cachedCode
 let cachedAst
@@ -33,7 +98,7 @@ const needsFullBuild = (code, esbuild) => {
       if (node.callee.type !== 'Identifier' || node.callee.name !== 'require') return
       const [specifier] = node.arguments
       const isLiteral = specifier?.type === 'Literal' && typeof specifier.value === 'string'
-      if (!isLiteral || !require('node:module').isBuiltin(specifier.value)) needed = true
+      if (!isLiteral || !isShellBuiltin(specifier.value)) needed = true
     }
   })
   const defined = Object.keys(esbuild?.define ?? {})
@@ -279,6 +344,35 @@ const markUserFunctionSource = fullBuild => `
           return eval('(' + fn.toString() + '\\n)')
         }`
 
+const KEEP_PAGE_STACKS = `
+        const stackedPage = page && typeof page === 'object'
+          ? new Proxy(page, {
+            get (target, prop) {
+              const member = Reflect.get(target, prop, target)
+              if (typeof member !== 'function') return member
+              return function (...args) {
+                const limit = Error.stackTraceLimit
+                if (limit < 10) Error.stackTraceLimit = 10
+                let result
+                try {
+                  result = member.apply(target, args)
+                } catch (error) {
+                  Error.stackTraceLimit = limit
+                  throw error
+                }
+                if (result && typeof result.then === 'function') {
+                  result.finally(() => {
+                    Error.stackTraceLimit = limit
+                  }).catch(() => {})
+                  return result
+                }
+                Error.stackTraceLimit = limit
+                return result
+              }
+            }
+          })
+          : page`
+
 const applyHostPage = (hostPage, extendPage) =>
   Object.keys(exposedHost(hostPage, extendPage) || {})
     .map(
@@ -398,7 +492,8 @@ const template = (code, usesPageOrOpts) => {
     ${prelude}
     const page = {}
     ${extensions}
-    return (markUserFunction(${code}))(toInput({ page, response }))
+    ${KEEP_PAGE_STACKS}
+    return (markUserFunction(${code}))(toInput({ page: stackedPage, response }))
   }`
   }
 
@@ -426,7 +521,8 @@ const template = (code, usesPageOrOpts) => {
           }
         }
         ${extensions}
-        return await (markUserFunction(${code}))(toInput({ page, response }))
+        ${KEEP_PAGE_STACKS}
+        return await (markUserFunction(${code}))(toInput({ page: stackedPage, response }))
       } finally {
         await timed('disconnect', () => browser.disconnect())
       }

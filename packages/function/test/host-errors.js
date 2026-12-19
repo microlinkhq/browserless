@@ -280,6 +280,19 @@ test('an error the function throws naming itself a ProtocolError is the function
   t.is(result.value.name, 'ProtocolError')
 })
 
+test('a host protocol error stays classified after the function clears stack frames', async t => {
+  const error = await t.throwsAsync(
+    run(
+      '({ page }) => { Error.stackTraceLimit = 0; return page.content() }',
+      rejectWith(
+        Object.assign(new Error('Protocol error (Page.navigate): boom'), { name: 'ProtocolError' })
+      )
+    )
+  )
+
+  t.is(error.code, 'EPROTOCOL')
+})
+
 test('a protocol-shaped object the function throws is the function result', async t => {
   const result = await runWithoutPage(
     "() => { throw { name: 'ProtocolError', message: 'Protocol error (a.b): c' } }"
