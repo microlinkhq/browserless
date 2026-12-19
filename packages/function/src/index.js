@@ -215,7 +215,11 @@ module.exports = ({ tmpdir } = {}) => {
         const result = await runFunction(
           await buildRunOpts({ page, device, response, url, call, strictTarget: true })
         )
-        if (!result.isFulfilled && isPageNotFound(ensureError(result.value))) {
+        if (
+          !result.isFulfilled &&
+          isPageNotFound(ensureError(result.value)) &&
+          !isThrownByFunction(result.value)
+        ) {
           throw new Error(template.PAGE_NOT_FOUND)
         }
         return settle(result)

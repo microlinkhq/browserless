@@ -82,7 +82,7 @@ const parse = code => {
 const needsFullBuild = (code, esbuild) => {
   let ast
   try {
-    ast = parse(code)
+    ast = acorn.parse(`(${code}\n)`, { ecmaVersion: 2023, sourceType: 'module' })
   } catch {
     return false
   }
@@ -348,13 +348,19 @@ const markUserFunctionSource = fullBuild => `
 const KEEP_PAGE_STACKS = `
         const stackState = globalThis.__functionStack || (globalThis.__functionStack = { depth: 0, saved: 0 })
         const enterStack = () => {
-          if (stackState.depth === 0) stackState.saved = Error.stackTraceLimit
-          if (Error.stackTraceLimit < 10) Error.stackTraceLimit = 10
+          if (stackState.depth === 0) {
+            stackState.saved = Error.stackTraceLimit
+            stackState.raised = stackState.saved < 10 ? 10 : stackState.saved
+            Error.stackTraceLimit = stackState.raised
+          }
           stackState.depth++
         }
         const leaveStack = () => {
           stackState.depth--
-          if (stackState.depth === 0) Error.stackTraceLimit = stackState.saved
+          if (stackState.depth === 0) {
+            const current = Error.stackTraceLimit
+            Error.stackTraceLimit = current === stackState.raised ? stackState.saved : current
+          }
         }
         const wrappedProtos = new WeakSet()
         const wrapCall = (original, receiver) => function (...args) {
@@ -369,8 +375,16 @@ const KEEP_PAGE_STACKS = `
           if (result && typeof result.then === 'function') {
             const settled = Promise.resolve(result)
             settled.finally(leaveStack).catch(() => {})
-            settled.then(wrapValue, () => {}).catch(() => {})
-            return result
+            if (result instanceof Promise) {
+              settled.then(wrapValue, () => {}).catch(() => {})
+              return result
+            }
+            const tracked = settled.then(value => {
+              wrapValue(value)
+              return value
+            })
+            tracked.catch(() => {})
+            return tracked
           }
           leaveStack()
           wrapValue(result)

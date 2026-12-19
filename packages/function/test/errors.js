@@ -121,6 +121,29 @@ for (const message of LOST_PAGE_MESSAGES) {
   })
 }
 
+test('a user error worded like a missing supplied page is the function result, run once', async t => {
+  const { attempts, getPage } = await handOver(t)
+
+  const result = await browserlessFunction(
+    'async ({ page }) => { await page.title(); throw new Error("Could not resolve the supplied page") }',
+    { getPage, retry: 2, timeout: 120000 }
+  )(fileUrl)
+
+  t.is(attempts(), 1)
+  t.false(result.isFulfilled)
+  t.is(result.value.message, 'Could not resolve the supplied page')
+})
+
+test('an unnamed function expression that needs a full build keeps its own throw', async t => {
+  const result = await browserlessFunction(
+    'async function () { require("lodash"); throw new Error("Session closed") }',
+    { getBrowserless: () => browserless, retry: 2, usesPage: false }
+  )('https://example.com')
+
+  t.false(result.isFulfilled)
+  t.is(result.value.message, 'Session closed')
+})
+
 test('a user error worded like a lost page from a helper of the function is its result', async t => {
   const result = await browserlessFunction(
     "() => { const fail = () => { throw new Error('Session closed') }; fail() }",

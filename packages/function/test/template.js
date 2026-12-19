@@ -342,6 +342,38 @@ test('a thenable without finally still resolves and restores the stack limit', a
   )
 })
 
+test('a returned thenable is assimilated once', async t => {
+  t.is(
+    await runStub('async ({ page }) => (await page.box()).later()', {
+      box () {
+        return Object.create({
+          later () {
+            let calls = 0
+            return {
+              then (resolve, reject) {
+                calls++
+                if (calls === 1) resolve(calls)
+                else reject(new Error('second then'))
+              }
+            }
+          }
+        })
+      }
+    }),
+    1
+  )
+})
+
+test('a stack limit set while a page call is pending is kept', async t => {
+  t.is(
+    await runStub(
+      'async ({ page }) => { const pending = page.slow(); Error.stackTraceLimit = 0; await pending; return Error.stackTraceLimit }',
+      { slow: () => new Promise(resolve => setTimeout(resolve, 20)) }
+    ),
+    0
+  )
+})
+
 test('a returned object whose then is not a function stays an object', async t => {
   t.deepEqual(
     await runStub(
@@ -676,6 +708,10 @@ test('a builtin the shell builder does not keep needs a full build', t => {
   circular.self = circular
   t.true(template.needsFullBuild('() => 1', circular))
   t.false(template.needsFullBuild('not valid !!!'))
+  t.true(template.needsFullBuild('async function () { require("lodash") }'))
+  t.true(template.needsFullBuild('function () { require("lodash") }'))
+  t.true(template.needsFullBuild('function* () { require("lodash") }'))
+  t.true(template.needsFullBuild('class { m () { require("lodash") } }'))
 })
 
 test('full builds follow the shell builder for every Node builtin', t => {
