@@ -3,7 +3,7 @@
 module.exports = function createClipText ({ toHex, maskColors, imagePaints } = {}) {
   const MAX_CLIP_IMAGE_PIXELS = 1000000
 
-  const CSS_URL = /url\("((?:[^"\\]|\\.)*)"\)/g
+  const CSS_URL = /url\("([^"\\]*(?:\\.[^"\\]*)*)"\)/g
   const CSS_ESCAPE = /\\(?:([\da-f]{1,6}) ?|(.))/gi
   const unescapeCss = (_, hex, character) =>
     hex ? String.fromCodePoint(parseInt(hex, 16)) : character

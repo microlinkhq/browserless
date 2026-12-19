@@ -23,3 +23,8 @@ test('a hex escape becomes its character', t => {
 test('an empty url is kept so that it can be judged', t => {
   t.deepEqual(urlsIn('url("")'), [''])
 })
+
+test('a url of many megabytes is read', t => {
+  const url = `data:image/png;base64,${'A'.repeat(8 * 1024 * 1024)}`
+  t.deepEqual(urlsIn(`url("${url}")`), [url])
+})

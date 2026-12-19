@@ -1201,6 +1201,10 @@ for (const [name, markup] of [
   [
     'its shadow tree',
     `<div style="animation:leave 600s forwards"><template shadowrootmode="open">${hiddenFace}</template></div>`
+  ],
+  [
+    'the text slotted into it',
+    `<div><template shadowrootmode="open"><style>${leaves}</style><div style="animation:leave 600s forwards"><slot></slot></div></template>${hiddenFace}</div>`
   ]
 ]) {
   test(`a box whose content visibility ends hidden gives the body nothing from ${name}`, async t => {

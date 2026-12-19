@@ -538,12 +538,19 @@ module.exports = (
     )
   }
 
+  const hidesContent = element => settledStyle(element).contentVisibility === 'hidden'
+
+  const isInHiddenContent = node =>
+    node.assignedSlot
+      ? closestAcrossRoots(node.assignedSlot, hidesContent) !== null
+      : hidesContent(node.parentElement ?? parentOf(node))
+
   const isSkipped = node =>
     SKIP_TAGS.has(node.tagName) ||
     node.parentElement?.namespaceURI === 'http://www.w3.org/2000/svg' ||
     hasNoBox(node) ||
     isClippedAway(node) ||
-    settledStyle(node.parentElement ?? parentOf(node)).contentVisibility === 'hidden'
+    isInHiddenContent(node)
 
   function * walk (root) {
     const clippers = []
