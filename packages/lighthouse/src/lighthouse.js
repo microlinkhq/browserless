@@ -7,8 +7,9 @@ const lighthouse = require('lighthouse/core/index.cjs')
 const debug = createRequire(require.resolve('lighthouse/core/index.cjs'))('debug')
 
 // Lighthouse keeps phase timing marks in one process-wide map that every run
-// clears when it finishes, so an overlapping run (or a torn-down context)
-// leaves `no known mark: lh:…`. It is transient: map it to a retryable error.
+// clears when its gather ends, so two runs at once break the later one with
+// `no known mark: lh:…`. Runs take turns; a mark lost to a torn-down context
+// is still mapped to a retryable error.
 const isPerfMarkError = error => error?.message?.startsWith('no known mark: ') ?? false
 
 // Every run calls `Log.setLevel`, which replaces the process-wide `debug`
@@ -37,10 +38,48 @@ const patchLogger = async () => {
   keepHostNamespaces(Log)
 }
 
+const ABANDONED_RUN_GRACE_MS = 5000
+
+let lastTurn = Promise.resolve()
+
+const afterCloseGrace = page => {
+  let release
+  const promise = new Promise(resolve => (release = resolve))
+  let timer
+  const onClose = () => {
+    timer = setTimeout(release, ABANDONED_RUN_GRACE_MS)
+    timer.unref()
+  }
+  page.once('close', onClose)
+  const cancel = () => {
+    clearTimeout(timer)
+    page.off('close', onClose)
+  }
+  return { promise, cancel }
+}
+
+const takeTurn = async (page, run) => {
+  const previousTurn = lastTurn
+  let endTurn
+  lastTurn = new Promise(resolve => (endTurn = resolve))
+  await previousTurn
+  if (page.isClosed()) {
+    endTurn()
+    throw errors.contextDisconnected()
+  }
+  const grace = afterCloseGrace(page)
+  const running = run()
+  Promise.race([running.catch(() => {}), grace.promise]).then(() => {
+    grace.cancel()
+    endTurn()
+  })
+  return running
+}
+
 module.exports = async ({ url, config, flags, page }) => {
   await patchLogger()
   try {
-    const { lhr, report } = await lighthouse(url, flags, config, page)
+    const { lhr, report } = await takeTurn(page, () => lighthouse(url, flags, config, page))
     return config.settings.output === 'json' ? lhr : report
   } catch (error) {
     if (isPerfMarkError(error)) throw errors.contextDisconnected()

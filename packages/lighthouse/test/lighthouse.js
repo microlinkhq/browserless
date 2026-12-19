@@ -2,9 +2,21 @@
 
 const { default: test } = require('ava')
 const { createRequire } = require('module')
+const { EventEmitter } = require('events')
 
 const { isPerfMarkError } = require('../src/lighthouse')
 const errors = require('@browserless/errors')
+
+const openPage = () => {
+  const page = new EventEmitter()
+  page.closed = false
+  page.isClosed = () => page.closed
+  page.close = () => {
+    page.closed = true
+    page.emit('close')
+  }
+  return page
+}
 
 test('isPerfMarkError detects a timing mark cleared by an overlapping run', t => {
   t.true(isPerfMarkError(new Error('no known mark: lh:runner:gather')))
@@ -31,7 +43,7 @@ const runWithLighthouseError = message => {
   }
   delete require.cache[runnerPath]
   try {
-    return require('../src/lighthouse')({ config: { settings: {} } })
+    return require('../src/lighthouse')({ config: { settings: {} }, page: openPage() })
   } finally {
     delete require.cache[runnerPath]
     if (original) require.cache[lighthousePath] = original
@@ -75,7 +87,10 @@ const runAtLevel = level => {
   }
   delete require.cache[runnerPath]
   try {
-    return require('../src/lighthouse')({ config: { settings: { output: 'json' } } })
+    return require('../src/lighthouse')({
+      config: { settings: { output: 'json' } },
+      page: openPage()
+    })
   } finally {
     delete require.cache[runnerPath]
     if (original) require.cache[lighthousePath] = original
@@ -136,4 +151,98 @@ test('a host without namespaces gets only the lighthouse ones', async t => {
   await runAtLevel('verbose')
   t.true(debug('LH:status').enabled)
   t.false(debug('host').enabled)
+})
+
+const withScriptedLighthouse = (t, script) => {
+  const lighthousePath = require.resolve('lighthouse/core/index.cjs')
+  const runnerPath = require.resolve('../src/lighthouse')
+  const original = require.cache[lighthousePath]
+  require.cache[lighthousePath] = {
+    id: lighthousePath,
+    filename: lighthousePath,
+    loaded: true,
+    exports: script
+  }
+  delete require.cache[runnerPath]
+  const run = require('../src/lighthouse')
+  delete require.cache[runnerPath]
+  if (original) require.cache[lighthousePath] = original
+  else delete require.cache[lighthousePath]
+  return (url, page = openPage()) => run({ url, config: { settings: { output: 'json' } }, page })
+}
+
+const deferred = () => {
+  let resolve
+  const promise = new Promise(_resolve => (resolve = _resolve))
+  return { promise, resolve }
+}
+
+test.serial('a run starts only once the run before it settles', async t => {
+  const events = []
+  const first = deferred()
+  const run = withScriptedLighthouse(t, async url => {
+    events.push(`start ${url}`)
+    if (url === 'first') await first.promise
+    events.push(`end ${url}`)
+    return { lhr: url }
+  })
+  const firstRun = run('first')
+  const secondRun = run('second')
+  await new Promise(resolve => setImmediate(resolve))
+  t.deepEqual(events, ['start first'])
+  first.resolve()
+  t.deepEqual(await Promise.all([firstRun, secondRun]), ['first', 'second'])
+  t.deepEqual(events, ['start first', 'end first', 'start second', 'end second'])
+})
+
+test.serial('a failed run lets the next one start', async t => {
+  const run = withScriptedLighthouse(t, async url => {
+    if (url === 'first') throw new Error('boom')
+    return { lhr: url }
+  })
+  const [first, second] = await Promise.allSettled([run('first'), run('second')])
+  t.is(first.reason.message, 'boom')
+  t.is(second.value, 'second')
+})
+
+test.serial(
+  'an abandoned run that never settles holds the next one for the grace only',
+  async t => {
+    const keepAlive = setInterval(() => {}, 1000)
+    t.teardown(() => clearInterval(keepAlive))
+    const abandonedPage = openPage()
+    const run = withScriptedLighthouse(t, async url => {
+      if (url === 'abandoned') return new Promise(() => {})
+      return { lhr: url }
+    })
+    run('abandoned', abandonedPage)
+    const next = run('next')
+    let started = false
+    next.then(() => (started = true))
+    await new Promise(resolve => setTimeout(resolve, 100))
+    t.false(started)
+    const closedAt = Date.now()
+    abandonedPage.close()
+    t.is(await next, 'next')
+    t.true(Date.now() - closedAt >= 4900)
+  }
+)
+
+test.serial('a run whose page closed while it waited never starts', async t => {
+  const first = deferred()
+  const started = []
+  const run = withScriptedLighthouse(t, async url => {
+    started.push(url)
+    if (url === 'first') await first.promise
+    return { lhr: url }
+  })
+  const waitingPage = openPage()
+  const firstRun = run('first')
+  const waiting = run('waiting', waitingPage)
+  waitingPage.close()
+  first.resolve()
+  await firstRun
+  const error = await t.throwsAsync(waiting)
+  t.is(error.code, 'EBRWSRCONTEXTCONNRESET')
+  t.deepEqual(started, ['first'])
 })
