@@ -493,7 +493,6 @@ const KEEP_PAGE_STACKS = `
             return
           }
           wrapOwn(value)
-          if (typeof value === 'function') return
           wrapPrototype(value)
         }
         const stackedPage = page && typeof page === 'object'
