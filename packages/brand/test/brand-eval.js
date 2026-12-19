@@ -719,3 +719,49 @@ test('a heading with no box is read from the ancestor that paints it', async t =
   )
   t.is(scale.h1?.size, 64)
 })
+
+test('a heading whose slotted text is visibility hidden is not read', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      '<h1 style="font:48px Display"><template shadowrootmode="open"><slot style="visibility:hidden"></slot></template>Slotted headline</h1>'
+    )
+  )
+  t.is(scale.h1, null)
+})
+
+for (const overflow of ['auto', 'scroll']) {
+  test(`a label one pixel wide with overflow-x ${overflow} is not a heading`, async t => {
+    const { scale } = await readHtml(
+      t,
+      headingPage(
+        `<h1 style="font:48px Display;height:60px"><span style="display:inline-block;overflow-x:${overflow};overflow-y:visible;white-space:nowrap;width:1px;height:60px">Acme Corporation</span></h1>`
+      )
+    )
+    t.is(scale.h1, null)
+  })
+}
+
+test('text inside content visibility hidden is not the body', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      `<div style="content-visibility:hidden;font:40px HiddenFace;width:400px;height:80px">${LOREM.repeat(
+        8
+      )}</div>`
+    )
+  )
+  t.is(scale.body?.size, 16)
+  t.is(scale.body?.font, 'Body')
+})
+
+test('a heading label after 500 unshown text nodes is not read', async t => {
+  const hidden = '<span style="visibility:hidden">x</span>'.repeat(500)
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      `<h1 style="font:48px Display;height:60px">${hidden}<span style="display:inline-block;overflow:hidden;white-space:nowrap;width:2px;height:60px">Acme Corporation</span></h1>`
+    )
+  )
+  t.is(scale.h1, null)
+})

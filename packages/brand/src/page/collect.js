@@ -790,7 +790,6 @@ module.exports = (
 
   const readBoxlessText = element => {
     if (!isBoxless(window.getComputedStyle(element)) || !ownTextNodes(element).length) return
-    if (!isOpaqueEnough(parentOf(element))) return
     const textual = textStyleOf(element, settledStyle(element))
     if (textPaint(textual) === null && !paintsClippedText(element)) return
     if (!readHeadingText(element, textual) || textReadAlready.has(element)) return
@@ -841,9 +840,7 @@ module.exports = (
   const textHasRects = (element, own) => {
     const range = document.createRange()
     const nodes = own ? ownTextNodes(element) : textNodesOf(element)
-    let scanned = 0
     for (const node of nodes) {
-      if (++scanned > MAX_READABLE_TEXT_SCAN) return false
       if (!node.nodeValue.trim()) continue
       range.selectNodeContents(node)
       if (range.getClientRects().length) return true
