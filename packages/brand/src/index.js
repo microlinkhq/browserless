@@ -15,6 +15,7 @@ const EMPTY_RAW = require('./derive/empty-raw')
 const { MAX_TALLY_ENTRIES, MAX_FAMILY_LENGTH, MAX_FONT_FACES } = require('./limits')
 const { enableDomains, readStylesheets, readStates, FORCED_STATES } = require('./cdp')
 const collect = require('./page/collect')
+const readyClipImages = require('./page/ready-clip-images')
 const { renderDeferred, stopRenderingDeferred } = require('./page/deferred')
 const { findScrollingLayers, forgetScrollingLayers } = require('./page/scrolling-layers')
 const readCandidateStates = require('./page/read-states')
@@ -67,6 +68,7 @@ const clearCandidates = ({ candidatesKey, documentKey }) => {
   delete globalThis[candidatesKey]
   delete globalThis[`${candidatesKey}:transitions`]
   delete globalThis[`${candidatesKey}:layers`]
+  delete globalThis[`${candidatesKey}:clipImages`]
   delete globalThis[`${candidatesKey}:placed`]
   delete globalThis[`${candidatesKey}:shown`]
   delete globalThis[documentKey]
@@ -151,6 +153,7 @@ const run = async (
     })
   )
   await step(readDocument(findScrollingLayers))
+  await step(readDocument(readyClipImages))
   const raw = (await step(readDocument(collect))) ?? EMPTY_RAW
   let incomplete = false
   const sampled = ({ screens = [], late = [], lateScrollY = 0 }) =>
@@ -316,12 +319,14 @@ const run = async (
       ? await step(
         untilShare(
           () =>
-            readDocument(collect, {
-              scope: 'revealed',
-              revealed: revealedRoots,
-              unmasked: unmaskedRoots,
-              roots
-            }),
+            readDocument(readyClipImages).then(() =>
+              readDocument(collect, {
+                scope: 'revealed',
+                revealed: revealedRoots,
+                unmasked: unmaskedRoots,
+                roots
+              })
+            ),
           FINISH_DEADLINE_SHARE,
           null
         )

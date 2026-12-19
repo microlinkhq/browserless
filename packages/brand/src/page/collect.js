@@ -73,6 +73,7 @@ module.exports = (
   const textReadAlready = new Set(shownFirst?.textRead ?? [])
 
   const paint = createPaint()
+  if (scope === 'revealed') paint.judgeShownMetrics()
   const {
     toHex,
     shadow,
@@ -85,12 +86,14 @@ module.exports = (
     animationsUnder,
     isSeekable,
     seekToEnd,
+    measureAtAnimationEnd,
     isClippedAway: isPaintClippedAway,
     removesPaint,
     isBoxless,
     paintedOpacity,
     filterOpacity,
     isMaskedOut,
+    maskColors,
     isFilteredOut,
     isLegacyClippedToNothing,
     opacityChain,
@@ -104,6 +107,7 @@ module.exports = (
     clipsThrough,
     containingBlockOf,
     forgetClipRects,
+    hasPaintedOwnText,
     hasPaintedText,
     intersect,
     isClippedOut,
@@ -200,6 +204,131 @@ module.exports = (
     return false
   }
 
+  const HEADING_TAGS = /^H[1-4]$/
+  const WORD_CHARACTER = /[\p{L}\p{N}]/gu
+  const MIN_HEADLINE_CHARACTERS = 3
+
+  const isSeeThrough = color => toHex(color) === null
+
+  const MAX_CLIP_IMAGE_PIXELS = 1000000
+  const clipImagePaint = new Map()
+
+  const urlsIn = value => {
+    const urls = []
+    let index = 0
+    while ((index = value.indexOf('url(', index)) !== -1) {
+      let cursor = index + 4
+      while (value[cursor] === ' ') cursor++
+      const quote = value[cursor] === '"' || value[cursor] === "'" ? value[cursor++] : ''
+      let url = ''
+      if (quote) {
+        while (cursor < value.length && value[cursor] !== quote) {
+          if (value[cursor] === '\\') cursor++
+          url += value[cursor++] ?? ''
+        }
+      } else {
+        while (cursor < value.length && value[cursor] !== ')') url += value[cursor++]
+        url = url.trim()
+      }
+      if (url) urls.push(url)
+      index = cursor + 1
+    }
+    return urls
+  }
+
+  const clipImages = globalThis[`${candidatesKey}:clipImages`] ?? {}
+
+  const imagePaints = url => {
+    if (clipImagePaint.has(url)) return clipImagePaint.get(url)
+    if (url in clipImages) {
+      clipImagePaint.set(url, clipImages[url])
+      return clipImages[url]
+    }
+    const image = new window.Image()
+    image.src = url
+    let painted = true
+    if (image.complete) {
+      painted = image.naturalWidth > 0 && image.naturalHeight > 0
+      if (painted && image.naturalWidth * image.naturalHeight <= MAX_CLIP_IMAGE_PIXELS) {
+        const canvas = document.createElement('canvas')
+        canvas.width = image.naturalWidth
+        canvas.height = image.naturalHeight
+        const context = canvas.getContext('2d')
+        context.drawImage(image, 0, 0)
+        try {
+          const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data
+          painted = false
+          for (let offset = 3; offset < pixels.length; offset += 4) {
+            if (pixels[offset] !== 0) {
+              painted = true
+              break
+            }
+          }
+        } catch {
+          painted = true
+        }
+      }
+    }
+    clipImagePaint.set(url, painted)
+    return painted
+  }
+
+  const isSeeThroughImage = image => {
+    if (image.includes('url(')) {
+      const urls = urlsIn(image)
+      return urls.length > 0 && urls.every(url => !imagePaints(url))
+    }
+    return maskColors(image).every(isSeeThrough)
+  }
+
+  const backgroundLayers = value => {
+    const layers = []
+    let depth = 0
+    let start = 0
+    for (let index = 0; index < value.length; index++) {
+      if (value[index] === '(') depth++
+      else if (value[index] === ')') depth--
+      else if (value[index] === ',' && depth === 0) {
+        layers.push(value.slice(start, index).trim())
+        start = index + 1
+      }
+    }
+    return [...layers, value.slice(start).trim()]
+  }
+
+  const paintsClippedLayer = ({ backgroundClip, backgroundImage, backgroundColor }) => {
+    const clips = backgroundClip.split(',').map(clip => clip.trim())
+    const images = backgroundLayers(backgroundImage)
+    const isTextLayer = index => clips[index % clips.length] === 'text'
+    return (
+      (isTextLayer(images.length - 1) && !isSeeThrough(backgroundColor)) ||
+      images.some((image, index) => isTextLayer(index) && !isSeeThroughImage(image))
+    )
+  }
+
+  const paintsClippedText = element => {
+    for (let node = element; node; node = parentOf(node)) {
+      const style = settledStyle(node)
+      if (!isBoxless(style) && paintsClippedLayer(style)) {
+        return true
+      }
+    }
+    return false
+  }
+
+  const wordCharacters = element =>
+    ownTextNodes(element).reduce(
+      (total, node) => total + (node.textContent.match(WORD_CHARACTER)?.length ?? 0),
+      0
+    )
+
+  const headingOf = element => {
+    for (let node = element; node; node = parentOf(node)) {
+      if (HEADING_TAGS.test(node.tagName)) return node
+    }
+    return null
+  }
+
   const tally = () => new Map()
   const add = (map, key, weight = 1) => {
     if (key === null) return
@@ -209,14 +338,20 @@ module.exports = (
   const entries = map => [...map.entries()].sort(byWeightThenKey).slice(0, maxTallyEntries)
 
   const normalLineHeight = (element, style) => {
-    const [node] = ownTextNodes(element)
-    if (node) {
-      const range = document.createRange()
-      range.selectNodeContents(node)
-      const [line] = range.getClientRects()
-      if (line?.height > 0) return px(line.height)
+    const measure = () => {
+      const [node] = ownTextNodes(element)
+      if (node) {
+        const range = document.createRange()
+        range.selectNodeContents(node)
+        const [line] = range.getClientRects()
+        if (line?.height > 0) return px(line.height)
+      }
+      return px(parseFloat(style.fontSize) * FALLBACK_LINE_HEIGHT)
     }
-    return px(parseFloat(style.fontSize) * FALLBACK_LINE_HEIGHT)
+    if (px(style.fontSize) !== px(window.getComputedStyle(element).fontSize)) {
+      return measureAtAnimationEnd(element, measure)
+    }
+    return measure()
   }
 
   const capFamily = family => {
@@ -424,12 +559,13 @@ module.exports = (
   const isOverflowClipper = node => {
     const style = window.getComputedStyle(node)
     if (isBoxless(style)) return false
-    if (!CLIPPING.has(style.overflowX) && !CLIPPING.has(style.overflowY)) return false
+    const clipsX =
+      CLIPPING.has(style.overflowX) || style.overflowX === 'auto' || style.overflowX === 'scroll'
+    const clipsY =
+      CLIPPING.has(style.overflowY) || style.overflowY === 'auto' || style.overflowY === 'scroll'
+    if (!clipsX && !clipsY) return false
     const rect = node.getBoundingClientRect()
-    return (
-      (CLIPPING.has(style.overflowX) && rect.width <= MAX_CLIPPED_SIZE) ||
-      (CLIPPING.has(style.overflowY) && rect.height <= MAX_CLIPPED_SIZE)
-    )
+    return (clipsX && rect.width <= MAX_CLIPPED_SIZE) || (clipsY && rect.height <= MAX_CLIPPED_SIZE)
   }
 
   const escapesClipper = (element, clipper) => {
@@ -452,7 +588,7 @@ module.exports = (
     return escaped
   }
 
-  const isClippedAway = node => isPaintClippedAway(node, window.getComputedStyle(node))
+  const isClippedAway = node => isPaintClippedAway(node, settledStyle(node))
 
   const withoutLegacyClip = style => ({
     clipPath: style.clipPath,
@@ -482,7 +618,8 @@ module.exports = (
     SKIP_TAGS.has(node.tagName) ||
     node.parentElement?.namespaceURI === 'http://www.w3.org/2000/svg' ||
     hasNoBox(node) ||
-    isClippedAway(node)
+    isClippedAway(node) ||
+    settledStyle(node).contentVisibility === 'hidden'
 
   function * walk (root) {
     const clippers = []
@@ -490,7 +627,7 @@ module.exports = (
       if (isRevealedScope && isReadElsewhere(node)) {
         return window.NodeFilter.FILTER_REJECT
       }
-      if (isWipedAway(node)) {
+      if (isWipedAway(node) && isClippedAway(node)) {
         clippers.push(node)
         if (!isRevealedScope) recordWiped(node)
         return window.NodeFilter.FILTER_REJECT
@@ -546,9 +683,13 @@ module.exports = (
   const maxWidths = tally()
   const families = tally()
   const textStyles = tally()
+  const linkStyles = tally()
   const controls = new Map()
   const cards = new Map()
-  const headings = {}
+  const boxHeadings = {}
+  const textHeadings = {}
+  const headingElements = { ...shownFirst?.headings }
+  let headline = null
   let code = null
   let link = null
   let input = null
@@ -721,15 +862,140 @@ module.exports = (
     recordCollapsed(node, { wiped: true })
   }
 
-  const headingAround = root => root.parentElement?.closest('h1, h2, h3, h4') ?? null
+  const readBoxlessText = element => {
+    if (!isBoxless(window.getComputedStyle(element)) || !ownTextNodes(element).length) return
+    const textual = textStyleOf(element, settledStyle(element))
+    if (textPaint(textual) === null && !paintsClippedText(element)) return
+    if (!readHeadingText(element, textual) || textReadAlready.has(element)) return
+    add(families, capFamily(textual.fontFamily), paintedTextLength(element))
+    textReadFirst.push(element)
+  }
 
-  const readHeadingAround = root => {
-    const heading = headingAround(root)
-    if (!heading || headings[heading.tagName]) return
-    const textual = textStyleOf(heading, settledStyle(heading))
-    if (textPaint(textual) && heading.textContent.trim()) {
-      headings[heading.tagName] = textStyle(heading, textual)
+  const claimsTag = heading => (headingElements[heading.tagName] ??= heading) === heading
+
+  const isForScreenReaders = (node, heading) => {
+    for (let current = node; current && current !== heading; current = parentOf(current)) {
+      if (isOverflowClipper(current)) return true
     }
+    return false
+  }
+
+  const clipHides = (node, style) =>
+    (unmaskedRoot === null || clipsThrough(node, unmaskedRoot)) && isPaintClippedAway(node, style)
+
+  const paintGone = style =>
+    style.contentVisibility === 'hidden' ||
+    (!isRevealedScope && parseFloat(style.opacity) < MIN_OPACITY)
+
+  const showsThroughHidden = (element, ancestor) => {
+    const { style } = ancestor
+    const previous = style.getPropertyValue('visibility')
+    const priority = style.getPropertyPriority('visibility')
+    style.setProperty('visibility', 'hidden', 'important')
+    try {
+      return window.getComputedStyle(element).visibility === 'visible'
+    } finally {
+      if (previous) style.setProperty('visibility', previous, priority)
+      else style.removeProperty('visibility')
+    }
+  }
+
+  const visibilityHidden = (element, styleOf) => {
+    if (styleOf(element).visibility !== 'visible') return true
+    for (let ancestor = parentOf(element); ancestor; ancestor = parentOf(ancestor)) {
+      if (styleOf(ancestor).visibility === 'visible') continue
+      if (!showsThroughHidden(element, ancestor)) return true
+    }
+    return false
+  }
+
+  const settledOpacity = (element, styleOf) => {
+    let opacity = 1
+    for (let node = element; node; node = parentOf(node)) {
+      const style = styleOf(node)
+      if (isBoxless(style)) continue
+      opacity *= parseFloat(style.opacity) * filterOpacity(style.filter)
+    }
+    return opacity
+  }
+
+  const paintHidden = (element, styleOf) => {
+    if (visibilityHidden(element, styleOf)) return true
+    if (!isRevealedScope && settledOpacity(element, styleOf) < MIN_OPACITY) return true
+    for (let node = element; node; node = parentOf(node)) {
+      const style = styleOf(node)
+      if (clipHides(node, style) || paintGone(style)) return true
+    }
+    return false
+  }
+
+  const paintHiddenNow = element => paintHidden(element, node => window.getComputedStyle(node))
+
+  const paintHiddenAtEnd = element => paintHidden(element, settledStyle)
+
+  const textHasRects = (element, own) => {
+    const range = document.createRange()
+    const nodes = own ? ownTextNodes(element) : textNodesOf(element)
+    for (const node of nodes) {
+      if (!node.nodeValue.trim()) continue
+      range.selectNodeContents(node)
+      if (range.getClientRects().length) return true
+    }
+    return false
+  }
+
+  const paintsHeadingText = (element, painted, own) => {
+    if (paintHiddenAtEnd(element)) return false
+    if (painted(element)) return true
+    return paintHiddenNow(element) && textHasRects(element, own)
+  }
+
+  const hasShownHeadingText = heading => {
+    if (!paintsHeadingText(heading, hasPaintedText, false)) return false
+    const range = document.createRange()
+    let scanned = 0
+    for (const node of textNodesOf(heading)) {
+      if (++scanned > MAX_READABLE_TEXT_SCAN) return false
+      if (!isTextShown(node)) continue
+      const parent = flatParentOf(node)
+      if (paintHiddenAtEnd(parent)) continue
+      if (
+        textPaint(textStyleOf(parent, settledStyle(parent))) === null &&
+        !paintsClippedText(parent)
+      ) {
+        continue
+      }
+      range.selectNodeContents(node)
+      if (range.getClientRects().length && !isForScreenReaders(parent, heading)) {
+        return true
+      }
+    }
+    return false
+  }
+
+  const readHeadingBox = (element, textual) => {
+    if (element.textContent.trim() && hasShownHeadingText(element) && claimsTag(element)) {
+      boxHeadings[element.tagName] = textStyle(element, textual)
+    }
+  }
+
+  const readHeadingText = (element, textual) => {
+    const words = wordCharacters(element)
+    if (
+      !words ||
+      textual.visibility !== 'visible' ||
+      !paintsHeadingText(element, hasPaintedOwnText, true)
+    ) {
+      return false
+    }
+    const size = px(textual.fontSize)
+    const heading = headingOf(element)
+    if (heading && claimsTag(heading) && !(textHeadings[heading.tagName]?.size >= size)) {
+      textHeadings[heading.tagName] = textStyle(element, textual)
+    }
+    const isLargest = words >= MIN_HEADLINE_CHARACTERS && !(headline?.size >= size)
+    if (isLargest && !element.closest(CODE_SELECTOR)) headline = textStyle(element, textual)
+    return true
   }
 
   const animationsAbove = root => {
@@ -804,7 +1070,6 @@ module.exports = (
       forgetSeekedState()
       try {
         yield * walkRoot(root)
-        readHeadingAround(root)
       } finally {
         restoreAbove()
         restoreUnder()
@@ -828,6 +1093,12 @@ module.exports = (
     if (examined++ >= maxElements) break
     const rect = element.getBoundingClientRect()
     if (!isVisible(element, rect)) {
+      readBoxlessText(element)
+      if (paintHiddenNow(element) && !paintHiddenAtEnd(element)) {
+        const textual = textStyleOf(element, settledStyle(element))
+        if (HEADING_TAGS.test(element.tagName)) readHeadingBox(element, textual)
+        readHeadingText(element, textual)
+      }
       if (!isRevealedScope) recordFaded(element, rect)
       continue
     }
@@ -835,7 +1106,7 @@ module.exports = (
       const masked = maskedPlace(element, rect)
       if (masked) {
         recordMasked(element, rect, masked)
-        continue
+        if (!(paintHiddenNow(element) && !paintHiddenAtEnd(element))) continue
       }
     }
     if (!isOnPage(rect)) continue
@@ -853,26 +1124,24 @@ module.exports = (
 
     const textual = textStyleOf(element, style)
     const glyphs = textPaint(textual)
-    const characters = readable && glyphs ? paintedTextLength(element) : 0
+    const inked = readable && (glyphs !== null || paintsClippedText(element))
+    const characters = inked ? paintedTextLength(element) : 0
     if (characters > 0 && !textReadAlready.has(element)) {
       const heading = /^H[1-6]$/.test(tag)
-      add(element.closest('a') ? linkTexts : texts, glyphs, characters * (heading ? 4 : 1))
+      const linked = element.closest('a') !== null
+      add(linked ? linkTexts : texts, glyphs, characters * (heading ? 4 : 1))
       add(families, capFamily(textual.fontFamily), characters)
       if (!heading && !element.closest(CODE_SELECTOR)) {
-        add(textStyles, JSON.stringify(textStyle(element, textual)), characters)
+        const key = JSON.stringify(textStyle(element, textual))
+        add(textStyles, key, characters)
+        if (linked) add(linkStyles, key, characters)
       }
       if (tag === 'A') add(links, glyphs)
     }
 
-    if (
-      readable &&
-      glyphs &&
-      /^H[1-4]$/.test(tag) &&
-      !headings[tag] &&
-      element.textContent.trim() &&
-      hasPaintedText(element)
-    ) {
-      headings[tag] = textStyle(element, textual)
+    if (inked) {
+      if (HEADING_TAGS.test(tag)) readHeadingBox(element, textual)
+      readHeadingText(element, textual)
     }
     if (
       readable &&
@@ -1070,6 +1339,13 @@ module.exports = (
   const controlList = [...controls.values()].sort((a, b) => b.count - a.count || a.top - b.top)
   const stateControls = controlList.slice(0, MAX_STATE_CANDIDATES)
 
+  const styleEntries = () =>
+    entries(textStyles).map(([key, characters]) => [
+      JSON.parse(key),
+      characters,
+      linkStyles.get(key) || 0
+    ])
+
   const walked = {
     texts: entries(texts),
     linkTexts: entries(linkTexts),
@@ -1080,8 +1356,9 @@ module.exports = (
     spacing: entries(spacing),
     maxWidths: entries(maxWidths),
     families: entries(families),
-    textStyles: entries(textStyles).map(([key, characters]) => [JSON.parse(key), characters]),
-    headings,
+    textStyles: styleEntries(),
+    headings: { ...boxHeadings, ...textHeadings },
+    headline,
     code,
     controls: controlList.map(({ element, ...control }) => ({
       ...control,
@@ -1100,7 +1377,7 @@ module.exports = (
     const { left, top, right, bottom } = element.getBoundingClientRect()
     return [left, top + window.scrollY, right, bottom + window.scrollY, window.scrollY]
   })
-  globalThis[SHOWN_KEY] = { read: readFirst, textRead: textReadFirst }
+  globalThis[SHOWN_KEY] = { read: readFirst, textRead: textReadFirst, headings: headingElements }
 
   return {
     viewport: { width: viewportWidth, height: viewportHeight },

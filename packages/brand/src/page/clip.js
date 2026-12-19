@@ -259,18 +259,20 @@ module.exports = (
     return Math.round(ownTextLength(element) * canvasShare(range, element))
   }
 
-  const hasPaintedText = element => {
-    const clip = clipRectOf(element)
+  function * textNodesUnder (element) {
     const walker = document.createTreeWalker(element, window.NodeFilter.SHOW_TEXT)
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) yield node
+  }
+
+  const paintsShare = (element, nodes) => {
+    const clip = clipRectOf(element)
     const range = document.createRange()
     let total = 0
     let shown = 0
     let measured = 0
-    for (
-      let node = walker.nextNode(), scanned = 1;
-      node && measured < MAX_PAINTED_TEXT_NODES && scanned <= MAX_SCANNED_TEXT_NODES;
-      node = walker.nextNode(), scanned++
-    ) {
+    let scanned = 0
+    for (const node of nodes) {
+      if (measured >= MAX_PAINTED_TEXT_NODES || ++scanned > MAX_SCANNED_TEXT_NODES) break
       if (!node.nodeValue.trim()) continue
       range.selectNodeContents(node)
       let area = 0
@@ -284,6 +286,9 @@ module.exports = (
     return total > 0 && shown / total >= MIN_PAINTED_SHARE
   }
 
+  const hasPaintedText = element => paintsShare(element, textNodesUnder(element))
+  const hasPaintedOwnText = element => paintsShare(element, ownTextNodes(element))
+
   return {
     CLIPPING,
     canvasWidth,
@@ -292,6 +297,7 @@ module.exports = (
     clipsThrough,
     containingBlockOf,
     forgetClipRects,
+    hasPaintedOwnText,
     hasPaintedText,
     intersect,
     isClippedOut,

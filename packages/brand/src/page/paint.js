@@ -1,6 +1,7 @@
 'use strict'
 
 module.exports = function createPaint () {
+  let revealedScope = false
   const RGB = /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:\s*[,/]\s*([\d.]+)(%?))?\s*\)$/
   const UNRESOLVED =
     /currentcolor|^(?:canvas|canvastext|linktext|visitedtext|activetext|buttonface|buttontext|buttonborder|field|fieldtext|highlight|highlighttext|selecteditem|selecteditemtext|mark|marktext|graytext|accentcolor|accentcolortext)$/i
@@ -373,7 +374,16 @@ module.exports = function createPaint () {
   const SETTLED_PROPERTIES = [
     'backgroundColor',
     'backgroundImage',
+    'backgroundClip',
+    'clip',
+    'contentVisibility',
     'color',
+    'webkitTextFillColor',
+    'fontFamily',
+    'fontSize',
+    'fontWeight',
+    'lineHeight',
+    'letterSpacing',
     'borderTopColor',
     'boxShadow',
     'outlineColor',
@@ -626,6 +636,68 @@ module.exports = function createPaint () {
     }
   }
 
+  const METRIC_PROPERTIES = ['fontFamily', 'fontSize', 'fontWeight', 'lineHeight', 'letterSpacing']
+
+  const holdAnimationsAtEnd = (element, pseudo, holds) => {
+    for (const animation of animationsOf(element, pseudo)) {
+      if (animation.currentTime === null || !animation.effect || isFinished(animation)) continue
+      holdAtLastKeyframe(animation, holds)
+    }
+  }
+
+  const unfinished = animation =>
+    animation.currentTime !== null && animation.effect && !isFinished(animation)
+
+  const animatesMetric = animation =>
+    animation.effect
+      .getKeyframes()
+      .some(keyframe => METRIC_PROPERTIES.some(property => property in keyframe))
+
+  const ancestorMetricAnimations = (element, pseudo) => {
+    if (revealedScope) return []
+    const animations = []
+    for (let node = parentOf(element); node; node = parentOf(node)) {
+      animations.push(
+        ...animationsOf(node, null).filter(
+          animation => unfinished(animation) && animatesMetric(animation)
+        )
+      )
+    }
+    return animations
+  }
+
+  const readMetricsAtEnd = (element, pseudo, ends) => {
+    const inherited = ancestorMetricAnimations(element, pseudo)
+    if (!inherited.length && !METRIC_PROPERTIES.some(property => property in ends)) return
+    const animations = [...animationsOf(element, pseudo).filter(unfinished), ...inherited]
+    const resumeAt = animations.map(animation => animation.currentTime)
+    try {
+      for (const animation of animations) {
+        animation.currentTime = activeEndOf(animation.effect.getComputedTiming())
+      }
+      const style = window.getComputedStyle(element, pseudo)
+      for (const property of METRIC_PROPERTIES) {
+        if (property in ends || inherited.length) ends[property] = style[property]
+      }
+    } finally {
+      animations.forEach((animation, index) => {
+        animation.currentTime = resumeAt[index]
+      })
+    }
+  }
+
+  const measureAtAnimationEnd = (element, measure) => {
+    const holds = []
+    try {
+      for (let node = element; node; node = parentOf(node)) {
+        holdAnimationsAtEnd(node, null, holds)
+      }
+      return measure()
+    } finally {
+      for (const hold of holds) hold.cancel()
+    }
+  }
+
   const readAtColorEnd = (animations, style, ends) => {
     const seeked = []
     const resumeAt = []
@@ -665,9 +737,11 @@ module.exports = function createPaint () {
     const isStill =
       style.animationName === 'none' && STILL_TRANSITION.test(style.transitionDuration)
     const colorAnimationsHere = colorAnimationsOver(element, pseudo)
-    if (isStill && !colorAnimationsHere.length) return style
+    const inheritedMetrics = ancestorMetricAnimations(element, pseudo)
+    if (isStill && !colorAnimationsHere.length && !inheritedMetrics.length) return style
     const ends = isStill ? {} : animationEnds(element, pseudo)
     readAtColorEnd(colorAnimationsHere, style, ends)
+    if (!isStill || inheritedMetrics.length) readMetricsAtEnd(element, pseudo, ends)
     return new Proxy(style, {
       get: (target, property) => {
         if (property in ends) return ends[property]
@@ -726,6 +800,7 @@ module.exports = function createPaint () {
     removesPaint,
     filterOpacity,
     isMaskedOut,
+    maskColors,
     isFilteredOut,
     isLegacyClippedToNothing,
     lengthIn,
@@ -736,6 +811,10 @@ module.exports = function createPaint () {
     animationsUnder,
     isSeekable,
     seekToEnd,
+    measureAtAnimationEnd,
+    judgeShownMetrics: () => {
+      revealedScope = true
+    },
     textPaint,
     textStyleOf,
     isBoxless,
