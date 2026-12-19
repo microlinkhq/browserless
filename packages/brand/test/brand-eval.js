@@ -564,6 +564,89 @@ test('a heading whose clip path animation ends hidden is not a heading', async t
   t.is(scale.h1, null)
 })
 
+test('a heading whose opacity animation ends hidden is not a heading', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      '<h1 style="font:48px Display;animation:hide 600s forwards">Acme Corporation</h1>',
+      '@keyframes hide{from{opacity:1}to{opacity:0}}'
+    )
+  )
+  t.is(scale.h1, null)
+})
+
+test('a heading whose visibility animation ends collapsed is not a heading', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      '<h1 style="font:48px Display;animation:hide 600s forwards">Acme Corporation</h1>',
+      '@keyframes hide{from{visibility:visible}to{visibility:collapse}}'
+    )
+  )
+  t.is(scale.h1, null)
+})
+
+test('a heading whose opacity animation ends shown is read', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      '<h1 style="font:48px Display;animation:show 600s forwards">Acme Corporation</h1>',
+      '@keyframes show{from{opacity:0}to{opacity:1}}'
+    )
+  )
+  t.is(scale.h1?.size, 48)
+})
+
+test('a heading whose visibility animation ends hidden is not a heading', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      '<h1 style="font:48px Display;animation:hide 600s forwards">Acme Corporation</h1>',
+      '@keyframes hide{from{visibility:visible}to{visibility:hidden}}'
+    )
+  )
+  t.is(scale.h1, null)
+})
+
+test('a heading whose content visibility animation ends shown is read', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      '<h1 style="font:48px Display;animation:show 600s forwards">Acme Corporation</h1>',
+      '@keyframes show{from{content-visibility:hidden}to{content-visibility:visible}}'
+    )
+  )
+  t.is(scale.h1?.size, 48)
+})
+
+test('a heading whose visibility animation ends shown is read', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      '<h1 style="font:48px Display;animation:show 600s forwards">Acme Corporation</h1>',
+      '@keyframes show{from{visibility:hidden}to{visibility:visible}}'
+    )
+  )
+  t.is(scale.h1?.size, 48)
+})
+
+for (const [name, hidden] of [
+  ['sticky overflow hidden', 'display:inline-block;position:sticky;overflow:hidden'],
+  ['relative overflow clip', 'display:inline-block;position:relative;overflow:clip'],
+  ['overflow scroll', 'display:inline-block;overflow:scroll'],
+  ['overflow auto', 'display:inline-block;overflow:auto']
+]) {
+  test(`a label hidden by ${name} is not a heading`, async t => {
+    const { scale } = await readHtml(
+      t,
+      headingPage(
+        `<h1 style="font:48px Display;height:60px"><span style="${hidden};white-space:nowrap;width:1px;height:1px">Acme Corporation</span></h1>`
+      )
+    )
+    t.is(scale.h1, null)
+  })
+}
+
 test('a heading whose clip path animation ends shown is read', async t => {
   const { scale } = await readHtml(
     t,

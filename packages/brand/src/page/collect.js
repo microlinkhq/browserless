@@ -485,12 +485,13 @@ module.exports = (
   const isOverflowClipper = node => {
     const style = window.getComputedStyle(node)
     if (isBoxless(style)) return false
-    if (!CLIPPING.has(style.overflowX) && !CLIPPING.has(style.overflowY)) return false
+    const clipsX =
+      CLIPPING.has(style.overflowX) || style.overflowX === 'auto' || style.overflowX === 'scroll'
+    const clipsY =
+      CLIPPING.has(style.overflowY) || style.overflowY === 'auto' || style.overflowY === 'scroll'
+    if (!clipsX && !clipsY) return false
     const rect = node.getBoundingClientRect()
-    return (
-      (CLIPPING.has(style.overflowX) && rect.width <= MAX_CLIPPED_SIZE) ||
-      (CLIPPING.has(style.overflowY) && rect.height <= MAX_CLIPPED_SIZE)
-    )
+    return (clipsX && rect.width <= MAX_CLIPPED_SIZE) || (clipsY && rect.height <= MAX_CLIPPED_SIZE)
   }
 
   const escapesClipper = (element, clipper) => {
@@ -802,7 +803,6 @@ module.exports = (
   const isScreenReaderBox = element => {
     const style = settledStyle(element)
     if (isPaintClippedAway(element, style) || style.contentVisibility === 'hidden') return true
-    if (!FLOATING_POSITION.test(style.position)) return false
     return isOverflowClipper(element)
   }
 
@@ -816,18 +816,24 @@ module.exports = (
   const clipHides = (node, style) =>
     (unmaskedRoot === null || clipsThrough(node, unmaskedRoot)) && isPaintClippedAway(node, style)
 
+  const paintGone = style =>
+    style.contentVisibility === 'hidden' ||
+    (!isRevealedScope && parseFloat(style.opacity) < MIN_OPACITY)
+
   const paintHiddenNow = element => {
+    if (window.getComputedStyle(element).visibility !== 'visible') return true
     for (let node = element; node; node = parentOf(node)) {
       const style = window.getComputedStyle(node)
-      if (clipHides(node, style) || style.contentVisibility === 'hidden') return true
+      if (clipHides(node, style) || paintGone(style)) return true
     }
     return false
   }
 
   const paintHiddenAtEnd = element => {
+    if (settledStyle(element).visibility !== 'visible') return true
     for (let node = element; node; node = parentOf(node)) {
       const style = settledStyle(node)
-      if (clipHides(node, style) || style.contentVisibility === 'hidden') return true
+      if (clipHides(node, style) || paintGone(style)) return true
     }
     return false
   }
@@ -987,6 +993,11 @@ module.exports = (
     const rect = element.getBoundingClientRect()
     if (!isVisible(element, rect)) {
       readBoxlessText(element)
+      if (paintHiddenNow(element) && !paintHiddenAtEnd(element)) {
+        const textual = textStyleOf(element, settledStyle(element))
+        if (HEADING_TAGS.test(element.tagName)) readHeadingBox(element, textual)
+        readHeadingText(element, textual)
+      }
       if (!isRevealedScope) recordFaded(element, rect)
       continue
     }
