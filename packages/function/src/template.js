@@ -358,6 +358,7 @@ const markUserFunctionSource = fullBuild => `
 const REMEMBER_BUILTINS = `
         const rememberBuiltins = () => {
           const builtinProtos = new Set([Object.prototype, Function.prototype])
+          const builtinValues = new WeakSet()
           const seenGlobals = new WeakSet()
           const rememberProto = proto => {
             while (proto && !builtinProtos.has(proto)) {
@@ -369,23 +370,35 @@ const REMEMBER_BUILTINS = `
             if (depth > 2 || !value || (typeof value !== 'object' && typeof value !== 'function')) return
             if (seenGlobals.has(value)) return
             seenGlobals.add(value)
+            builtinValues.add(value)
             if (typeof value === 'function') {
               try {
                 if (value.prototype) rememberProto(value.prototype)
               } catch {}
               return
             }
+            rememberProto(Object.getPrototypeOf(value))
             if (depth === 2) return
             const proto = Object.getPrototypeOf(value)
             if (depth > 0 && proto !== Object.prototype && proto !== null) return
+            rememberKeys(value, depth)
+          }
+          const rememberKeys = (value, depth) => {
             for (const key of Reflect.ownKeys(value)) {
               const desc = Object.getOwnPropertyDescriptor(value, key)
-              if (!desc || !('value' in desc)) continue
-              rememberValue(desc.value, depth + 1)
+              if (!desc) continue
+              if (desc.get) {
+                try {
+                  rememberValue(desc.get.call(value), depth + 1)
+                } catch {}
+                continue
+              }
+              if ('value' in desc) rememberValue(desc.value, depth + 1)
             }
           }
           rememberValue(globalThis, 0)
-          return builtinProtos
+          rememberKeys(globalThis, 0)
+          return { protos: builtinProtos, values: builtinValues }
         }`
 
 const KEEP_PAGE_STACKS = `
@@ -410,7 +423,9 @@ const KEEP_PAGE_STACKS = `
         }
         const wrappedProtos = new WeakSet()
         const wrappedCalls = new WeakSet()
-        const builtinProtos = typeof earlyBuiltinProtos === 'undefined' ? rememberBuiltins() : earlyBuiltinProtos
+        const rememberedBuiltins = typeof earlyBuiltins === 'undefined' ? rememberBuiltins() : earlyBuiltins
+        const builtinProtos = rememberedBuiltins.protos
+        const builtinValues = rememberedBuiltins.values
         const wrapCall = (original, receiver) => {
           const wrapped = function (...args) {
           enterStack()
@@ -557,6 +572,7 @@ const KEEP_PAGE_STACKS = `
         const wrappedValues = new WeakSet()
         const wrapValue = value => {
           if (!value || (typeof value !== 'object' && typeof value !== 'function')) return
+          if (builtinValues.has(value)) return
           if (wrappedValues.has(value)) return
           wrappedValues.add(value)
           if (Array.isArray(value)) {
@@ -710,7 +726,7 @@ const template = (code, usesPageOrOpts) => {
     async (url, browserWSEndpoint, opts) => {
       ${prelude}
       ${REMEMBER_BUILTINS}
-      const earlyBuiltinProtos = rememberBuiltins()
+      const earlyBuiltins = rememberBuiltins()
       const timed = globalThis.__isolated_time
       const puppeteer = await timed('require', () => require('@cloudflare/puppeteer'))
       const browser = await timed('connect', () => puppeteer.connect({ browserWSEndpoint }))

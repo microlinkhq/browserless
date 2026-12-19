@@ -317,6 +317,7 @@ test('a builtin the page returns leaves that builtin prototype in place', async 
           const visit = (value, depth) => {
             if (depth > 2 || !value || (typeof value !== 'object' && typeof value !== 'function') || seen.has(value)) return
             seen.add(value)
+            found.push(value)
             if (typeof value === 'function') {
               try {
                 const Constructor = value
@@ -331,27 +332,34 @@ test('a builtin the page returns leaves that builtin prototype in place', async 
             if (depth > 0 && proto !== Object.prototype && proto !== null) return
             for (const key of Reflect.ownKeys(value)) {
               const desc = Object.getOwnPropertyDescriptor(value, key)
-              if (!desc || !('value' in desc)) continue
-              visit(desc.value, depth + 1)
+              if (!desc) continue
+              if (desc.get) {
+                try {
+                  visit(desc.get.call(value), depth + 1)
+                } catch {}
+                continue
+              }
+              if ('value' in desc) visit(desc.value, depth + 1)
             }
           }
           visit(globalThis, 0)
           return found
         }
         const before = []
-        const save = proto => {
+        const save = holder => {
+          let proto = holder
           while (proto && !before.some(entry => entry[0] === proto)) {
             before.push([proto, Reflect.ownKeys(proto).map(key => [key, Object.getOwnPropertyDescriptor(proto, key)])])
             proto = Object.getPrototypeOf(proto)
           }
         }
-        for (const sample of collect()) save(Object.getPrototypeOf(sample))
+        for (const sample of collect()) save(sample)
         const returned = await page.samples()
         const changed = []
         for (const [proto, entries] of before) {
           for (const [key, desc] of entries) {
             const now = Object.getOwnPropertyDescriptor(proto, key)
-            if (!now || now.value !== desc.value || now.get !== desc.get || now.set !== desc.set) {
+            if (!now || (typeof desc.value === 'function' && now.value !== desc.value) || now.get !== desc.get || now.set !== desc.set) {
               changed.push(typeof key === 'string' ? key : 'symbol')
             }
           }
@@ -368,8 +376,11 @@ test('a builtin the page returns leaves that builtin prototype in place', async 
             !value ||
             (typeof value !== 'object' && typeof value !== 'function') ||
             seen.has(value)
-          ) { return }
+          ) {
+            return
+          }
           seen.add(value)
+          found.push(value)
           if (typeof value === 'function') {
             try {
               const Constructor = value
@@ -388,8 +399,14 @@ test('a builtin the page returns leaves that builtin prototype in place', async 
           if (depth > 0 && proto !== Object.prototype && proto !== null) return
           for (const key of Reflect.ownKeys(value)) {
             const desc = Object.getOwnPropertyDescriptor(value, key)
-            if (!desc || !('value' in desc)) continue
-            visit(desc.value, depth + 1)
+            if (!desc) continue
+            if (desc.get) {
+              try {
+                visit(desc.get.call(value), depth + 1)
+              } catch {}
+              continue
+            }
+            if ('value' in desc) visit(desc.value, depth + 1)
           }
         }
         visit(globalThis, 0)
