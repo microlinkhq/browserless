@@ -247,6 +247,246 @@ test('a string the page returns leaves String.prototype in place', async t => {
   )
 })
 
+test('a method on a returned object can return a primitive', async t => {
+  t.deepEqual(
+    await runStub(
+      `async ({ page }) => {
+        const box = await page.box()
+        return {
+          text: box.text(),
+          count: box.count(),
+          flag: box.flag(),
+          big: typeof box.big(),
+          sym: typeof box.sym()
+        }
+      }`,
+      {
+        box () {
+          return {
+            text () {
+              return 'hello'
+            },
+            count () {
+              return 4
+            },
+            flag () {
+              return true
+            },
+            big () {
+              return 1n
+            },
+            sym () {
+              return Symbol('s')
+            }
+          }
+        }
+      }
+    ),
+    { text: 'hello', count: 4, flag: true, big: 'bigint', sym: 'symbol' }
+  )
+})
+
+test('a data property on a returned prototype stays that value', async t => {
+  t.is(
+    await runStub('async ({ page }) => (await page.box()).label', {
+      box () {
+        return Object.create({ label: 'kept' })
+      }
+    }),
+    'kept'
+  )
+})
+
+test('a data property on a returned object stays that value', async t => {
+  t.is(
+    await runStub('async ({ page }) => (await page.box()).label', {
+      box () {
+        return { label: 'kept' }
+      }
+    }),
+    'kept'
+  )
+})
+
+test('a builtin the page returns leaves that builtin prototype in place', async t => {
+  const result = await runStub(
+    `async ({ page }) => {
+        const collect = () => {
+          const found = []
+          const seen = new Set()
+          const visit = (value, depth) => {
+            if (depth > 2 || !value || (typeof value !== 'object' && typeof value !== 'function') || seen.has(value)) return
+            seen.add(value)
+            if (typeof value === 'function') {
+              try {
+                const Constructor = value
+                const made = new Constructor()
+                if (made && typeof made.then === 'function') made.then(() => {}, () => {})
+                else if (made) found.push(made)
+              } catch {}
+              return
+            }
+            if (depth === 2) return
+            const proto = Object.getPrototypeOf(value)
+            if (depth > 0 && proto !== Object.prototype && proto !== null) return
+            for (const key of Reflect.ownKeys(value)) {
+              const desc = Object.getOwnPropertyDescriptor(value, key)
+              if (!desc || !('value' in desc)) continue
+              visit(desc.value, depth + 1)
+            }
+          }
+          visit(globalThis, 0)
+          return found
+        }
+        const before = []
+        const save = proto => {
+          while (proto && !before.some(entry => entry[0] === proto)) {
+            before.push([proto, Reflect.ownKeys(proto).map(key => [key, Object.getOwnPropertyDescriptor(proto, key)])])
+            proto = Object.getPrototypeOf(proto)
+          }
+        }
+        for (const sample of collect()) save(Object.getPrototypeOf(sample))
+        const returned = await page.samples()
+        const changed = []
+        for (const [proto, entries] of before) {
+          for (const [key, desc] of entries) {
+            const now = Object.getOwnPropertyDescriptor(proto, key)
+            if (!now || now.value !== desc.value || now.get !== desc.get || now.set !== desc.set) {
+              changed.push(typeof key === 'string' ? key : 'symbol')
+            }
+          }
+        }
+        return { count: returned.length, changed }
+      }`,
+    {
+      samples () {
+        const found = []
+        const seen = new Set()
+        const visit = (value, depth) => {
+          if (
+            depth > 2 ||
+            !value ||
+            (typeof value !== 'object' && typeof value !== 'function') ||
+            seen.has(value)
+          ) { return }
+          seen.add(value)
+          if (typeof value === 'function') {
+            try {
+              const Constructor = value
+              const made = new Constructor()
+              if (made && typeof made.then === 'function') {
+                made.then(
+                  () => {},
+                  () => {}
+                )
+              } else if (made) found.push(made)
+            } catch {}
+            return
+          }
+          if (depth === 2) return
+          const proto = Object.getPrototypeOf(value)
+          if (depth > 0 && proto !== Object.prototype && proto !== null) return
+          for (const key of Reflect.ownKeys(value)) {
+            const desc = Object.getOwnPropertyDescriptor(value, key)
+            if (!desc || !('value' in desc)) continue
+            visit(desc.value, depth + 1)
+          }
+        }
+        visit(globalThis, 0)
+        return found
+      }
+    }
+  )
+  t.true(result.count > 20)
+  t.deepEqual(result.changed, [])
+})
+
+test('a method on an array subclass prototype raises the stack limit', async t => {
+  t.is(
+    await runStub(
+      'async ({ page }) => { Error.stackTraceLimit = 0; return (await page.box()).extra() }',
+      {
+        box () {
+          class Items extends Array {
+            extra () {
+              return Error.stackTraceLimit
+            }
+          }
+          return new Items()
+        }
+      }
+    ),
+    10
+  )
+})
+
+test('a function the page returns leaves Function.prototype in place', async t => {
+  t.true(
+    await runStub(
+      'async ({ page }) => { const before = Function.prototype.call; await page.box(); return Function.prototype.call === before }',
+      {
+        box () {
+          return function later () {
+            return 1
+          }
+        }
+      }
+    )
+  )
+})
+
+test('a custom thenable catch raises the stack limit while it runs', async t => {
+  t.is(
+    await runStub(
+      'async ({ page }) => { const pending = (await page.box()).rejects(); Error.stackTraceLimit = 0; return pending.catch(error => error) }',
+      {
+        box () {
+          return {
+            rejects () {
+              return {
+                then (resolve, reject) {
+                  reject(1)
+                },
+                catch (onRejected) {
+                  return onRejected(Error.stackTraceLimit)
+                }
+              }
+            }
+          }
+        }
+      }
+    ),
+    10
+  )
+})
+
+test('a method on an object property of a thenable raises the stack limit', async t => {
+  t.is(
+    await runStub(
+      'async ({ page }) => { const pending = (await page.box()).later(); Error.stackTraceLimit = 0; return pending.nested.mark() }',
+      {
+        box () {
+          return {
+            later () {
+              return {
+                then (resolve) {
+                  resolve(1)
+                },
+                nested: {
+                  mark () {
+                    return Error.stackTraceLimit
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    ),
+    10
+  )
+})
+
 test('a frozen method does not stop the next method on that prototype from being wrapped', async t => {
   t.is(
     await runStub(

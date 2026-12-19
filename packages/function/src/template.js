@@ -355,6 +355,39 @@ const markUserFunctionSource = fullBuild => `
           return eval('(' + fn.toString() + '\\n)')
         }`
 
+const REMEMBER_BUILTINS = `
+        const rememberBuiltins = () => {
+          const builtinProtos = new Set([Object.prototype, Function.prototype])
+          const seenGlobals = new WeakSet()
+          const rememberProto = proto => {
+            while (proto && !builtinProtos.has(proto)) {
+              builtinProtos.add(proto)
+              proto = Object.getPrototypeOf(proto)
+            }
+          }
+          const rememberValue = (value, depth) => {
+            if (depth > 2 || !value || (typeof value !== 'object' && typeof value !== 'function')) return
+            if (seenGlobals.has(value)) return
+            seenGlobals.add(value)
+            if (typeof value === 'function') {
+              try {
+                if (value.prototype) rememberProto(value.prototype)
+              } catch {}
+              return
+            }
+            if (depth === 2) return
+            const proto = Object.getPrototypeOf(value)
+            if (depth > 0 && proto !== Object.prototype && proto !== null) return
+            for (const key of Reflect.ownKeys(value)) {
+              const desc = Object.getOwnPropertyDescriptor(value, key)
+              if (!desc || !('value' in desc)) continue
+              rememberValue(desc.value, depth + 1)
+            }
+          }
+          rememberValue(globalThis, 0)
+          return builtinProtos
+        }`
+
 const KEEP_PAGE_STACKS = `
         const stackState = globalThis.__functionStack || (globalThis.__functionStack = { depth: 0, saved: 0 })
         const enterStack = () => {
@@ -377,6 +410,7 @@ const KEEP_PAGE_STACKS = `
         }
         const wrappedProtos = new WeakSet()
         const wrappedCalls = new WeakSet()
+        const builtinProtos = typeof earlyBuiltinProtos === 'undefined' ? rememberBuiltins() : earlyBuiltinProtos
         const wrapCall = (original, receiver) => {
           const wrapped = function (...args) {
           enterStack()
@@ -487,7 +521,7 @@ const KEEP_PAGE_STACKS = `
         const wrapPrototype = value => {
           if (!value || (typeof value !== 'object' && typeof value !== 'function')) return
           let proto = Object.getPrototypeOf(value)
-          while (proto && proto !== Object.prototype && proto !== Function.prototype) {
+          while (proto && !builtinProtos.has(proto)) {
             if (!wrappedProtos.has(proto)) {
               wrappedProtos.add(proto)
               for (const key of Reflect.ownKeys(proto)) {
@@ -527,6 +561,7 @@ const KEEP_PAGE_STACKS = `
           wrappedValues.add(value)
           if (Array.isArray(value)) {
             wrapOwn(value)
+            wrapPrototype(value)
             for (const item of value) wrapValue(item)
             return
           }
@@ -665,6 +700,7 @@ const template = (code, usesPageOrOpts) => {
     ${prelude}
     const page = {}
     ${extensions}
+    ${REMEMBER_BUILTINS}
     ${KEEP_PAGE_STACKS}
     return (markUserFunction(${code}))(toInput({ page: stackedPage, response }))
   }`
@@ -673,6 +709,8 @@ const template = (code, usesPageOrOpts) => {
   return `
     async (url, browserWSEndpoint, opts) => {
       ${prelude}
+      ${REMEMBER_BUILTINS}
+      const earlyBuiltinProtos = rememberBuiltins()
       const timed = globalThis.__isolated_time
       const puppeteer = await timed('require', () => require('@cloudflare/puppeteer'))
       const browser = await timed('connect', () => puppeteer.connect({ browserWSEndpoint }))
