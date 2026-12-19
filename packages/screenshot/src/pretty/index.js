@@ -39,7 +39,7 @@ function waitForStylesheets (timeout) {
       })
     })
   )
-  if (!timeout) return loaded
+  if (timeout == null) return loaded
   let timer
   const expired = new Promise(resolve => {
     timer = setTimeout(resolve, timeout)

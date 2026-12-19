@@ -374,3 +374,32 @@ test('a hanging HTTP theme stylesheet does not stall pretty past timeout', async
   t.true(tokens > 0)
   t.false(text.includes('<!DOCTYPE'))
 })
+
+test('a hanging HTTP theme stylesheet returns when timeout is 0', async t => {
+  const page = await getPage(t)
+  const url = await servePrettyResponse(t, {
+    body: JSON.stringify({ hello: 'world' }),
+    contentType: 'application/json; charset=utf-8'
+  })
+  const themeUrl = await serveHttpTheme(t, { hang: true })
+  const response = await page.goto(url)
+
+  let timer
+  try {
+    await Promise.race([
+      pretty(page, response, { timeout: 0, codeScheme: themeUrl }),
+      new Promise((resolve, reject) => {
+        timer = setTimeout(
+          () => reject(new Error('timeout 0 stalled pretty')),
+          HTTP_THEME_WRITE_BUDGET_MS
+        )
+      })
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
+
+  const { tokens, text } = await prettyPageState(page)
+  t.true(tokens > 0)
+  t.false(text.includes('<!DOCTYPE'))
+})
