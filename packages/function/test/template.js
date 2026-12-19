@@ -504,6 +504,101 @@ test('a custom thenable keeps the properties it already has', async t => {
   )
 })
 
+test('an own method on an object the page returns raises the stack limit', async t => {
+  t.is(
+    await runStub(
+      'async ({ page }) => { Error.stackTraceLimit = 0; return (await page.box()).later() }',
+      {
+        box () {
+          return {
+            later () {
+              return Error.stackTraceLimit
+            }
+          }
+        }
+      }
+    ),
+    10
+  )
+})
+
+test('a custom thenable keeps a catch or finally that is not a function', async t => {
+  t.deepEqual(
+    await runStub(
+      `async ({ page }) => {
+        const pending = (await page.box()).later()
+        return { caught: pending.catch, finished: pending.finally, value: await pending }
+      }`,
+      {
+        box () {
+          return Object.create({
+            later () {
+              return {
+                then (resolve) {
+                  resolve(4)
+                },
+                catch: 9,
+                finally: 8
+              }
+            }
+          })
+        }
+      }
+    ),
+    { caught: 9, finished: 8, value: 4 }
+  )
+})
+
+test('a custom thenable still runs the catch and finally it already has', async t => {
+  t.deepEqual(
+    await runStub(
+      `async ({ page }) => {
+        const box = await page.box()
+        const caught = await box.rejects().catch(error => error)
+        const finished = await box.later().finally(() => {})
+        return { caught, finished, catchMark: box.catchMark(), finallyMark: box.finallyMark() }
+      }`,
+      {
+        box () {
+          let catchMark = 0
+          let finallyMark = 0
+          return Object.create({
+            rejects () {
+              return {
+                then (resolve, reject) {
+                  reject(3)
+                },
+                catch (onRejected) {
+                  catchMark = 1
+                  return Promise.resolve(onRejected(8))
+                }
+              }
+            },
+            later () {
+              return {
+                then (resolve) {
+                  resolve(4)
+                },
+                finally (onFinally) {
+                  finallyMark = 1
+                  return Promise.resolve(onFinally()).then(() => 4)
+                }
+              }
+            },
+            catchMark () {
+              return catchMark
+            },
+            finallyMark () {
+              return finallyMark
+            }
+          })
+        }
+      }
+    ),
+    { caught: 8, finished: 4, catchMark: 1, finallyMark: 1 }
+  )
+})
+
 test('a thenable assimilated with catch raises the stack limit while it runs', async t => {
   t.is(
     await runStub(

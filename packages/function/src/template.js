@@ -436,12 +436,15 @@ const KEEP_PAGE_STACKS = `
                     return start().then(onFulfilled, onRejected)
                   }
                 }
-                if (prop === 'catch') {
-                  return function (onRejected) {
-                    return start().catch(onRejected)
+                if (prop === 'catch' || prop === 'finally') {
+                  const current = Reflect.get(target, prop, receiver)
+                  if (typeof current === 'function') return wrapCall(current, target)
+                  if (current !== undefined) return current
+                  if (prop === 'catch') {
+                    return function (onRejected) {
+                      return start().catch(onRejected)
+                    }
                   }
-                }
-                if (prop === 'finally') {
                   return function (onFinally) {
                     return start().finally(onFinally)
                   }
@@ -471,6 +474,16 @@ const KEEP_PAGE_STACKS = `
             proto = Object.getPrototypeOf(proto)
           }
         }
+        const wrapOwn = value => {
+          if (!value || typeof value !== 'object') return
+          for (const key of Reflect.ownKeys(value)) {
+            if (key === 'constructor') continue
+            const desc = Object.getOwnPropertyDescriptor(value, key)
+            if (!desc || typeof desc.value !== 'function') continue
+            if (!desc.writable && !desc.configurable) continue
+            Object.defineProperty(value, key, { ...desc, value: wrapCall(desc.value) })
+          }
+        }
         const seenArrays = new WeakSet()
         const wrapValue = value => {
           if (Array.isArray(value)) {
@@ -479,6 +492,7 @@ const KEEP_PAGE_STACKS = `
             for (const item of value) wrapValue(item)
             return
           }
+          wrapOwn(value)
           wrapPrototype(value)
         }
         const stackedPage = page && typeof page === 'object'
