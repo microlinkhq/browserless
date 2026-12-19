@@ -1531,3 +1531,81 @@ for (const [name, box] of Object.entries(hiddenContentBoxes)) {
     t.truthy(h1)
   })
 }
+
+for (const [name, property, start, end] of [
+  ['visibility', 'visibility', 'visibility:hidden', 'visibility:visible'],
+  ['color', 'color', 'color:red', 'color:blue'],
+  ['font size', 'font-size', 'font-size:10px', 'font-size:40px']
+]) {
+  test(`reading an ancestor ${name} animation starts no transition`, async t => {
+    const { page } = await readHtml(
+      t,
+      headingPage(
+        `<div style="animation:k 600s 600s;${start}"><h1 style="font-family:Display;transition:${property} 600s">Acme Corporation</h1></div>`,
+        `@keyframes k{from{${start}}to{${end}}}`
+      )
+    )
+    t.is(
+      await page.evaluate(
+        () =>
+          document.getAnimations().filter(item => item.constructor.name === 'CSSTransition').length
+      ),
+      0
+    )
+  })
+}
+
+test('a heading that transitions its own visibility is read once its ancestor ends shown', async t => {
+  const h1 = await h1Of(
+    t,
+    '<div style="animation:show 600s 600s both"><h1 style="font:48px Display;transition:visibility 600s">Acme Corporation</h1></div>',
+    show
+  )
+  t.is(h1?.size, 48)
+})
+
+test('a heading read while it waits to show brings its font family', async t => {
+  const html = headingPage(
+    '<h1 style="font:48px Display;animation:show 600s 600s both">Acme Corporation</h1>',
+    show
+  )
+  const { fonts, scale } = await readHtml(t, html)
+  t.is(scale.h1?.font, 'Display')
+  t.true(fonts.some(({ family }) => family === 'Display'))
+})
+
+test('reading an ancestor animation starts no transition inside a shadow root', async t => {
+  const { page } = await readHtml(
+    t,
+    headingPage(
+      '<div id="host" style="animation:k 600s 600s;color:red"><template shadowrootmode="open"><h1 style="font-family:Display;transition:color 600s">Acme Corporation</h1></template></div>',
+      '@keyframes k{from{color:red}to{color:blue}}'
+    )
+  )
+  t.is(
+    await page.evaluate(
+      () =>
+        document
+          .getElementById('host')
+          .shadowRoot.getAnimations()
+          .filter(item => item.constructor.name === 'CSSTransition').length
+    ),
+    0
+  )
+})
+
+test('reading an ancestor animation leaves a transition that was already running', async t => {
+  const { page } = await readHtml(
+    t,
+    headingPage(
+      '<p id="p" style="transition:opacity 600s">x</p><div style="animation:show 600s 600s both"><h1 style="font-family:Display">Acme Corporation</h1></div><script>document.body.offsetHeight;document.getElementById("p").style.opacity="0.5"</script>',
+      show
+    )
+  )
+  t.is(
+    await page.evaluate(
+      () => document.getAnimations().filter(item => item.transitionProperty === 'opacity').length
+    ),
+    1
+  )
+})

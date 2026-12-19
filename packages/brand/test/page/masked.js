@@ -1355,3 +1355,25 @@ test('a masked box that is hidden to the end gives no border', async t => {
   const { borders } = await run(collect, OPTIONS)
   t.deepEqual(borders, [])
 })
+
+test('a span that stays transparent inside a revealed section does not make its heading', async t => {
+  const { page, run } = await openDocument(
+    t,
+    `<div style="overflow:hidden;height:100px"><div class="panel" style="transform:translateY(100%);height:100px;background:#0EA5E9">
+      <h1 style="margin:0;font:12px/14px Helvetica,sans-serif;color:#111111"><span style="opacity:0">Never shown</span></h1>
+    </div></div>`
+  )
+  const { layers } = await run(collect, OPTIONS)
+  const panel = layers.findIndex(layer => layer.hex === '#0EA5E9')
+  await page.evaluate(() => {
+    document.querySelector('.panel').style.transform = 'none'
+  })
+  const revealed = await run(collect, {
+    ...OPTIONS,
+    scope: 'revealed',
+    revealed: [panel],
+    unmasked: [panel],
+    roots: [panel]
+  })
+  t.deepEqual(revealed.headings, {})
+})

@@ -28,3 +28,24 @@ test('a url of many megabytes is read', t => {
   const url = `data:image/png;base64,${'A'.repeat(8 * 1024 * 1024)}`
   t.deepEqual(urlsIn(`url("${url}")`), [url])
 })
+
+const { paintsClippedLayer } = createClipText({
+  toHex: color => color,
+  maskColors: image => (image.includes('rgb') ? ['#010203'] : []),
+  imagePaints: () => false
+})
+
+for (const [name, url] of [
+  ['an unclosed', 'x(y.png'],
+  ['a stray closing', 'x)y.png']
+]) {
+  test(`${name} parenthesis in a url does not swallow the gradient after it`, t => {
+    t.true(
+      paintsClippedLayer({
+        backgroundClip: 'text',
+        backgroundImage: `url("${url}"), linear-gradient(rgb(1, 2, 3), transparent)`,
+        backgroundColor: null
+      })
+    )
+  })
+}

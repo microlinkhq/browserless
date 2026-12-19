@@ -705,3 +705,32 @@ test('a family under another spelling is not its own fallback and keeps its styl
     ['https://example.com/brand.woff2']
   )
 })
+
+test('a heading font counted nowhere else is still listed', t => {
+  const { fonts } = deriveTypography(
+    raw({
+      textStyles: [[style({ family: 'Inter' }), 900]],
+      families: [['Inter', 900]],
+      headline: style({ family: 'Display', size: 48 }),
+      headings: { H2: style({ family: 'Inter', size: 30 }) }
+    })
+  )
+  t.deepEqual(
+    fonts.map(({ family }) => family),
+    ['Inter', 'Display']
+  )
+})
+
+test('a heading tag font counted nowhere else is still listed', t => {
+  const { fonts } = deriveTypography(
+    raw({
+      textStyles: [[style({ family: 'Inter' }), 900]],
+      families: [['Inter', 900]],
+      headings: { H1: style({ family: 'Display', size: 48 }) }
+    })
+  )
+  t.deepEqual(
+    fonts.map(({ family }) => family),
+    ['Inter', 'Display']
+  )
+})

@@ -843,7 +843,7 @@ module.exports = (
 
   const settledOpacity = (element, styleOf) => {
     let opacity = 1
-    for (let node = element; node; node = parentOf(node)) {
+    for (let node = element; node && !revealedRoots.has(node); node = parentOf(node)) {
       const style = styleOf(node)
       if (isBoxless(style)) continue
       opacity *= parseFloat(style.opacity) * filterOpacity(style.filter)
@@ -853,7 +853,7 @@ module.exports = (
 
   const paintHidden = (element, styleOf, visibilityOf) => {
     if (visibilityOf(element) !== 'visible') return true
-    if (!isRevealedScope && settledOpacity(element, styleOf) < MIN_OPACITY) return true
+    if (settledOpacity(element, styleOf) < MIN_OPACITY) return true
     for (let node = element; node; node = parentOf(node)) {
       const style = styleOf(node)
       if (clipHides(node, style) || hidesContentOf(style)) return true

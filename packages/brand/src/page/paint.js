@@ -663,17 +663,37 @@ module.exports = function createPaint () {
     )
   }
 
+  const shadowRootsForTask = forThisTask(openShadowRoots)
+
+  const runningTransitions = () =>
+    [document, ...shadowRootsForTask()]
+      .flatMap(scope => scope.getAnimations())
+      .filter(animation => animation instanceof window.CSSTransition)
+
+  const transitionCanceller = () => {
+    const earlier = new Set(runningTransitions())
+    return () => {
+      for (const transition of runningTransitions()) {
+        if (!earlier.has(transition)) transition.cancel()
+      }
+    }
+  }
+
   const measureAtAnimationEnd = (element, measure) => {
+    const animations = []
+    for (let node = element; node; node = parentOf(node)) {
+      animations.push(...animationsOf(node, null).filter(unfinished))
+    }
+    if (!animations.length) return measure()
+    const cancelStartedTransitions = transitionCanceller()
     const holds = []
     try {
-      for (let node = element; node; node = parentOf(node)) {
-        for (const animation of animationsOf(node, null).filter(unfinished)) {
-          holdAtLastKeyframe(animation, holds)
-        }
-      }
+      for (const animation of animations) holdAtLastKeyframe(animation, holds)
+      cancelStartedTransitions()
       return measure()
     } finally {
       for (const hold of holds) hold.cancel()
+      cancelStartedTransitions()
     }
   }
 
