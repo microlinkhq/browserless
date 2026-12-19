@@ -342,6 +342,106 @@ test('a thenable without finally still resolves and restores the stack limit', a
   )
 })
 
+test('a then getter that throws still restores the stack limit', async t => {
+  t.is(
+    await runStub(
+      'async ({ page }) => { const box = await page.box(); Error.stackTraceLimit = 0; try { await box.later() } catch (error) {} await page.limit(); return Error.stackTraceLimit }',
+      {
+        box () {
+          return Object.create({
+            later () {
+              return {
+                get then () {
+                  throw new Error('bad then')
+                }
+              }
+            }
+          })
+        },
+        limit () {
+          return Error.stackTraceLimit
+        }
+      }
+    ),
+    0
+  )
+})
+
+test('a cyclic array returned by a wrapped method stays an array', async t => {
+  t.deepEqual(
+    await runStub(
+      `async ({ page }) => {
+        const box = await page.box()
+        const later = await box.later()
+        const sync = box.sync()
+        const promise = await box.promise()
+        return { later: later.length, sync: sync.length, promise: promise.length }
+      }`,
+      {
+        box () {
+          const cyclic = () => {
+            const value = []
+            value.push(value)
+            return value
+          }
+          return Object.create({
+            later () {
+              return {
+                then (resolve) {
+                  resolve(cyclic())
+                }
+              }
+            },
+            sync () {
+              return cyclic()
+            },
+            promise () {
+              return Promise.resolve(cyclic())
+            }
+          })
+        }
+      }
+    ),
+    { later: 1, sync: 1, promise: 1 }
+  )
+})
+
+test('a discarded thenable starts only when it is assimilated', async t => {
+  t.deepEqual(
+    await runStub(
+      `async ({ page }) => {
+        const box = await page.box()
+        Error.stackTraceLimit = 0
+        const pending = box.later()
+        await new Promise(resolve => setTimeout(resolve, 20))
+        const startedBefore = box.started()
+        const limitBefore = Error.stackTraceLimit
+        const value = await pending
+        return { startedBefore, limitBefore, value, startedAfter: box.started(), limitAfter: Error.stackTraceLimit }
+      }`,
+      {
+        box () {
+          let started = 0
+          return Object.create({
+            later () {
+              return {
+                then (resolve) {
+                  started++
+                  resolve(4)
+                }
+              }
+            },
+            started () {
+              return started
+            }
+          })
+        }
+      }
+    ),
+    { startedBefore: 0, limitBefore: 0, value: 4, startedAfter: 1, limitAfter: 0 }
+  )
+})
+
 test('a returned thenable is assimilated once', async t => {
   t.is(
     await runStub('async ({ page }) => (await page.box()).later()', {

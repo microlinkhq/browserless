@@ -385,19 +385,61 @@ const KEEP_PAGE_STACKS = `
             leaveStack()
             throw error
           }
-          if (result && typeof result.then === 'function') {
-            const settled = Promise.resolve(result)
-            settled.finally(leaveStack).catch(() => {})
-            if (result instanceof Promise) {
-              settled.then(wrapValue, () => {}).catch(() => {})
+          let then
+          try {
+            then = result && result.then
+          } catch (error) {
+            leaveStack()
+            throw error
+          }
+          if (typeof then === 'function') {
+            let promise
+            try {
+              promise = result instanceof Promise
+            } catch (error) {
+              leaveStack()
+              throw error
+            }
+            if (promise) {
+              try {
+                const settled = Promise.resolve(result)
+                settled.finally(leaveStack).catch(() => {})
+                settled.then(wrapValue, () => {}).catch(() => {})
+              } catch (error) {
+                leaveStack()
+                throw error
+              }
               return result
             }
-            const tracked = settled.then(value => {
-              wrapValue(value)
-              return value
-            })
-            tracked.catch(() => {})
-            return tracked
+            leaveStack()
+            let pending
+            const start = () => {
+              if (pending) return pending
+              enterStack()
+              try {
+                pending = Promise.resolve(result).then(value => {
+                  wrapValue(value)
+                  return value
+                })
+                pending.finally(leaveStack).catch(() => {})
+              } catch (error) {
+                leaveStack()
+                pending = Promise.reject(error)
+                pending.catch(() => {})
+              }
+              return pending
+            }
+            return {
+              then (onFulfilled, onRejected) {
+                return start().then(onFulfilled, onRejected)
+              },
+              catch (onRejected) {
+                return start().catch(onRejected)
+              },
+              finally (onFinally) {
+                return start().finally(onFinally)
+              }
+            }
           }
           leaveStack()
           wrapValue(result)
@@ -420,8 +462,11 @@ const KEEP_PAGE_STACKS = `
             proto = Object.getPrototypeOf(proto)
           }
         }
+        const seenArrays = new WeakSet()
         const wrapValue = value => {
           if (Array.isArray(value)) {
+            if (seenArrays.has(value)) return
+            seenArrays.add(value)
             for (const item of value) wrapValue(item)
             return
           }
