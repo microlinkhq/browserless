@@ -20,7 +20,7 @@ const FUNCTION_CODE_FRAME = '(eval at '
 const HOST_REBUILT_STACK = 'serialize-error'
 
 const framesOf = (stack, message) => {
-  if (typeof message !== 'string' || message === '') return stack
+  if (typeof message !== 'string') return stack
   const index = stack.indexOf(message)
   return index === -1 ? stack : stack.slice(index + message.length)
 }
