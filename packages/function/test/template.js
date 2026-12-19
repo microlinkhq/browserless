@@ -442,6 +442,139 @@ test('a discarded thenable starts only when it is assimilated', async t => {
   )
 })
 
+test('a returned thenable assimilated twice still resolves once', async t => {
+  t.deepEqual(
+    await runStub(
+      'async ({ page }) => { const pending = (await page.box()).later(); return { first: await pending, second: await pending } }',
+      {
+        box () {
+          return Object.create({
+            later () {
+              let calls = 0
+              return {
+                then (resolve, reject) {
+                  calls++
+                  if (calls === 1) resolve(calls)
+                  else reject(new Error('second then'))
+                }
+              }
+            }
+          })
+        }
+      }
+    ),
+    { first: 1, second: 1 }
+  )
+})
+
+test('a thenable raises the stack limit while it runs', async t => {
+  t.is(
+    await runStub(
+      'async ({ page }) => { Error.stackTraceLimit = 0; return (await page.box()).later() }',
+      {
+        box () {
+          return Object.create({
+            later () {
+              return {
+                then (resolve) {
+                  resolve(Error.stackTraceLimit)
+                }
+              }
+            }
+          })
+        }
+      }
+    ),
+    10
+  )
+})
+
+test('a then getter that throws on the second read still restores the stack limit', async t => {
+  t.is(
+    await runStub(
+      'async ({ page }) => { const box = await page.box(); Error.stackTraceLimit = 0; try { await box.later() } catch (error) {} await page.limit(); return Error.stackTraceLimit }',
+      {
+        box () {
+          return Object.create({
+            later () {
+              let reads = 0
+              return {
+                get then () {
+                  reads++
+                  if (reads > 1) throw new Error('second then')
+                  return resolve => resolve(1)
+                }
+              }
+            }
+          })
+        },
+        limit () {
+          return Error.stackTraceLimit
+        }
+      }
+    ),
+    0
+  )
+})
+
+test('a throwing Promise.resolve during thenable setup restores the stack limit', async t => {
+  t.deepEqual(
+    await runStub(
+      `async ({ page }) => {
+        const box = await page.box()
+        Error.stackTraceLimit = 0
+        const pending = box.later()
+        const original = Promise.resolve
+        Promise.resolve = () => { throw new Error('resolve boom') }
+        try { await pending } catch (error) {}
+        Promise.resolve = original
+        await page.limit()
+        return Error.stackTraceLimit
+      }`,
+      {
+        box () {
+          return Object.create({
+            later () {
+              return {
+                then (resolve) {
+                  resolve(1)
+                }
+              }
+            }
+          })
+        },
+        limit () {
+          return Error.stackTraceLimit
+        }
+      }
+    ),
+    0
+  )
+})
+
+test('a throwing Promise.resolve during promise setup restores the stack limit', async t => {
+  t.is(
+    await runStub(
+      `async ({ page }) => {
+        Error.stackTraceLimit = 0
+        const original = Promise.resolve
+        Promise.resolve = () => { throw new Error('resolve boom') }
+        try { page.slow() } catch (error) {}
+        Promise.resolve = original
+        await page.limit()
+        return Error.stackTraceLimit
+      }`,
+      {
+        slow: () => 1,
+        limit () {
+          return Error.stackTraceLimit
+        }
+      }
+    ),
+    0
+  )
+})
+
 test('a returned thenable is assimilated once', async t => {
   t.is(
     await runStub('async ({ page }) => (await page.box()).later()', {
