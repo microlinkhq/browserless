@@ -431,6 +431,7 @@ test('a hanging HTTP theme stylesheet returns when timeout is 0', async t => {
 const PRETTY_PATH_RESPONSES = {
   'text/xml': {},
   'application/xml': {},
+  'TEXT/XML': {},
   'image/svg+xml': {},
   'application/xhtml+xml': {},
   'application/json': {
