@@ -544,6 +544,21 @@ test('highlighting long lines yields by characters, not by line count', async t 
   t.true(ticks > 5)
 })
 
+test('highlighting empty lines yields to the event loop', async t => {
+  let ticks = 0
+  let pending = true
+  const tick = () => {
+    ticks++
+    if (pending) setImmediate(tick)
+  }
+  setImmediate(tick)
+
+  await getHtml(`plain${'\n'.repeat(200000)}`, { contentType: 'text', theme: '' })
+  pending = false
+
+  t.true(ticks > 2)
+})
+
 test('the address bar names the response host when the page was rewritten', t => {
   t.is(addressBarText(true, 'about:blank', 'https://www.example.com/a.json'), 'example.com')
   t.is(addressBarText(true, 'https://other.com/', 'https://example.com/'), 'other.com')

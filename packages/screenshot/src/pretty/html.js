@@ -103,7 +103,7 @@ const highlight = async (code, grammar) => {
       await yieldToEventLoop()
       pending = 0
     }
-    pending += lines[index].length
+    pending += lines[index].length + 1
     lines[index] = highlightLine(lines[index], grammar)
   }
   return lines.join('\n')
