@@ -528,6 +528,22 @@ test('highlighting a large payload yields to the event loop without changing its
   t.is(codeOf(html).match(/class="token/g).length, one + perItem * (LARGE_JSON.length - 1))
 })
 
+test('highlighting long lines yields by characters, not by line count', async t => {
+  let ticks = 0
+  let pending = true
+  const tick = () => {
+    ticks++
+    if (pending) setImmediate(tick)
+  }
+  setImmediate(tick)
+  const items = Object.fromEntries(Array.from({ length: 500 }, (_, id) => [`${id}`.padEnd(900), 1]))
+
+  await getHtml(items, { contentType: 'json', theme: '' })
+  pending = false
+
+  t.true(ticks > 5)
+})
+
 test('the address bar names the response host when the page was rewritten', t => {
   t.is(addressBarText(true, 'about:blank', 'https://www.example.com/a.json'), 'example.com')
   t.is(addressBarText(true, 'https://other.com/', 'https://example.com/'), 'other.com')

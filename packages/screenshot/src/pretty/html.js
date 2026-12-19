@@ -78,7 +78,7 @@ const content = (payload, contentType) =>
 
 const grammarName = contentType => (contentType === 'json' ? 'js' : 'text')
 
-const HIGHLIGHT_YIELD_EVERY_LINES = 2000
+const HIGHLIGHT_YIELD_EVERY_CHARS = 50000
 const HIGHLIGHT_MAX_LINE_LENGTH = 1000
 
 let prism
@@ -97,8 +97,13 @@ const highlightLine = (line, grammar) =>
 const highlight = async (code, grammar) => {
   prism = prism || loadPrism()
   const lines = code.split('\n')
+  let pending = 0
   for (let index = 0; index < lines.length; index++) {
-    if (index > 0 && index % HIGHLIGHT_YIELD_EVERY_LINES === 0) await yieldToEventLoop()
+    if (pending >= HIGHLIGHT_YIELD_EVERY_CHARS) {
+      await yieldToEventLoop()
+      pending = 0
+    }
+    pending += lines[index].length
     lines[index] = highlightLine(lines[index], grammar)
   }
   return lines.join('\n')
