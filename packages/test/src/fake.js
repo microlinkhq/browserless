@@ -96,13 +96,19 @@ const createPage = ({
 
   const frame = { isolatedRealm: () => ({ evaluate }) }
 
+  let currentUrl = 'https://example.com'
+
   return {
     evaluated,
     listeners,
     on: (event, fn) => listeners.set(event, fn),
     off: (event, fn) => listeners.get(event) === fn && listeners.delete(event),
     isClosed: () => false,
-    url: () => 'https://example.com',
+    url: () => currentUrl,
+    goto: async nextUrl => {
+      currentUrl = nextUrl
+      return null
+    },
     viewport: () => null,
     mainFrame: () => frame,
     evaluate,

@@ -32,8 +32,8 @@ const JSONParse = input => {
 
 const refusesPrettyMarkup = headers =>
   headers['content-security-policy'] !== undefined ||
-  /require-corp/i.test(headers['cross-origin-embedder-policy']) ||
-  /xml|image\//i.test(headers['content-type'])
+  /require-corp/.test(headers['cross-origin-embedder-policy']) ||
+  /xml|image\/|multipart\/x-mixed-replace/i.test(headers['content-type'])
 
 function waitForStylesheets (timeout) {
   const links = [...document.querySelectorAll('link[rel="stylesheet"]')]

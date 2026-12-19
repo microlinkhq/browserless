@@ -447,6 +447,7 @@ const PRETTY_PATH_RESPONSES = {
   'image/svg+xml': {},
   'application/xhtml+xml': {},
   'image/png': {},
+  'multipart/x-mixed-replace; boundary=x': {},
   'application/json': {
     csp: "require-trusted-types-for 'script'; trusted-types 'none'"
   },
