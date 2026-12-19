@@ -32,13 +32,10 @@ module.exports = function createClipText ({ toHex, maskColors, imagePaints } = {
 
   const isSeeThrough = color => toHex(color) === null
 
-  const isSeeThroughImage = image => {
-    if (image.includes('url(')) {
-      const urls = urlsIn(image)
-      return urls.every(url => !imagePaints(url))
-    }
-    return maskColors(image).every(isSeeThrough)
-  }
+  const isSeeThroughImage = image =>
+    image.includes('url(')
+      ? urlsIn(image).every(url => !imagePaints(url))
+      : maskColors(image).every(isSeeThrough)
 
   const backgroundLayers = value => {
     const layers = []

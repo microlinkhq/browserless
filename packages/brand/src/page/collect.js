@@ -223,16 +223,6 @@ module.exports = (
 
   const { paintsPixels, paintsClippedLayer } = createClipText({ toHex, maskColors, imagePaints })
 
-  const paintsClippedText = element => {
-    for (let node = element; node; node = parentOf(node)) {
-      const style = settledStyle(node)
-      if (!isBoxless(style) && paintsClippedLayer(style)) {
-        return true
-      }
-    }
-    return false
-  }
-
   const wordCharacters = element =>
     ownTextNodes(element).reduce(
       (total, node) => total + (node.textContent.match(WORD_CHARACTER)?.length ?? 0),
@@ -245,6 +235,12 @@ module.exports = (
     }
     return null
   }
+
+  const paintsClippedText = element =>
+    closestAcrossRoots(element, node => {
+      const style = settledStyle(node)
+      return !isBoxless(style) && paintsClippedLayer(style)
+    }) !== null
 
   const headingOf = element => closestAcrossRoots(element, node => HEADING_TAGS.test(node.tagName))
 
@@ -488,13 +484,14 @@ module.exports = (
   const ESCAPE_SCAN_BUDGET = 5000
   let escapeScanBudget = ESCAPE_SCAN_BUDGET
 
+  const hidesOverflow = overflow =>
+    CLIPPING.has(overflow) || overflow === 'auto' || overflow === 'scroll'
+
   const isOverflowClipper = node => {
     const style = window.getComputedStyle(node)
     if (isBoxless(style)) return false
-    const clipsX =
-      CLIPPING.has(style.overflowX) || style.overflowX === 'auto' || style.overflowX === 'scroll'
-    const clipsY =
-      CLIPPING.has(style.overflowY) || style.overflowY === 'auto' || style.overflowY === 'scroll'
+    const clipsX = hidesOverflow(style.overflowX)
+    const clipsY = hidesOverflow(style.overflowY)
     if (!clipsX && !clipsY) return false
     const rect = node.getBoundingClientRect()
     return (clipsX && rect.width <= MAX_CLIPPED_SIZE) || (clipsY && rect.height <= MAX_CLIPPED_SIZE)
@@ -802,7 +799,7 @@ module.exports = (
   const readBoxlessText = element => {
     if (!isBoxless(window.getComputedStyle(element)) || !ownTextNodes(element).length) return
     const textual = textStyleOf(element, settledStyle(element))
-    if (!paintsOwnWords(element, textual)) return
+    if (!paintsOwnText(element, textual)) return
     readHeadingText(element, textual)
     if (textReadAlready.has(element)) return
     add(families, capFamily(textual.fontFamily), paintedTextLength(element))
@@ -870,6 +867,8 @@ module.exports = (
 
   const paintHiddenAtEnd = element => paintHidden(element, settledStyle)
 
+  const showsOnlyAtEnd = element => paintHiddenNow(element) && !paintHiddenAtEnd(element)
+
   const textHasRects = (element, own) => {
     const range = document.createRange()
     const nodes = own ? ownTextNodes(element) : textNodesOf(element)
@@ -912,7 +911,7 @@ module.exports = (
     boxHeadings[element.tagName] = textStyle(element, textual)
   }
 
-  const paintsOwnWords = (element, textual) =>
+  const paintsOwnText = (element, textual) =>
     textual.visibility === 'visible' &&
     isInked(element, textual) &&
     paintsHeadingText(element, hasPaintedOwnText, true)
@@ -925,7 +924,7 @@ module.exports = (
     const growsHeading = heading !== null && !(textHeadings[heading.tagName]?.size >= size)
     const growsHeadline =
       words >= MIN_HEADLINE_CHARACTERS && !(headline?.size >= size) && !isInCode(element)
-    if (!(growsHeading || growsHeadline) || !paintsOwnWords(element, textual)) return
+    if (!(growsHeading || growsHeadline) || !paintsOwnText(element, textual)) return
     if (growsHeading && claimsTag(heading)) {
       textHeadings[heading.tagName] = textStyle(element, textual)
     }
@@ -1028,7 +1027,7 @@ module.exports = (
     const rect = element.getBoundingClientRect()
     if (!isVisible(element, rect)) {
       readBoxlessText(element)
-      if (paintHiddenNow(element) && !paintHiddenAtEnd(element)) {
+      if (showsOnlyAtEnd(element)) {
         const textual = textStyleOf(element, settledStyle(element))
         if (HEADING_TAGS.test(element.tagName)) readHeadingBox(element, textual)
         readHeadingText(element, textual)
@@ -1040,7 +1039,7 @@ module.exports = (
       const masked = maskedPlace(element, rect)
       if (masked) {
         recordMasked(element, rect, masked)
-        if (!(paintHiddenNow(element) && !paintHiddenAtEnd(element))) continue
+        if (!showsOnlyAtEnd(element)) continue
       }
     }
     if (!isOnPage(rect)) continue

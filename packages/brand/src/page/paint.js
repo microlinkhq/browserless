@@ -640,13 +640,6 @@ module.exports = function createPaint () {
 
   const METRIC_PROPERTIES = ['fontFamily', 'fontSize', 'fontWeight', 'lineHeight', 'letterSpacing']
 
-  const holdAnimationsAtEnd = (element, pseudo, holds) => {
-    for (const animation of animationsOf(element, pseudo)) {
-      if (animation.currentTime === null || !animation.effect || isFinished(animation)) continue
-      holdAtLastKeyframe(animation, holds)
-    }
-  }
-
   const unfinished = animation =>
     animation.currentTime !== null && animation.effect && !isFinished(animation)
 
@@ -692,7 +685,9 @@ module.exports = function createPaint () {
     const holds = []
     try {
       for (let node = element; node; node = parentOf(node)) {
-        holdAnimationsAtEnd(node, null, holds)
+        for (const animation of animationsOf(node, null).filter(unfinished)) {
+          holdAtLastKeyframe(animation, holds)
+        }
       }
       return measure()
     } finally {
