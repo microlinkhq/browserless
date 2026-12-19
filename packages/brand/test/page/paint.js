@@ -2,6 +2,7 @@
 
 const { default: test } = require('ava')
 
+const { pageScript } = require('../../src/page/script')
 const { afterLayout, openDocument, screenshotOf } = require('./_page')
 
 const FILL = '#533AFD'
@@ -1093,4 +1094,43 @@ test("a pseudo-element's settled style ignores the animations of its element and
     return { opacity: style.opacity, background: style.backgroundColor }
   })
   t.deepEqual(read, { opacity: '1', background: 'rgb(0, 0, 255)' })
+})
+
+const keepsLiveStyle = async (t, body, animate) => {
+  const { page } = await openDocument(t, body)
+  await page.evaluate(animate)
+  return page.evaluate(
+    pageScript((options, { createPaint }) => {
+      const style = createPaint().settledStyle(document.getElementById('target'))
+      try {
+        window.CSSStyleDeclaration.prototype.getPropertyValue.call(style, 'color')
+        return true
+      } catch {
+        return false
+      }
+    }, {})
+  )
+}
+
+const growFont = id =>
+  `document.getElementById('${id}').animate([{ fontSize: '16px' }, { fontSize: '48px' }], 600000)`
+
+test('an element under a font animation is judged at its end', async t => {
+  t.false(
+    await keepsLiveStyle(t, '<div id="moving"><p id="target">a</p></div>', growFont('moving'))
+  )
+})
+
+test('an element outside the animated ancestor keeps its live style', async t => {
+  t.true(await keepsLiveStyle(t, '<div id="moving"></div><p id="target">a</p>', growFont('moving')))
+})
+
+test('a font animation on an ancestor pseudo element leaves the live style', async t => {
+  t.true(
+    await keepsLiveStyle(
+      t,
+      '<style>#wrapper::before { content: "a" }</style><div id="wrapper"><p id="target">a</p></div>',
+      "document.getElementById('wrapper').animate([{ fontSize: '16px' }, { fontSize: '48px' }], { duration: 600000, pseudoElement: '::before' })"
+    )
+  )
 })

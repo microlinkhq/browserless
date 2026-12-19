@@ -17,6 +17,7 @@ module.exports = Object.freeze({
   families: [],
   textStyles: [],
   headings: {},
+  headline: null,
   code: null,
   controls: [],
   cards: [],

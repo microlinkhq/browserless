@@ -3,6 +3,7 @@
 const { default: test } = require('ava')
 
 const deriveTypography = require('../../src/derive/typography')
+const { MAX_FAMILY_LENGTH } = require('../../src/limits')
 const { raw, style } = require('./_fixture')
 const { assertLinear } = require('../_linear')
 
@@ -424,4 +425,378 @@ test('a font stack past the length cap is cut at its last whole family', t => {
   )
   t.is(fonts[0].family, 'A'.repeat(10))
   t.deepEqual(fonts[0].fallbacks, [])
+})
+
+test('a tiny dominant style stays the body when no other style has enough text', t => {
+  const tiny = style({ size: 10 })
+  const { scale } = deriveTypography(
+    raw({
+      textStyles: [
+        [tiny, 4000, 4000],
+        [style({ size: 16 }), 150]
+      ]
+    })
+  )
+  t.is(scale.body.size, 10)
+})
+
+test('a readable dominant style stays the body even when all of it is linked', t => {
+  const linked = style({ size: 14 })
+  const { scale } = deriveTypography(
+    raw({
+      textStyles: [
+        [linked, 4000, 4000],
+        [style({ size: 18 }), 500]
+      ]
+    })
+  )
+  t.is(scale.body.size, 14)
+})
+
+test('h1 is the h1 element even when a larger headline exists', t => {
+  const { scale } = deriveTypography(
+    raw({
+      textStyles: [[style(), 900]],
+      headings: { H1: style({ size: 32 }) },
+      headline: style({ size: 80 })
+    })
+  )
+  t.is(scale.h1.size, 32)
+})
+
+test('a page whose largest text is its body text has no h1', t => {
+  const { scale } = deriveTypography(raw({ textStyles: [[style(), 900]], headline: style() }))
+  t.is(scale.h1, null)
+})
+
+test('a loaded family is not renamed to another declared family that only differs in punctuation', t => {
+  const face = (family, loaded) => ({
+    family,
+    weight: '400',
+    style: 'normal',
+    unicodeRange: 'U+0-10FFFF',
+    loaded
+  })
+  const { scale, fonts } = deriveTypography(
+    raw({
+      textStyles: [[style({ family: 'AB, A-B, sans-serif' }), 900]],
+      families: [['AB, A-B, sans-serif', 900]],
+      fonts: [face('AB', false), face('A-B', true)]
+    })
+  )
+  t.is(scale.body.font, 'A-B')
+  t.deepEqual(fonts[0].fallbacks, ['AB', 'sans-serif'])
+})
+
+test('tiny unlinked prose that covers the page stays the body', t => {
+  const { scale } = deriveTypography(
+    raw({
+      textStyles: [
+        [style({ size: 10 }), 4000],
+        [style({ size: 16 }), 300]
+      ]
+    })
+  )
+  t.is(scale.body.size, 10)
+})
+
+test('declared names that differ only in letter case are one family', t => {
+  const face = (family, weight) => ({
+    family,
+    weight,
+    style: 'normal',
+    unicodeRange: 'U+0-10FFFF',
+    loaded: true
+  })
+  const { fonts } = deriveTypography(
+    raw({
+      textStyles: [[style({ family: 'Brand, sans-serif' }), 900]],
+      families: [['Brand, sans-serif', 900]],
+      fonts: [face('Brand', '400'), face('brand', '700')]
+    })
+  )
+  t.deepEqual(fonts[0].weights, [400, 700])
+})
+
+test('a stack spelling in another letter case takes the loaded declared face', t => {
+  const { scale } = deriveTypography(
+    raw({
+      textStyles: [[style({ family: 'brand, sans-serif' }), 900]],
+      fonts: [{ family: 'Brand', weight: '400', style: 'normal', unicodeRange: '', loaded: true }]
+    })
+  )
+  t.is(scale.body.font, 'brand')
+})
+
+test('a family spelled two ways counts its text once, under one name', t => {
+  const stacks = [
+    ['Arial', 9700],
+    ['Brand-Sans, Brand Sans, sans-serif', 150],
+    ['Brand Sans, sans-serif', 150]
+  ]
+  const { fonts, scale } = deriveTypography(
+    raw({
+      textStyles: [
+        [style({ family: 'Arial' }), 9700],
+        [style({ family: 'Brand Sans, sans-serif', size: 14 }), 150]
+      ],
+      families: stacks,
+      fonts: [
+        { family: 'Brand Sans', weight: '400', style: 'normal', unicodeRange: '', loaded: true }
+      ]
+    })
+  )
+  t.deepEqual(
+    fonts.map(({ family }) => family),
+    ['Arial', 'Brand-Sans']
+  )
+  t.is(scale.small, null)
+  t.is(scale.body.font, 'Arial')
+})
+
+test('a system stack does not name a loaded face after its system alias', t => {
+  const { scale } = deriveTypography(
+    raw({
+      textStyles: [[style({ family: 'SystemUI, sans-serif' }), 900]],
+      families: [
+        ['system-ui, SystemUI, sans-serif', 900],
+        ['SystemUI, sans-serif', 900]
+      ],
+      fonts: [
+        { family: 'SystemUI', weight: '400', style: 'normal', unicodeRange: '', loaded: true }
+      ]
+    })
+  )
+  t.is(scale.body.font, 'SystemUI')
+})
+
+test('a 12px style stays the body even when all of it is linked', t => {
+  const linked = style({ size: 12 })
+  const { scale } = deriveTypography(
+    raw({
+      textStyles: [
+        [linked, 4000, 4000],
+        [style({ size: 18 }), 500]
+      ]
+    })
+  )
+  t.is(scale.body.size, 12)
+})
+
+test('an 11px style that is entirely links yields the prose', t => {
+  const linked = style({ size: 11 })
+  const { scale } = deriveTypography(
+    raw({
+      textStyles: [
+        [linked, 4000, 4000],
+        [style({ size: 18 }), 500]
+      ]
+    })
+  )
+  t.is(scale.body.size, 18)
+})
+
+test('a family spelled with an underscore takes the spaced name in the stack', t => {
+  const { scale } = deriveTypography(
+    raw({
+      textStyles: [[style({ family: 'Brand Sans, Brand_Sans, sans-serif' }), 900]],
+      families: [['Brand Sans, Brand_Sans, sans-serif', 900]],
+      fonts: [
+        { family: 'Brand_Sans', weight: '400', style: 'normal', unicodeRange: '', loaded: true }
+      ]
+    })
+  )
+  t.is(scale.body.font, 'Brand Sans')
+})
+
+test('a headline family past the length cap is cut', t => {
+  const { scale } = deriveTypography(
+    raw({
+      textStyles: [[style({ size: 16 }), 900]],
+      headline: style({ family: 'A'.repeat(MAX_FAMILY_LENGTH + 1), size: 80 })
+    })
+  )
+  t.is(scale.h1.font.length, MAX_FAMILY_LENGTH)
+})
+
+test('a style subtracts its own linked text however many larger linked styles there are', t => {
+  const small = style({ size: 10 })
+  const prose = style({ size: 16 })
+  const { scale } = deriveTypography(
+    raw({
+      textStyles: [
+        [small, 400, 300],
+        [prose, 350, 0]
+      ]
+    })
+  )
+  t.is(scale.body.size, 16)
+})
+
+test('a face named after the system font does not become part of system-ui', t => {
+  const { fonts } = deriveTypography(
+    raw({
+      textStyles: [[style({ family: 'system-ui, SystemUI, sans-serif' }), 900]],
+      families: [['system-ui, SystemUI, sans-serif', 900]],
+      fonts: [
+        { family: 'SystemUI', weight: '700', style: 'normal', unicodeRange: '', loaded: true }
+      ]
+    })
+  )
+  t.deepEqual(fonts[0].fallbacks, ['SystemUI', 'sans-serif'])
+  t.deepEqual(fonts[0].weights, [400])
+})
+
+const loadedFace = family => ({
+  family,
+  weight: '400',
+  style: 'normal',
+  unicodeRange: '',
+  loaded: true
+})
+
+test('a web font named after the system font keeps the system name in its fallbacks', t => {
+  const { fonts } = deriveTypography(
+    raw({
+      textStyles: [[style({ family: 'SystemUI, system-ui' }), 900]],
+      families: [['SystemUI, system-ui', 900]],
+      fonts: [loadedFace('SystemUI')]
+    })
+  )
+  t.deepEqual(fonts[0].fallbacks, ['system-ui'])
+})
+
+test('a system stack does not choose the spelling of a loaded face', t => {
+  const { scale } = deriveTypography(
+    raw({
+      textStyles: [[style({ family: 'Brand_Sans, BrandSans' }), 900]],
+      families: [
+        ['system-ui, Brand Sans, BrandSans', 900],
+        ['Brand_Sans, BrandSans', 900]
+      ],
+      fonts: [loadedFace('BrandSans')]
+    })
+  )
+  t.is(scale.body.font, 'Brand_Sans')
+})
+
+test('a family under another spelling is not its own fallback and keeps its stylesheet files', t => {
+  const { fonts } = deriveTypography(
+    raw({
+      textStyles: [[style({ family: 'Brand Sans, BrandSans, sans-serif' }), 900]],
+      families: [['Brand Sans, BrandSans, sans-serif', 900]],
+      fonts: [loadedFace('BrandSans')]
+    }),
+    {
+      fontFaces: [
+        {
+          family: 'BrandSans',
+          url: 'https://example.com/brand.woff2',
+          format: 'woff2',
+          weight: '400',
+          style: 'normal'
+        }
+      ]
+    }
+  )
+  t.deepEqual(fonts[0].fallbacks, ['sans-serif'])
+  t.deepEqual(
+    fonts[0].files.map(({ url }) => url),
+    ['https://example.com/brand.woff2']
+  )
+})
+
+test('a heading font counted nowhere else is still listed', t => {
+  const { fonts } = deriveTypography(
+    raw({
+      textStyles: [[style({ family: 'Inter' }), 900]],
+      families: [['Inter', 900]],
+      headline: style({ family: 'Display', size: 48 }),
+      headings: { H2: style({ family: 'Inter', size: 30 }) }
+    })
+  )
+  t.deepEqual(
+    fonts.map(({ family }) => family),
+    ['Inter', 'Display']
+  )
+})
+
+test('a heading tag font counted nowhere else is still listed', t => {
+  const { fonts } = deriveTypography(
+    raw({
+      textStyles: [[style({ family: 'Inter' }), 900]],
+      families: [['Inter', 900]],
+      headings: { H1: style({ family: 'Display', size: 48 }) }
+    })
+  )
+  t.deepEqual(
+    fonts.map(({ family }) => family),
+    ['Inter', 'Display']
+  )
+})
+
+test('a lower heading font counted nowhere else is listed while its level is in the scale', t => {
+  const { fonts } = deriveTypography(
+    raw({
+      textStyles: [[style({ family: 'Inter' }), 900]],
+      families: [['Inter', 900]],
+      headings: {
+        H1: style({ family: 'Inter', size: 48 }),
+        H2: style({ family: 'Display', size: 32 })
+      }
+    })
+  )
+  t.deepEqual(
+    fonts.map(({ family }) => family),
+    ['Inter', 'Display']
+  )
+})
+
+test('a rare or out of scale heading font stays off the font list', t => {
+  const { fonts } = deriveTypography(
+    raw({
+      textStyles: [[style({ family: 'Inter' }), 9000]],
+      families: [
+        ['Inter', 9000],
+        ['Rare', 10]
+      ],
+      headings: {
+        H1: style({ family: 'Inter', size: 48 }),
+        H2: style({ family: 'Rare', size: 32 }),
+        H5: style({ family: 'Display', size: 14 })
+      }
+    })
+  )
+  t.deepEqual(
+    fonts.map(({ family }) => family),
+    ['Inter']
+  )
+})
+
+test('two untallied spellings of one loaded face are one font', t => {
+  const { fonts, scale } = deriveTypography(
+    raw({
+      textStyles: [[style({ family: 'Inter' }), 900]],
+      families: [['Inter', 900]],
+      fonts: [{ family: 'BrandSans', weight: '400', style: 'normal', loaded: true }],
+      headings: {
+        H1: style({ family: 'Brand Sans, BrandSans', size: 48 }),
+        H2: style({ family: 'Brand-Sans, BrandSans', size: 32 })
+      }
+    })
+  )
+  t.is(fonts.length, 2)
+  t.is(scale.h1.font, scale.h2.font)
+})
+
+test('a tallied spelling of a face wins over an untallied heading spelling', t => {
+  const { scale } = deriveTypography(
+    raw({
+      textStyles: [[style({ family: 'Brand Sans, BrandSans' }), 900]],
+      families: [['Brand Sans, BrandSans', 900]],
+      fonts: [{ family: 'BrandSans', weight: '400', style: 'normal', loaded: true }],
+      headings: { H1: style({ family: 'Brand-Sans, BrandSans', size: 48 }) }
+    })
+  )
+  t.is(scale.h1.font, 'Brand Sans')
 })

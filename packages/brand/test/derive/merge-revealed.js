@@ -2,6 +2,7 @@
 
 const { default: test } = require('ava')
 
+const EMPTY_RAW = require('../../src/derive/empty-raw')
 const { mergeRevealed } = require('../../src/derive/merge-revealed')
 
 const BODY = { family: 'Inter', size: 16, weight: 400, lineHeight: 24, letterSpacing: 0 }
@@ -93,5 +94,73 @@ test('tally keys with the same weight keep plain string order', t => {
   t.deepEqual(mergeRevealed(page, revealed).texts, [
     ['a', 1],
     ['a b', 1]
+  ])
+})
+
+test('the larger headline of the page and its revealed content is kept', t => {
+  const merged = mergeRevealed(
+    { headline: { size: 20 }, headings: {} },
+    { headline: { size: 64 }, headings: {} }
+  )
+  t.is(merged.headline.size, 64)
+})
+
+test('a heading whose larger text is revealed later takes the revealed style', t => {
+  const merged = mergeRevealed(
+    { headings: { H1: { size: 16 }, H2: { size: 40 } } },
+    { headings: { H1: { size: 64 }, H2: { size: 24 }, H3: { size: 20 } } }
+  )
+  t.deepEqual(merged.headings, { H1: { size: 64 }, H2: { size: 40 }, H3: { size: 20 } })
+})
+
+test('a heading both passes share at the same size keeps the page style', t => {
+  const merged = mergeRevealed(
+    { headings: { H1: { size: 40, family: 'Page' } } },
+    { headings: { H1: { size: 40, family: 'Revealed' } } }
+  )
+  t.is(merged.headings.H1.family, 'Page')
+})
+
+test('a headline only the revealed pass found is kept', t => {
+  const merged = mergeRevealed(
+    { headline: null, headings: {} },
+    { headline: { size: 48, family: 'Shown' }, headings: {} }
+  )
+  t.is(merged.headline.family, 'Shown')
+})
+
+test('a headline the revealed pass lacks stays', t => {
+  const merged = mergeRevealed(
+    { headline: { size: 32, family: 'Page' }, headings: {} },
+    { headline: null, headings: {} }
+  )
+  t.is(merged.headline.family, 'Page')
+})
+
+test('missing headlines stay missing', t => {
+  const merged = mergeRevealed({ headline: null, headings: {} }, { headline: null, headings: {} })
+  t.is(merged.headline, null)
+})
+
+test('an empty collection has no headline', t => {
+  t.is(EMPTY_RAW.headline, null)
+})
+
+test('linked characters from a revealed section add to the page', t => {
+  const pageLink = { ...BODY, size: 14 }
+  const revealedLink = { ...BODY, size: 18 }
+  const merged = mergeRevealed(
+    { textStyles: [[pageLink, 20, 10]], headings: {} },
+    {
+      textStyles: [
+        [pageLink, 8, 5],
+        [revealedLink, 7, 7]
+      ],
+      headings: {}
+    }
+  )
+  t.deepEqual(merged.textStyles, [
+    [pageLink, 28, 15],
+    [revealedLink, 7, 7]
   ])
 })

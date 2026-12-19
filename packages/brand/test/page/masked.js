@@ -1285,3 +1285,95 @@ test('the second of two faded sections revealed side by side is read without the
   })
   t.is(revealed.headings.H2?.size, 32)
 })
+
+test('boxless text read before its section reveals is not counted again', async t => {
+  const revealed = await readAfterReveal(
+    t,
+    `<div style="overflow:hidden;height:100px"><div class="panel" style="transform:translateY(80%);height:100px;background:#0EA5E9">
+      <h1 style="display:contents;font:12px/14px Helvetica,sans-serif;color:#111111">Boxless</h1>
+    </div></div>`,
+    () => {
+      document.querySelector('.panel').style.transform = 'none'
+    }
+  )
+  t.deepEqual(revealed.families, [])
+})
+
+test('the sliver of a masked text that pokes into view is not counted', async t => {
+  const { run } = await openDocument(
+    t,
+    `<div style="width:200px;overflow:hidden"><div style="white-space:nowrap;width:max-content;font:64px Helvetica,sans-serif;color:#111111">${'Long marquee words '.repeat(
+      200
+    )}</div></div>`
+  )
+  const { families } = await run(collect, OPTIONS)
+  t.deepEqual(families, [])
+})
+
+test('boxless text that has painted nothing yet is still counted once its section reveals', async t => {
+  const revealed = await readAfterReveal(
+    t,
+    `<div style="overflow:hidden;height:100px"><div class="panel" style="transform:translateY(100%);height:100px;background:#0EA5E9">
+      <style>@keyframes show{from{visibility:hidden}to{visibility:visible}}</style><h1 style="display:contents;animation:show 600s 600s both;font:12px/14px Helvetica,sans-serif;color:#111111">Boxless</h1>
+    </div></div>`,
+    () => {
+      document.querySelector('.panel').style.transform = 'none'
+      document.querySelector('h1').style.animation = 'none'
+    }
+  )
+  t.deepEqual(revealed.families, [['Helvetica, sans-serif', 7]])
+})
+
+test('a label clipped away inside a revealed section does not make its heading', async t => {
+  const revealed = await readAfterReveal(
+    t,
+    `<div style="overflow:hidden;height:100px"><div class="panel" style="transform:translateY(100%);height:100px;background:#0EA5E9">
+      <h1 style="height:20px;margin:0;font:12px/14px Helvetica,sans-serif"><span style="position:absolute;width:200px;height:40px;clip:rect(0,0,0,0)">Screen reader label</span></h1>
+    </div></div>`,
+    () => {
+      document.querySelector('.panel').style.transform = 'none'
+    }
+  )
+  t.deepEqual(revealed.headings, {})
+})
+
+test('a masked box that hides its content gives no border while it peeks into view', async t => {
+  const { run } = await openDocument(
+    t,
+    '<div style="overflow:hidden;height:100px"><div style="transform:translateY(90%);height:100px;background:#0EA5E9;border:2px solid #E11D48;content-visibility:hidden">Band</div></div>'
+  )
+  const { borders, layers } = await run(collect, OPTIONS)
+  t.deepEqual(borders, [])
+  t.is(layers.length, 1)
+})
+
+test('a masked box that is hidden to the end gives no border', async t => {
+  const { run } = await openDocument(
+    t,
+    '<div style="overflow:hidden;height:100px"><div style="transform:translateY(90%);height:100px;background:#0EA5E9;border:2px solid #E11D48;opacity:0">Band</div></div>'
+  )
+  const { borders } = await run(collect, OPTIONS)
+  t.deepEqual(borders, [])
+})
+
+test('a span that stays transparent inside a revealed section does not make its heading', async t => {
+  const { page, run } = await openDocument(
+    t,
+    `<div style="overflow:hidden;height:100px"><div class="panel" style="transform:translateY(100%);height:100px;background:#0EA5E9">
+      <h1 style="margin:0;font:12px/14px Helvetica,sans-serif;color:#111111"><span style="opacity:0">Never shown</span></h1>
+    </div></div>`
+  )
+  const { layers } = await run(collect, OPTIONS)
+  const panel = layers.findIndex(layer => layer.hex === '#0EA5E9')
+  await page.evaluate(() => {
+    document.querySelector('.panel').style.transform = 'none'
+  })
+  const revealed = await run(collect, {
+    ...OPTIONS,
+    scope: 'revealed',
+    revealed: [panel],
+    unmasked: [panel],
+    roots: [panel]
+  })
+  t.deepEqual(revealed.headings, {})
+})
