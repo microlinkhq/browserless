@@ -398,6 +398,26 @@ test('an error whose stack is not a string is not treated as a function throw', 
   )
 })
 
+test('an error whose message is not a string still reads its stack frames', t => {
+  t.false(
+    isThrownByFunction({
+      name: 'Error',
+      message: 1,
+      stack: 'Error\n    at Page.title (puppeteer.js:1:1)'
+    })
+  )
+})
+
+test('an error whose message is absent from its stack still reads its stack frames', t => {
+  t.false(
+    isThrownByFunction({
+      name: 'Error',
+      message: 'a message that is not in this stack and is long enough to cover the frame',
+      stack: 'Error: Session closed\n    at Page.title (puppeteer.js:1:1)'
+    })
+  )
+})
+
 test('a NonError is a function throw even when its stack names another frame', t => {
   t.true(
     isThrownByFunction({
