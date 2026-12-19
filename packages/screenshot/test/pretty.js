@@ -689,6 +689,20 @@ test('an HTTP theme applies when the response sets COEP require-corp', async t =
   t.is((await prettyPageState(page)).background, HTTP_THEME_BACKGROUND)
 })
 
+test('a response with COEP unsafe-none keeps its URL', async t => {
+  const page = await getPage(t)
+  const url = await servePrettyResponse(t, {
+    body: '{}',
+    contentType: 'application/json',
+    headers: { 'cross-origin-embedder-policy': 'unsafe-none' }
+  })
+  const response = await page.goto(url)
+
+  await pretty(page, response, { codeScheme: 'dracula' })
+
+  t.is(page.url(), url)
+})
+
 test('user styles override an HTTP theme stylesheet without !important', async t => {
   const page = await getPage(t)
   const url = await servePrettyResponse(t, {
