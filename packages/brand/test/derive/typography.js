@@ -772,3 +772,31 @@ test('a rare or out of scale heading font stays off the font list', t => {
     ['Inter']
   )
 })
+
+test('two untallied spellings of one loaded face are one font', t => {
+  const { fonts, scale } = deriveTypography(
+    raw({
+      textStyles: [[style({ family: 'Inter' }), 900]],
+      families: [['Inter', 900]],
+      fonts: [{ family: 'BrandSans', weight: '400', style: 'normal', loaded: true }],
+      headings: {
+        H1: style({ family: 'Brand Sans, BrandSans', size: 48 }),
+        H2: style({ family: 'Brand-Sans, BrandSans', size: 32 })
+      }
+    })
+  )
+  t.is(fonts.length, 2)
+  t.is(scale.h1.font, scale.h2.font)
+})
+
+test('a tallied spelling of a face wins over an untallied heading spelling', t => {
+  const { scale } = deriveTypography(
+    raw({
+      textStyles: [[style({ family: 'Brand Sans, BrandSans' }), 900]],
+      families: [['Brand Sans, BrandSans', 900]],
+      fonts: [{ family: 'BrandSans', weight: '400', style: 'normal', loaded: true }],
+      headings: { H1: style({ family: 'Brand-Sans, BrandSans', size: 48 }) }
+    })
+  )
+  t.is(scale.h1.font, 'Brand Sans')
+})

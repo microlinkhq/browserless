@@ -75,9 +75,12 @@ const loadedMatch = (families, { loaded, declared }) => {
   )
 }
 
+const headingStacks = ({ headings, headline }) =>
+  [headline, ...Object.values(headings ?? {})].filter(Boolean).map(({ family }) => family)
+
 const spellingsByFace = (stacks, fontSet) => {
   const spellings = new Map()
-  for (const [stack] of stacks) {
+  for (const stack of stacks) {
     const families = splitStack(stack)
     const match = !isSystemStack(families) && loadedMatch(families, fontSet)
     if (match && !spellings.has(match.face)) spellings.set(match.face, match.spelling)
@@ -194,18 +197,18 @@ const pickFiles = faces => {
     .map(({ url, format, weight, style }) => ({ url, format, weight, style }))
 }
 
-const familyUsage = ({ families, headings, headline }, fontSet) => {
+const familyUsage = (raw, fontSet) => {
   const usage = new Map()
-  for (const [stack, characters] of families) {
+  for (const [stack, characters] of raw.families) {
     const family = renderedFamily(stack, fontSet)
     if (!family) continue
     const entry = usage.get(family) ?? { stack, characters: 0 }
     entry.characters += characters
     usage.set(family, entry)
   }
-  for (const heading of [headline, ...Object.values(headings ?? {})]) {
-    const family = heading && renderedFamily(heading.family, fontSet)
-    if (family && !usage.has(family)) usage.set(family, { stack: heading.family, characters: 0 })
+  for (const stack of headingStacks(raw)) {
+    const family = renderedFamily(stack, fontSet)
+    if (family && !usage.has(family)) usage.set(family, { stack, characters: 0 })
   }
   return usage
 }
@@ -322,7 +325,8 @@ module.exports = (untrusted, { fontFaces = [] } = {}) => {
     loaded: lowerCased(typefaces.filter(face => face.loaded).map(face => cleanFamily(face.family))),
     declared: lowerCased(raw.fonts.map(face => cleanFamily(face.family)))
   }
-  fontSet.spellings = spellingsByFace(raw.families, fontSet)
+  const talliedStacks = raw.families.map(([stack]) => stack)
+  fontSet.spellings = spellingsByFace([...talliedStacks, ...headingStacks(raw)], fontSet)
   const scale = toScale(raw, fontSet)
   return { fonts: toFonts(raw, scale, fontSet, fontFaces), scale }
 }
