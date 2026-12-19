@@ -647,6 +647,28 @@ for (const [name, hidden] of [
   })
 }
 
+for (const overflow of ['scroll', 'auto']) {
+  test(`a label one pixel tall with overflow ${overflow} is not a heading`, async t => {
+    const { scale } = await readHtml(
+      t,
+      headingPage(
+        `<h1 style="font:48px Display;height:60px"><span style="display:inline-block;overflow-y:${overflow};width:200px;height:1px">Acme Corporation</span></h1>`
+      )
+    )
+    t.is(scale.h1, null)
+  })
+}
+
+test('a label two pixels wide is still the heading', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      '<h1 style="font:48px Display;height:60px"><span style="display:inline-block;overflow:hidden;white-space:nowrap;width:2px;height:60px">Acme Corporation</span></h1>'
+    )
+  )
+  t.is(scale.h1?.size, 48)
+})
+
 test('a heading whose clip path animation ends shown is read', async t => {
   const { scale } = await readHtml(
     t,
