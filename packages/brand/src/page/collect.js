@@ -205,7 +205,6 @@ module.exports = (
   const HEADING_TAGS = /^H[1-4]$/
   const WORD_CHARACTER = /[\p{L}\p{N}]/gu
   const MIN_HEADLINE_CHARACTERS = 3
-  const CLIPS_OVERFLOW = /^(?:hidden|clip)$/
 
   const isSeeThrough = color => toHex(color) === null
 
@@ -802,11 +801,7 @@ module.exports = (
   const isScreenReaderBox = element => {
     const style = settledStyle(element)
     if (!FLOATING_POSITION.test(style.position)) return false
-    return (
-      CLIPS_OVERFLOW.test(style.overflow) ||
-      isOverflowClipper(element) ||
-      isPaintClippedAway(element, style)
-    )
+    return isOverflowClipper(element)
   }
 
   const isForScreenReaders = (node, heading) => {

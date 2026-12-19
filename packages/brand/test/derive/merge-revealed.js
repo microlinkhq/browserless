@@ -2,6 +2,7 @@
 
 const { default: test } = require('ava')
 
+const EMPTY_RAW = require('../../src/derive/empty-raw')
 const { mergeRevealed } = require('../../src/derive/merge-revealed')
 
 const BODY = { family: 'Inter', size: 16, weight: 400, lineHeight: 24, letterSpacing: 0 }
@@ -139,6 +140,10 @@ test('a headline the revealed pass lacks stays', t => {
 test('missing headlines stay missing', t => {
   const merged = mergeRevealed({ headline: null, headings: {} }, { headline: null, headings: {} })
   t.is(merged.headline, null)
+})
+
+test('an empty collection has no headline', t => {
+  t.is(EMPTY_RAW.headline, null)
 })
 
 test('linked characters from a revealed section add to the page', t => {

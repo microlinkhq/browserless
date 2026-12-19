@@ -445,6 +445,26 @@ test('screen reader text one pixel wide is not a heading', async t => {
   t.is(scale.h1, null)
 })
 
+test('clipped text takes the color of the bottom background layer', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      `<h1 style="font:64px Display;background-image:linear-gradient(transparent,transparent),linear-gradient(transparent,transparent);background-clip:border-box,text;-webkit-background-clip:border-box,text;background-color:#f00;${unfilled}">Bottom color paints</h1>`
+    )
+  )
+  t.is(scale.h1?.size, 64)
+})
+
+test('clipped text ignores a color the bottom layer does not clip to the text', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      `<h1 style="font:64px Display;background-image:linear-gradient(transparent,transparent),linear-gradient(transparent,transparent);background-clip:text,border-box;-webkit-background-clip:text,border-box;background-color:#f00;${unfilled}">Top color does not paint</h1>`
+    )
+  )
+  t.is(scale.h1, null)
+})
+
 test('a heading with no box is read from the ancestor that paints it', async t => {
   const { scale } = await readHtml(
     t,

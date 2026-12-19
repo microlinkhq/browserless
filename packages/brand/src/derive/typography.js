@@ -207,7 +207,7 @@ const facesByFamily = fontFaces => {
   const grouped = new Map()
   for (const face of fontFaces.slice(0, MAX_STYLESHEET_FACES)) {
     if (face.family.length > MAX_FAMILY_LENGTH) continue
-    const key = cleanFamily(face.family)
+    const key = cleanFamily(face.family).toLowerCase()
     if (!grouped.has(key)) grouped.set(key, [])
     grouped.get(key).push(face)
   }
