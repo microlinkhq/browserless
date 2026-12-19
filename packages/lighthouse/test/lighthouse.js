@@ -29,9 +29,9 @@ test('isPerfMarkError ignores unrelated errors', t => {
   t.false(isPerfMarkError({}))
 })
 
-const withScriptedLighthouse = script => {
+const requireWithScriptedLighthouse = (modulePath, script) => {
   const lighthousePath = require.resolve('lighthouse/core/index.cjs')
-  const runnerPath = require.resolve('../src/lighthouse')
+  const fresh = ['../src', '../src/lighthouse'].map(path => require.resolve(path))
   const original = require.cache[lighthousePath]
   require.cache[lighthousePath] = {
     id: lighthousePath,
@@ -39,11 +39,16 @@ const withScriptedLighthouse = script => {
     loaded: true,
     exports: script
   }
-  delete require.cache[runnerPath]
-  const run = require('../src/lighthouse')
-  delete require.cache[runnerPath]
+  fresh.forEach(path => delete require.cache[path])
+  const loaded = require(modulePath)
+  fresh.forEach(path => delete require.cache[path])
   if (original) require.cache[lighthousePath] = original
   else delete require.cache[lighthousePath]
+  return loaded
+}
+
+const withScriptedLighthouse = script => {
+  const run = requireWithScriptedLighthouse('../src/lighthouse', script)
   return (url, page = openPage(), signal = new AbortController().signal) =>
     run({ url, config: { settings: { output: 'json' } }, page, signal })
 }
@@ -301,26 +306,13 @@ test.serial('an ended call holds the next one for the grace only, page still ope
 })
 
 test.serial('a call that rejects with its page open never starts its queued run', async t => {
-  const lighthousePath = require.resolve('lighthouse/core/index.cjs')
-  const original = require.cache[lighthousePath]
-  const fresh = ['../src', '../src/lighthouse'].map(path => require.resolve(path))
   const first = deferred()
   const started = []
-  require.cache[lighthousePath] = {
-    id: lighthousePath,
-    filename: lighthousePath,
-    loaded: true,
-    exports: async url => {
-      started.push(url)
-      if (url === 'first') await first.promise
-      return { lhr: url }
-    }
-  }
-  fresh.forEach(path => delete require.cache[path])
-  const createLighthouse = require('../src')
-  fresh.forEach(path => delete require.cache[path])
-  if (original) require.cache[lighthousePath] = original
-  else delete require.cache[lighthousePath]
+  const createLighthouse = requireWithScriptedLighthouse('../src', async url => {
+    started.push(url)
+    if (url === 'first') await first.promise
+    return { lhr: url }
+  })
 
   let queued
   const lighthouseWith = settle =>
