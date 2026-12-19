@@ -10,6 +10,7 @@ const getTheme = require('./theme')
 const getHtml = require('./html')
 
 const PRETTY_CONTENT_TYPES = ['json', 'text', 'html']
+const DEFAULT_STYLESHEET_TIMEOUT_MS = 30000
 
 const { inject } = require('@browserless/goto')
 
@@ -78,7 +79,7 @@ module.exports = async (
     page,
     withPageHelpers([waitForStylesheets.toString()], writePrettyHtml),
     html,
-    timeout
+    timeout ?? DEFAULT_STYLESHEET_TIMEOUT_MS
   )
   await inject(page, { timeout, animations, modules, scripts, styles })
 
