@@ -31,11 +31,14 @@ const JSONParse = input => {
 }
 
 const refusesPrettyMarkup = headers =>
-  headers['content-security-policy'] !== undefined || /xml/i.test(headers['content-type'])
+  headers['content-security-policy'] !== undefined ||
+  /require-corp/i.test(headers['cross-origin-embedder-policy']) ||
+  /xml|image\//i.test(headers['content-type'])
 
 function waitForStylesheets (timeout) {
+  const links = [...document.querySelectorAll('link[rel="stylesheet"]')]
   const loaded = Promise.all(
-    [...document.querySelectorAll('link[rel="stylesheet"]')].map(link => {
+    links.map(link => {
       if (link.sheet) return Promise.resolve()
       return new Promise(resolve => {
         link.addEventListener('load', resolve, { once: true })
@@ -46,7 +49,12 @@ function waitForStylesheets (timeout) {
   if (timeout == null) return loaded
   let timer
   const expired = new Promise(resolve => {
-    timer = setTimeout(resolve, timeout)
+    timer = setTimeout(() => {
+      for (const link of links) {
+        if (!link.sheet) link.remove()
+      }
+      resolve()
+    }, timeout)
   })
   return Promise.race([loaded, expired]).finally(() => clearTimeout(timer))
 }

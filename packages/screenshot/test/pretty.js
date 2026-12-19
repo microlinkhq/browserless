@@ -182,10 +182,11 @@ const SANDBOXED_RESPONSE_CSP = "default-src 'none'; style-src 'unsafe-inline'; s
 
 const DRACULA_BACKGROUND = 'rgb(40, 42, 54)'
 
-const servePrettyResponse = async (t, { body, contentType, csp }) => {
+const servePrettyResponse = async (t, { body, contentType, csp, headers }) => {
   const server = http.createServer((req, res) => {
     res.setHeader('content-type', contentType)
     if (csp) res.setHeader('content-security-policy', csp)
+    for (const [name, value] of Object.entries(headers || {})) res.setHeader(name, value)
     res.end(body)
   })
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
@@ -256,14 +257,17 @@ const HTTP_THEME_DELAY_MS = 400
 const HTTP_THEME_WRITE_BUDGET_MS = 2000
 const HTTP_THEME_CSS = `pre[class*="language-"] { background: ${HTTP_THEME_BACKGROUND} !important; }`
 
-const serveHttpTheme = async (t, { delayMs = 0, status = 200, hang = false } = {}) => {
+const serveHttpTheme = async (
+  t,
+  { delayMs = 0, status = 200, hang = false, css = HTTP_THEME_CSS } = {}
+) => {
   const server = http.createServer((req, res) => {
     if (hang) return
     const send = () => {
       res.statusCode = status
       res.setHeader('content-type', 'text/css')
       res.setHeader('cache-control', 'max-age=3600')
-      res.end(status === 200 ? HTTP_THEME_CSS : 'missing')
+      res.end(status === 200 ? css : 'missing')
     }
     if (delayMs > 0) setTimeout(send, delayMs)
     else send()
@@ -436,6 +440,7 @@ const PRETTY_PATH_RESPONSES = {
   'TEXT/XML': {},
   'image/svg+xml': {},
   'application/xhtml+xml': {},
+  'image/png': {},
   'application/json': {
     csp: "require-trusted-types-for 'script'; trusted-types 'none'"
   },
@@ -650,4 +655,94 @@ test('a screenshot without a timeout still waits for the theme stylesheet', asyn
 
   const { data } = await sharp(image).raw().toBuffer({ resolveWithObject: true })
   t.deepEqual([...data.subarray(0, 3)], [1, 2, 3])
+})
+
+test('an HTTP theme applies when the response sets COEP require-corp', async t => {
+  const page = await getPage(t)
+  const url = await servePrettyResponse(t, {
+    body: '{"hello":"world"}',
+    contentType: 'application/json',
+    headers: {
+      'cross-origin-opener-policy': 'same-origin',
+      'cross-origin-embedder-policy': 'require-corp'
+    }
+  })
+  const response = await page.goto(url)
+  t.true(await page.evaluate(() => window.crossOriginIsolated))
+  await page.setRequestInterception(true)
+  page.on('request', request =>
+    request.url() === PUBLIC_THEME_URL
+      ? request.respond({ contentType: 'text/css', body: HTTP_THEME_CSS })
+      : request.continue()
+  )
+
+  await pretty(page, response, { codeScheme: PUBLIC_THEME_URL })
+
+  t.false(await page.evaluate(() => window.crossOriginIsolated))
+  t.is((await prettyPageState(page)).background, HTTP_THEME_BACKGROUND)
+})
+
+test('user styles override an HTTP theme stylesheet without !important', async t => {
+  const page = await getPage(t)
+  const url = await servePrettyResponse(t, {
+    body: '{"hello":"world"}',
+    contentType: 'application/json'
+  })
+  const themeUrl = await serveHttpTheme(t, {
+    css: `pre[class*="language-"] { background: ${HTTP_THEME_BACKGROUND}; }`
+  })
+  const response = await page.goto(url)
+
+  await pretty(page, response, {
+    codeScheme: themeUrl,
+    styles: ['pre[class*="language-"] { background: rgb(255, 0, 0); }']
+  })
+
+  t.is((await prettyPageState(page)).background, 'rgb(255, 0, 0)')
+})
+
+test('user styles still reach the capture under a short explicit timeout when the theme stylesheet hangs', async t => {
+  const url = await servePrettyResponse(t, { body: '{}', contentType: 'application/json' })
+  const themeUrl = await serveHttpTheme(t, { hang: true })
+  const browserless = await getBrowserContext(t)
+
+  const image = await browserless.withPage(
+    (page, goto) => async () =>
+      createScreenshot({ goto })(page)(url, {
+        codeScheme: themeUrl,
+        timeout: 6000,
+        styles: ['html, body, pre { background: rgb(255, 0, 0) !important }']
+      })
+  )()
+
+  const { data } = await sharp(image).raw().toBuffer({ resolveWithObject: true })
+  t.deepEqual([...data.subarray(0, 3)], [255, 0, 0])
+})
+
+test('the overlay address bar shows the response host when a CSP response was rewritten', async t => {
+  const url = await servePrettyResponse(t, {
+    body: '{"hello":"world"}',
+    contentType: 'application/json',
+    csp: SANDBOXED_RESPONSE_CSP
+  })
+  const browserless = await getBrowserContext(t)
+  const capture = overlayUrl =>
+    browserless.withPage(
+      (page, goto) => async () =>
+        createScreenshot({ goto })(page)(url, {
+          adblock: false,
+          codeScheme: 'dracula',
+          viewport: { width: 800, height: 600, deviceScaleFactor: 1 },
+          overlay: { browser: 'dark', margin: 0, url: overlayUrl }
+        })
+    )()
+
+  const [autoBar, explicitBar, emptyBar] = await Promise.all([
+    capture(true),
+    capture('127.0.0.1'),
+    capture(false)
+  ])
+
+  t.true(autoBar.equals(explicitBar))
+  t.false(autoBar.equals(emptyBar))
 })
