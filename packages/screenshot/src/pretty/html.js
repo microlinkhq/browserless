@@ -3,6 +3,9 @@
 'use strict'
 
 const mapValuesDeep = require('map-values-deep')
+const { readFileSync } = require('fs')
+const path = require('path')
+const vm = require('vm')
 
 const resetCSS = `<style>
   * {
@@ -72,15 +75,29 @@ const compactText = payload => {
 const content = (payload, contentType) =>
   contentType === 'json' ? compactJSON(payload) : compactText(payload)
 
-const language = contentType => (contentType === 'json' ? 'language-js' : 'language-text')
+const grammarName = contentType => (contentType === 'json' ? 'js' : 'text')
+
+let prism
+
+const loadPrism = () => {
+  const sandbox = { module: { exports: {} } }
+  vm.runInNewContext(readFileSync(path.resolve(__dirname, 'prism.js'), 'utf8'), sandbox)
+  return sandbox.module.exports
+}
+
+const highlight = (code, grammar) => {
+  prism = prism || loadPrism()
+  return prism.highlight(code, prism.languages[grammar], grammar)
+}
 
 const escapeHtml = str =>
   str.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
-module.exports = (payload, { contentType, prism, theme }) => {
+module.exports = (payload, { contentType, theme }) => {
   const css = `${resetCSS}\n${theme}`
-  const lang = language(contentType)
-  const code = escapeHtml(content(payload, contentType))
+  const grammar = grammarName(contentType)
+  const lang = `language-${grammar}`
+  const code = highlight(content(payload, contentType), grammar)
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -89,8 +106,7 @@ module.exports = (payload, { contentType, prism, theme }) => {
   ${css}
 </head>
 <body id="screenshot">
-  <pre><code class="${lang}">${code}</code></pre>
-  <script>${prism}</script>
+  <pre class="${lang}"><code class="${lang}">${code}</code></pre>
 </body>
 </html>`
 }

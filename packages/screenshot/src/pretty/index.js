@@ -2,11 +2,8 @@
 
 const debug = require('debug-logfmt')('browserless:screenshot')
 const isHtmlContent = require('is-html-content')
-const { readFile } = require('fs/promises')
 const mime = require('mime').default
-const path = require('path')
 
-const getPrism = readFile(path.resolve(__dirname, 'prism.js'))
 const timeSpan = require('../time-span')
 const getTheme = require('./theme')
 const getHtml = require('./html')
@@ -36,7 +33,7 @@ module.exports = async (
   response,
   { timeout, codeScheme, animations = false, styles, scripts, modules }
 ) => {
-  let [theme, content, prism] = await Promise.all([getTheme(codeScheme), response.text(), getPrism])
+  let [theme, content] = await Promise.all([getTheme(codeScheme), response.text()])
 
   if (isHtmlContent(content)) return
 
@@ -51,7 +48,7 @@ module.exports = async (
 
   if (!PRETTY_CONTENT_TYPES.includes(contentType)) return
   const timePretty = timeSpan()
-  const html = getHtml(content, { contentType, prism, theme })
+  const html = getHtml(content, { contentType, theme })
   await page.setContent(html)
   await inject(page, { timeout, animations, modules, scripts, styles })
 

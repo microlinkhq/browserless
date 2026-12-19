@@ -3,6 +3,7 @@
 const { getPage } = require('@browserless/test')
 
 const { default: test } = require('ava')
+const http = require('http')
 
 const pretty = require('../src/pretty')
 
@@ -168,4 +169,32 @@ test('`animations: false` disables animations on the prettified page', async t =
 
 test('`animations: true` keeps animations on the prettified page', async t => {
   t.is(await prettyAnimationDuration(t, { animations: true }), '2s')
+})
+
+const SANDBOXED_RESPONSE_CSP = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+
+const DRACULA_BACKGROUND = 'rgb(40, 42, 54)'
+
+const serveSandboxedText = async (t, body) => {
+  const server = http.createServer((req, res) => {
+    res.setHeader('content-type', 'text/plain; charset=utf-8')
+    res.setHeader('content-security-policy', SANDBOXED_RESPONSE_CSP)
+    res.end(body)
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.teardown(() => server.close())
+  return `http://127.0.0.1:${server.address().port}/index.js`
+}
+
+test('a response whose CSP forbids scripts still gets the theme background', async t => {
+  const page = await getPage(t)
+  const url = await serveSandboxedText(t, "import got from 'got'")
+  const response = await page.goto(url)
+
+  await pretty(page, response, { codeScheme: 'dracula' })
+
+  const background = await page.evaluate(
+    () => window.getComputedStyle(document.querySelector('pre')).backgroundColor
+  )
+  t.is(background, DRACULA_BACKGROUND)
 })
