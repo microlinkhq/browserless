@@ -445,6 +445,16 @@ test('screen reader text one pixel wide is not a heading', async t => {
   t.is(scale.h1, null)
 })
 
+test('unlinked prose of 200 characters is the body when the tiny style is all links', async t => {
+  const { scale } = await readHtml(
+    t,
+    `<!doctype html><meta charset="utf-8"><p style="font:18px Prose">${'word '
+      .repeat(40)
+      .trim()}s</p><a href="/x" style="font:10px Links">${'link '.repeat(80)}</a>`
+  )
+  t.is(scale.body?.size, 18)
+})
+
 test('an h4 is read as a heading', async t => {
   const { scale } = await readHtml(
     t,
