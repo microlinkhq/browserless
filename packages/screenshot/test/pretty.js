@@ -3,7 +3,9 @@
 const { getBrowserContext, getPage } = require('@browserless/test')
 
 const { default: test } = require('ava')
+const { readFileSync } = require('fs')
 const http = require('http')
+const vm = require('vm')
 
 const addressBarText = require('../src/overlay/address-bar-text')
 const createScreenshot = require('..')
@@ -547,4 +549,52 @@ test('user styles still reach the capture when the theme stylesheet hangs', asyn
 
   const { data } = await sharp(image).raw().toBuffer({ resolveWithObject: true })
   t.deepEqual([...data.subarray(0, 3)], [255, 0, 0])
+})
+
+test('a document that is still parsing is replaced, not appended to', async t => {
+  const page = await getPage(t)
+  const server = http.createServer((req, res) => {
+    res.setHeader('content-type', 'text/html; charset=utf-8')
+    res.write(`unfinished response ${' '.repeat(64 * 1024)}`)
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.teardown(() => {
+    server.closeAllConnections()
+    server.close()
+  })
+  const navigation = page.goto(`http://127.0.0.1:${server.address().port}/`).catch(() => {})
+  t.teardown(() => navigation)
+  await page.waitForFunction(() => document.body?.innerText.includes('unfinished response'))
+  const response = {
+    headers: () => ({ 'content-type': 'text/plain' }),
+    text: async () => 'complete response'
+  }
+
+  await pretty(page, response, { codeScheme: 'dracula' })
+
+  const { background, text } = await prettyPageState(page)
+  t.is(background, DRACULA_BACKGROUND)
+  t.is(text.trim(), 'complete response')
+})
+
+test('chunked highlighting matches highlighting the whole payload', async t => {
+  const sandbox = { module: { exports: {} } }
+  vm.runInNewContext(readFileSync(require.resolve('../src/pretty/prism'), 'utf8'), sandbox)
+  const { highlight, languages } = sandbox.module.exports
+  const items = Array.from({ length: 1000 }, () => ({
+    'key /* open': 'a `template` /* comment',
+    values: [-1.5e9, null, true, {}]
+  }))
+
+  const code = codeOf(await getHtml(items, { contentType: 'json', theme: '' })).replace(
+    /^<code class="language-js">/,
+    ''
+  )
+  const plain = code
+    .replace(/<[^>]+>/g, '')
+    .replace(/&lt;/g, '<')
+    .replace(/&amp;/g, '&')
+
+  t.true(plain.split('\n').length > 2000)
+  t.is(code, highlight(plain, languages.js, 'js'))
 })
