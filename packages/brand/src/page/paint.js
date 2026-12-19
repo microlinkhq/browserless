@@ -680,9 +680,7 @@ module.exports = function createPaint () {
         animation.currentTime = activeEndOf(animation.effect.getComputedTiming())
       }
       const style = window.getComputedStyle(element, pseudo)
-      for (const property of METRIC_PROPERTIES) {
-        if (property in ends || inherited.length) ends[property] = style[property]
-      }
+      for (const property of METRIC_PROPERTIES) ends[property] = style[property]
     } finally {
       animations.forEach((animation, index) => {
         animation.currentTime = resumeAt[index]

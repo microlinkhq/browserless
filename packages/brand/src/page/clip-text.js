@@ -3,28 +3,13 @@
 module.exports = function createClipText ({ toHex, maskColors, imagePaints } = {}) {
   const MAX_CLIP_IMAGE_PIXELS = 1000000
 
-  const urlsIn = value => {
-    const urls = []
-    let index = 0
-    while ((index = value.indexOf('url(', index)) !== -1) {
-      let cursor = index + 4
-      while (value[cursor] === ' ') cursor++
-      const quote = value[cursor] === '"' || value[cursor] === "'" ? value[cursor++] : ''
-      let url = ''
-      if (quote) {
-        while (cursor < value.length && value[cursor] !== quote) {
-          if (value[cursor] === '\\') cursor++
-          url += value[cursor++] ?? ''
-        }
-      } else {
-        while (cursor < value.length && value[cursor] !== ')') url += value[cursor++]
-        url = url.trim()
-      }
-      if (url) urls.push(url)
-      index = cursor + 1
-    }
-    return urls
-  }
+  const CSS_URL = /url\("((?:[^"\\]|\\.)*)"\)/g
+  const CSS_ESCAPE = /\\(?:([\da-f]{1,6}) ?|(.))/gi
+  const unescapeCss = (_, hex, character) =>
+    hex ? String.fromCodePoint(parseInt(hex, 16)) : character
+
+  const urlsIn = value =>
+    Array.from(value.matchAll(CSS_URL), ([, url]) => url.replace(CSS_ESCAPE, unescapeCss))
 
   const paintsPixels = image => {
     if (!image.naturalWidth || !image.naturalHeight) return false
@@ -50,7 +35,7 @@ module.exports = function createClipText ({ toHex, maskColors, imagePaints } = {
   const isSeeThroughImage = image => {
     if (image.includes('url(')) {
       const urls = urlsIn(image)
-      return urls.length > 0 && urls.every(url => !imagePaints(url))
+      return urls.every(url => !imagePaints(url))
     }
     return maskColors(image).every(isSeeThrough)
   }

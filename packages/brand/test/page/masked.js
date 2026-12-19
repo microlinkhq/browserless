@@ -1285,3 +1285,16 @@ test('the second of two faded sections revealed side by side is read without the
   })
   t.is(revealed.headings.H2?.size, 32)
 })
+
+test('boxless text read before its section reveals is not counted again', async t => {
+  const revealed = await readAfterReveal(
+    t,
+    `<div style="overflow:hidden;height:100px"><div class="panel" style="transform:translateY(80%);height:100px;background:#0EA5E9">
+      <h1 style="display:contents;font:12px/14px Helvetica,sans-serif;color:#111111">Boxless</h1>
+    </div></div>`,
+    () => {
+      document.querySelector('.panel').style.transform = 'none'
+    }
+  )
+  t.deepEqual(revealed.families, [])
+})

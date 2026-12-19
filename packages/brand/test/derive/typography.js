@@ -646,3 +646,62 @@ test('a face named after the system font does not become part of system-ui', t =
   t.deepEqual(fonts[0].fallbacks, ['SystemUI', 'sans-serif'])
   t.deepEqual(fonts[0].weights, [400])
 })
+
+const loadedFace = family => ({
+  family,
+  weight: '400',
+  style: 'normal',
+  unicodeRange: '',
+  loaded: true
+})
+
+test('a web font named after the system font keeps the system name in its fallbacks', t => {
+  const { fonts } = deriveTypography(
+    raw({
+      textStyles: [[style({ family: 'SystemUI, system-ui' }), 900]],
+      families: [['SystemUI, system-ui', 900]],
+      fonts: [loadedFace('SystemUI')]
+    })
+  )
+  t.deepEqual(fonts[0].fallbacks, ['system-ui'])
+})
+
+test('a system stack does not choose the spelling of a loaded face', t => {
+  const { scale } = deriveTypography(
+    raw({
+      textStyles: [[style({ family: 'Brand_Sans, BrandSans' }), 900]],
+      families: [
+        ['system-ui, Brand Sans, BrandSans', 900],
+        ['Brand_Sans, BrandSans', 900]
+      ],
+      fonts: [loadedFace('BrandSans')]
+    })
+  )
+  t.is(scale.body.font, 'Brand_Sans')
+})
+
+test('a family under another spelling is not its own fallback and keeps its stylesheet files', t => {
+  const { fonts } = deriveTypography(
+    raw({
+      textStyles: [[style({ family: 'Brand Sans, BrandSans, sans-serif' }), 900]],
+      families: [['Brand Sans, BrandSans, sans-serif', 900]],
+      fonts: [loadedFace('BrandSans')]
+    }),
+    {
+      fontFaces: [
+        {
+          family: 'BrandSans',
+          url: 'https://example.com/brand.woff2',
+          format: 'woff2',
+          weight: '400',
+          style: 'normal'
+        }
+      ]
+    }
+  )
+  t.deepEqual(fonts[0].fallbacks, ['sans-serif'])
+  t.deepEqual(
+    fonts[0].files.map(({ url }) => url),
+    ['https://example.com/brand.woff2']
+  )
+})

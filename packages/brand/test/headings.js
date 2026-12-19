@@ -5,6 +5,7 @@ const { default: test } = require('ava')
 
 const readyClipImages = require('../src/page/ready-clip-images')
 const createBrand = require('..')
+const { runServer } = require('@browserless/test')
 const { pageScript } = require('../src/page/script')
 const { extractComplete, servePage, EXTRACT_TIMEOUT, LOREM } = require('./_fixture')
 const { createReader, headingPage } = require('./_headings')
@@ -1104,4 +1105,291 @@ test('clip images leave nothing behind once the extraction is over', async t => 
 
 test('clip image preload stops at the element limit', async t => {
   t.deepEqual(await preloadClipImages(t, 1, true), {})
+})
+
+const arrows = '→→→→'
+const SLOW_IMAGE_MS = 15000
+
+for (const [name, markup] of [
+  [
+    'a zero sized box that overflows',
+    '<div style="width:0;height:0;font:64px Display">Spilled words</div>'
+  ],
+  [
+    'under filters that add up to nothing',
+    '<div style="filter:opacity(0.2)"><div style="filter:opacity(0.2)"><h1 style="display:contents;font:56px Display">Acme Corporation</h1></div></div>'
+  ],
+  [
+    'mostly beyond a clipping box',
+    `<div style="width:500px;overflow:hidden"><h1 style="font:64px/64px Display;white-space:nowrap;width:max-content"><span>${'Long marquee words '.repeat(
+      3
+    )}</span></h1></div>`
+  ],
+  [
+    'blank beside see-through words',
+    '<h1 style="font:48px Display"><span style="-webkit-text-fill-color:transparent">Acme</span> <img width="20" height="20"> <img width="20" height="20"></h1>'
+  ],
+  [
+    'blank beside pictures',
+    '<h1 style="font:48px Display"> <img width="20" height="20"> <img width="20" height="20"> <span style="display:none">Hidden</span></h1>'
+  ],
+  [
+    'clipped to an empty url',
+    `<h1 style="font:64px Display;background-image:url('');${clipped};${unfilled}">Nothing paints</h1>`
+  ]
+]) {
+  test(`text ${name} is not the heading`, async t => {
+    const { scale } = await readHtml(t, headingPage(markup))
+    t.is(scale.h1, null)
+  })
+}
+
+test('a transparent wrapper with no box hides nothing', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      '<div style="display:contents;opacity:0"><h1 style="display:contents;font:56px Display">Still painted</h1></div>'
+    )
+  )
+  t.is(scale.h1?.size, 56)
+})
+
+test('punctuation with no box counts for its family', async t => {
+  const { fonts } = await readHtml(
+    t,
+    headingPage(`<div style="display:contents;font:64px Arrows">${`${arrows} `.repeat(10)}</div>`)
+  )
+  t.true(fonts.some(({ family }) => family === 'Arrows'))
+})
+
+test('a heading with no letters that an animation shows is read', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      `<h1 style="font:48px Display;animation:show 600s 600s both">${arrows}</h1>`,
+      '@keyframes show{from{visibility:hidden}to{visibility:visible}}'
+    )
+  )
+  t.is(scale.h1?.size, 48)
+})
+
+test('the first heading with no letters keeps its level', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      `<h2 style="font:32px Display">${arrows}</h2><h2 style="font:64px Display">${arrows}</h2>`
+    )
+  )
+  t.is(scale.h2?.size, 32)
+})
+
+test('a large ornament does not set the size of its heading', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      '<h2 style="font:24px Display">Words here <span style="font-size:64px">→</span></h2>'
+    )
+  )
+  t.is(scale.h2?.size, 24)
+})
+
+const leaves = '@keyframes leave{from{content-visibility:visible}to{content-visibility:hidden}}'
+const hiddenFace = `<p style="font:40px HiddenFace">${LOREM.repeat(8)}</p>`
+
+for (const [name, markup] of [
+  ['its child', `<div style="animation:leave 600s forwards">${hiddenFace}</div>`],
+  [
+    'its shadow tree',
+    `<div style="animation:leave 600s forwards"><template shadowrootmode="open">${hiddenFace}</template></div>`
+  ]
+]) {
+  test(`a box whose content visibility ends hidden gives the body nothing from ${name}`, async t => {
+    const { scale } = await readHtml(t, headingPage(markup, leaves))
+    t.is(scale.body?.font, 'Body')
+  })
+}
+
+test('a static hidden ancestor is not probed', async t => {
+  const page = await openPage(t)
+  await page.setContent(
+    headingPage(
+      '<div id="wrapper" style="visibility:hidden"><h1 style="font:48px Display;visibility:visible">Shown inside hidden</h1></div>'
+    )
+  )
+  await page.evaluate(() => {
+    globalThis.writes = 0
+    new window.MutationObserver(records => (globalThis.writes += records.length)).observe(
+      document.getElementById('wrapper'),
+      { attributes: true }
+    )
+  })
+  await extractComplete(t, page)
+  t.is(await page.evaluate(() => globalThis.writes), 0)
+})
+
+test('a probed ancestor keeps the priority of its visibility and its empty style', async t => {
+  const hide = '@keyframes hide{from{visibility:visible}to{visibility:hidden}}'
+  const { page } = await readHtml(
+    t,
+    headingPage(
+      '<div id="important" style="visibility: visible !important; animation:hide 600s forwards"><h1 style="font:48px Display">Acme Corporation</h1></div><div id="empty" class="end" style=""><h2 style="font:32px Display">Second heading</h2></div>',
+      `${hide}.end{animation:hide 600s forwards}`
+    )
+  )
+  t.deepEqual(
+    await page.evaluate(() => [
+      document.getElementById('important').style.getPropertyPriority('visibility'),
+      document.getElementById('empty').getAttribute('style')
+    ]),
+    ['important', '']
+  )
+})
+
+const rewound = (id, frames) =>
+  `<script>const played = document.getElementById('${id}').animate(${frames}, { duration: 1000, fill: 'both' }); played.playbackRate = -1; played.finish()</script>`
+
+test('a rewound ancestor animation does not give its heading the size it left', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      `<div id="wrapper"><h1 style="font-family:Display">Acme Corporation</h1></div>${rewound(
+        'wrapper',
+        "[{ fontSize: '10px' }, { fontSize: '48px' }]"
+      )}`
+    )
+  )
+  t.is(scale.h1?.size, 20)
+})
+
+test('a rewound ancestor animation is not held while the line height is measured', async t => {
+  const heading = extra =>
+    headingPage(
+      `<div id="wrapper" style="transform-origin:0 0"><h1 style="font:16px Display;line-height:normal;animation:grow 600s forwards">Acme Corporation</h1></div>${extra}`,
+      '@keyframes grow{from{font-size:16px}to{font-size:48px}}'
+    )
+  const plain = await readHtml(t, heading(''))
+  const moved = await readHtml(
+    t,
+    heading(rewound('wrapper', "[{ transform: 'scale(1)' }, { transform: 'scale(2)' }]"))
+  )
+  t.is(moved.scale.h1?.lineHeight, plain.scale.h1?.lineHeight)
+})
+
+const clipGlobals = page =>
+  page
+    .mainFrame()
+    .isolatedRealm()
+    .evaluate(() => Object.keys(globalThis).filter(key => key.endsWith(':clipImages')))
+
+test('an extraction leaves no clip image results on the page', async t => {
+  const { page } = await readHtml(t, headingPage('<h1>Acme Corporation</h1>'))
+  t.deepEqual(await clipGlobals(page), [])
+})
+
+const transparentPng = async (page, width = 8, height = 8) =>
+  page.evaluate(
+    (width, height) => {
+      const canvas = document.createElement('canvas')
+      canvas.width = width
+      canvas.height = height
+      canvas.getContext('2d')
+      return canvas.toDataURL()
+    },
+    width,
+    height
+  )
+
+test('text clipped to an image that is still loading is read', async t => {
+  const page = await openPage(t)
+  const url = await runServer(t, ({ req, res }) => {
+    if (req.url === '/slow.png') return setTimeout(() => res.end(), SLOW_IMAGE_MS)
+    res.setHeader('content-type', 'text/html')
+    res.end(
+      headingPage(
+        `<h1 style="font:64px Display;background-image:url(/slow.png);${clipped};${unfilled}">Still loading</h1>`
+      )
+    )
+  })
+  await page.goto(url, { waitUntil: 'domcontentloaded' })
+  const { typography } = await extractComplete(t, page)
+  t.is(typography.scale.h1?.size, 64)
+})
+
+test('an image that a reveal adds is loaded before the revealed text is judged', async t => {
+  const page = await openPage(t)
+  const pixels = Buffer.from((await transparentPng(page)).split(',')[1], 'base64')
+  const url = await runServer(t, ({ req, res }) => {
+    if (req.url === '/clear.png') {
+      res.setHeader('content-type', 'image/png')
+      res.setHeader('cache-control', 'no-store')
+      return res.end(pixels)
+    }
+    res.setHeader('content-type', 'text/html')
+    res.end(
+      revealPage(
+        `<style>.in.on h2 { background-image: url(/clear.png); ${clipped}; ${unfilled} }</style><section class="in"><h2 style="font:64px Display">Nothing paints these</h2><p>${LOREM}</p></section>`
+      )
+    )
+  })
+  await page.goto(url)
+  const { typography } = await extractComplete(t, page)
+  t.is(typography.scale.h2, null)
+})
+
+const preload = async (t, html) => {
+  const page = await openPage(t)
+  await page.setContent(html)
+  await page.evaluate(() => {
+    globalThis.marker = true
+  })
+  await page.evaluate(
+    pageScript(readyClipImages, { candidatesKey: 'key', documentKey: 'marker', maxElements: 100 })
+  )
+  return page.evaluate(() => globalThis['key:clipImages'])
+}
+
+const svg = size =>
+  `data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' ${size}><rect width='9' height='9'/></svg>`
+
+test('clip images inside a shadow root are preloaded', async t => {
+  const results = await preload(
+    t,
+    `<div><template shadowrootmode="open"><h1 style="${clipped};background-image:url(${opaquePixel})">a</h1></template></div>`
+  )
+  t.deepEqual(results, { [opaquePixel]: true })
+})
+
+test('an animated element that does not clip to text preloads nothing', async t => {
+  const results = await preload(
+    t,
+    `<style>@keyframes f{to{opacity:0.5}}</style><div style="animation:f 600s;background-image:url(${opaquePixel})">a</div>`
+  )
+  t.deepEqual(results, {})
+})
+
+test('an image with no size paints nothing', async t => {
+  const empty = svg("width='0' height='0'")
+  const results = await preload(
+    t,
+    `<h1 style="${clipped};background-image:url(&quot;${empty}&quot;)">a</h1>`
+  )
+  t.deepEqual(Object.values(results), [false])
+})
+
+test('an image too large to scan counts as paint', async t => {
+  const page = await openPage(t)
+  const large = await transparentPng(page, 1001, 1000)
+  const results = await preload(t, `<h1 style="${clipped};background-image:url(${large})">a</h1>`)
+  t.deepEqual(Object.values(results), [true])
+})
+
+test('a cross origin image that cannot be scanned counts as paint', async t => {
+  const page = await openPage(t)
+  const pixels = Buffer.from((await transparentPng(page)).split(',')[1], 'base64')
+  const url = await runServer(t, ({ res }) => {
+    res.setHeader('content-type', 'image/png')
+    res.end(pixels)
+  })
+  const results = await preload(t, `<h1 style="${clipped};background-image:url(${url})">a</h1>`)
+  t.deepEqual(Object.values(results), [true])
 })

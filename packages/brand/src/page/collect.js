@@ -789,7 +789,7 @@ module.exports = (
   const readBoxlessText = element => {
     if (!isBoxless(window.getComputedStyle(element)) || !ownTextNodes(element).length) return
     const textual = textStyleOf(element, settledStyle(element))
-    if (!wordCharacters(element) || !paintsOwnWords(element, textual)) return
+    if (!paintsOwnWords(element, textual)) return
     readHeadingText(element, textual)
     if (textReadAlready.has(element)) return
     add(families, capFamily(textual.fontFamily), paintedTextLength(element))
@@ -807,10 +807,6 @@ module.exports = (
 
   const clipHides = (node, style) =>
     (unmaskedRoot === null || clipsThrough(node, unmaskedRoot)) && isPaintClippedAway(node, style)
-
-  const paintGone = style =>
-    style.contentVisibility === 'hidden' ||
-    (!isRevealedScope && parseFloat(style.opacity) < MIN_OPACITY)
 
   const showsThroughHidden = (element, ancestor) => {
     if (window.getComputedStyle(ancestor).visibility !== 'visible') return true
@@ -852,7 +848,7 @@ module.exports = (
     if (!isRevealedScope && settledOpacity(element, styleOf) < MIN_OPACITY) return true
     for (let node = element; node; node = parentOf(node)) {
       const style = styleOf(node)
-      if (clipHides(node, style) || paintGone(style)) return true
+      if (clipHides(node, style) || style.contentVisibility === 'hidden') return true
     }
     return false
   }
@@ -865,7 +861,6 @@ module.exports = (
     const range = document.createRange()
     const nodes = own ? ownTextNodes(element) : textNodesOf(element)
     for (const node of nodes) {
-      if (!node.nodeValue.trim()) continue
       range.selectNodeContents(node)
       if (range.getClientRects().length) return true
     }
@@ -884,7 +879,7 @@ module.exports = (
     let scanned = 0
     for (const node of textNodesOf(heading)) {
       if (++scanned > MAX_READABLE_TEXT_SCAN) return false
-      if (!isTextShown(node)) continue
+      if (!node.nodeValue.trim()) continue
       const parent = flatParentOf(node)
       if (paintHiddenAtEnd(parent)) continue
       if (!isInked(parent, textStyleOf(parent, settledStyle(parent)))) continue
@@ -899,10 +894,9 @@ module.exports = (
   const isTagFree = heading => (headingElements[heading.tagName] ?? heading) === heading
 
   const readHeadingBox = (element, textual) => {
-    if (!isTagFree(element) || !element.textContent.trim()) return
-    if (hasShownHeadingText(element) && claimsTag(element)) {
-      boxHeadings[element.tagName] = textStyle(element, textual)
-    }
+    if (!isTagFree(element) || !hasShownHeadingText(element)) return
+    headingElements[element.tagName] = element
+    boxHeadings[element.tagName] = textStyle(element, textual)
   }
 
   const paintsOwnWords = (element, textual) =>

@@ -48,7 +48,7 @@ const mergeCounted = (page, revealed, order) => {
   return [...merged.values()].sort(order).slice(0, MAX_TALLY_ENTRIES)
 }
 
-const larger = (a, b) => ((b?.size ?? 0) > (a?.size ?? 0) ? b : a ?? null)
+const larger = (a, b) => ((b?.size ?? 0) > (a?.size ?? 0) ? b : a)
 const byCountThenTop = (a, b) => b.count - a.count || a.top - b.top
 const byCount = (a, b) => b.count - a.count
 
