@@ -867,8 +867,6 @@ module.exports = (
 
   const paintHiddenAtEnd = element => paintHidden(element, settledStyle)
 
-  const showsOnlyAtEnd = element => paintHiddenNow(element) && !paintHiddenAtEnd(element)
-
   const textHasRects = (element, own) => {
     const range = document.createRange()
     const nodes = own ? ownTextNodes(element) : textNodesOf(element)
@@ -1027,7 +1025,7 @@ module.exports = (
     const rect = element.getBoundingClientRect()
     if (!isVisible(element, rect)) {
       readBoxlessText(element)
-      if (showsOnlyAtEnd(element)) {
+      if (paintHiddenNow(element)) {
         const textual = textStyleOf(element, settledStyle(element))
         if (HEADING_TAGS.test(element.tagName)) readHeadingBox(element, textual)
         readHeadingText(element, textual)
@@ -1039,7 +1037,7 @@ module.exports = (
       const masked = maskedPlace(element, rect)
       if (masked) {
         recordMasked(element, rect, masked)
-        if (!showsOnlyAtEnd(element)) continue
+        if (!paintHiddenNow(element)) continue
       }
     }
     if (!isOnPage(rect)) continue
