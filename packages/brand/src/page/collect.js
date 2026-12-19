@@ -247,7 +247,21 @@ module.exports = (
   const isInCode = element =>
     closestAcrossRoots(element, node => node.matches(CODE_SELECTOR)) !== null
 
-  const hidesContentOf = style => style.contentVisibility === 'hidden' && !isBoxless(style)
+  const UNCONTAINABLE_DISPLAYS = new Set([
+    'contents',
+    'inline',
+    'inline-table',
+    'ruby',
+    'ruby-text',
+    'table',
+    'table-footer-group',
+    'table-header-group',
+    'table-row',
+    'table-row-group'
+  ])
+
+  const hidesContentOf = style =>
+    style.contentVisibility === 'hidden' && !UNCONTAINABLE_DISPLAYS.has(style.display)
 
   const hidesContent = element => hidesContentOf(settledStyle(element))
 
@@ -802,8 +816,9 @@ module.exports = (
     const textual = textStyleOf(element, settledStyle(element))
     if (!paintsOwnText(element, textual)) return
     readHeadingText(element, textual)
+    if (textReadAlready.has(element)) return
     const characters = paintedTextLength(element)
-    if (!characters || textReadAlready.has(element)) return
+    if (!characters) return
     add(families, capFamily(textual.fontFamily), characters)
     textReadFirst.push(element)
   }
@@ -1039,7 +1054,7 @@ module.exports = (
 
     const textual = textStyleOf(element, style)
     const glyphs = textPaint(textual)
-    const inked = readable && style.contentVisibility !== 'hidden' && isInked(element, textual)
+    const inked = readable && !hidesContentOf(style) && isInked(element, textual)
     const characters = inked && !isSlottedIntoHidden(element) ? paintedTextLength(element) : 0
     if (characters > 0 && !textReadAlready.has(element)) {
       const heading = /^H[1-6]$/.test(tag)

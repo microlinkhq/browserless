@@ -543,7 +543,7 @@ test('a label inside content visibility hidden is not a heading', async t => {
   const { scale } = await readHtml(
     t,
     headingPage(
-      '<h1 style="font:48px Display;height:60px"><span style="content-visibility:hidden"><span style="position:absolute;width:200px;height:40px">Acme Corporation</span></span></h1>'
+      '<h1 style="font:48px Display;height:60px"><span style="display:inline-block;content-visibility:hidden"><span style="position:absolute;width:200px;height:40px">Acme Corporation</span></span></h1>'
     )
   )
   t.is(scale.h1, null)
@@ -1507,3 +1507,27 @@ test('a transition read at its end is left where it was', async t => {
     })
   )
 })
+
+const hiddenContentBoxes = {
+  'a span': words => `<span style="content-visibility:hidden">${words}</span>`,
+  'a ruby': words => `<ruby style="content-visibility:hidden">${words}</ruby>`,
+  'a table': words => `<table style="content-visibility:hidden"><tr><td>${words}</td></tr></table>`,
+  'an inline table': words =>
+    `<div style="display:inline-table;content-visibility:hidden">${words}</div>`,
+  'a table row': words =>
+    `<table><tr style="content-visibility:hidden"><td>${words}</td></tr></table>`,
+  'a table row group': words =>
+    `<table><tbody style="content-visibility:hidden"><tr><td>${words}</td></tr></tbody></table>`,
+  'a table header group': words =>
+    `<table><thead style="content-visibility:hidden"><tr><td>${words}</td></tr></thead></table>`,
+  'a table footer group': words =>
+    `<table><tfoot style="content-visibility:hidden"><tr><td>${words}</td></tr></tfoot></table>`,
+  'a ruby text': words => `<ruby><rt style="content-visibility:hidden">${words}</rt></ruby>`
+}
+
+for (const [name, box] of Object.entries(hiddenContentBoxes)) {
+  test(`${name} paints its text despite content visibility`, async t => {
+    const h1 = await h1Of(t, `<h1 style="font:48px Display">${box('Still painted')}</h1>`)
+    t.truthy(h1)
+  })
+}
