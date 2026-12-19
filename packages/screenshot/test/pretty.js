@@ -6,6 +6,7 @@ const { default: test } = require('ava')
 const http = require('http')
 
 const pretty = require('../src/pretty')
+const { evaluateIsolated } = require('../src/evaluate-isolated')
 
 test('prettify `application/json`', async t => {
   const page = await getPage(t)
@@ -241,4 +242,70 @@ test('a JSON response whose CSP forbids scripts is still highlighted', async t =
   t.is(background, DRACULA_BACKGROUND)
   t.true(tokens > 0)
   t.false(text.includes('<!DOCTYPE'))
+})
+
+const HTTP_THEME_BACKGROUND = 'rgb(1, 2, 3)'
+const HTTP_THEME_DELAY_MS = 400
+const HTTP_THEME_WRITE_BUDGET_MS = 2000
+const HTTP_THEME_CSS = `pre[class*="language-"] { background: ${HTTP_THEME_BACKGROUND} !important; }`
+
+const serveHttpTheme = async (t, delayMs = 0) => {
+  const server = http.createServer((req, res) => {
+    const send = () => {
+      res.setHeader('content-type', 'text/css')
+      res.setHeader('cache-control', 'max-age=3600')
+      res.end(HTTP_THEME_CSS)
+    }
+    if (delayMs > 0) setTimeout(send, delayMs)
+    else send()
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.teardown(() => server.close())
+  return `http://127.0.0.1:${server.address().port}/theme.css`
+}
+
+test('an HTTP theme stylesheet is applied on a JSON navigation', async t => {
+  const page = await getPage(t)
+  const url = await servePrettyResponse(t, {
+    body: JSON.stringify({ hello: 'world' }),
+    contentType: 'application/json; charset=utf-8'
+  })
+  const themeUrl = await serveHttpTheme(t, HTTP_THEME_DELAY_MS)
+  const response = await page.goto(url)
+
+  await pretty(page, response, { codeScheme: themeUrl })
+
+  const { background, tokens, text } = await prettyPageState(page)
+  t.is(background, HTTP_THEME_BACKGROUND)
+  t.true(tokens > 0)
+  t.false(text.includes('<!DOCTYPE'))
+})
+
+test('an already loaded theme stylesheet does not stall the pretty wait', async t => {
+  const page = await getPage(t)
+  const themeUrl = await serveHttpTheme(t)
+  await page.setContent(
+    `<!DOCTYPE html><html><head><link rel="stylesheet" href="${themeUrl}"></head><body></body></html>`
+  )
+  await page.waitForFunction(() => {
+    const link = document.querySelector('link[rel="stylesheet"]')
+    return Boolean(link && link.sheet)
+  })
+
+  let timer
+  try {
+    await Promise.race([
+      evaluateIsolated(page, pretty.waitForStylesheets),
+      new Promise((resolve, reject) => {
+        timer = setTimeout(
+          () => reject(new Error('stylesheet wait stalled')),
+          HTTP_THEME_WRITE_BUDGET_MS
+        )
+      })
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
+
+  t.true(await page.evaluate(() => Boolean(document.querySelector('link[rel="stylesheet"]').sheet)))
 })
