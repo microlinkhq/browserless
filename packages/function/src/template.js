@@ -366,8 +366,9 @@ const KEEP_PAGE_STACKS = `
             throw error
           }
           if (result && typeof result.then === 'function') {
-            result.finally(leaveStack).catch(() => {})
-            result.then(wrapValue, () => {}).catch(() => {})
+            const settled = Promise.resolve(result)
+            settled.finally(leaveStack).catch(() => {})
+            settled.then(wrapValue, () => {}).catch(() => {})
             return result
           }
           leaveStack()

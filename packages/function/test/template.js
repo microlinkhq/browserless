@@ -320,6 +320,28 @@ test('overlapping page calls restore the stack limit', async t => {
   )
 })
 
+test('a thenable without finally still resolves and restores the stack limit', async t => {
+  t.deepEqual(
+    await runStub(
+      'async ({ page }) => { Error.stackTraceLimit = 0; const value = await (await page.box()).later(); return { value, limit: Error.stackTraceLimit } }',
+      {
+        box () {
+          return Object.create({
+            later () {
+              return {
+                then (resolve) {
+                  resolve(4)
+                }
+              }
+            }
+          })
+        }
+      }
+    ),
+    { value: 4, limit: 0 }
+  )
+})
+
 test('a returned object whose then is not a function stays an object', async t => {
   t.deepEqual(
     await runStub('async ({ page }) => (await page.box()).plain()', {
