@@ -117,7 +117,7 @@ const createPage = ({
 const createGoto = ({
   action = 1000,
   loadTimeout,
-  response = { headers: () => ({}) },
+  response = { headers: () => ({}), url: () => 'about:blank' },
   waitUntilAutoDelay = 0
 } = {}) => {
   const goto = async (page, { waitUntilAuto } = {}) => {

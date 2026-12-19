@@ -6,6 +6,7 @@ const mapValuesDeep = require('map-values-deep')
 const { readFileSync } = require('fs')
 const path = require('path')
 const vm = require('vm')
+const { setImmediate: yieldToEventLoop } = require('timers/promises')
 
 const resetCSS = `<style>
   * {
@@ -77,6 +78,8 @@ const content = (payload, contentType) =>
 
 const grammarName = contentType => (contentType === 'json' ? 'js' : 'text')
 
+const HIGHLIGHT_CHUNK_LINES = 2000
+
 let prism
 
 const loadPrism = () => {
@@ -85,20 +88,27 @@ const loadPrism = () => {
   return sandbox.module.exports
 }
 
-const highlight = (code, grammar) => {
+const highlight = async (code, grammar) => {
   prism = prism || loadPrism()
-  return prism.highlight(code, prism.languages[grammar], grammar)
+  const lines = code.split('\n')
+  const chunks = []
+  for (let start = 0; start < lines.length; start += HIGHLIGHT_CHUNK_LINES) {
+    if (start > 0) await yieldToEventLoop()
+    const chunk = lines.slice(start, start + HIGHLIGHT_CHUNK_LINES).join('\n')
+    chunks.push(prism.highlight(chunk, prism.languages[grammar], grammar))
+  }
+  return chunks.join('\n')
 }
 
 const escapeHtml = str =>
   str.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
-module.exports = (payload, { contentType, theme }) => {
+module.exports = async (payload, { contentType, theme }) => {
   const themeIsLink = theme.startsWith('<link')
   const css = themeIsLink ? resetCSS : `${resetCSS}\n${theme}`
   const grammar = grammarName(contentType)
   const lang = `language-${grammar}`
-  const code = highlight(content(payload, contentType), grammar)
+  const code = await highlight(content(payload, contentType), grammar)
 
   return `<!DOCTYPE html>
 <html lang="en">

@@ -1,10 +1,14 @@
 'use strict'
 
-const { getPage } = require('@browserless/test')
+const { getBrowserContext, getPage } = require('@browserless/test')
 
 const { default: test } = require('ava')
 const http = require('http')
 
+const addressBarText = require('../src/overlay/address-bar-text')
+const createScreenshot = require('..')
+const getHtml = require('../src/pretty/html')
+const sharp = require('sharp')
 const pretty = require('../src/pretty')
 const { evaluateIsolated } = require('../src/evaluate-isolated')
 
@@ -422,4 +426,124 @@ test('a hanging HTTP theme stylesheet returns when timeout is 0', async t => {
   const { tokens, text } = await prettyPageState(page)
   t.true(tokens > 0)
   t.false(text.includes('<!DOCTYPE'))
+})
+
+const PRETTY_PATH_RESPONSES = {
+  'text/xml': {},
+  'application/xml': {},
+  'image/svg+xml': {},
+  'application/xhtml+xml': {},
+  'application/json': {
+    csp: "require-trusted-types-for 'script'; trusted-types 'none'"
+  },
+  'application/ld+json': { csp: "default-src 'none'" }
+}
+
+for (const [contentType, { csp }] of Object.entries(PRETTY_PATH_RESPONSES)) {
+  test(`a \`${contentType}\` response ${csp ?? 'without CSP'} is prettified`, async t => {
+    const page = await getPage(t)
+    const url = await servePrettyResponse(t, { body: '{"hello":"world"}', contentType, csp })
+    const response = await page.goto(url)
+
+    await pretty(page, response, { codeScheme: 'dracula' })
+
+    const { background, tokens } = await prettyPageState(page)
+    t.is(background, DRACULA_BACKGROUND)
+    t.true(tokens > 0)
+  })
+}
+
+const PUBLIC_THEME_URL = 'https://theme.example.com/theme.css'
+
+test('an HTTP theme applies when the response CSP blocks external stylesheets', async t => {
+  const page = await getPage(t)
+  const url = await servePrettyResponse(t, {
+    body: '{"hello":"world"}',
+    contentType: 'application/json',
+    csp: SANDBOXED_RESPONSE_CSP
+  })
+  const response = await page.goto(url)
+  await page.setRequestInterception(true)
+  page.on('request', request =>
+    request.url() === PUBLIC_THEME_URL
+      ? request.respond({ contentType: 'text/css', body: HTTP_THEME_CSS })
+      : request.continue()
+  )
+
+  await pretty(page, response, { codeScheme: PUBLIC_THEME_URL })
+
+  t.is((await prettyPageState(page)).background, HTTP_THEME_BACKGROUND)
+})
+
+test('a response without CSP keeps its URL', async t => {
+  const page = await getPage(t)
+  const url = await servePrettyResponse(t, { body: '{}', contentType: 'application/json' })
+  const response = await page.goto(url)
+
+  await pretty(page, response, { codeScheme: 'dracula' })
+
+  t.is(page.url(), url)
+})
+
+test('markup inside a JSON value stays text', async t => {
+  const page = await getPage(t)
+  const url = await servePrettyResponse(t, {
+    body: JSON.stringify({ a: '</code></pre><img src=x>' }),
+    contentType: 'application/json'
+  })
+  const response = await page.goto(url)
+
+  await pretty(page, response, { codeScheme: 'dracula' })
+
+  t.is(await page.evaluate(() => document.querySelectorAll('img').length), 0)
+  t.true((await prettyPageState(page)).text.includes('</code></pre><img src=x>'))
+})
+
+const LARGE_JSON = Array.from({ length: 2000 }, (_, id) => ({ id, ok: true, tags: ['a', null] }))
+
+const codeOf = html => html.slice(html.indexOf('<code'), html.indexOf('</code>'))
+
+test('highlighting a large payload yields to the event loop without changing its tokens', async t => {
+  let ticks = 0
+  let pending = true
+  const tick = () => {
+    ticks++
+    if (pending) setImmediate(tick)
+  }
+  setImmediate(tick)
+
+  const html = await getHtml(LARGE_JSON, { contentType: 'json', theme: '' })
+  pending = false
+
+  t.true(ticks > 2)
+  const tokensOf = async items => {
+    const markup = await getHtml(items, { contentType: 'json', theme: '' })
+    return codeOf(markup).match(/class="token/g).length
+  }
+  const one = await tokensOf(LARGE_JSON.slice(0, 1))
+  const perItem = (await tokensOf(LARGE_JSON.slice(0, 2))) - one
+  t.is(codeOf(html).match(/class="token/g).length, one + perItem * (LARGE_JSON.length - 1))
+})
+
+test('the address bar names the response host when the page was rewritten', t => {
+  t.is(addressBarText(true, 'about:blank', 'https://www.example.com/a.json'), 'example.com')
+  t.is(addressBarText(true, 'https://other.com/', 'https://example.com/'), 'other.com')
+  t.is(addressBarText('custom', 'about:blank', 'https://example.com/'), 'custom')
+})
+
+test('user styles still reach the capture when the theme stylesheet hangs', async t => {
+  const url = await servePrettyResponse(t, { body: '{}', contentType: 'application/json' })
+  const themeUrl = await serveHttpTheme(t, { hang: true })
+  const browserless = await getBrowserContext(t)
+
+  const image = await browserless.withPage(
+    (page, goto) => async () =>
+      createScreenshot({ goto })(page)(url, {
+        codeScheme: themeUrl,
+        styles: ['html, body, pre { background: rgb(255, 0, 0) !important }']
+      })
+  )()
+
+  const { data } = await sharp(image).raw().toBuffer({ resolveWithObject: true })
+  t.deepEqual([...data.subarray(0, 3)], [255, 0, 0])
 })

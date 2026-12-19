@@ -30,6 +30,9 @@ const JSONParse = input => {
   }
 }
 
+const refusesPrettyMarkup = headers =>
+  headers['content-security-policy'] !== undefined || /xml/i.test(headers['content-type'])
+
 function waitForStylesheets (timeout) {
   const loaded = Promise.all(
     [...document.querySelectorAll('link[rel="stylesheet"]')].map(link => {
@@ -57,7 +60,7 @@ function writePrettyHtml (markup, timeout) {
 module.exports = async (
   page,
   response,
-  { timeout, codeScheme, animations = false, styles, scripts, modules }
+  { timeout, stylesheetTimeout, codeScheme, animations = false, styles, scripts, modules }
 ) => {
   let [theme, content] = await Promise.all([getTheme(codeScheme), response.text()])
 
@@ -74,12 +77,13 @@ module.exports = async (
 
   if (!PRETTY_CONTENT_TYPES.includes(contentType)) return
   const timePretty = timeSpan()
-  const html = getHtml(content, { contentType, theme })
+  const html = await getHtml(content, { contentType, theme })
+  if (refusesPrettyMarkup(response.headers())) await page.goto('about:blank')
   await evaluateIsolated(
     page,
     withPageHelpers([waitForStylesheets.toString()], writePrettyHtml),
     html,
-    timeout ?? DEFAULT_STYLESHEET_TIMEOUT_MS
+    stylesheetTimeout ?? timeout ?? DEFAULT_STYLESHEET_TIMEOUT_MS
   )
   await inject(page, { timeout, animations, modules, scripts, styles })
 
