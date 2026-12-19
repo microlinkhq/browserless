@@ -225,6 +225,7 @@ test('a JSON response is highlighted after navigation', async t => {
   t.true(tokens > 0)
   t.false(text.includes('<!DOCTYPE'))
   t.regex(text, /"hello": "world"/)
+  t.is(await page.evaluate(() => document.readyState), 'complete')
 })
 
 test('a JSON response whose CSP forbids scripts is still highlighted', async t => {
@@ -249,18 +250,23 @@ const HTTP_THEME_DELAY_MS = 400
 const HTTP_THEME_WRITE_BUDGET_MS = 2000
 const HTTP_THEME_CSS = `pre[class*="language-"] { background: ${HTTP_THEME_BACKGROUND} !important; }`
 
-const serveHttpTheme = async (t, delayMs = 0) => {
+const serveHttpTheme = async (t, { delayMs = 0, status = 200, hang = false } = {}) => {
   const server = http.createServer((req, res) => {
+    if (hang) return
     const send = () => {
+      res.statusCode = status
       res.setHeader('content-type', 'text/css')
       res.setHeader('cache-control', 'max-age=3600')
-      res.end(HTTP_THEME_CSS)
+      res.end(status === 200 ? HTTP_THEME_CSS : 'missing')
     }
     if (delayMs > 0) setTimeout(send, delayMs)
     else send()
   })
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
-  t.teardown(() => server.close())
+  t.teardown(() => {
+    server.closeAllConnections()
+    server.close()
+  })
   return `http://127.0.0.1:${server.address().port}/theme.css`
 }
 
@@ -270,7 +276,7 @@ test('an HTTP theme stylesheet is applied on a JSON navigation', async t => {
     body: JSON.stringify({ hello: 'world' }),
     contentType: 'application/json; charset=utf-8'
   })
-  const themeUrl = await serveHttpTheme(t, HTTP_THEME_DELAY_MS)
+  const themeUrl = await serveHttpTheme(t, { delayMs: HTTP_THEME_DELAY_MS })
   const response = await page.goto(url)
 
   await pretty(page, response, { codeScheme: themeUrl })
@@ -308,4 +314,63 @@ test('an already loaded theme stylesheet does not stall the pretty wait', async 
   }
 
   t.true(await page.evaluate(() => Boolean(document.querySelector('link[rel="stylesheet"]').sheet)))
+})
+
+test('a missing HTTP theme stylesheet does not stall pretty', async t => {
+  const page = await getPage(t)
+  const url = await servePrettyResponse(t, {
+    body: JSON.stringify({ hello: 'world' }),
+    contentType: 'application/json; charset=utf-8'
+  })
+  const themeUrl = await serveHttpTheme(t, { status: 404 })
+  const response = await page.goto(url)
+
+  let timer
+  try {
+    await Promise.race([
+      pretty(page, response, { codeScheme: themeUrl }),
+      new Promise((resolve, reject) => {
+        timer = setTimeout(
+          () => reject(new Error('missing stylesheet stalled pretty')),
+          HTTP_THEME_WRITE_BUDGET_MS
+        )
+      })
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
+
+  const { tokens, text } = await prettyPageState(page)
+  t.true(tokens > 0)
+  t.false(text.includes('<!DOCTYPE'))
+  t.regex(text, /"hello": "world"/)
+})
+
+test('a hanging HTTP theme stylesheet does not stall pretty past timeout', async t => {
+  const page = await getPage(t)
+  const url = await servePrettyResponse(t, {
+    body: JSON.stringify({ hello: 'world' }),
+    contentType: 'application/json; charset=utf-8'
+  })
+  const themeUrl = await serveHttpTheme(t, { hang: true })
+  const response = await page.goto(url)
+
+  let timer
+  try {
+    await Promise.race([
+      pretty(page, response, { timeout: 400, codeScheme: themeUrl }),
+      new Promise((resolve, reject) => {
+        timer = setTimeout(
+          () => reject(new Error('hanging stylesheet stalled pretty')),
+          HTTP_THEME_WRITE_BUDGET_MS
+        )
+      })
+    ])
+  } finally {
+    clearTimeout(timer)
+  }
+
+  const { tokens, text } = await prettyPageState(page)
+  t.true(tokens > 0)
+  t.false(text.includes('<!DOCTYPE'))
 })

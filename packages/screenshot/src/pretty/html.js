@@ -94,7 +94,8 @@ const escapeHtml = str =>
   str.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
 module.exports = (payload, { contentType, theme }) => {
-  const css = `${resetCSS}\n${theme}`
+  const themeIsLink = theme.startsWith('<link')
+  const css = themeIsLink ? resetCSS : `${resetCSS}\n${theme}`
   const grammar = grammarName(contentType)
   const lang = `language-${grammar}`
   const code = highlight(content(payload, contentType), grammar)
@@ -106,7 +107,9 @@ module.exports = (payload, { contentType, theme }) => {
   ${css}
 </head>
 <body id="screenshot">
-  <pre class="${lang}" tabindex="0"><code class="${lang}">${code}</code></pre>
+  <pre class="${lang}" tabindex="0"><code class="${lang}">${code}</code></pre>${
+    themeIsLink ? `\n  ${theme}` : ''
+  }
 </body>
 </html>`
 }

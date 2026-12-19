@@ -29,8 +29,8 @@ const JSONParse = input => {
   }
 }
 
-function waitForStylesheets () {
-  return Promise.all(
+function waitForStylesheets (timeout) {
+  const loaded = Promise.all(
     [...document.querySelectorAll('link[rel="stylesheet"]')].map(link => {
       if (link.sheet) return Promise.resolve()
       return new Promise(resolve => {
@@ -39,13 +39,18 @@ function waitForStylesheets () {
       })
     })
   )
+  if (!timeout) return loaded
+  let timer
+  const expired = new Promise(resolve => {
+    timer = setTimeout(resolve, timeout)
+  })
+  return Promise.race([loaded, expired]).finally(() => clearTimeout(timer))
 }
 
-function writePrettyHtml (markup) {
-  document.open()
+function writePrettyHtml (markup, timeout) {
   document.write(markup)
   document.close()
-  return waitForStylesheets()
+  return waitForStylesheets(timeout)
 }
 
 module.exports = async (
@@ -72,7 +77,8 @@ module.exports = async (
   await evaluateIsolated(
     page,
     withPageHelpers([waitForStylesheets.toString()], writePrettyHtml),
-    html
+    html,
+    timeout
   )
   await inject(page, { timeout, animations, modules, scripts, styles })
 
