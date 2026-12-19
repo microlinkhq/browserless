@@ -429,17 +429,26 @@ const KEEP_PAGE_STACKS = `
               }
               return pending
             }
-            return {
-              then (onFulfilled, onRejected) {
-                return start().then(onFulfilled, onRejected)
-              },
-              catch (onRejected) {
-                return start().catch(onRejected)
-              },
-              finally (onFinally) {
-                return start().finally(onFinally)
+            return new Proxy(result, {
+              get (target, prop, receiver) {
+                if (prop === 'then') {
+                  return function (onFulfilled, onRejected) {
+                    return start().then(onFulfilled, onRejected)
+                  }
+                }
+                if (prop === 'catch') {
+                  return function (onRejected) {
+                    return start().catch(onRejected)
+                  }
+                }
+                if (prop === 'finally') {
+                  return function (onFinally) {
+                    return start().finally(onFinally)
+                  }
+                }
+                return Reflect.get(target, prop, receiver)
               }
-            }
+            })
           }
           leaveStack()
           wrapValue(result)

@@ -467,6 +467,43 @@ test('a returned thenable assimilated twice still resolves once', async t => {
   )
 })
 
+test('a custom thenable keeps the properties it already has', async t => {
+  t.deepEqual(
+    await runStub(
+      `async ({ page }) => {
+        const pending = (await page.box()).later()
+        return {
+          extra: pending.extra,
+          label: pending.label(),
+          tagged: pending[Symbol.for('tag')],
+          value: await pending
+        }
+      }`,
+      {
+        box () {
+          return Object.create({
+            later () {
+              return Object.create({
+                label () {
+                  return 'kept'
+                },
+                then (resolve) {
+                  resolve(4)
+                },
+                get extra () {
+                  return 7
+                },
+                [Symbol.for('tag')]: 'yes'
+              })
+            }
+          })
+        }
+      }
+    ),
+    { extra: 7, label: 'kept', tagged: 'yes', value: 4 }
+  )
+})
+
 test('a thenable assimilated with catch raises the stack limit while it runs', async t => {
   t.is(
     await runStub(
