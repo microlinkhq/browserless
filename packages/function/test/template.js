@@ -344,16 +344,19 @@ test('a thenable without finally still resolves and restores the stack limit', a
 
 test('a returned object whose then is not a function stays an object', async t => {
   t.deepEqual(
-    await runStub('async ({ page }) => (await page.box()).plain()', {
-      box () {
-        return Object.create({
-          plain () {
-            return { then: 1, ok: true }
-          }
-        })
+    await runStub(
+      'async ({ page }) => { Error.stackTraceLimit = 0; const value = (await page.box()).plain(); return { then: value.then, ok: value.ok, limit: Error.stackTraceLimit } }',
+      {
+        box () {
+          return Object.create({
+            plain () {
+              return { then: 1, ok: true }
+            }
+          })
+        }
       }
-    }),
-    { then: 1, ok: true }
+    ),
+    { then: 1, ok: true, limit: 0 }
   )
 })
 
