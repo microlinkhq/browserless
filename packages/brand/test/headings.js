@@ -1397,3 +1397,29 @@ test('a cross origin image that cannot be scanned counts as paint', async t => {
   const results = await preload(t, `<h1 style="${clipped};background-image:url(${url})">a</h1>`)
   t.deepEqual(Object.values(results), [true])
 })
+
+const slotted = (host, frames, text) =>
+  `<${host}><template shadowrootmode="open"><style>@keyframes leave{${frames}}</style><div style="animation:leave 600s forwards"><slot></slot></div></template>${text}</${host}>`
+
+const leaving = 'from{content-visibility:visible}to{content-visibility:hidden}'
+
+test('text slotted straight from its host is not the body once its wrapper hides it', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(slotted('div style="font:40px HiddenFace"', leaving, LOREM.repeat(8)))
+  )
+  t.is(scale.body?.font, 'Body')
+})
+
+for (const [name, frames] of [
+  ['content visibility', leaving],
+  ['opacity', 'from{opacity:1}to{opacity:0}']
+]) {
+  test(`a heading slotted under a wrapper whose ${name} ends hidden is not read`, async t => {
+    const { scale } = await readHtml(
+      t,
+      headingPage(slotted('h1 style="font:48px Display"', frames, 'Slotted headline'))
+    )
+    t.is(scale.h1, null)
+  })
+}

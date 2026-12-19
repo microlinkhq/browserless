@@ -251,7 +251,15 @@ module.exports = (
   const isInCode = element =>
     closestAcrossRoots(element, node => node.matches(CODE_SELECTOR)) !== null
 
-  const isInked = (element, textual) => textPaint(textual) !== null || paintsClippedText(element)
+  const hidesContent = element => settledStyle(element).contentVisibility === 'hidden'
+
+  const slotOfOwnText = element => ownTextNodes(element)[0]?.assignedSlot ?? null
+
+  const isSlottedIntoHidden = element =>
+    closestAcrossRoots(slotOfOwnText(element), hidesContent) !== null
+
+  const isInked = (element, textual) =>
+    (textPaint(textual) !== null || paintsClippedText(element)) && !isSlottedIntoHidden(element)
 
   const tally = () => new Map()
   const add = (map, key, weight = 1) => {
@@ -537,8 +545,6 @@ module.exports = (
       isClipPathHiding(node, style)
     )
   }
-
-  const hidesContent = element => settledStyle(element).contentVisibility === 'hidden'
 
   const isInHiddenContent = node =>
     node.assignedSlot
@@ -875,7 +881,7 @@ module.exports = (
   }
 
   const paintsHeadingText = (element, painted, own) => {
-    if (paintHiddenAtEnd(element)) return false
+    if (paintHiddenAtEnd((own && slotOfOwnText(element)) || element)) return false
     if (painted(element)) return true
     return paintHiddenNow(element) && textHasRects(element, own)
   }
