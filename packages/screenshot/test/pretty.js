@@ -259,14 +259,20 @@ const HTTP_THEME_CSS = `pre[class*="language-"] { background: ${HTTP_THEME_BACKG
 
 const serveHttpTheme = async (
   t,
-  { delayMs = 0, status = 200, hang = false, css = HTTP_THEME_CSS } = {}
+  {
+    delayMs = 0,
+    status = 200,
+    hang = false,
+    css = HTTP_THEME_CSS,
+    cacheControl = 'max-age=3600'
+  } = {}
 ) => {
   const server = http.createServer((req, res) => {
     if (hang) return
     const send = () => {
       res.statusCode = status
       res.setHeader('content-type', 'text/css')
-      res.setHeader('cache-control', 'max-age=3600')
+      res.setHeader('cache-control', cacheControl)
       res.end(status === 200 ? css : 'missing')
     }
     if (delayMs > 0) setTimeout(send, delayMs)
@@ -313,7 +319,7 @@ test('an already loaded theme stylesheet does not stall the pretty wait', async 
   let timer
   try {
     await Promise.race([
-      evaluateIsolated(page, pretty.waitForStylesheets),
+      evaluateIsolated(page, pretty.waitForStylesheets, HTTP_THEME_WRITE_BUDGET_MS * 2),
       new Promise((resolve, reject) => {
         timer = setTimeout(
           () => reject(new Error('stylesheet wait stalled')),
@@ -701,17 +707,65 @@ test('user styles override an HTTP theme stylesheet without !important', async t
   t.is((await prettyPageState(page)).background, 'rgb(255, 0, 0)')
 })
 
+test('a timed-out hanging HTTP theme stylesheet stops blocking paint', async t => {
+  const page = await getPage(t)
+  const url = await servePrettyResponse(t, {
+    body: JSON.stringify({ hello: 'world' }),
+    contentType: 'application/json; charset=utf-8'
+  })
+  const hangingThemeUrl = await serveHttpTheme(t, { hang: true })
+  const response = await page.goto(url)
+
+  await pretty(page, response, { timeout: 200, codeScheme: hangingThemeUrl, animations: true })
+
+  const stats = await sharp(Buffer.from(await page.screenshot())).stats()
+  t.true(stats.channels[0].stdev > 0)
+})
+
+test('a timed-out stylesheet wait removes only pending stylesheets', async t => {
+  const page = await getPage(t)
+  const loadedThemeUrl = await serveHttpTheme(t)
+  const hangingThemeUrl = await serveHttpTheme(t, { hang: true })
+  await page.setContent(
+    `<!DOCTYPE html><html><head><link id="loaded" rel="stylesheet" href="${loadedThemeUrl}"></head><body></body></html>`
+  )
+  await page.waitForFunction(() => Boolean(document.getElementById('loaded')?.sheet))
+  await page.evaluate(href => {
+    const link = document.createElement('link')
+    link.id = 'hanging'
+    link.rel = 'stylesheet'
+    link.href = href
+    document.head.appendChild(link)
+  }, hangingThemeUrl)
+
+  await evaluateIsolated(page, pretty.waitForStylesheets, 100)
+
+  t.deepEqual(
+    await page.evaluate(() => ({
+      loadedPresent: Boolean(document.getElementById('loaded')?.sheet),
+      hangingPresent: Boolean(document.getElementById('hanging'))
+    })),
+    { loadedPresent: true, hangingPresent: false }
+  )
+})
+
 test('user styles still reach the capture under a short explicit timeout when the theme stylesheet hangs', async t => {
   const url = await servePrettyResponse(t, { body: '{}', contentType: 'application/json' })
   const themeUrl = await serveHttpTheme(t, { hang: true })
+  const userCssUrl = await serveHttpTheme(t, {
+    delayMs: 200,
+    cacheControl: 'no-store',
+    css: 'html, body, pre { background: rgb(255, 0, 0) !important; }'
+  })
   const browserless = await getBrowserContext(t)
 
   const image = await browserless.withPage(
     (page, goto) => async () =>
       createScreenshot({ goto })(page)(url, {
+        waitUntil: 'load',
         codeScheme: themeUrl,
         timeout: 6000,
-        styles: ['html, body, pre { background: rgb(255, 0, 0) !important }']
+        styles: [userCssUrl]
       })
   )()
 
