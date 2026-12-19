@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [17.1.11](https://github.com/microlinkhq/browserless/compare/v17.1.10...v17.1.11) (2026-12-19)
+
+### Bug Fixes
+
+* **brand:** read headings from the text they paint ([#1161](https://github.com/microlinkhq/browserless/issues/1161)) ([5693a41](https://github.com/microlinkhq/browserless/commit/5693a41be868adea1eccaae3e03fbd7ee3564a47))
+
 ## [17.1.10](https://github.com/microlinkhq/browserless/compare/v17.1.9...v17.1.10) (2026-12-19)
 
 ### Bug Fixes
