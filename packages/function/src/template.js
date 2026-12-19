@@ -475,7 +475,7 @@ const KEEP_PAGE_STACKS = `
           }
         }
         const wrapOwn = value => {
-          if (!value || typeof value !== 'object') return
+          if (!value || (typeof value !== 'object' && typeof value !== 'function')) return
           for (const key of Reflect.ownKeys(value)) {
             if (key === 'constructor') continue
             const desc = Object.getOwnPropertyDescriptor(value, key)
@@ -493,6 +493,7 @@ const KEEP_PAGE_STACKS = `
             return
           }
           wrapOwn(value)
+          if (typeof value === 'function') return
           wrapPrototype(value)
         }
         const stackedPage = page && typeof page === 'object'

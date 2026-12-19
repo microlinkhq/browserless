@@ -522,6 +522,70 @@ test('an own method on an object the page returns raises the stack limit', async
   )
 })
 
+test('an own constructor that requires new still constructs', async t => {
+  t.true(
+    (
+      await runStub('async ({ page }) => new (await page.box()).constructor()', {
+        box () {
+          return {
+            constructor: function Box () {
+              if (!new.target) throw new Error('need new')
+              this.ok = true
+            }
+          }
+        }
+      })
+    ).ok
+  )
+})
+
+test('a frozen own method does not stop the next own method from being wrapped', async t => {
+  t.is(
+    await runStub(
+      'async ({ page }) => { Error.stackTraceLimit = 0; return (await page.box()).later() }',
+      {
+        box () {
+          const value = {}
+          Object.defineProperty(value, 'frozen', {
+            value () {
+              return 3
+            },
+            writable: false,
+            configurable: false
+          })
+          value.later = function later () {
+            return Error.stackTraceLimit
+          }
+          return value
+        }
+      }
+    ),
+    10
+  )
+})
+
+test('an own method on a function the page returns raises the stack limit', async t => {
+  t.is(
+    await runStub(
+      'async ({ page }) => { Error.stackTraceLimit = 0; return (await page.box()).later().mark() }',
+      {
+        box () {
+          return {
+            later () {
+              const fn = function later () {}
+              fn.mark = function mark () {
+                return Error.stackTraceLimit
+              }
+              return fn
+            }
+          }
+        }
+      }
+    ),
+    10
+  )
+})
+
 test('a custom thenable keeps a catch or finally that is not a function', async t => {
   t.deepEqual(
     await runStub(
