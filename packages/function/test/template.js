@@ -289,6 +289,27 @@ test('a constructor that requires new still constructs after the page returns th
   )
 })
 
+test('a wrapped method that returns nothing still returns it', async t => {
+  t.deepEqual(
+    await runStub(
+      'async ({ page }) => { const box = await page.box(); return { empty: box.empty(), missing: box.missing() } }',
+      {
+        box () {
+          return Object.create({
+            empty () {
+              return undefined
+            },
+            missing () {
+              return null
+            }
+          })
+        }
+      }
+    ),
+    { empty: undefined, missing: null }
+  )
+})
+
 test('a synchronous throw from a wrapped method restores the stack limit', async t => {
   t.is(
     await runStub(
