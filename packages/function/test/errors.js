@@ -131,6 +131,16 @@ test('a user error worded like a lost page from a helper of the function is its 
   t.is(result.value.message, 'Session closed')
 })
 
+test('a user error whose message contains a stack line is the function result', async t => {
+  const result = await browserlessFunction(
+    "() => { throw new Error('Session closed\\n    at x (y.js:1:1)') }",
+    { getBrowserless: () => browserless, retry: 2 }
+  )(fileUrl)
+
+  t.false(result.isFulfilled)
+  t.is(result.value.message, 'Session closed\n    at x (y.js:1:1)')
+})
+
 test('a user error worded like a lost page thrown as a string is the function result', async t => {
   const result = await browserlessFunction("() => { throw 'Session closed' }", {
     getBrowserless: () => browserless,

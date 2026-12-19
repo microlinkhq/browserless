@@ -102,14 +102,15 @@ const needsFullBuild = (code, esbuild) => {
     }
   })
   const defined = Object.keys(esbuild?.define ?? {})
-  const keyed = (() => {
-    let serializable = true
+  let keyed = true
+  try {
     JSON.stringify(esbuild ?? null, (key, value) => {
-      if (typeof value === 'function' || typeof value === 'symbol') serializable = false
+      if (typeof value === 'function' || typeof value === 'symbol') keyed = false
       return value
     })
-    return serializable
-  })()
+  } catch {
+    keyed = false
+  }
   return needed || defined.some(name => code.includes(name)) || !keyed
 }
 

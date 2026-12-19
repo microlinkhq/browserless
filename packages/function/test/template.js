@@ -672,6 +672,9 @@ test('a builtin the shell builder does not keep needs a full build', t => {
   t.true(template.needsFullBuild('() => DEFINED', { define: { DEFINED: '1' } }))
   t.true(template.needsFullBuild('() => 1', { flag: Symbol('x') }))
   t.true(template.needsFullBuild('() => 1', { plugin: function plugin () {} }))
+  const circular = {}
+  circular.self = circular
+  t.true(template.needsFullBuild('() => 1', circular))
   t.false(template.needsFullBuild('not valid !!!'))
 })
 

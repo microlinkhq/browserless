@@ -19,14 +19,23 @@ const isLookalikeProtocolError = error => {
 const FUNCTION_CODE_FRAME = '(eval at '
 const HOST_REBUILT_STACK = 'serialize-error'
 
-const topFrameOf = stack => stack.split('\n').find(line => line.trimStart().startsWith('at '))
+const framesOf = (stack, message) => {
+  if (typeof message !== 'string' || message === '') return stack
+  const index = stack.indexOf(message)
+  return index === -1 ? stack : stack.slice(index + message.length)
+}
+
+const topFrameOf = (stack, message) =>
+  framesOf(stack, message)
+    .split('\n')
+    .find(line => line.trimStart().startsWith('at '))
 
 const isThrownByFunction = error => {
   const thrown = Object(error.error ?? error)
   if (thrown.name === 'NonError') return true
-  const { stack } = thrown
+  const { stack, message } = thrown
   if (typeof stack !== 'string') return false
-  const top = topFrameOf(stack)
+  const top = topFrameOf(stack, message)
   if (!top) return true
   return top.includes(FUNCTION_CODE_FRAME) || top.includes(HOST_REBUILT_STACK)
 }
