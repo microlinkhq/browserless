@@ -293,6 +293,32 @@ test('a host protocol error stays classified after the function clears stack fra
   t.is(error.code, 'EPROTOCOL')
 })
 
+test('a host protocol error stays classified when the stack limit is reset while the call is pending', async t => {
+  const error = await t.throwsAsync(
+    run(
+      'async ({ page }) => { const pending = page.content(); Error.stackTraceLimit = 0; return pending }',
+      rejectWith(
+        Object.assign(new Error('Protocol error (Page.navigate): boom'), { name: 'ProtocolError' })
+      )
+    )
+  )
+
+  t.is(error.code, 'EPROTOCOL')
+})
+
+test('a direct host call stays classified after the function clears stack frames', async t => {
+  const error = await t.throwsAsync(
+    run(
+      'async () => { Error.stackTraceLimit = 0; return globalThis.__isolated_host("content", []) }',
+      rejectWith(
+        Object.assign(new Error('Protocol error (Page.navigate): boom'), { name: 'ProtocolError' })
+      )
+    )
+  )
+
+  t.is(error.code, 'EPROTOCOL')
+})
+
 test('a protocol-shaped object the function throws is the function result', async t => {
   const result = await runWithoutPage(
     "() => { throw { name: 'ProtocolError', message: 'Protocol error (a.b): c' } }"

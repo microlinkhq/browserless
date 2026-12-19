@@ -84,7 +84,13 @@ const receiveProtocolNames = () => {
     const answer = call(method, args).catch(error => {
       const [, name, message] = /^host-error:(\w*):([^]*)$/.exec(error.message) ?? []
       if (message === undefined) throw error
-      throw Object.assign(new Error(message), name && { name })
+      const saved = Error.stackTraceLimit
+      if (saved < 1) Error.stackTraceLimit = 1
+      try {
+        throw Object.assign(new Error(message), name && { name })
+      } finally {
+        Error.stackTraceLimit = saved
+      }
     })
     answer.catch(() => {})
     return answer
