@@ -16,6 +16,15 @@ const isLookalikeProtocolError = error => {
   )
 }
 
+const FUNCTION_CODE_FRAME = '(eval at '
+
+const topFrameOf = stack => stack.split('\n').find(line => line.trimStart().startsWith('at '))
+
+const isThrownByFunction = error => {
+  const { stack } = Object(error.error ?? error)
+  return typeof stack === 'string' && !!topFrameOf(stack)?.includes(FUNCTION_CODE_FRAME)
+}
+
 const INDESCRIBABLE = 'the host failed with a value that cannot be described'
 
 const readOr = (read, fallback) => {
@@ -67,4 +76,9 @@ const receiveProtocolNames = () => {
   }, call)
 }
 
-module.exports = { isLookalikeProtocolError, sendProtocolNames, receiveProtocolNames }
+module.exports = {
+  isLookalikeProtocolError,
+  isThrownByFunction,
+  sendProtocolNames,
+  receiveProtocolNames
+}
