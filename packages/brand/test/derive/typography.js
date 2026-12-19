@@ -734,3 +734,41 @@ test('a heading tag font counted nowhere else is still listed', t => {
     ['Inter', 'Display']
   )
 })
+
+test('a lower heading font counted nowhere else is listed while its level is in the scale', t => {
+  const { fonts } = deriveTypography(
+    raw({
+      textStyles: [[style({ family: 'Inter' }), 900]],
+      families: [['Inter', 900]],
+      headings: {
+        H1: style({ family: 'Inter', size: 48 }),
+        H2: style({ family: 'Display', size: 32 })
+      }
+    })
+  )
+  t.deepEqual(
+    fonts.map(({ family }) => family),
+    ['Inter', 'Display']
+  )
+})
+
+test('a rare or out of scale heading font stays off the font list', t => {
+  const { fonts } = deriveTypography(
+    raw({
+      textStyles: [[style({ family: 'Inter' }), 9000]],
+      families: [
+        ['Inter', 9000],
+        ['Rare', 10]
+      ],
+      headings: {
+        H1: style({ family: 'Inter', size: 48 }),
+        H2: style({ family: 'Rare', size: 32 }),
+        H5: style({ family: 'Display', size: 14 })
+      }
+    })
+  )
+  t.deepEqual(
+    fonts.map(({ family }) => family),
+    ['Inter']
+  )
+})

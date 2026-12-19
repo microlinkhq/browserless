@@ -1609,3 +1609,35 @@ test('reading an ancestor animation leaves a transition that was already running
     1
   )
 })
+
+test('reading an ancestor color animation keeps the transition a child is running', async t => {
+  const { page } = await readHtml(
+    t,
+    headingPage(
+      '<div id="w" style="color:red;animation:k 600s 600s"><p id="p" style="transition:color 600s">x</p><h1 style="font-family:Display">Acme Corporation</h1></div><script>document.body.offsetHeight;document.getElementById("w").style.color="blue"</script>',
+      '@keyframes k{from{color:green}to{color:lime}}'
+    )
+  )
+  t.is(
+    await page.evaluate(
+      () =>
+        document
+          .getElementById('p')
+          .getAnimations()
+          .filter(item => item.playState === 'running').length
+    ),
+    1
+  )
+})
+
+test('a heading inheriting an additive font animation reports the line height of its size', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      '<div style="font-size:20px;animation:k 600s;animation-composition:add"><h1 style="font-family:Display;font-size:2em;line-height:normal">→</h1></div>',
+      '@keyframes k{to{font-size:20px}}'
+    )
+  )
+  t.is(scale.h1?.size, 80)
+  t.true(scale.h1.lineHeight < 100)
+})

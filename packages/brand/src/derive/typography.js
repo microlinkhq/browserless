@@ -238,7 +238,8 @@ const toFonts = (raw, scale, fontSet, fontFaces) => {
       ([family, { characters }]) =>
         characters / total >= MIN_FAMILY_SHARE ||
         family === scale.h1?.font ||
-        family === scale.code?.font
+        family === scale.code?.font ||
+        (characters === 0 && usedWeights(family).length > 0)
     )
     .sort((a, b) => b[1].characters - a[1].characters)
     .map(([family, { stack }]) => {
