@@ -467,6 +467,50 @@ test('a returned thenable assimilated twice still resolves once', async t => {
   )
 })
 
+test('a thenable assimilated with catch raises the stack limit while it runs', async t => {
+  t.is(
+    await runStub(
+      'async ({ page }) => { Error.stackTraceLimit = 0; return (await page.box()).later().catch(error => error.limit) }',
+      {
+        box () {
+          return Object.create({
+            later () {
+              return {
+                then (resolve, reject) {
+                  reject({ limit: Error.stackTraceLimit })
+                }
+              }
+            }
+          })
+        }
+      }
+    ),
+    10
+  )
+})
+
+test('a thenable assimilated with finally raises the stack limit while it runs', async t => {
+  t.is(
+    await runStub(
+      'async ({ page }) => { Error.stackTraceLimit = 0; return (await page.box()).later().finally(() => {}) }',
+      {
+        box () {
+          return Object.create({
+            later () {
+              return {
+                then (resolve) {
+                  resolve(Error.stackTraceLimit)
+                }
+              }
+            }
+          })
+        }
+      }
+    ),
+    10
+  )
+})
+
 test('a thenable raises the stack limit while it runs', async t => {
   t.is(
     await runStub(
