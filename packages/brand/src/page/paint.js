@@ -663,24 +663,6 @@ module.exports = function createPaint () {
     )
   }
 
-  const readMetricsAtEnd = (element, pseudo, ends) => {
-    const inherited = ancestorMetricAnimations(element)
-    if (!inherited.length && !METRIC_PROPERTIES.some(property => property in ends)) return
-    const animations = [...animationsOf(element, pseudo).filter(unfinished), ...inherited]
-    const resumeAt = animations.map(animation => animation.currentTime)
-    try {
-      for (const animation of animations) {
-        animation.currentTime = activeEndOf(animation.effect.getComputedTiming())
-      }
-      const style = window.getComputedStyle(element, pseudo)
-      for (const property of METRIC_PROPERTIES) ends[property] = style[property]
-    } finally {
-      animations.forEach((animation, index) => {
-        animation.currentTime = resumeAt[index]
-      })
-    }
-  }
-
   const measureAtAnimationEnd = (element, measure) => {
     const holds = []
     try {
@@ -692,6 +674,32 @@ module.exports = function createPaint () {
       return measure()
     } finally {
       for (const hold of holds) hold.cancel()
+    }
+  }
+
+  const keepsItsEnd = ({ fill }) => fill === 'forwards' || fill === 'both'
+
+  const lastAppliedTime = animation => {
+    const timing = animation.effect.getComputedTiming()
+    const activeEnd = activeEndOf(timing)
+    return keepsItsEnd(timing) && Number.isFinite(activeEnd)
+      ? activeEnd
+      : lastKeyframeTime(animation)
+  }
+
+  const readMetricsAtEnd = (element, pseudo, ends) => {
+    const inherited = ancestorMetricAnimations(element)
+    if (!inherited.length && !METRIC_PROPERTIES.some(property => property in ends)) return
+    const animations = [...animationsOf(element, pseudo).filter(unfinished), ...inherited]
+    const resumeAt = animations.map(animation => animation.currentTime)
+    try {
+      for (const animation of animations) animation.currentTime = lastAppliedTime(animation)
+      const style = window.getComputedStyle(element, pseudo)
+      for (const property of METRIC_PROPERTIES) ends[property] = style[property]
+    } finally {
+      animations.forEach((animation, index) => {
+        animation.currentTime = resumeAt[index]
+      })
     }
   }
 

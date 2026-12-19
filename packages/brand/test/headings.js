@@ -18,6 +18,8 @@ const opaquePixel =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP4z8DwHwAFAAH/VscvDQAAAABJRU5ErkJggg=='
 const unfilled = '-webkit-text-fill-color:transparent'
 
+const h1Of = async (t, markup, styles) => (await readHtml(t, headingPage(markup, styles))).scale.h1
+
 test('gradient text painted by an ancestor is read past a child that clips nothing', async t => {
   const { scale } = await readHtml(
     t,
@@ -1045,17 +1047,6 @@ test('reading a heading leaves no style attribute on a hidden ancestor', async t
   t.false(await page.evaluate(() => document.getElementById('wrapper').hasAttribute('style')))
 })
 
-test('a probed ancestor keeps having no style attribute', async t => {
-  const { page } = await readHtml(
-    t,
-    headingPage(
-      '<div id="wrapper" style="animation:hide 600s forwards"><h1 id="title" style="font:48px Display">Acme Corporation</h1></div><div id="plain" class="end"><h2 style="font:32px Display">Second heading</h2></div>',
-      '@keyframes hide{from{visibility:visible}to{visibility:hidden}}.end{animation:hide 600s forwards}'
-    )
-  )
-  t.false(await page.evaluate(() => document.getElementById('plain').hasAttribute('style')))
-})
-
 const openShadow = (t, host, inner) =>
   headingPage(`<${host}><span><template shadowrootmode="open">${inner}</template></span></${host}>`)
 
@@ -1229,24 +1220,6 @@ test('a static hidden ancestor is not probed', async t => {
   })
   await extractComplete(t, page)
   t.is(await page.evaluate(() => globalThis.writes), 0)
-})
-
-test('a probed ancestor keeps the priority of its visibility and its empty style', async t => {
-  const hide = '@keyframes hide{from{visibility:visible}to{visibility:hidden}}'
-  const { page } = await readHtml(
-    t,
-    headingPage(
-      '<div id="important" style="visibility: visible !important; animation:hide 600s forwards"><h1 style="font:48px Display">Acme Corporation</h1></div><div id="empty" class="end" style=""><h2 style="font:32px Display">Second heading</h2></div>',
-      `${hide}.end{animation:hide 600s forwards}`
-    )
-  )
-  t.deepEqual(
-    await page.evaluate(() => [
-      document.getElementById('important').style.getPropertyPriority('visibility'),
-      document.getElementById('empty').getAttribute('style')
-    ]),
-    ['important', '']
-  )
 })
 
 const rewound = (id, frames) =>
@@ -1423,3 +1396,114 @@ for (const [name, frames] of [
     t.is(scale.h1, null)
   })
 }
+
+const show = '@keyframes show{from{visibility:hidden}to{visibility:visible}}'
+
+test('a heading beyond the page is not read while it waits to show', async t => {
+  t.is(
+    await h1Of(
+      t,
+      '<h1 style="position:absolute;left:-9999px;font:48px Display;animation:show 600s 600s both">Far away</h1>',
+      show
+    ),
+    null
+  )
+})
+
+test('a fill animation ending on the current color is painted', async t => {
+  const h1 = await h1Of(
+    t,
+    `<h1 style="font:48px Display;color:#111;${unfilled};animation:ink 600s forwards">Acme Corporation</h1>`,
+    '@keyframes ink{to{-webkit-text-fill-color:currentcolor}}'
+  )
+  t.is(h1?.size, 48)
+})
+
+test('a font animation that does not fill is read at its last keyframe', async t => {
+  const h1 = await h1Of(
+    t,
+    '<h1 style="font:16px Display;animation:grow 600s">Acme Corporation</h1>',
+    '@keyframes grow{to{font-size:48px}}'
+  )
+  t.is(h1?.size, 48)
+})
+
+test('an endless font animation does not fail the extraction', async t => {
+  const h1 = await h1Of(
+    t,
+    '<h1 style="font:16px Display;animation:grow 600s infinite alternate">Acme Corporation</h1>',
+    '@keyframes grow{to{font-size:48px}}'
+  )
+  t.is(h1?.size, 48)
+})
+
+test('a visibility transition under way to hidden hides the heading', async t => {
+  t.is(
+    await h1Of(
+      t,
+      '<div id="w" style="transition:visibility 600s"><h1 style="font:48px Display">Leaving</h1></div><script>document.body.offsetHeight;document.getElementById("w").style.visibility="hidden"</script>'
+    ),
+    null
+  )
+})
+
+for (const [name, url] of [
+  ['single quoted', `url('${opaquePixel}')`],
+  ['unquoted', `url(${opaquePixel})`]
+]) {
+  test(`a ${name} image url from a scripted animation paints`, async t => {
+    const h1 = await h1Of(
+      t,
+      `<h1 id="h" style="font:64px Display;${clipped};${unfilled}">Painted at end</h1><script>document.getElementById('h').animate([{ backgroundImage: "${url}" }, { backgroundImage: "${url}" }], { duration: 600000, fill: 'forwards' })</script>`
+    )
+    t.is(h1?.size, 64)
+  })
+}
+
+test('text slotted under a boxless wrapper is not hidden by its content visibility', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      '<div><template shadowrootmode="open"><div style="display:contents;content-visibility:hidden"><slot></slot></div></template><h1 style="font:48px Display">Still painted</h1></div>'
+    )
+  )
+  t.is(scale.h1?.size, 48)
+})
+
+test('a heading keeps its wordless text when its own words are hidden in a slot', async t => {
+  const h1 = await h1Of(
+    t,
+    '<h1 style="font:48px Display"><template shadowrootmode="open"><style>@keyframes leave{from{content-visibility:visible}to{content-visibility:hidden}}</style><span>→→→</span><div style="animation:leave 600s forwards"><slot></slot></div></template>Gone words</h1>'
+  )
+  t.is(h1?.size, 48)
+})
+
+for (const [name, animation] of [
+  ['a stepped font animation that keeps its end', 'grow 600s steps(1) forwards'],
+  ['a stepped font animation that fills both ways', 'grow 600s steps(1) both'],
+  ['an endless font animation that fills forwards', 'grow 600s infinite alternate forwards']
+]) {
+  test(`${name} is read at its end`, async t => {
+    const h1 = await h1Of(
+      t,
+      `<h1 style="font:16px Display;animation:${animation}">Acme Corporation</h1>`,
+      '@keyframes grow{to{font-size:48px}}'
+    )
+    t.is(h1?.size, 48)
+  })
+}
+
+test('a transition read at its end is left where it was', async t => {
+  const { page } = await readHtml(
+    t,
+    headingPage(
+      '<div id="w" style="transition:visibility 600s"><h1 style="font:48px Display">Leaving</h1></div><script>document.body.offsetHeight;document.getElementById("w").style.visibility="hidden"</script>'
+    )
+  )
+  t.true(
+    await page.evaluate(() => {
+      const [transition] = document.getAnimations()
+      return transition.playState === 'running' && transition.currentTime < 60000
+    })
+  )
+})

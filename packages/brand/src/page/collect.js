@@ -247,15 +247,16 @@ module.exports = (
   const isInCode = element =>
     closestAcrossRoots(element, node => node.matches(CODE_SELECTOR)) !== null
 
-  const hidesContent = element => settledStyle(element).contentVisibility === 'hidden'
+  const hidesContentOf = style => style.contentVisibility === 'hidden' && !isBoxless(style)
+
+  const hidesContent = element => hidesContentOf(settledStyle(element))
 
   const slotOfOwnText = element => ownTextNodes(element)[0]?.assignedSlot ?? null
 
   const isSlottedIntoHidden = element =>
     closestAcrossRoots(slotOfOwnText(element), hidesContent) !== null
 
-  const isInked = (element, textual) =>
-    (textPaint(textual) !== null || paintsClippedText(element)) && !isSlottedIntoHidden(element)
+  const isInked = (element, textual) => textPaint(textual) !== null || paintsClippedText(element)
 
   const tally = () => new Map()
   const add = (map, key, weight = 1) => {
@@ -801,8 +802,9 @@ module.exports = (
     const textual = textStyleOf(element, settledStyle(element))
     if (!paintsOwnText(element, textual)) return
     readHeadingText(element, textual)
-    if (textReadAlready.has(element)) return
-    add(families, capFamily(textual.fontFamily), paintedTextLength(element))
+    const characters = paintedTextLength(element)
+    if (!characters || textReadAlready.has(element)) return
+    add(families, capFamily(textual.fontFamily), characters)
     textReadFirst.push(element)
   }
 
@@ -816,32 +818,13 @@ module.exports = (
   }
 
   const clipHides = (node, style) =>
-    (unmaskedRoot === null || clipsThrough(node, unmaskedRoot)) && isPaintClippedAway(node, style)
+    (unmaskedRoot === null ||
+      closestAcrossRoots(node, inside => inside === unmaskedRoot) !== null) &&
+    isPaintClippedAway(node, style)
 
-  const showsThroughHidden = (element, ancestor) => {
-    if (window.getComputedStyle(ancestor).visibility !== 'visible') return true
-    const { style } = ancestor
-    const hadStyle = ancestor.hasAttribute('style')
-    const previous = style.getPropertyValue('visibility')
-    const priority = style.getPropertyPriority('visibility')
-    style.setProperty('visibility', 'hidden', 'important')
-    try {
-      return window.getComputedStyle(element).visibility === 'visible'
-    } finally {
-      if (previous) style.setProperty('visibility', previous, priority)
-      else style.removeProperty('visibility')
-      if (!hadStyle && ancestor.getAttribute('style') === '') ancestor.removeAttribute('style')
-    }
-  }
+  const visibilityNow = element => window.getComputedStyle(element).visibility
 
-  const visibilityHidden = (element, styleOf) => {
-    if (styleOf(element).visibility !== 'visible') return true
-    for (let ancestor = parentOf(element); ancestor; ancestor = parentOf(ancestor)) {
-      if (styleOf(ancestor).visibility === 'visible') continue
-      if (!showsThroughHidden(element, ancestor)) return true
-    }
-    return false
-  }
+  const visibilityAtEnd = element => measureAtAnimationEnd(element, () => visibilityNow(element))
 
   const settledOpacity = (element, styleOf) => {
     let opacity = 1
@@ -853,26 +836,27 @@ module.exports = (
     return opacity
   }
 
-  const paintHidden = (element, styleOf) => {
-    if (visibilityHidden(element, styleOf)) return true
+  const paintHidden = (element, styleOf, visibilityOf) => {
+    if (visibilityOf(element) !== 'visible') return true
     if (!isRevealedScope && settledOpacity(element, styleOf) < MIN_OPACITY) return true
     for (let node = element; node; node = parentOf(node)) {
       const style = styleOf(node)
-      if (clipHides(node, style) || style.contentVisibility === 'hidden') return true
+      if (clipHides(node, style) || hidesContentOf(style)) return true
     }
     return false
   }
 
-  const paintHiddenNow = element => paintHidden(element, node => window.getComputedStyle(node))
+  const paintHiddenNow = element =>
+    paintHidden(element, node => window.getComputedStyle(node), visibilityNow)
 
-  const paintHiddenAtEnd = element => paintHidden(element, settledStyle)
+  const paintHiddenAtEnd = element => paintHidden(element, settledStyle, visibilityAtEnd)
 
-  const textHasRects = (element, own) => {
+  const textIsOnPage = (element, own) => {
     const range = document.createRange()
     const nodes = own ? ownTextNodes(element) : textNodesOf(element)
     for (const node of nodes) {
       range.selectNodeContents(node)
-      if (range.getClientRects().length) return true
+      if (Array.prototype.some.call(range.getClientRects(), isOnPage)) return true
     }
     return false
   }
@@ -880,7 +864,7 @@ module.exports = (
   const paintsHeadingText = (element, painted, own) => {
     if (paintHiddenAtEnd((own && slotOfOwnText(element)) || element)) return false
     if (painted(element)) return true
-    return paintHiddenNow(element) && textHasRects(element, own)
+    return paintHiddenNow(element) && textIsOnPage(element, own)
   }
 
   const hasShownHeadingText = heading => {
@@ -1037,7 +1021,7 @@ module.exports = (
       const masked = maskedPlace(element, rect)
       if (masked) {
         recordMasked(element, rect, masked)
-        if (!paintHiddenNow(element)) continue
+        if (!paintHiddenNow(element) || paintHiddenAtEnd(element)) continue
       }
     }
     if (!isOnPage(rect)) continue
@@ -1056,7 +1040,7 @@ module.exports = (
     const textual = textStyleOf(element, style)
     const glyphs = textPaint(textual)
     const inked = readable && style.contentVisibility !== 'hidden' && isInked(element, textual)
-    const characters = inked ? paintedTextLength(element) : 0
+    const characters = inked && !isSlottedIntoHidden(element) ? paintedTextLength(element) : 0
     if (characters > 0 && !textReadAlready.has(element)) {
       const heading = /^H[1-6]$/.test(tag)
       const linked = closestAcrossRoots(element, node => node.matches('a')) !== null
