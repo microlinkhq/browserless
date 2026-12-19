@@ -2397,3 +2397,11 @@ test('a failed screenshot keeps its error when the staged publish fails', async 
     logs.restore()
   }
 })
+
+test('a url overlay renders when the navigation left no response', async t => {
+  const { red } = await images()
+  const shot = await createScreenshot({ goto: createGoto({ response: null }) })(
+    createPage({ screenshot: async () => red })
+  )('https://example.com', { overlay: { background: '#fff', url: true } })
+  t.true(Buffer.isBuffer(shot))
+})
