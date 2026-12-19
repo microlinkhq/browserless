@@ -61,12 +61,18 @@ console.log(report.categories.performance.score)
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
 | `output` | `string` | `'json'` | Report format: `'json'`, `'html'`, or `'csv'` |
-| `timeout` | `number` | — | Audit timeout in milliseconds |
+| `timeout` | `number` | — | Audit timeout in milliseconds, including the wait for [its turn](#one-audit-at-a-time) |
 | `preset` | `string` | — | Lighthouse preset: `'lr-desktop'`, `'lr-mobile'`, etc. An unknown name throws a `TypeError`. |
 | `flags` | `object` | — | [Lighthouse flags](https://github.com/GoogleChrome/lighthouse/blob/main/docs/configuration.md) |
 | `onlyAudits` | `string[]` | — | Run only specific audits |
 | `skipAudits` | `string[]` | — | Skip specific audits |
 | `onlyCategories` | `string[]` | — | Run only specific categories |
+
+### One audit at a time
+
+Lighthouse shares its timing marks across the whole process, so only one audit runs at a time: concurrent calls wait for their turn. That wait counts against each call's `timeout`, so size it for the audits ahead of it, or spread the load across processes.
+
+A call that times out while waiting never starts. An audit that is already running when its call times out, or its page closes, holds the next one until it settles, for 5 seconds at most.
 
 ### Output formats
 

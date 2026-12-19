@@ -76,10 +76,13 @@ test('handle timeout', async t => {
   t.is(error.code, 'EBRWSRTIMEOUT')
 })
 
-test('overlapping runs all complete', async t => {
+test('overlapping runs each get their report without a retry', async t => {
   const url = await servePage(t)
-  const runs = [1, 2, 3].map(() => lighthouse(t)(url, { onlyAudits: ['accessibility'] }))
-  const reports = await Promise.all(runs)
+  const runOnce = () =>
+    createLighthouse(() => getBrowserContext(t, { retry: 0 }))(url, {
+      onlyAudits: ['accessibility']
+    })
+  const reports = await Promise.all([runOnce(), runOnce(), runOnce()])
   reports.forEach(report => t.deepEqual(report.configSettings.onlyAudits, ['accessibility']))
 })
 

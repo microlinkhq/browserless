@@ -16,11 +16,14 @@ module.exports =
       let teardown
       const browserless = await getBrowserless(fn => (teardown = fn))
 
-      const fn = page => () => lighthouse({ flags, config, page, url })
+      const call = new AbortController()
+
+      const fn = page => () => lighthouse({ flags, config, page, url, signal: call.signal })
 
       try {
         return await browserless.withPage(fn, { timeout })()
       } finally {
+        call.abort()
         if (teardown) await runTeardown(teardown)
       }
     }

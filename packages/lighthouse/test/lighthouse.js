@@ -2,9 +2,21 @@
 
 const { default: test } = require('ava')
 const { createRequire } = require('module')
+const { EventEmitter, getEventListeners } = require('events')
 
 const { isPerfMarkError } = require('../src/lighthouse')
 const errors = require('@browserless/errors')
+
+const openPage = () => {
+  const page = new EventEmitter()
+  page.closed = false
+  page.isClosed = () => page.closed
+  page.close = () => {
+    page.closed = true
+    page.emit('close')
+  }
+  return page
+}
 
 test('isPerfMarkError detects a timing mark cleared by an overlapping run', t => {
   t.true(isPerfMarkError(new Error('no known mark: lh:runner:gather')))
@@ -17,27 +29,34 @@ test('isPerfMarkError ignores unrelated errors', t => {
   t.false(isPerfMarkError({}))
 })
 
-const runWithLighthouseError = message => {
+const requireWithScriptedLighthouse = (modulePath, script) => {
   const lighthousePath = require.resolve('lighthouse/core/index.cjs')
-  const runnerPath = require.resolve('../src/lighthouse')
+  const fresh = ['../src', '../src/lighthouse'].map(path => require.resolve(path))
   const original = require.cache[lighthousePath]
   require.cache[lighthousePath] = {
     id: lighthousePath,
     filename: lighthousePath,
     loaded: true,
-    exports: async () => {
-      throw new Error(message)
-    }
+    exports: script
   }
-  delete require.cache[runnerPath]
-  try {
-    return require('../src/lighthouse')({ config: { settings: {} } })
-  } finally {
-    delete require.cache[runnerPath]
-    if (original) require.cache[lighthousePath] = original
-    else delete require.cache[lighthousePath]
-  }
+  fresh.forEach(path => delete require.cache[path])
+  const loaded = require(modulePath)
+  fresh.forEach(path => delete require.cache[path])
+  if (original) require.cache[lighthousePath] = original
+  else delete require.cache[lighthousePath]
+  return loaded
 }
+
+const withScriptedLighthouse = script => {
+  const run = requireWithScriptedLighthouse('../src/lighthouse', script)
+  return (url, page = openPage(), signal = new AbortController().signal) =>
+    run({ url, config: { settings: { output: 'json' } }, page, signal })
+}
+
+const runWithLighthouseError = message =>
+  withScriptedLighthouse(async () => {
+    throw new Error(message)
+  })('url')
 
 test('a perf-mark failure is retried by withPage', async t => {
   const error = await t.throwsAsync(runWithLighthouseError('no known mark: lh:runner:gather'))
@@ -60,28 +79,11 @@ const withHostNamespaces = (t, namespaces) => {
   t.teardown(() => debug.enable(hostNamespaces))
 }
 
-const runAtLevel = level => {
-  const lighthousePath = require.resolve('lighthouse/core/index.cjs')
-  const runnerPath = require.resolve('../src/lighthouse')
-  const original = require.cache[lighthousePath]
-  require.cache[lighthousePath] = {
-    id: lighthousePath,
-    filename: lighthousePath,
-    loaded: true,
-    exports: async () => {
-      Log.setLevel(level)
-      return { lhr: {} }
-    }
-  }
-  delete require.cache[runnerPath]
-  try {
-    return require('../src/lighthouse')({ config: { settings: { output: 'json' } } })
-  } finally {
-    delete require.cache[runnerPath]
-    if (original) require.cache[lighthousePath] = original
-    else delete require.cache[lighthousePath]
-  }
-}
+const runAtLevel = level =>
+  withScriptedLighthouse(async () => {
+    Log.setLevel(level)
+    return { lhr: {} }
+  })('url')
 
 test('a run at any level keeps the host debug namespaces', async t => {
   withHostNamespaces(t, 'host,other:*')
@@ -136,4 +138,198 @@ test('a host without namespaces gets only the lighthouse ones', async t => {
   await runAtLevel('verbose')
   t.true(debug('LH:status').enabled)
   t.false(debug('host').enabled)
+})
+
+const deferred = () => {
+  let resolve
+  const promise = new Promise(_resolve => (resolve = _resolve))
+  return { promise, resolve }
+}
+
+test.serial('a run starts only once the run before it settles', async t => {
+  const events = []
+  const first = deferred()
+  const run = withScriptedLighthouse(async url => {
+    events.push(`start ${url}`)
+    if (url === 'first') await first.promise
+    events.push(`end ${url}`)
+    return { lhr: url }
+  })
+  const firstRun = run('first')
+  const secondRun = run('second')
+  await new Promise(resolve => setImmediate(resolve))
+  t.deepEqual(events, ['start first'])
+  first.resolve()
+  t.deepEqual(await Promise.all([firstRun, secondRun]), ['first', 'second'])
+  t.deepEqual(events, ['start first', 'end first', 'start second', 'end second'])
+})
+
+test.serial('copies of this module sharing one Lighthouse take turns too', async t => {
+  const started = []
+  const first = deferred()
+  const script = async url => {
+    started.push(url)
+    if (url === 'first') await first.promise
+    return { lhr: url }
+  }
+  const runs = [withScriptedLighthouse(script)('first'), withScriptedLighthouse(script)('second')]
+  await new Promise(resolve => setImmediate(resolve))
+  t.deepEqual(started, ['first'])
+  first.resolve()
+  t.deepEqual(await Promise.all(runs), ['first', 'second'])
+})
+
+test.serial('a settled run stops listening to its page', async t => {
+  const run = withScriptedLighthouse(async url => ({ lhr: url }))
+  const page = openPage()
+  const call = new AbortController()
+  await run('first', page, call.signal)
+  t.is(page.listenerCount('close'), 0)
+  t.is(getEventListeners(call.signal, 'abort').length, 0)
+})
+
+test.serial('a run that settles within the grace clears its timer', async t => {
+  const { setTimeout: realSetTimeout, clearTimeout: realClearTimeout } = global
+  const graceTimers = new Set()
+  t.teardown(() =>
+    Object.assign(global, { setTimeout: realSetTimeout, clearTimeout: realClearTimeout })
+  )
+  global.setTimeout = (fn, ms) => {
+    const timer = realSetTimeout(fn, ms)
+    if (ms === 5000) graceTimers.add(timer)
+    return timer
+  }
+  global.clearTimeout = timer => {
+    graceTimers.delete(timer)
+    realClearTimeout(timer)
+  }
+  const page = openPage()
+  const call = new AbortController()
+  const run = withScriptedLighthouse(async url => {
+    call.abort()
+    page.close()
+    return { lhr: url }
+  })
+  await run('first', page, call.signal)
+  await new Promise(resolve => setImmediate(resolve))
+  t.is(graceTimers.size, 0)
+})
+
+test.serial('a failed run lets the next one start', async t => {
+  const run = withScriptedLighthouse(async url => {
+    if (url === 'first') throw new Error('boom')
+    return { lhr: url }
+  })
+  const [first, second] = await Promise.allSettled([run('first'), run('second')])
+  t.is(first.reason.message, 'boom')
+  t.is(second.value, 'second')
+})
+
+test.serial(
+  'an abandoned run that never settles holds the next one for the grace only',
+  async t => {
+    const keepAlive = setInterval(() => {}, 1000)
+    t.teardown(() => clearInterval(keepAlive))
+    const abandonedPage = openPage()
+    const run = withScriptedLighthouse(async url => {
+      if (url === 'abandoned') return new Promise(() => {})
+      return { lhr: url }
+    })
+    run('abandoned', abandonedPage)
+    const next = run('next')
+    let started = false
+    next.then(() => (started = true))
+    await new Promise(resolve => setTimeout(resolve, 100))
+    t.false(started)
+    const closedAt = Date.now()
+    abandonedPage.close()
+    t.is(await next, 'next')
+    t.true(Date.now() - closedAt >= 4900)
+  }
+)
+
+test.serial('a run whose page closed while it waited never starts', async t => {
+  const first = deferred()
+  const started = []
+  const run = withScriptedLighthouse(async url => {
+    started.push(url)
+    if (url === 'first') await first.promise
+    return { lhr: url }
+  })
+  const waitingPage = openPage()
+  const firstRun = run('first')
+  const waiting = run('waiting', waitingPage)
+  waitingPage.close()
+  first.resolve()
+  await firstRun
+  const error = await t.throwsAsync(waiting)
+  t.is(error.code, 'EBRWSRCONTEXTCONNRESET')
+  t.is(await run('later'), 'later')
+  t.deepEqual(started, ['first', 'later'])
+})
+
+test.serial('a run whose call ended while it waited never starts', async t => {
+  const first = deferred()
+  const started = []
+  const run = withScriptedLighthouse(async url => {
+    started.push(url)
+    if (url === 'first') await first.promise
+    return { lhr: url }
+  })
+  const call = new AbortController()
+  const firstRun = run('first')
+  const waiting = run('waiting', openPage(), call.signal)
+  call.abort()
+  first.resolve()
+  await firstRun
+  const error = await t.throwsAsync(waiting)
+  t.is(error.code, 'EBRWSRCONTEXTCONNRESET')
+  t.is(await run('later'), 'later')
+  t.deepEqual(started, ['first', 'later'])
+})
+
+test.serial('an ended call holds the next one for the grace only, page still open', async t => {
+  const keepAlive = setInterval(() => {}, 1000)
+  t.teardown(() => clearInterval(keepAlive))
+  const call = new AbortController()
+  const run = withScriptedLighthouse(async url => {
+    if (url === 'abandoned') return new Promise(() => {})
+    return { lhr: url }
+  })
+  run('abandoned', openPage(), call.signal)
+  const next = run('next')
+  await new Promise(resolve => setImmediate(resolve))
+  const endedAt = Date.now()
+  call.abort()
+  t.is(await next, 'next')
+  t.true(Date.now() - endedAt >= 4900)
+})
+
+test.serial('a call that rejects with its page open never starts its queued run', async t => {
+  const first = deferred()
+  const started = []
+  const createLighthouse = requireWithScriptedLighthouse('../src', async url => {
+    started.push(url)
+    if (url === 'first') await first.promise
+    return { lhr: url }
+  })
+
+  let queued
+  const lighthouseWith = settle =>
+    createLighthouse(async () => ({
+      withPage: fn => () => settle(fn(openPage())())
+    }))
+  const timedOut = lighthouseWith(running => {
+    queued = running
+    return Promise.reject(new Error('timeout'))
+  })
+  const completed = lighthouseWith(running => running)
+
+  const firstCall = completed('first')
+  await new Promise(resolve => setImmediate(resolve))
+  await t.throwsAsync(timedOut('second'), { message: 'timeout' })
+  first.resolve()
+  await firstCall
+  await t.throwsAsync(queued)
+  t.deepEqual(started, ['first'])
 })
