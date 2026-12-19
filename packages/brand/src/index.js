@@ -319,7 +319,7 @@ const run = async (
       ? await step(
         untilShare(
           () =>
-            readDocument(readyClipImages).then(() =>
+            readDocument(readyClipImages, { scope: 'revealed' }).then(() =>
               readDocument(collect, {
                 scope: 'revealed',
                 revealed: revealedRoots,

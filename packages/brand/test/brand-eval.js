@@ -440,6 +440,50 @@ test('text clipped to a missing image is not read', async t => {
   t.is(scale.h1, null)
 })
 
+test('text clipped to an image url the animation ends on is read', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      `<h1 style="font:64px Display;${clipped};${unfilled};animation:paint 600s forwards">Painted at end</h1>`,
+      `@keyframes paint{from{background-image:none}to{background-image:url(${opaquePixel})}}`
+    )
+  )
+  t.is(scale.h1?.size, 64)
+})
+
+test('text clipped to a missing image the animation ends on is not read', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      `<h1 style="font:64px Display;${clipped};${unfilled};animation:paint 600s forwards">Missing at end</h1>`,
+      '@keyframes paint{from{background-image:none}to{background-image:url(x.png)}}'
+    )
+  )
+  t.is(scale.h1, null)
+})
+
+test('text clipped to an image url the animation leaves is not read', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      `<h1 style="font:64px Display;${clipped};${unfilled};animation:paint 600s forwards">Gone at end</h1>`,
+      `@keyframes paint{from{background-image:url(${opaquePixel})}to{background-image:url(x.png)}}`
+    )
+  )
+  t.is(scale.h1, null)
+})
+
+test('text clipped to a missing image when the clip arrives is not read', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      `<h1 style="font:64px Display;background-image:url(x.png);background-color:transparent;${unfilled};animation:paint 600s forwards">Clip arrives</h1>`,
+      '@keyframes paint{from{background-clip:border-box;-webkit-background-clip:border-box}to{background-clip:text;-webkit-background-clip:text}}'
+    )
+  )
+  t.is(scale.h1, null)
+})
+
 test('text clipped to a transparent image is not read', async t => {
   const { scale } = await readHtml(
     t,
@@ -923,6 +967,79 @@ test('a heading whose font animation ends in authored units is read in pixels', 
   t.is(scale.h1?.weight, 700)
   t.is(scale.h1?.lineHeight, 72)
   t.is(scale.h1?.letterSpacing, 4.8)
+})
+
+test('a heading takes the font size its ancestor animation ends on', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      '<div style="font-size:16px;animation:grow 600s forwards"><h1 style="font-size:inherit;font-family:Display;font-weight:400">Acme Corporation</h1></div>',
+      '@keyframes grow{from{font-size:16px}to{font-size:48px}}'
+    )
+  )
+  t.is(scale.h1?.size, 48)
+})
+
+test('a heading takes the font weight its ancestor animation ends on', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      '<div style="font-weight:400;animation:weight 600s forwards"><h1 style="font-weight:inherit;font-size:48px;font-family:Display">Acme Corporation</h1></div>',
+      '@keyframes weight{from{font-weight:400}to{font-weight:700}}'
+    )
+  )
+  t.is(scale.h1?.weight, 700)
+})
+
+test('a heading takes the font family its ancestor animation ends on', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      '<div style="font-family:StartFace;animation:face 600s forwards"><h1 style="font-size:48px">Acme Corporation</h1></div>',
+      '@keyframes face{from{font-family:StartFace}to{font-family:Display}}'
+    )
+  )
+  t.is(scale.h1?.font, 'Display')
+})
+
+test('a heading takes the line height its ancestor animation ends on', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      '<div style="line-height:48px;animation:lead 600s forwards"><h1 style="font-size:48px;font-family:Display;font-weight:400">Acme Corporation</h1></div>',
+      '@keyframes lead{from{line-height:48px}to{line-height:72px}}'
+    )
+  )
+  t.is(scale.h1?.lineHeight, 72)
+})
+
+test('a heading takes the letter spacing its ancestor animation ends on', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      '<div style="letter-spacing:0;animation:track 600s forwards"><h1 style="font:48px Display">Acme Corporation</h1></div>',
+      '@keyframes track{from{letter-spacing:0}to{letter-spacing:4px}}'
+    )
+  )
+  t.is(scale.h1?.letterSpacing, 4)
+})
+
+test('a heading whose normal line height follows an ancestor font size', async t => {
+  const settled = await readHtml(
+    t,
+    headingPage(
+      '<div style="font-size:48px"><h1 style="font-family:Display;font-weight:400;line-height:normal">Acme Corporation</h1></div>'
+    )
+  )
+  const animated = await readHtml(
+    t,
+    headingPage(
+      '<div style="font-size:16px;animation:grow 600s forwards"><h1 style="font-family:Display;font-weight:400;line-height:normal">Acme Corporation</h1></div>',
+      '@keyframes grow{from{font-size:16px}to{font-size:48px}}'
+    )
+  )
+  t.is(animated.scale.h1?.size, settled.scale.h1?.size)
+  t.is(animated.scale.h1?.lineHeight, settled.scale.h1?.lineHeight)
 })
 
 test('a heading whose normal line height follows an animated font size', async t => {

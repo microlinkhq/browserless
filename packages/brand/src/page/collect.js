@@ -73,6 +73,7 @@ module.exports = (
   const textReadAlready = new Set(shownFirst?.textRead ?? [])
 
   const paint = createPaint()
+  if (scope === 'revealed') paint.judgeShownMetrics()
   const {
     toHex,
     shadow,

@@ -1,6 +1,7 @@
 'use strict'
 
 module.exports = function createPaint () {
+  let revealedScope = false
   const RGB = /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:\s*[,/]\s*([\d.]+)(%?))?\s*\)$/
   const UNRESOLVED =
     /currentcolor|^(?:canvas|canvastext|linktext|visitedtext|activetext|buttonface|buttontext|buttonborder|field|fieldtext|highlight|highlighttext|selecteditem|selecteditemtext|mark|marktext|graytext|accentcolor|accentcolortext)$/i
@@ -644,11 +645,31 @@ module.exports = function createPaint () {
     }
   }
 
+  const unfinished = animation =>
+    animation.currentTime !== null && animation.effect && !isFinished(animation)
+
+  const animatesMetric = animation =>
+    animation.effect
+      .getKeyframes()
+      .some(keyframe => METRIC_PROPERTIES.some(property => property in keyframe))
+
+  const ancestorMetricAnimations = (element, pseudo) => {
+    if (pseudo || revealedScope) return []
+    const animations = []
+    for (let node = parentOf(element); node; node = parentOf(node)) {
+      animations.push(
+        ...animationsOf(node, null).filter(
+          animation => unfinished(animation) && animatesMetric(animation)
+        )
+      )
+    }
+    return animations
+  }
+
   const readMetricsAtEnd = (element, pseudo, ends) => {
-    if (!METRIC_PROPERTIES.some(property => property in ends)) return
-    const animations = animationsOf(element, pseudo).filter(
-      animation => animation.currentTime !== null && animation.effect && !isFinished(animation)
-    )
+    const inherited = ancestorMetricAnimations(element, pseudo)
+    if (!inherited.length && !METRIC_PROPERTIES.some(property => property in ends)) return
+    const animations = [...animationsOf(element, pseudo).filter(unfinished), ...inherited]
     const resumeAt = animations.map(animation => animation.currentTime)
     try {
       for (const animation of animations) {
@@ -656,7 +677,7 @@ module.exports = function createPaint () {
       }
       const style = window.getComputedStyle(element, pseudo)
       for (const property of METRIC_PROPERTIES) {
-        if (property in ends) ends[property] = style[property]
+        if (property in ends || inherited.length) ends[property] = style[property]
       }
     } finally {
       animations.forEach((animation, index) => {
@@ -668,7 +689,9 @@ module.exports = function createPaint () {
   const measureAtAnimationEnd = (element, measure) => {
     const holds = []
     try {
-      holdAnimationsAtEnd(element, null, holds)
+      for (let node = element; node; node = revealedScope ? null : parentOf(node)) {
+        holdAnimationsAtEnd(node, null, holds)
+      }
       return measure()
     } finally {
       for (const hold of holds) hold.cancel()
@@ -714,10 +737,11 @@ module.exports = function createPaint () {
     const isStill =
       style.animationName === 'none' && STILL_TRANSITION.test(style.transitionDuration)
     const colorAnimationsHere = colorAnimationsOver(element, pseudo)
-    if (isStill && !colorAnimationsHere.length) return style
+    const inheritedMetrics = ancestorMetricAnimations(element, pseudo)
+    if (isStill && !colorAnimationsHere.length && !inheritedMetrics.length) return style
     const ends = isStill ? {} : animationEnds(element, pseudo)
     readAtColorEnd(colorAnimationsHere, style, ends)
-    if (!isStill) readMetricsAtEnd(element, pseudo, ends)
+    if (!isStill || inheritedMetrics.length) readMetricsAtEnd(element, pseudo, ends)
     return new Proxy(style, {
       get: (target, property) => {
         if (property in ends) return ends[property]
@@ -788,6 +812,9 @@ module.exports = function createPaint () {
     isSeekable,
     seekToEnd,
     measureAtAnimationEnd,
+    judgeShownMetrics: () => {
+      revealedScope = true
+    },
     textPaint,
     textStyleOf,
     isBoxless,

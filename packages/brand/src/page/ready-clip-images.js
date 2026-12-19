@@ -1,6 +1,9 @@
 'use strict'
 
-module.exports = async ({ candidatesKey }) => {
+module.exports = async ({ candidatesKey, scope }, { createPaint }) => {
+  const paint = createPaint()
+  if (scope === 'revealed') paint.judgeShownMetrics()
+  const { settledStyle } = paint
   const CLIP_IMAGE_WAIT_MS = 1000
   const MAX_CLIP_IMAGE_PIXELS = 1000000
   const urls = new Set()
@@ -9,7 +12,7 @@ module.exports = async ({ candidatesKey }) => {
     const root = roots.pop()
     for (const element of root.querySelectorAll('*')) {
       if (element.shadowRoot) roots.push(element.shadowRoot)
-      const style = window.getComputedStyle(element)
+      const style = settledStyle(element)
       const clip = `${style.backgroundClip} ${style.webkitBackgroundClip}`
       if (!clip.includes('text') || !style.backgroundImage.includes('url(')) continue
       let index = 0
