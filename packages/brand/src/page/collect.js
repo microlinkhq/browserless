@@ -813,23 +813,18 @@ module.exports = (
     style.contentVisibility === 'hidden' ||
     (!isRevealedScope && parseFloat(style.opacity) < MIN_OPACITY)
 
-  const paintHiddenNow = element => {
-    if (window.getComputedStyle(element).visibility !== 'visible') return true
+  const paintHidden = (element, styleOf) => {
+    if (styleOf(element).visibility !== 'visible') return true
     for (let node = element; node; node = parentOf(node)) {
-      const style = window.getComputedStyle(node)
+      const style = styleOf(node)
       if (clipHides(node, style) || paintGone(style)) return true
     }
     return false
   }
 
-  const paintHiddenAtEnd = element => {
-    if (settledStyle(element).visibility !== 'visible') return true
-    for (let node = element; node; node = parentOf(node)) {
-      const style = settledStyle(node)
-      if (clipHides(node, style) || paintGone(style)) return true
-    }
-    return false
-  }
+  const paintHiddenNow = element => paintHidden(element, node => window.getComputedStyle(node))
+
+  const paintHiddenAtEnd = element => paintHidden(element, settledStyle)
 
   const textHasRects = (element, own) => {
     const range = document.createRange()
