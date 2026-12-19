@@ -128,6 +128,17 @@ test('screen reader text clipped on one axis is not a heading', async t => {
   t.is(scale.h1, null)
 })
 
+test('clipped text is judged by the clip its animation ends on', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      `<h1 style="font:64px Display;background-image:linear-gradient(#f00,#00f);background-color:transparent;${unfilled};animation:paint 600s forwards">Clip arrives at the end</h1>`,
+      '@keyframes paint{from{background-clip:border-box;-webkit-background-clip:border-box}to{background-clip:text;-webkit-background-clip:text}}'
+    )
+  )
+  t.is(scale.h1?.size, 64)
+})
+
 test('clipped text is judged by the color its animation ends on', async t => {
   const { scale } = await readHtml(
     t,
@@ -472,6 +483,26 @@ test('an h1 element stays the h1 when larger text is on the page', async t => {
   )
   t.is(scale.h1?.size, 32)
 })
+
+for (const [name, hidden] of [
+  ['a legacy clip', 'clip:rect(0,0,0,0);width:200px;height:40px'],
+  ['a clip path', 'clip-path:inset(100%);width:200px;height:40px'],
+  [
+    'a transparent mask',
+    'mask-image:linear-gradient(transparent,transparent);-webkit-mask-image:linear-gradient(transparent,transparent);width:200px;height:40px'
+  ],
+  ['a filter', 'filter:opacity(0);width:200px;height:40px']
+]) {
+  test(`a label hidden by ${name} is not a heading`, async t => {
+    const { scale } = await readHtml(
+      t,
+      headingPage(
+        `<h1 style="font:48px Display;height:60px"><span style="position:absolute;${hidden}">Acme Corporation</span></h1>`
+      )
+    )
+    t.is(scale.h1, null)
+  })
+}
 
 test('a heading whose shown text sits in an absolute box is still the h1', async t => {
   const { scale } = await readHtml(

@@ -800,6 +800,7 @@ module.exports = (
 
   const isScreenReaderBox = element => {
     const style = settledStyle(element)
+    if (isPaintClippedAway(element, style)) return true
     if (!FLOATING_POSITION.test(style.position)) return false
     return isOverflowClipper(element)
   }

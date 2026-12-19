@@ -373,6 +373,7 @@ module.exports = function createPaint () {
   const SETTLED_PROPERTIES = [
     'backgroundColor',
     'backgroundImage',
+    'backgroundClip',
     'color',
     'borderTopColor',
     'boxShadow',
