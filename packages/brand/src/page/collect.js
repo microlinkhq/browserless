@@ -828,7 +828,7 @@ module.exports = (
 
   const readHeadingBox = (element, textual) => {
     if (element.textContent.trim() && hasShownHeadingText(element) && claimsTag(element)) {
-      boxHeadings[element.tagName] ??= textStyle(element, textual)
+      boxHeadings[element.tagName] = textStyle(element, textual)
     }
   }
 
