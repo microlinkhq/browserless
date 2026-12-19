@@ -278,9 +278,11 @@ test('an HTTP theme stylesheet is applied on a JSON navigation', async t => {
   })
   const themeUrl = await serveHttpTheme(t, { delayMs: HTTP_THEME_DELAY_MS })
   const response = await page.goto(url)
+  const started = Date.now()
 
   await pretty(page, response, { codeScheme: themeUrl })
 
+  t.true(Date.now() - started < HTTP_THEME_WRITE_BUDGET_MS)
   const { background, tokens, text } = await prettyPageState(page)
   t.is(background, HTTP_THEME_BACKGROUND)
   t.true(tokens > 0)
