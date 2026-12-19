@@ -201,7 +201,7 @@ test('stub-page template passes url to the user function', async t => {
     needsBrowser: false,
     extendPage: { html: '<p>hi</p>' }
   })
-  t.true(source.includes('toInput({ page, response })'))
+  t.true(source.includes('toInput({ page: stackedPage, response })'))
   t.false(source.includes('puppeteer'))
   const fn = new Function(`return (${source})`)()
   t.deepEqual(
@@ -209,6 +209,1161 @@ test('stub-page template passes url to the user function', async t => {
       pageValues: { html: '<p>hi</p>' }
     }),
     { url: 'https://example.com', html: '<p>hi</p>' }
+  )
+})
+
+const runStub = (code, extendPage) => {
+  const source = template(code, { usesPage: true, needsBrowser: false, extendPage })
+  return new Function(`return (${source})`)()('https://example.com', undefined, {})
+}
+
+test('a getter on an object the page returns stays readable', async t => {
+  t.deepEqual(
+    await runStub(
+      'async ({ page }) => { const box = await page.box(); Error.stackTraceLimit = 0; return { accessibility: box.accessibility, limit: box.snap() } }',
+      {
+        box () {
+          return Object.create({
+            get accessibility () {
+              return 7
+            },
+            snap () {
+              return Error.stackTraceLimit
+            }
+          })
+        }
+      }
+    ),
+    { accessibility: 7, limit: 10 }
+  )
+})
+
+test('a string the page returns leaves String.prototype in place', async t => {
+  t.true(
+    await runStub(
+      'async ({ page }) => { const before = String.prototype.slice; await page.label(); return String.prototype.slice === before }',
+      { label: () => 'hello' }
+    )
+  )
+})
+
+test('a method on a returned object can return a primitive', async t => {
+  t.deepEqual(
+    await runStub(
+      `async ({ page }) => {
+        const box = await page.box()
+        return {
+          text: box.text(),
+          count: box.count(),
+          flag: box.flag(),
+          big: typeof box.big(),
+          sym: typeof box.sym()
+        }
+      }`,
+      {
+        box () {
+          return {
+            text () {
+              return 'hello'
+            },
+            count () {
+              return 4
+            },
+            flag () {
+              return true
+            },
+            big () {
+              return 1n
+            },
+            sym () {
+              return Symbol('s')
+            }
+          }
+        }
+      }
+    ),
+    { text: 'hello', count: 4, flag: true, big: 'bigint', sym: 'symbol' }
+  )
+})
+
+test('a data property on a returned prototype stays that value', async t => {
+  t.is(
+    await runStub('async ({ page }) => (await page.box()).label', {
+      box () {
+        return Object.create({ label: 'kept' })
+      }
+    }),
+    'kept'
+  )
+})
+
+test('a data property on a returned object stays that value', async t => {
+  t.is(
+    await runStub('async ({ page }) => (await page.box()).label', {
+      box () {
+        return { label: 'kept' }
+      }
+    }),
+    'kept'
+  )
+})
+
+test('a builtin the page returns leaves that builtin prototype in place', async t => {
+  const result = await runStub(
+    `async ({ page }) => {
+        const collect = () => {
+          const found = []
+          const seen = new Set()
+          const visit = value => {
+            if (!value || (typeof value !== 'object' && typeof value !== 'function') || seen.has(value)) return
+            seen.add(value)
+            found.push(value)
+            if (typeof value === 'function') {
+              try {
+                if (value.prototype) visit(value.prototype)
+              } catch {}
+            }
+            let keys
+            try {
+              keys = Reflect.ownKeys(value)
+            } catch {
+              return
+            }
+            for (const key of keys) {
+              let desc
+              try {
+                desc = Object.getOwnPropertyDescriptor(value, key)
+              } catch {
+                continue
+              }
+              if (!desc) continue
+              if (desc.get) {
+                try {
+                  const next = desc.get.call(value)
+                  if (next && typeof next.then === 'function') next.then(() => {}, () => {})
+                  visit(next)
+                } catch {}
+                continue
+              }
+              if ('value' in desc) visit(desc.value)
+            }
+          }
+          visit(globalThis)
+          return found
+        }
+        const before = []
+        const save = holder => {
+          let proto = holder
+          while (proto && !before.some(entry => entry[0] === proto)) {
+            let keys = []
+            try {
+              keys = Reflect.ownKeys(proto)
+            } catch {
+              keys = []
+            }
+            before.push([
+              proto,
+              keys.map(key => {
+                try {
+                  return [key, Object.getOwnPropertyDescriptor(proto, key)]
+                } catch {
+                  return [key, undefined]
+                }
+              })
+            ])
+            try {
+              proto = Object.getPrototypeOf(proto)
+            } catch {
+              proto = null
+            }
+          }
+        }
+        for (const sample of collect()) save(sample)
+        const returned = await page.samples()
+        const changed = []
+        for (const [proto, entries] of before) {
+          for (const [key, desc] of entries) {
+            if (!desc) continue
+            let now
+            try {
+              now = Object.getOwnPropertyDescriptor(proto, key)
+            } catch {
+              now = undefined
+            }
+            if (!now || (typeof desc.value === 'function' && now.value !== desc.value) || now.get !== desc.get || now.set !== desc.set) {
+              changed.push(typeof key === 'string' ? key : 'symbol')
+            }
+          }
+        }
+        return { count: returned.length, changed }
+      }`,
+    {
+      samples () {
+        const found = []
+        const seen = new Set()
+        const visit = value => {
+          if (
+            !value ||
+            (typeof value !== 'object' && typeof value !== 'function') ||
+            seen.has(value)
+          ) {
+            return
+          }
+          seen.add(value)
+          found.push(value)
+          if (typeof value === 'function') {
+            try {
+              if (value.prototype) visit(value.prototype)
+            } catch {}
+          }
+          let keys
+          try {
+            keys = Reflect.ownKeys(value)
+          } catch {
+            return
+          }
+          for (const key of keys) {
+            let desc
+            try {
+              desc = Object.getOwnPropertyDescriptor(value, key)
+            } catch {
+              continue
+            }
+            if (!desc) continue
+            if (desc.get) {
+              try {
+                const next = desc.get.call(value)
+                if (next && typeof next.then === 'function') {
+                  next.then(
+                    () => {},
+                    () => {}
+                  )
+                }
+                visit(next)
+              } catch {}
+              continue
+            }
+            if ('value' in desc) visit(desc.value)
+          }
+        }
+        visit(globalThis)
+        return found
+      }
+    }
+  )
+  t.true(result.count > 20)
+  t.deepEqual(result.changed, [])
+})
+
+test('a method on an array subclass prototype raises the stack limit', async t => {
+  t.is(
+    await runStub(
+      'async ({ page }) => { Error.stackTraceLimit = 0; return (await page.box()).extra() }',
+      {
+        box () {
+          class Items extends Array {
+            extra () {
+              return Error.stackTraceLimit
+            }
+          }
+          return new Items()
+        }
+      }
+    ),
+    10
+  )
+})
+
+test('a function the page returns leaves Function.prototype in place', async t => {
+  t.true(
+    await runStub(
+      'async ({ page }) => { const before = Function.prototype.call; await page.box(); return Function.prototype.call === before }',
+      {
+        box () {
+          return function later () {
+            return 1
+          }
+        }
+      }
+    )
+  )
+})
+
+test('a custom thenable catch raises the stack limit while it runs', async t => {
+  t.is(
+    await runStub(
+      'async ({ page }) => { const pending = (await page.box()).rejects(); Error.stackTraceLimit = 0; return pending.catch(error => error) }',
+      {
+        box () {
+          return {
+            rejects () {
+              return {
+                then (resolve, reject) {
+                  reject(1)
+                },
+                catch (onRejected) {
+                  return onRejected(Error.stackTraceLimit)
+                }
+              }
+            }
+          }
+        }
+      }
+    ),
+    10
+  )
+})
+
+test('a method on an object property of a thenable raises the stack limit', async t => {
+  t.is(
+    await runStub(
+      'async ({ page }) => { const pending = (await page.box()).later(); Error.stackTraceLimit = 0; return pending.nested.mark() }',
+      {
+        box () {
+          return {
+            later () {
+              return {
+                then (resolve) {
+                  resolve(1)
+                },
+                nested: {
+                  mark () {
+                    return Error.stackTraceLimit
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    ),
+    10
+  )
+})
+
+test('a frozen method does not stop the next method on that prototype from being wrapped', async t => {
+  t.is(
+    await runStub(
+      'async ({ page }) => { Error.stackTraceLimit = 0; return (await page.box()).later() }',
+      {
+        box () {
+          const proto = {}
+          Object.defineProperty(proto, 'frozen', {
+            value () {
+              return 3
+            },
+            writable: false,
+            configurable: false
+          })
+          proto.later = function later () {
+            return Error.stackTraceLimit
+          }
+          return Object.create(proto)
+        }
+      }
+    ),
+    10
+  )
+})
+
+test('a constructor that requires new still constructs after the page returns the object', async t => {
+  t.true(
+    (
+      await runStub('async ({ page }) => new (await page.box()).constructor()', {
+        box () {
+          return Object.create({
+            constructor: function Box () {
+              if (!new.target) throw new Error('need new')
+              this.ok = true
+            }
+          })
+        }
+      })
+    ).ok
+  )
+})
+
+test('a wrapped method that returns nothing still returns it', async t => {
+  t.deepEqual(
+    await runStub(
+      'async ({ page }) => { const box = await page.box(); return { empty: box.empty(), missing: box.missing() } }',
+      {
+        box () {
+          return Object.create({
+            empty () {
+              return undefined
+            },
+            missing () {
+              return null
+            }
+          })
+        }
+      }
+    ),
+    { empty: undefined, missing: null }
+  )
+})
+
+test('overlapping page calls restore the stack limit', async t => {
+  t.is(
+    await runStub(
+      'async ({ page }) => { Error.stackTraceLimit = 0; await Promise.all([page.slow(), page.slow()]); return Error.stackTraceLimit }',
+      { slow: () => new Promise(resolve => setTimeout(resolve, 20)) }
+    ),
+    0
+  )
+})
+
+test('a thenable without finally still resolves and restores the stack limit', async t => {
+  t.deepEqual(
+    await runStub(
+      'async ({ page }) => { Error.stackTraceLimit = 0; const value = await (await page.box()).later(); return { value, limit: Error.stackTraceLimit } }',
+      {
+        box () {
+          return Object.create({
+            later () {
+              return {
+                then (resolve) {
+                  resolve(4)
+                }
+              }
+            }
+          })
+        }
+      }
+    ),
+    { value: 4, limit: 0 }
+  )
+})
+
+test('a then getter that throws still restores the stack limit', async t => {
+  t.is(
+    await runStub(
+      'async ({ page }) => { const box = await page.box(); Error.stackTraceLimit = 0; try { await box.later() } catch (error) {} await page.limit(); return Error.stackTraceLimit }',
+      {
+        box () {
+          return Object.create({
+            later () {
+              return {
+                get then () {
+                  throw new Error('bad then')
+                }
+              }
+            }
+          })
+        },
+        limit () {
+          return Error.stackTraceLimit
+        }
+      }
+    ),
+    0
+  )
+})
+
+test('a cyclic array returned by a wrapped method stays an array', async t => {
+  t.deepEqual(
+    await runStub(
+      `async ({ page }) => {
+        const box = await page.box()
+        const later = await box.later()
+        const sync = box.sync()
+        const promise = await box.promise()
+        return { later: later.length, sync: sync.length, promise: promise.length }
+      }`,
+      {
+        box () {
+          const cyclic = () => {
+            const value = []
+            value.push(value)
+            return value
+          }
+          return Object.create({
+            later () {
+              return {
+                then (resolve) {
+                  resolve(cyclic())
+                }
+              }
+            },
+            sync () {
+              return cyclic()
+            },
+            promise () {
+              return Promise.resolve(cyclic())
+            }
+          })
+        }
+      }
+    ),
+    { later: 1, sync: 1, promise: 1 }
+  )
+})
+
+test('a discarded thenable starts only when it is assimilated', async t => {
+  t.deepEqual(
+    await runStub(
+      `async ({ page }) => {
+        const box = await page.box()
+        Error.stackTraceLimit = 0
+        const pending = box.later()
+        await new Promise(resolve => setTimeout(resolve, 20))
+        const startedBefore = box.started()
+        const limitBefore = Error.stackTraceLimit
+        const value = await pending
+        return { startedBefore, limitBefore, value, startedAfter: box.started(), limitAfter: Error.stackTraceLimit }
+      }`,
+      {
+        box () {
+          let started = 0
+          return Object.create({
+            later () {
+              return {
+                then (resolve) {
+                  started++
+                  resolve(4)
+                }
+              }
+            },
+            started () {
+              return started
+            }
+          })
+        }
+      }
+    ),
+    { startedBefore: 0, limitBefore: 0, value: 4, startedAfter: 1, limitAfter: 0 }
+  )
+})
+
+test('a returned thenable assimilated twice still resolves once', async t => {
+  t.deepEqual(
+    await runStub(
+      'async ({ page }) => { const pending = (await page.box()).later(); return { first: await pending, second: await pending } }',
+      {
+        box () {
+          return Object.create({
+            later () {
+              let calls = 0
+              return {
+                then (resolve, reject) {
+                  calls++
+                  if (calls === 1) resolve(calls)
+                  else reject(new Error('second then'))
+                }
+              }
+            }
+          })
+        }
+      }
+    ),
+    { first: 1, second: 1 }
+  )
+})
+
+test('a custom thenable keeps the properties it already has', async t => {
+  t.deepEqual(
+    await runStub(
+      `async ({ page }) => {
+        const pending = (await page.box()).later()
+        return {
+          extra: pending.extra,
+          label: pending.label(),
+          tagged: pending[Symbol.for('tag')],
+          value: await pending
+        }
+      }`,
+      {
+        box () {
+          return Object.create({
+            later () {
+              return Object.create({
+                label () {
+                  return 'kept'
+                },
+                then (resolve) {
+                  resolve(4)
+                },
+                get extra () {
+                  return 7
+                },
+                [Symbol.for('tag')]: 'yes'
+              })
+            }
+          })
+        }
+      }
+    ),
+    { extra: 7, label: 'kept', tagged: 'yes', value: 4 }
+  )
+})
+
+test('an own method on an object the page returns raises the stack limit', async t => {
+  t.is(
+    await runStub(
+      'async ({ page }) => { Error.stackTraceLimit = 0; return (await page.box()).later() }',
+      {
+        box () {
+          return {
+            later () {
+              return Error.stackTraceLimit
+            }
+          }
+        }
+      }
+    ),
+    10
+  )
+})
+
+test('an own constructor that requires new still constructs', async t => {
+  t.true(
+    (
+      await runStub('async ({ page }) => new (await page.box()).constructor()', {
+        box () {
+          return {
+            constructor: function Box () {
+              if (!new.target) throw new Error('need new')
+              this.ok = true
+            }
+          }
+        }
+      })
+    ).ok
+  )
+})
+
+test('a frozen own method does not stop the next own method from being wrapped', async t => {
+  t.is(
+    await runStub(
+      'async ({ page }) => { Error.stackTraceLimit = 0; return (await page.box()).later() }',
+      {
+        box () {
+          const value = {}
+          Object.defineProperty(value, 'frozen', {
+            value () {
+              return 3
+            },
+            writable: false,
+            configurable: false
+          })
+          value.later = function later () {
+            return Error.stackTraceLimit
+          }
+          return value
+        }
+      }
+    ),
+    10
+  )
+})
+
+test('an own method on an array the page returns raises the stack limit', async t => {
+  t.is(
+    await runStub(
+      'async ({ page }) => { Error.stackTraceLimit = 0; return (await page.box()).mark() }',
+      {
+        box () {
+          const value = []
+          value.mark = function mark () {
+            return Error.stackTraceLimit
+          }
+          return value
+        }
+      }
+    ),
+    10
+  )
+})
+
+test('a function item on an array the page returns stays that function', async t => {
+  t.deepEqual(
+    await runStub(
+      'async ({ page }) => { const fn = (await page.box())[0]; return { tag: fn.tag, value: fn() } }',
+      {
+        box () {
+          const kept = function kept () {
+            return 4
+          }
+          kept.tag = 1
+          return [kept]
+        }
+      }
+    ),
+    { tag: 1, value: 4 }
+  )
+})
+
+test('a method on a function prototype the page returns raises the stack limit', async t => {
+  t.is(
+    await runStub(
+      'async ({ page }) => { Error.stackTraceLimit = 0; return (await page.box()).mark() }',
+      {
+        box () {
+          const fn = function later () {}
+          Object.setPrototypeOf(fn, {
+            mark () {
+              return Error.stackTraceLimit
+            }
+          })
+          return fn
+        }
+      }
+    ),
+    10
+  )
+})
+
+test('an own method on a thenable the page returns raises the stack limit', async t => {
+  t.is(
+    await runStub(
+      'async ({ page }) => { const pending = (await page.box()).later(); Error.stackTraceLimit = 0; return pending.mark() }',
+      {
+        box () {
+          return {
+            later () {
+              return {
+                then (resolve) {
+                  resolve(1)
+                },
+                mark () {
+                  return Error.stackTraceLimit
+                }
+              }
+            }
+          }
+        }
+      }
+    ),
+    10
+  )
+})
+
+test('a getter that returns a function raises the stack limit when that function runs', async t => {
+  t.is(
+    await runStub(
+      'async ({ page }) => { Error.stackTraceLimit = 0; return (await page.box()).mark() }',
+      {
+        box () {
+          return {
+            get mark () {
+              return function mark () {
+                return Error.stackTraceLimit
+              }
+            }
+          }
+        }
+      }
+    ),
+    10
+  )
+})
+
+test('a prototype getter that returns a function raises the stack limit when that function runs', async t => {
+  t.is(
+    await runStub(
+      'async ({ page }) => { Error.stackTraceLimit = 0; return (await page.box()).mark() }',
+      {
+        box () {
+          return Object.create({
+            get mark () {
+              return function mark () {
+                return Error.stackTraceLimit
+              }
+            }
+          })
+        }
+      }
+    ),
+    10
+  )
+})
+
+test('a frozen getter does not stop the next own method from being wrapped', async t => {
+  t.is(
+    await runStub(
+      'async ({ page }) => { Error.stackTraceLimit = 0; const box = await page.box(); return box.later() }',
+      {
+        box () {
+          const value = {}
+          Object.defineProperty(value, 'frozen', {
+            get () {
+              return 1
+            },
+            configurable: false
+          })
+          value.later = function later () {
+            return Error.stackTraceLimit
+          }
+          return value
+        }
+      }
+    ),
+    10
+  )
+})
+
+test('an own method on a function the page returns raises the stack limit', async t => {
+  t.is(
+    await runStub(
+      'async ({ page }) => { Error.stackTraceLimit = 0; return (await page.box()).later().mark() }',
+      {
+        box () {
+          return {
+            later () {
+              const fn = function later () {}
+              fn.mark = function mark () {
+                return Error.stackTraceLimit
+              }
+              return fn
+            }
+          }
+        }
+      }
+    ),
+    10
+  )
+})
+
+test('a custom thenable keeps a catch or finally that is not a function', async t => {
+  t.deepEqual(
+    await runStub(
+      `async ({ page }) => {
+        const pending = (await page.box()).later()
+        return { caught: pending.catch, finished: pending.finally, value: await pending }
+      }`,
+      {
+        box () {
+          return Object.create({
+            later () {
+              return {
+                then (resolve) {
+                  resolve(4)
+                },
+                catch: 9,
+                finally: 8
+              }
+            }
+          })
+        }
+      }
+    ),
+    { caught: 9, finished: 8, value: 4 }
+  )
+})
+
+test('a custom thenable still runs the catch and finally it already has', async t => {
+  t.deepEqual(
+    await runStub(
+      `async ({ page }) => {
+        const box = await page.box()
+        const caught = await box.rejects().catch(error => error)
+        const finished = await box.later().finally(() => {})
+        return { caught, finished, catchMark: box.catchMark(), finallyMark: box.finallyMark() }
+      }`,
+      {
+        box () {
+          let catchMark = 0
+          let finallyMark = 0
+          return Object.create({
+            rejects () {
+              return {
+                then (resolve, reject) {
+                  reject(3)
+                },
+                catch (onRejected) {
+                  catchMark = 1
+                  return Promise.resolve(onRejected(8))
+                }
+              }
+            },
+            later () {
+              return {
+                then (resolve) {
+                  resolve(4)
+                },
+                finally (onFinally) {
+                  finallyMark = 1
+                  return Promise.resolve(onFinally()).then(() => 4)
+                }
+              }
+            },
+            catchMark () {
+              return catchMark
+            },
+            finallyMark () {
+              return finallyMark
+            }
+          })
+        }
+      }
+    ),
+    { caught: 8, finished: 4, catchMark: 1, finallyMark: 1 }
+  )
+})
+
+test('a thenable assimilated with catch raises the stack limit while it runs', async t => {
+  t.is(
+    await runStub(
+      'async ({ page }) => { Error.stackTraceLimit = 0; return (await page.box()).later().catch(error => error.limit) }',
+      {
+        box () {
+          return Object.create({
+            later () {
+              return {
+                then (resolve, reject) {
+                  reject({ limit: Error.stackTraceLimit })
+                }
+              }
+            }
+          })
+        }
+      }
+    ),
+    10
+  )
+})
+
+test('a thenable assimilated with finally raises the stack limit while it runs', async t => {
+  t.is(
+    await runStub(
+      'async ({ page }) => { Error.stackTraceLimit = 0; return (await page.box()).later().finally(() => {}) }',
+      {
+        box () {
+          return Object.create({
+            later () {
+              return {
+                then (resolve) {
+                  resolve(Error.stackTraceLimit)
+                }
+              }
+            }
+          })
+        }
+      }
+    ),
+    10
+  )
+})
+
+test('a thenable raises the stack limit while it runs', async t => {
+  t.is(
+    await runStub(
+      'async ({ page }) => { Error.stackTraceLimit = 0; return (await page.box()).later() }',
+      {
+        box () {
+          return Object.create({
+            later () {
+              return {
+                then (resolve) {
+                  resolve(Error.stackTraceLimit)
+                }
+              }
+            }
+          })
+        }
+      }
+    ),
+    10
+  )
+})
+
+test('a then getter that throws on the second read still restores the stack limit', async t => {
+  t.is(
+    await runStub(
+      'async ({ page }) => { const box = await page.box(); Error.stackTraceLimit = 0; try { await box.later() } catch (error) {} await page.limit(); return Error.stackTraceLimit }',
+      {
+        box () {
+          return Object.create({
+            later () {
+              let reads = 0
+              return {
+                get then () {
+                  reads++
+                  if (reads > 1) throw new Error('second then')
+                  return resolve => resolve(1)
+                }
+              }
+            }
+          })
+        },
+        limit () {
+          return Error.stackTraceLimit
+        }
+      }
+    ),
+    0
+  )
+})
+
+test('a throwing Promise.resolve during thenable setup restores the stack limit', async t => {
+  t.deepEqual(
+    await runStub(
+      `async ({ page }) => {
+        const box = await page.box()
+        Error.stackTraceLimit = 0
+        const pending = box.later()
+        const original = Promise.resolve
+        Promise.resolve = () => { throw new Error('resolve boom') }
+        try { await pending } catch (error) {}
+        Promise.resolve = original
+        await page.limit()
+        return Error.stackTraceLimit
+      }`,
+      {
+        box () {
+          return Object.create({
+            later () {
+              return {
+                then (resolve) {
+                  resolve(1)
+                }
+              }
+            }
+          })
+        },
+        limit () {
+          return Error.stackTraceLimit
+        }
+      }
+    ),
+    0
+  )
+})
+
+test('a throwing Promise.resolve during promise setup restores the stack limit', async t => {
+  t.is(
+    await runStub(
+      `async ({ page }) => {
+        Error.stackTraceLimit = 0
+        const original = Promise.resolve
+        Promise.resolve = () => { throw new Error('resolve boom') }
+        try { page.slow() } catch (error) {}
+        Promise.resolve = original
+        await page.limit()
+        return Error.stackTraceLimit
+      }`,
+      {
+        slow: () => 1,
+        limit () {
+          return Error.stackTraceLimit
+        }
+      }
+    ),
+    0
+  )
+})
+
+test('a returned thenable is assimilated once', async t => {
+  t.is(
+    await runStub('async ({ page }) => (await page.box()).later()', {
+      box () {
+        return Object.create({
+          later () {
+            let calls = 0
+            return {
+              then (resolve, reject) {
+                calls++
+                if (calls === 1) resolve(calls)
+                else reject(new Error('second then'))
+              }
+            }
+          }
+        })
+      }
+    }),
+    1
+  )
+})
+
+test('a stack limit set while a page call is pending is kept', async t => {
+  t.is(
+    await runStub(
+      'async ({ page }) => { const pending = page.slow(); Error.stackTraceLimit = 0; await pending; return Error.stackTraceLimit }',
+      { slow: () => new Promise(resolve => setTimeout(resolve, 20)) }
+    ),
+    0
+  )
+})
+
+test('a later page call raises the stack limit again after it was cleared', async t => {
+  t.deepEqual(
+    await runStub(
+      'async ({ page }) => { const pending = page.slow(); Error.stackTraceLimit = 0; const during = await page.limit(); await pending; return { during, after: Error.stackTraceLimit } }',
+      {
+        slow: () => new Promise(resolve => setTimeout(resolve, 20)),
+        limit: () => Error.stackTraceLimit
+      }
+    ),
+    { during: 10, after: 0 }
+  )
+})
+
+test('a returned object whose then is not a function stays an object', async t => {
+  t.deepEqual(
+    await runStub(
+      'async ({ page }) => { Error.stackTraceLimit = 0; const value = (await page.box()).plain(); return { then: value.then, ok: value.ok, limit: Error.stackTraceLimit } }',
+      {
+        box () {
+          return Object.create({
+            plain () {
+              return { then: 1, ok: true }
+            }
+          })
+        }
+      }
+    ),
+    { then: 1, ok: true, limit: 0 }
+  )
+})
+
+test('a page that is not an object is passed through without wrapping', async t => {
+  for (const page of ['1', 'null']) {
+    const source = template(`({ page }) => page === ${page}`, {
+      usesPage: true,
+      needsBrowser: false
+    }).replace('const page = {}', `const page = ${page}`)
+    const fn = new Function(`return (${source})`)()
+    t.true(await fn('https://example.com', undefined, {}))
+  }
+})
+
+test('a full build does not recompile the function when require is missing', async t => {
+  const source = template("() => { throw new Error('marked') }", {
+    usesPage: false,
+    fullBuild: true
+  })
+  const fn = new Function('require', `return (${source})`)(undefined)
+  const error = await t.throwsAsync(fn('https://example.com', undefined, {}))
+  t.false(error.stack.includes('eval at markUserFunction'))
+})
+
+test('a full build does not recompile a value that is not a function', async t => {
+  const source = template('({ toString () { return "() => 7" } })', {
+    usesPage: false,
+    fullBuild: true
+  })
+  const fn = new Function('require', `return (${source})`)(() => {})
+  await t.throwsAsync(fn('https://example.com', undefined, {}), {
+    message: 'markUserFunction(...) is not a function'
+  })
+})
+
+test('a synchronous throw from a wrapped method restores the stack limit', async t => {
+  t.is(
+    await runStub(
+      'async ({ page }) => { const box = await page.box(); Error.stackTraceLimit = 0; try { box.boom() } catch (error) {} return Error.stackTraceLimit }',
+      {
+        box () {
+          return Object.create({
+            boom () {
+              throw new Error('sync boom')
+            }
+          })
+        }
+      }
+    ),
+    0
   )
 })
 
@@ -462,6 +1617,43 @@ test('reuse page usage analysis to avoid parsing code twice', t => {
 
   t.is(status, 0, stderr)
   t.is(stdout.trim(), '1')
+})
+
+test('a builtin the shell builder does not keep needs a full build', t => {
+  t.true(template.needsFullBuild("() => require('assert')"))
+  t.false(template.needsFullBuild("() => require('fs')"))
+  t.false(template.needsFullBuild("() => require('node:fs')"))
+  t.true(template.needsFullBuild("async () => { await import('node:fs') }"))
+  t.true(template.needsFullBuild('() => import.meta.url'))
+  t.true(template.needsFullBuild('() => require(1)'))
+  t.true(template.needsFullBuild('() => DEFINED', { define: { DEFINED: '1' } }))
+  t.true(template.needsFullBuild('() => 1', { flag: Symbol('x') }))
+  t.true(template.needsFullBuild('() => 1', { plugin: function plugin () {} }))
+  const circular = {}
+  circular.self = circular
+  t.true(template.needsFullBuild('() => 1', circular))
+  t.false(template.needsFullBuild('not valid !!!'))
+  t.true(template.needsFullBuild('async function () { require("lodash") }'))
+  t.true(template.needsFullBuild('function () { require("lodash") }'))
+  t.true(template.needsFullBuild('function* () { require("lodash") }'))
+  t.true(template.needsFullBuild('class { m () { require("lodash") } }'))
+})
+
+test('full builds follow the shell builder for every Node builtin', t => {
+  const path = require('path')
+  const { builtinModules } = require('module')
+  const shells = require(path.join(
+    path.dirname(require.resolve('isolated-function')),
+    'compile/shells.js'
+  ))
+  const names = new Set(['ffi', 'node:ffi', ...builtinModules])
+  for (const name of builtinModules) {
+    names.add(name.startsWith('node:') ? name.slice(5) : `node:${name}`)
+  }
+  for (const name of names) {
+    const code = `() => require(${JSON.stringify(name)})`
+    t.is(template.needsFullBuild(code), shells.needsFullBuild(code), name)
+  }
 })
 
 test('parse errors do not reuse a previous AST', t => {

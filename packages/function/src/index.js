@@ -17,7 +17,7 @@ const { AbortError } = pRetry
 
 const { SLOT } = createIsolatedFunction
 const createRunFunction = require('./function')
-const { isLookalikeProtocolError } = require('./protocol-error')
+const { isLookalikeProtocolError, isThrownByFunction } = require('./protocol-error')
 const template = require('./template')
 const path = require('path')
 
@@ -127,7 +127,8 @@ module.exports = ({ tmpdir } = {}) => {
       usesPage,
       needsBrowser: needsNetwork,
       extendPage,
-      hostPage
+      hostPage,
+      fullBuild: template.needsFullBuild(code, opts.vmOpts?.esbuild)
     })
     const pageValues = toPageValues(extendPage)
     let browserPromise
@@ -186,7 +187,13 @@ module.exports = ({ tmpdir } = {}) => {
     }
 
     const settle = result => {
-      if (result.isFulfilled || isLookalikeProtocolError(result.value)) return result
+      if (
+        result.isFulfilled ||
+        isLookalikeProtocolError(result.value) ||
+        isThrownByFunction(result.value)
+      ) {
+        return result
+      }
       const error = ensureError(result.value)
       if (isBrowserlessError(error)) throw withResult(error, result)
       return result
@@ -208,7 +215,11 @@ module.exports = ({ tmpdir } = {}) => {
         const result = await runFunction(
           await buildRunOpts({ page, device, response, url, call, strictTarget: true })
         )
-        if (!result.isFulfilled && isPageNotFound(ensureError(result.value))) {
+        if (
+          !result.isFulfilled &&
+          isPageNotFound(ensureError(result.value)) &&
+          !isThrownByFunction(result.value)
+        ) {
           throw new Error(template.PAGE_NOT_FOUND)
         }
         return settle(result)

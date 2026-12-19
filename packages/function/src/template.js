@@ -3,6 +3,71 @@
 const { receiveProtocolNames } = require('./protocol-error')
 const walk = require('acorn-walk')
 const acorn = require('acorn')
+const { builtinModules } = require('node:module')
+
+const SHELL_BUILTINS = [
+  'crypto',
+  'dgram',
+  'diagnostics_channel',
+  'dns',
+  'dns/promises',
+  'domain',
+  'events',
+  'fs',
+  'fs/promises',
+  'http',
+  'http2',
+  'https',
+  'inspector',
+  'inspector/promises',
+  'module',
+  'net',
+  'os',
+  'path',
+  'path/posix',
+  'path/win32',
+  'perf_hooks',
+  'process',
+  'punycode',
+  'querystring',
+  'readline',
+  'readline/promises',
+  'repl',
+  'stream',
+  'stream/consumers',
+  'stream/promises',
+  'stream/web',
+  'string_decoder',
+  'timers',
+  'timers/promises',
+  'tls',
+  'trace_events',
+  'tty',
+  'url',
+  'util',
+  'util/types',
+  'v8',
+  'vm',
+  'wasi',
+  'worker_threads',
+  'zlib'
+]
+
+const BARE_BUILTINS = new Set(builtinModules.filter(name => !name.startsWith('node:')))
+
+const NODE_PROTOCOL_ONLY = new Set([
+  'ffi',
+  ...builtinModules
+    .filter(name => name.startsWith('node:'))
+    .map(name => name.slice('node:'.length))
+    .filter(name => !BARE_BUILTINS.has(name))
+])
+
+const isShellBuiltin = moduleName => {
+  const bare = moduleName.startsWith('node:') ? moduleName.slice('node:'.length) : moduleName
+  if (moduleName.startsWith('node:') && NODE_PROTOCOL_ONLY.has(bare)) return true
+  return SHELL_BUILTINS.includes(bare)
+}
 
 let cachedCode
 let cachedAst
@@ -12,6 +77,51 @@ const parse = code => {
   cachedCode = code
   cachedAst = ast
   return ast
+}
+
+let cachedSlot
+let cachedSlotAst
+const parseSlot = code => {
+  if (code === cachedSlot) return cachedSlotAst
+  const ast = acorn.parse(`(${code}\n)`, { ecmaVersion: 2023, sourceType: 'module' })
+  cachedSlot = code
+  cachedSlotAst = ast
+  return ast
+}
+
+const needsFullBuild = (code, esbuild) => {
+  let ast
+  try {
+    ast = parseSlot(code)
+  } catch {
+    return false
+  }
+  let needed = false
+  walk.simple(ast, {
+    ImportExpression () {
+      needed = true
+    },
+    MetaProperty (node) {
+      if (node.meta.name === 'import' && node.property.name === 'meta') needed = true
+    },
+    CallExpression (node) {
+      if (node.callee.type !== 'Identifier' || node.callee.name !== 'require') return
+      const [specifier] = node.arguments
+      const isLiteral = specifier?.type === 'Literal' && typeof specifier.value === 'string'
+      if (!isLiteral || !isShellBuiltin(specifier.value)) needed = true
+    }
+  })
+  const defined = Object.keys(esbuild?.define ?? {})
+  let keyed = true
+  try {
+    JSON.stringify(esbuild ?? null, (key, value) => {
+      if (typeof value === 'function' || typeof value === 'symbol') keyed = false
+      return value
+    })
+  } catch {
+    keyed = false
+  }
+  return needed || defined.some(name => code.includes(name)) || !keyed
 }
 
 const propertyName = node => {
@@ -239,6 +349,272 @@ const exposedHost = (hostPage, extendPage) => {
   return Object.keys(host).length ? host : undefined
 }
 
+const markUserFunctionSource = fullBuild => `
+        const markUserFunction = fn => {
+          if (!${fullBuild} || typeof require !== 'function' || typeof fn !== 'function') return fn
+          return eval('(' + fn.toString() + '\\n)')
+        }`
+
+const REMEMBER_BUILTINS = `
+        const rememberBuiltins = () => {
+          const builtinProtos = new Set([Object.prototype, Function.prototype])
+          const builtinValues = new WeakSet()
+          const seenGlobals = new WeakSet()
+          const rememberProto = proto => {
+            while (proto && !builtinProtos.has(proto)) {
+              builtinProtos.add(proto)
+              builtinValues.add(proto)
+              proto = Object.getPrototypeOf(proto)
+            }
+          }
+          const rememberValue = value => {
+            if (!value || (typeof value !== 'object' && typeof value !== 'function')) return
+            if (seenGlobals.has(value)) return
+            seenGlobals.add(value)
+            builtinValues.add(value)
+            if (typeof value === 'function') {
+              try {
+                if (value.prototype) {
+                  rememberProto(value.prototype)
+                  rememberValue(value.prototype)
+                }
+              } catch {}
+            } else {
+              try {
+                rememberProto(Object.getPrototypeOf(value))
+              } catch {}
+            }
+            rememberKeys(value)
+          }
+          const rememberKeys = value => {
+            let keys
+            try {
+              keys = Reflect.ownKeys(value)
+            } catch {
+              return
+            }
+            for (const key of keys) {
+              let desc
+              try {
+                desc = Object.getOwnPropertyDescriptor(value, key)
+              } catch {
+                continue
+              }
+              if (!desc) continue
+              if (desc.get) {
+                try {
+                  const next = desc.get.call(value)
+                  if (next && typeof next.then === 'function') next.then(() => {}, () => {})
+                  rememberValue(next)
+                } catch {}
+                continue
+              }
+              if ('value' in desc) rememberValue(desc.value)
+            }
+          }
+          builtinValues.add(Object.prototype)
+          builtinValues.add(Function.prototype)
+          rememberValue(globalThis)
+          rememberKeys(globalThis)
+          return { protos: builtinProtos, values: builtinValues }
+        }`
+
+const KEEP_PAGE_STACKS = `
+        const stackState = globalThis.__functionStack || (globalThis.__functionStack = { depth: 0, saved: 0 })
+        const enterStack = () => {
+          if (stackState.depth === 0) {
+            stackState.saved = Error.stackTraceLimit
+            stackState.raised = stackState.saved < 10 ? 10 : stackState.saved
+            stackState.wrote = false
+          } else if (Error.stackTraceLimit !== stackState.raised) {
+            stackState.wanted = Error.stackTraceLimit
+            stackState.wrote = true
+          }
+          if (Error.stackTraceLimit < stackState.raised) Error.stackTraceLimit = stackState.raised
+          stackState.depth++
+        }
+        const leaveStack = () => {
+          stackState.depth--
+          if (stackState.depth === 0 && Error.stackTraceLimit === stackState.raised) {
+            Error.stackTraceLimit = stackState.wrote ? stackState.wanted : stackState.saved
+          }
+        }
+        const wrappedProtos = new WeakSet()
+        const wrappedCalls = new WeakSet()
+        const rememberedBuiltins = typeof earlyBuiltins === 'undefined' ? rememberBuiltins() : earlyBuiltins
+        const builtinProtos = rememberedBuiltins.protos
+        const builtinValues = rememberedBuiltins.values
+        const wrapCall = (original, receiver) => {
+          const wrapped = function (...args) {
+          enterStack()
+          let result
+          try {
+            result = receiver ? original.apply(receiver, args) : original.apply(this, args)
+          } catch (error) {
+            leaveStack()
+            throw error
+          }
+          let then
+          try {
+            then = result && result.then
+          } catch (error) {
+            leaveStack()
+            throw error
+          }
+          if (typeof then === 'function') {
+            let promise
+            try {
+              promise = result instanceof Promise
+            } catch (error) {
+              leaveStack()
+              throw error
+            }
+            if (promise) {
+              try {
+                const settled = Promise.resolve(result)
+                settled.finally(leaveStack).catch(() => {})
+                settled.then(wrapValue, () => {}).catch(() => {})
+              } catch (error) {
+                leaveStack()
+                throw error
+              }
+              return result
+            }
+            leaveStack()
+            let pending
+            const start = () => {
+              if (pending) return pending
+              enterStack()
+              try {
+                pending = Promise.resolve(result).then(value => {
+                  wrapValue(value)
+                  return value
+                })
+                pending.finally(leaveStack).catch(() => {})
+              } catch (error) {
+                leaveStack()
+                pending = Promise.reject(error)
+                pending.catch(() => {})
+              }
+              return pending
+            }
+            return new Proxy(result, {
+              get (target, prop, receiver) {
+                if (prop === 'then') {
+                  return function (onFulfilled, onRejected) {
+                    return start().then(onFulfilled, onRejected)
+                  }
+                }
+                if (prop === 'catch' || prop === 'finally') {
+                  const current = Reflect.get(target, prop, receiver)
+                  if (typeof current === 'function') {
+                    return wrappedCalls.has(current) ? current : wrapCall(current, target)
+                  }
+                  if (current !== undefined) return current
+                  if (prop === 'catch') {
+                    return function (onRejected) {
+                      return start().catch(onRejected)
+                    }
+                  }
+                  return function (onFinally) {
+                    return start().finally(onFinally)
+                  }
+                }
+                const current = Reflect.get(target, prop, receiver)
+                if (typeof current === 'function') {
+                  return wrappedCalls.has(current) ? current : wrapCall(current, target)
+                }
+                wrapValue(current)
+                return current
+              }
+            })
+          }
+          leaveStack()
+          wrapValue(result)
+          return result
+          }
+          wrappedCalls.add(wrapped)
+          return wrapped
+        }
+        const wrapGetter = (host, key, desc) => {
+          if (!desc.configurable || typeof desc.get !== 'function') return
+          const original = desc.get
+          Object.defineProperty(host, key, {
+            ...desc,
+            get () {
+              const member = original.call(this)
+              if (typeof member === 'function') {
+                return wrappedCalls.has(member) ? member : wrapCall(member, this)
+              }
+              wrapValue(member)
+              return member
+            }
+          })
+        }
+        const wrapPrototype = value => {
+          if (!value || (typeof value !== 'object' && typeof value !== 'function')) return
+          let proto = Object.getPrototypeOf(value)
+          while (proto && !builtinProtos.has(proto) && !builtinValues.has(proto)) {
+            if (!wrappedProtos.has(proto)) {
+              wrappedProtos.add(proto)
+              for (const key of Reflect.ownKeys(proto)) {
+                if (key === 'constructor') continue
+                const desc = Object.getOwnPropertyDescriptor(proto, key)
+                if (desc?.get) {
+                  wrapGetter(proto, key, desc)
+                  continue
+                }
+                if (!desc || typeof desc.value !== 'function') continue
+                if (!desc.writable && !desc.configurable) continue
+                Object.defineProperty(proto, key, { ...desc, value: wrapCall(desc.value) })
+              }
+            }
+            proto = Object.getPrototypeOf(proto)
+          }
+        }
+        const wrapOwn = value => {
+          if (!value || (typeof value !== 'object' && typeof value !== 'function')) return
+          for (const key of Reflect.ownKeys(value)) {
+            if (key === 'constructor') continue
+            if (Array.isArray(value) && typeof key === 'string' && /^(0|[1-9][0-9]*)$/.test(key)) continue
+            const desc = Object.getOwnPropertyDescriptor(value, key)
+            if (desc?.get) {
+              wrapGetter(value, key, desc)
+              continue
+            }
+            if (!desc || typeof desc.value !== 'function') continue
+            if (!desc.writable && !desc.configurable) continue
+            Object.defineProperty(value, key, { ...desc, value: wrapCall(desc.value) })
+          }
+        }
+        const wrappedValues = new WeakSet()
+        const wrapValue = value => {
+          if (!value || (typeof value !== 'object' && typeof value !== 'function')) return
+          if (builtinValues.has(value) || builtinProtos.has(value)) return
+          if (wrappedValues.has(value)) return
+          wrappedValues.add(value)
+          if (Array.isArray(value)) {
+            wrapOwn(value)
+            wrapPrototype(value)
+            for (const item of value) wrapValue(item)
+            return
+          }
+          wrapOwn(value)
+          wrapPrototype(value)
+        }
+        const stackedPage = page && typeof page === 'object'
+          ? new Proxy(page, {
+            get (target, prop) {
+              const member = Reflect.get(target, prop, target)
+              if (typeof member !== 'function') {
+                wrapValue(member)
+                return member
+              }
+              return wrapCall(member, target)
+            }
+          })
+          : page`
+
 const applyHostPage = (hostPage, extendPage) =>
   Object.keys(exposedHost(hostPage, extendPage) || {})
     .map(
@@ -336,15 +712,20 @@ const template = (code, usesPageOrOpts) => {
   const extensions = [applyHostPage(hostPage, extendPage), applyExtendPage(extendPage)]
     .filter(Boolean)
     .join('\n      ')
+  const fullBuild = Boolean(
+    usesPageOrOpts && typeof usesPageOrOpts === 'object' && usesPageOrOpts.fullBuild
+  )
   const prelude = exposedHost(hostPage, extendPage)
     ? `${withResponse}
-    ;(${receiveProtocolNames})()`
-    : withResponse
+    ;(${receiveProtocolNames})()
+    ${markUserFunctionSource(fullBuild)}`
+    : `${withResponse}
+    ${markUserFunctionSource(fullBuild)}`
 
   if (!usesPage) {
     return `async (url, _, opts) => {
     ${prelude}
-    return (${code})(toInput({ response }))
+    return (markUserFunction(${code}))(toInput({ response }))
   }`
   }
 
@@ -353,13 +734,17 @@ const template = (code, usesPageOrOpts) => {
     ${prelude}
     const page = {}
     ${extensions}
-    return (${code})(toInput({ page, response }))
+    ${REMEMBER_BUILTINS}
+    ${KEEP_PAGE_STACKS}
+    return (markUserFunction(${code}))(toInput({ page: stackedPage, response }))
   }`
   }
 
   return `
     async (url, browserWSEndpoint, opts) => {
       ${prelude}
+      ${REMEMBER_BUILTINS}
+      const earlyBuiltins = rememberBuiltins()
       const timed = globalThis.__isolated_time
       const puppeteer = await timed('require', () => require('@cloudflare/puppeteer'))
       const browser = await timed('connect', () => puppeteer.connect({ browserWSEndpoint }))
@@ -381,7 +766,8 @@ const template = (code, usesPageOrOpts) => {
           }
         }
         ${extensions}
-        return await (${code})(toInput({ page, response }))
+        ${KEEP_PAGE_STACKS}
+        return await (markUserFunction(${code}))(toInput({ page: stackedPage, response }))
       } finally {
         await timed('disconnect', () => browser.disconnect())
       }
@@ -391,6 +777,7 @@ const template = (code, usesPageOrOpts) => {
 module.exports = template
 module.exports.isUsingPage = isUsingPage
 module.exports.needsBrowser = needsBrowser
+module.exports.needsFullBuild = needsFullBuild
 module.exports.needsBrowserFor = needsBrowserFor
 module.exports.pageAccessOf = pageAccessOf
 module.exports.exposedHost = exposedHost

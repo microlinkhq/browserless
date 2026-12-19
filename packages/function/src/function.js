@@ -63,7 +63,8 @@ module.exports =
         usesPage: usesPage ?? template.isUsingPage(code),
         needsBrowser: needsNetwork,
         extendPage,
-        hostPage
+        hostPage,
+        fullBuild: template.needsFullBuild(code, vmOpts?.esbuild)
       }),
       ...opts
     }) => {
@@ -79,15 +80,26 @@ module.exports =
       // A second copy means an extendPage method mentioned it; inline the user
       // code and take a full build so that call still runs.
       const copies = source.split(SLOT).length - 1
+      const fullBuild = template.needsFullBuild(code, vmOpts?.esbuild)
+      const markedFull = source.includes('if (!true || typeof require')
       const program =
       copies > 1
         ? buildTemplate(code, {
           usesPage: usesPage ?? template.isUsingPage(code),
           needsBrowser: needsNetwork,
           extendPage,
-          hostPage
+          hostPage,
+          fullBuild: true
         })
-        : source
+        : fullBuild !== markedFull
+          ? buildTemplate(SLOT, {
+            usesPage: usesPage ?? template.isUsingPage(code),
+            needsBrowser: needsNetwork,
+            extendPage,
+            hostPage,
+            fullBuild
+          })
+          : source
       const host = template.exposedHost(hostPage, extendPage)
       const fn = isolatedFunction(program, {
         ...vmOptsRest,
