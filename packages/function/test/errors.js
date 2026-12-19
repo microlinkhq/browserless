@@ -5,6 +5,7 @@ const path = require('path')
 const { default: test } = require('ava')
 
 const browserlessFunction = require('..')()
+const { isThrownByFunction } = require('../src/protocol-error')
 
 const browserless = getBrowser()
 
@@ -323,6 +324,48 @@ test('a lost page Puppeteer raised after the function cleared stack frames is st
   )
 
   t.is(error.code, 'EBRWSRCONTEXTCONNRESET')
+})
+
+test('a user error worded like a lost page after import.meta is the function result', async t => {
+  const result = await browserlessFunction(
+    "() => { void import.meta.url; throw new Error('Session closed') }",
+    { getBrowserless: () => browserless, retry: 2, usesPage: false }
+  )('https://example.com')
+
+  t.false(result.isFulfilled)
+  t.is(result.value.message, 'Session closed')
+})
+
+test('a user error worded like a lost page after a mentioned esbuild define is the function result', async t => {
+  const result = await browserlessFunction(
+    "() => { void DEFINED; throw new Error('Session closed') }",
+    {
+      getBrowserless: () => browserless,
+      retry: 2,
+      usesPage: false,
+      vmOpts: { esbuild: { define: { DEFINED: '1' } } }
+    }
+  )('https://example.com')
+
+  t.false(result.isFulfilled)
+  t.is(result.value.message, 'Session closed')
+})
+
+test('a user error worded like a lost page after a dynamic require is the function result', async t => {
+  const result = await browserlessFunction(
+    "() => { const name = 'fs'; require(name); throw new Error('Session closed') }",
+    { getBrowserless: () => browserless, retry: 2, usesPage: false }
+  )('https://example.com')
+
+  t.false(result.isFulfilled)
+  t.is(result.value.message, 'Session closed')
+})
+
+test('an error whose stack is not a string is not treated as a function throw', t => {
+  t.false(isThrownByFunction({ name: 'Error', message: 'Session closed', stack: 1 }))
+  t.true(
+    isThrownByFunction({ name: 'Error', message: 'Session closed', stack: 'Error: Session closed' })
+  )
 })
 
 test('a lost page Puppeteer raised and the function rethrew is still classified', async t => {

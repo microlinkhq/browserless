@@ -377,11 +377,11 @@ const KEEP_PAGE_STACKS = `
         const wrapPrototype = value => {
           if (!value || typeof value !== 'object') return
           let proto = Object.getPrototypeOf(value)
-          while (proto && proto !== Object.prototype && proto !== Array.prototype) {
+          while (proto && proto !== Object.prototype) {
             if (!wrappedProtos.has(proto)) {
               wrappedProtos.add(proto)
               for (const key of Reflect.ownKeys(proto)) {
-                if (key === 'constructor' || key === 'then') continue
+                if (key === 'constructor') continue
                 const desc = Object.getOwnPropertyDescriptor(proto, key)
                 if (!desc || typeof desc.value !== 'function') continue
                 if (!desc.writable && !desc.configurable) continue

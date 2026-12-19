@@ -468,6 +468,12 @@ test('a builtin the shell builder does not keep needs a full build', t => {
   t.true(template.needsFullBuild("() => require('assert')"))
   t.false(template.needsFullBuild("() => require('fs')"))
   t.false(template.needsFullBuild("() => require('node:fs')"))
+  t.true(template.needsFullBuild("async () => { await import('node:fs') }"))
+  t.true(template.needsFullBuild('() => import.meta.url'))
+  t.true(template.needsFullBuild('() => require(1)'))
+  t.true(template.needsFullBuild('() => DEFINED', { define: { DEFINED: '1' } }))
+  t.true(template.needsFullBuild('() => 1', { flag: Symbol('x') }))
+  t.false(template.needsFullBuild('not valid !!!'))
 })
 
 test('full builds follow the shell builder for every Node builtin', t => {
@@ -477,7 +483,7 @@ test('full builds follow the shell builder for every Node builtin', t => {
     path.dirname(require.resolve('isolated-function')),
     'compile/shells.js'
   ))
-  const names = new Set(builtinModules)
+  const names = new Set(['ffi', 'node:ffi', ...builtinModules])
   for (const name of builtinModules) {
     names.add(name.startsWith('node:') ? name.slice(5) : `node:${name}`)
   }
