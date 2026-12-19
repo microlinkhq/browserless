@@ -3,6 +3,10 @@
 'use strict'
 
 const mapValuesDeep = require('map-values-deep')
+const { readFileSync } = require('fs')
+const path = require('path')
+const vm = require('vm')
+const { setImmediate: yieldToEventLoop } = require('timers/promises')
 
 const resetCSS = `<style>
   * {
@@ -72,15 +76,47 @@ const compactText = payload => {
 const content = (payload, contentType) =>
   contentType === 'json' ? compactJSON(payload) : compactText(payload)
 
-const language = contentType => (contentType === 'json' ? 'language-js' : 'language-text')
+const grammarName = contentType => (contentType === 'json' ? 'js' : 'text')
+
+const HIGHLIGHT_YIELD_EVERY_CHARS = 50000
+const HIGHLIGHT_MAX_LINE_LENGTH = 1000
+
+let prism
+
+const loadPrism = () => {
+  const sandbox = { module: { exports: {} } }
+  vm.runInNewContext(readFileSync(path.resolve(__dirname, 'prism.js'), 'utf8'), sandbox)
+  return sandbox.module.exports
+}
+
+const highlightLine = (line, grammar) =>
+  line.length > HIGHLIGHT_MAX_LINE_LENGTH
+    ? escapeHtml(line)
+    : prism.highlight(line, prism.languages[grammar], grammar)
+
+const highlight = async (code, grammar) => {
+  prism = prism || loadPrism()
+  const lines = code.split('\n')
+  let pending = 0
+  for (let index = 0; index < lines.length; index++) {
+    if (pending >= HIGHLIGHT_YIELD_EVERY_CHARS) {
+      await yieldToEventLoop()
+      pending = 0
+    }
+    pending += lines[index].length + 1
+    lines[index] = highlightLine(lines[index], grammar)
+  }
+  return lines.join('\n')
+}
 
 const escapeHtml = str =>
   str.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 
-module.exports = (payload, { contentType, prism, theme }) => {
+module.exports = async (payload, { contentType, theme }) => {
   const css = `${resetCSS}\n${theme}`
-  const lang = language(contentType)
-  const code = escapeHtml(content(payload, contentType))
+  const grammar = grammarName(contentType)
+  const lang = `language-${grammar}`
+  const code = await highlight(content(payload, contentType), grammar)
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -89,8 +125,7 @@ module.exports = (payload, { contentType, prism, theme }) => {
   ${css}
 </head>
 <body id="screenshot">
-  <pre><code class="${lang}">${code}</code></pre>
-  <script>${prism}</script>
+  <pre class="${lang}" tabindex="0"><code class="${lang}">${code}</code></pre>
 </body>
 </html>`
 }
