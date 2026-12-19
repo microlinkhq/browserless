@@ -730,7 +730,7 @@ test('a heading whose slotted text is visibility hidden is not read', async t =>
   t.is(scale.h1, null)
 })
 
-for (const overflow of ['auto', 'scroll']) {
+for (const overflow of ['hidden', 'clip', 'auto', 'scroll']) {
   test(`a label one pixel wide with overflow-x ${overflow} is not a heading`, async t => {
     const { scale } = await readHtml(
       t,

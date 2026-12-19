@@ -799,15 +799,9 @@ module.exports = (
 
   const claimsTag = heading => (headingElements[heading.tagName] ??= heading) === heading
 
-  const isScreenReaderBox = element => {
-    const style = settledStyle(element)
-    if (isPaintClippedAway(element, style) || style.contentVisibility === 'hidden') return true
-    return isOverflowClipper(element)
-  }
-
   const isForScreenReaders = (node, heading) => {
     for (let current = node; current && current !== heading; current = parentOf(current)) {
-      if (isScreenReaderBox(current)) return true
+      if (isOverflowClipper(current)) return true
     }
     return false
   }
