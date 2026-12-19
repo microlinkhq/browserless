@@ -17,7 +17,7 @@ const { AbortError } = pRetry
 
 const { SLOT } = createIsolatedFunction
 const createRunFunction = require('./function')
-const { isLookalikeProtocolError } = require('./protocol-error')
+const { isLookalikeProtocolError, isThrownByFunction } = require('./protocol-error')
 const template = require('./template')
 const path = require('path')
 
@@ -186,7 +186,13 @@ module.exports = ({ tmpdir } = {}) => {
     }
 
     const settle = result => {
-      if (result.isFulfilled || isLookalikeProtocolError(result.value)) return result
+      if (
+        result.isFulfilled ||
+        isLookalikeProtocolError(result.value) ||
+        isThrownByFunction(result.value)
+      ) {
+        return result
+      }
       const error = ensureError(result.value)
       if (isBrowserlessError(error)) throw withResult(error, result)
       return result

@@ -250,7 +250,7 @@ test('a lookalike naming itself a BrowserlessError is the function result', asyn
 test('a `result` the thrown error already carries is replaced and not serialized', async t => {
   const error = await t.throwsAsync(
     runWithoutPage(
-      "() => { throw Object.assign(new Error('custom'), { name: 'BrowserlessError', result: {} }) }"
+      "() => { throw Object.assign(new Error('wrapped'), { error: { name: 'ProtocolError', message: 'Protocol error (a.b): c' }, result: {} }) }"
     )
   )
 
@@ -260,4 +260,22 @@ test('a `result` the thrown error already carries is replaced and not serialized
 
 test('a template without host page methods carries no host error decoder', t => {
   t.false(buildTemplate('CODE', { usesPage: true }).includes('host-error:'))
+})
+
+test('an error the function throws naming itself a BrowserlessError is the function result', async t => {
+  const result = await runWithoutPage(
+    "() => { throw Object.assign(new Error('custom'), { name: 'BrowserlessError', code: 'EPROTOCOL' }) }"
+  )
+
+  t.false(result.isFulfilled)
+  t.is(result.value.message, 'custom')
+})
+
+test('an error the function throws naming itself a ProtocolError is the function result', async t => {
+  const result = await runWithoutPage(
+    "() => { throw Object.assign(new Error('Protocol error (a.b): c'), { name: 'ProtocolError' }) }"
+  )
+
+  t.false(result.isFulfilled)
+  t.is(result.value.name, 'ProtocolError')
 })
