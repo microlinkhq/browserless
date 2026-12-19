@@ -43,32 +43,34 @@ const ABANDONED_RUN_GRACE_MS = 5000
 
 const LAST_TURN = Symbol.for('@browserless/lighthouse/last-turn')
 
-const afterCloseGrace = page => {
+const graceAfterAbandoned = (page, signal) => {
   let release
   const promise = new Promise(resolve => (release = resolve))
   let timer
-  const onClose = () => {
-    timer = setTimeout(release, ABANDONED_RUN_GRACE_MS)
+  const onAbandoned = () => {
+    timer ??= setTimeout(release, ABANDONED_RUN_GRACE_MS)
     timer.unref()
   }
-  page.once('close', onClose)
+  page.once('close', onAbandoned)
+  signal.addEventListener('abort', onAbandoned, { once: true })
   const cancel = () => {
     clearTimeout(timer)
-    page.off('close', onClose)
+    page.off('close', onAbandoned)
+    signal.removeEventListener('abort', onAbandoned)
   }
   return { promise, cancel }
 }
 
-const takeTurn = async (queue, page, run) => {
+const takeTurn = async (queue, page, signal, run) => {
   const previousTurn = queue[LAST_TURN]
   let endTurn
   queue[LAST_TURN] = new Promise(resolve => (endTurn = resolve))
   await previousTurn
-  if (page.isClosed()) {
+  if (page.isClosed() || signal.aborted) {
     endTurn()
     throw errors.contextDisconnected()
   }
-  const grace = afterCloseGrace(page)
+  const grace = graceAfterAbandoned(page, signal)
   const running = run()
   Promise.race([running.catch(() => {}), grace.promise]).then(() => {
     grace.cancel()
@@ -77,10 +79,12 @@ const takeTurn = async (queue, page, run) => {
   return running
 }
 
-module.exports = async ({ url, config, flags, page }) => {
+module.exports = async ({ url, config, flags, page, signal }) => {
   const Log = await patchLogger()
   try {
-    const { lhr, report } = await takeTurn(Log, page, () => lighthouse(url, flags, config, page))
+    const { lhr, report } = await takeTurn(Log, page, signal, () =>
+      lighthouse(url, flags, config, page)
+    )
     return config.settings.output === 'json' ? lhr : report
   } catch (error) {
     if (isPerfMarkError(error)) throw errors.contextDisconnected()

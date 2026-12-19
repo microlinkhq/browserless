@@ -44,7 +44,8 @@ const withScriptedLighthouse = script => {
   delete require.cache[runnerPath]
   if (original) require.cache[lighthousePath] = original
   else delete require.cache[lighthousePath]
-  return (url, page = openPage()) => run({ url, config: { settings: { output: 'json' } }, page })
+  return (url, page = openPage(), signal = new AbortController().signal) =>
+    run({ url, config: { settings: { output: 'json' } }, page, signal })
 }
 
 const runWithLighthouseError = message =>
@@ -256,4 +257,103 @@ test.serial('a run whose page closed while it waited never starts', async t => {
   t.is(error.code, 'EBRWSRCONTEXTCONNRESET')
   t.is(await run('later'), 'later')
   t.deepEqual(started, ['first', 'later'])
+})
+
+test.serial('a run whose call ended while it waited never starts', async t => {
+  const first = deferred()
+  const started = []
+  const run = withScriptedLighthouse(async url => {
+    started.push(url)
+    if (url === 'first') await first.promise
+    return { lhr: url }
+  })
+  const call = new AbortController()
+  const firstRun = run('first')
+  const waiting = run('waiting', openPage(), call.signal)
+  call.abort()
+  first.resolve()
+  await firstRun
+  const error = await t.throwsAsync(waiting)
+  t.is(error.code, 'EBRWSRCONTEXTCONNRESET')
+  t.is(await run('later'), 'later')
+  t.deepEqual(started, ['first', 'later'])
+})
+
+test.serial('an ended call holds the next one for the grace only, page still open', async t => {
+  const keepAlive = setInterval(() => {}, 1000)
+  t.teardown(() => clearInterval(keepAlive))
+  const call = new AbortController()
+  const run = withScriptedLighthouse(async url => {
+    if (url === 'abandoned') return new Promise(() => {})
+    return { lhr: url }
+  })
+  run('abandoned', openPage(), call.signal)
+  const next = run('next')
+  await new Promise(resolve => setImmediate(resolve))
+  const endedAt = Date.now()
+  call.abort()
+  t.is(await next, 'next')
+  t.true(Date.now() - endedAt >= 4900)
+})
+
+test.serial('the grace starts once, at the first sign the run is abandoned', async t => {
+  const keepAlive = setInterval(() => {}, 1000)
+  t.teardown(() => clearInterval(keepAlive))
+  const call = new AbortController()
+  const page = openPage()
+  const run = withScriptedLighthouse(async url => {
+    if (url === 'abandoned') return new Promise(() => {})
+    return { lhr: url }
+  })
+  run('abandoned', page, call.signal)
+  const next = run('next')
+  await new Promise(resolve => setImmediate(resolve))
+  const endedAt = Date.now()
+  call.abort()
+  await new Promise(resolve => setTimeout(resolve, 2000))
+  page.close()
+  t.is(await next, 'next')
+  t.true(Date.now() - endedAt < 6500)
+})
+
+test.serial('a call that rejects with its page open never starts its queued run', async t => {
+  const lighthousePath = require.resolve('lighthouse/core/index.cjs')
+  const original = require.cache[lighthousePath]
+  const fresh = ['../src', '../src/lighthouse'].map(path => require.resolve(path))
+  const first = deferred()
+  const started = []
+  require.cache[lighthousePath] = {
+    id: lighthousePath,
+    filename: lighthousePath,
+    loaded: true,
+    exports: async url => {
+      started.push(url)
+      if (url === 'first') await first.promise
+      return { lhr: url }
+    }
+  }
+  fresh.forEach(path => delete require.cache[path])
+  const createLighthouse = require('../src')
+  fresh.forEach(path => delete require.cache[path])
+  if (original) require.cache[lighthousePath] = original
+  else delete require.cache[lighthousePath]
+
+  let queued
+  const lighthouseWith = settle =>
+    createLighthouse(async () => ({
+      withPage: fn => () => settle(fn(openPage())())
+    }))
+  const timedOut = lighthouseWith(running => {
+    queued = running
+    return Promise.reject(new Error('timeout'))
+  })
+  const completed = lighthouseWith(running => running)
+
+  const firstCall = completed('first')
+  await new Promise(resolve => setImmediate(resolve))
+  await t.throwsAsync(timedOut('second'), { message: 'timeout' })
+  first.resolve()
+  await firstCall
+  await t.throwsAsync(queued)
+  t.deepEqual(started, ['first'])
 })

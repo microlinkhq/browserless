@@ -72,7 +72,7 @@ console.log(report.categories.performance.score)
 
 Lighthouse shares its timing marks across the whole process, so only one audit runs at a time: concurrent calls wait for their turn. That wait counts against each call's `timeout`, so size it for the audits ahead of it, or spread the load across processes.
 
-A call that times out while waiting never starts. An audit that is already running when its call times out holds the next one until it settles, for 5 seconds at most.
+A call that times out while waiting never starts. An audit that is already running when its call times out, or its page closes, holds the next one until it settles, for 5 seconds at most.
 
 ### Output formats
 
