@@ -208,6 +208,24 @@ test('a user error worded like a lost page when extendPage mentions the slot is 
   t.is(result.value.message, 'Session closed')
 })
 
+test('a shell build leaves the template url out of the function scope', async t => {
+  const result = await browserlessFunction('() => typeof url', {
+    getBrowserless: () => browserless,
+    usesPage: false
+  })('https://example.com')
+
+  t.is(result.value, 'undefined')
+})
+
+test('a full build keeps the template url in the function scope', async t => {
+  const result = await browserlessFunction(
+    "async () => { await import('node:fs'); return typeof url }",
+    { getBrowserless: () => browserless, usesPage: false }
+  )('https://example.com')
+
+  t.is(result.value, 'string')
+})
+
 test('a lost page Puppeteer raised on a full build is still classified', async t => {
   const error = await t.throwsAsync(
     browserlessFunction(

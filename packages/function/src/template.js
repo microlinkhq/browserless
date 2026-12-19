@@ -14,6 +14,40 @@ const parse = code => {
   return ast
 }
 
+const needsFullBuild = (code, esbuild) => {
+  let ast
+  try {
+    ast = parse(code)
+  } catch {
+    return false
+  }
+  let needed = false
+  walk.simple(ast, {
+    ImportExpression () {
+      needed = true
+    },
+    MetaProperty (node) {
+      if (node.meta.name === 'import' && node.property.name === 'meta') needed = true
+    },
+    CallExpression (node) {
+      if (node.callee.type !== 'Identifier' || node.callee.name !== 'require') return
+      const [specifier] = node.arguments
+      const isLiteral = specifier?.type === 'Literal' && typeof specifier.value === 'string'
+      if (!isLiteral || !require('node:module').isBuiltin(specifier.value)) needed = true
+    }
+  })
+  const defined = Object.keys(esbuild?.define ?? {})
+  const keyed = (() => {
+    let serializable = true
+    JSON.stringify(esbuild ?? null, (key, value) => {
+      if (typeof value === 'function' || typeof value === 'symbol') serializable = false
+      return value
+    })
+    return serializable
+  })()
+  return needed || defined.some(name => code.includes(name)) || !keyed
+}
+
 const propertyName = node => {
   if (node.computed) {
     return node.property.type === 'Literal' ? node.property.value : undefined
@@ -239,17 +273,10 @@ const exposedHost = (hostPage, extendPage) => {
   return Object.keys(host).length ? host : undefined
 }
 
-const MARK_USER_FUNCTION = `
+const markUserFunctionSource = fullBuild => `
         const markUserFunction = fn => {
-          if (typeof require !== 'function' || typeof fn !== 'function') return fn
-          return new Function(
-            'exports',
-            'require',
-            'module',
-            '__filename',
-            '__dirname',
-            'return(' + fn.toString() + '\\n)'
-          ).call(exports, exports, require, module, __filename, __dirname)
+          if (!${fullBuild} || typeof require !== 'function' || typeof fn !== 'function') return fn
+          return eval('(' + fn.toString() + '\\n)')
         }`
 
 const applyHostPage = (hostPage, extendPage) =>
@@ -349,12 +376,15 @@ const template = (code, usesPageOrOpts) => {
   const extensions = [applyHostPage(hostPage, extendPage), applyExtendPage(extendPage)]
     .filter(Boolean)
     .join('\n      ')
+  const fullBuild = Boolean(
+    usesPageOrOpts && typeof usesPageOrOpts === 'object' && usesPageOrOpts.fullBuild
+  )
   const prelude = exposedHost(hostPage, extendPage)
     ? `${withResponse}
     ;(${receiveProtocolNames})()
-    ${MARK_USER_FUNCTION}`
+    ${markUserFunctionSource(fullBuild)}`
     : `${withResponse}
-    ${MARK_USER_FUNCTION}`
+    ${markUserFunctionSource(fullBuild)}`
 
   if (!usesPage) {
     return `async (url, _, opts) => {
@@ -406,6 +436,7 @@ const template = (code, usesPageOrOpts) => {
 module.exports = template
 module.exports.isUsingPage = isUsingPage
 module.exports.needsBrowser = needsBrowser
+module.exports.needsFullBuild = needsFullBuild
 module.exports.needsBrowserFor = needsBrowserFor
 module.exports.pageAccessOf = pageAccessOf
 module.exports.exposedHost = exposedHost

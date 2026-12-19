@@ -127,7 +127,8 @@ module.exports = ({ tmpdir } = {}) => {
       usesPage,
       needsBrowser: needsNetwork,
       extendPage,
-      hostPage
+      hostPage,
+      fullBuild: template.needsFullBuild(code, opts.vmOpts?.esbuild)
     })
     const pageValues = toPageValues(extendPage)
     let browserPromise

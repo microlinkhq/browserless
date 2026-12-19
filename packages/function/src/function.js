@@ -63,7 +63,8 @@ module.exports =
         usesPage: usesPage ?? template.isUsingPage(code),
         needsBrowser: needsNetwork,
         extendPage,
-        hostPage
+        hostPage,
+        fullBuild: template.needsFullBuild(code, vmOpts?.esbuild)
       }),
       ...opts
     }) => {
@@ -85,7 +86,8 @@ module.exports =
           usesPage: usesPage ?? template.isUsingPage(code),
           needsBrowser: needsNetwork,
           extendPage,
-          hostPage
+          hostPage,
+          fullBuild: true
         })
         : source
       const host = template.exposedHost(hostPage, extendPage)
