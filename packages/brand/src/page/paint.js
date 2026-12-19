@@ -566,7 +566,9 @@ module.exports = function createPaint () {
   const animatesColor = animation =>
     animation.effect?.getKeyframes().some(keyframe => 'color' in keyframe)
 
-  const pageColorAnimations = forThisTask(() => pageAnimations().filter(animatesColor))
+  const currentPageAnimations = forThisTask(pageAnimations)
+
+  const pageColorAnimations = forThisTask(() => currentPageAnimations().filter(animatesColor))
 
   const flatChildrenOf = element => {
     if (element.shadowRoot) return [...element.shadowRoot.children]
@@ -653,21 +655,23 @@ module.exports = function createPaint () {
       .getKeyframes()
       .some(keyframe => METRIC_PROPERTIES.some(property => property in keyframe))
 
-  const ancestorMetricAnimations = (element, pseudo) => {
+  const pageMetricAnimations = forThisTask(() =>
+    currentPageAnimations().filter(animation => animation.effect && animatesMetric(animation))
+  )
+
+  const ancestorMetricAnimations = element => {
     if (revealedScope) return []
-    const animations = []
-    for (let node = parentOf(element); node; node = parentOf(node)) {
-      animations.push(
-        ...animationsOf(node, null).filter(
-          animation => unfinished(animation) && animatesMetric(animation)
-        )
-      )
-    }
-    return animations
+    const parent = parentOf(element)
+    return pageMetricAnimations().filter(
+      animation =>
+        unfinished(animation) &&
+        animation.effect.pseudoElement === null &&
+        inheritsFrom(parent, animation.effect.target)
+    )
   }
 
   const readMetricsAtEnd = (element, pseudo, ends) => {
-    const inherited = ancestorMetricAnimations(element, pseudo)
+    const inherited = ancestorMetricAnimations(element)
     if (!inherited.length && !METRIC_PROPERTIES.some(property => property in ends)) return
     const animations = [...animationsOf(element, pseudo).filter(unfinished), ...inherited]
     const resumeAt = animations.map(animation => animation.currentTime)
@@ -737,7 +741,7 @@ module.exports = function createPaint () {
     const isStill =
       style.animationName === 'none' && STILL_TRANSITION.test(style.transitionDuration)
     const colorAnimationsHere = colorAnimationsOver(element, pseudo)
-    const inheritedMetrics = ancestorMetricAnimations(element, pseudo)
+    const inheritedMetrics = ancestorMetricAnimations(element)
     if (isStill && !colorAnimationsHere.length && !inheritedMetrics.length) return style
     const ends = isStill ? {} : animationEnds(element, pseudo)
     readAtColorEnd(colorAnimationsHere, style, ends)

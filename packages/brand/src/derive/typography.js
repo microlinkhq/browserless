@@ -49,7 +49,10 @@ const isSameFace = (a, b, declared) => {
   const [lowerA, lowerB] = [a.toLowerCase(), b.toLowerCase()]
   return (
     lowerA === lowerB ||
-    (squash(a) === squash(b) && !(declared.has(lowerA) && declared.has(lowerB)))
+    (squash(a) === squash(b) &&
+      !SYSTEM_FAMILIES.has(lowerA) &&
+      !SYSTEM_FAMILIES.has(lowerB) &&
+      !(declared.has(lowerA) && declared.has(lowerB)))
   )
 }
 

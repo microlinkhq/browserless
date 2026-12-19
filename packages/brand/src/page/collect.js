@@ -15,7 +15,7 @@ module.exports = (
     unmasked = [],
     roots = []
   },
-  { createPaint, createClip }
+  { createPaint, createClip, createClipText }
 ) => {
   if (!document.documentElement) return null
 
@@ -208,103 +208,20 @@ module.exports = (
   const WORD_CHARACTER = /[\p{L}\p{N}]/gu
   const MIN_HEADLINE_CHARACTERS = 3
 
-  const isSeeThrough = color => toHex(color) === null
-
-  const MAX_CLIP_IMAGE_PIXELS = 1000000
   const clipImagePaint = new Map()
-
-  const urlsIn = value => {
-    const urls = []
-    let index = 0
-    while ((index = value.indexOf('url(', index)) !== -1) {
-      let cursor = index + 4
-      while (value[cursor] === ' ') cursor++
-      const quote = value[cursor] === '"' || value[cursor] === "'" ? value[cursor++] : ''
-      let url = ''
-      if (quote) {
-        while (cursor < value.length && value[cursor] !== quote) {
-          if (value[cursor] === '\\') cursor++
-          url += value[cursor++] ?? ''
-        }
-      } else {
-        while (cursor < value.length && value[cursor] !== ')') url += value[cursor++]
-        url = url.trim()
-      }
-      if (url) urls.push(url)
-      index = cursor + 1
-    }
-    return urls
-  }
-
   const clipImages = globalThis[`${candidatesKey}:clipImages`] ?? {}
 
   const imagePaints = url => {
     if (clipImagePaint.has(url)) return clipImagePaint.get(url)
-    if (url in clipImages) {
-      clipImagePaint.set(url, clipImages[url])
-      return clipImages[url]
-    }
+    if (url in clipImages) return clipImages[url]
     const image = new window.Image()
     image.src = url
-    let painted = true
-    if (image.complete) {
-      painted = image.naturalWidth > 0 && image.naturalHeight > 0
-      if (painted && image.naturalWidth * image.naturalHeight <= MAX_CLIP_IMAGE_PIXELS) {
-        const canvas = document.createElement('canvas')
-        canvas.width = image.naturalWidth
-        canvas.height = image.naturalHeight
-        const context = canvas.getContext('2d')
-        context.drawImage(image, 0, 0)
-        try {
-          const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data
-          painted = false
-          for (let offset = 3; offset < pixels.length; offset += 4) {
-            if (pixels[offset] !== 0) {
-              painted = true
-              break
-            }
-          }
-        } catch {
-          painted = true
-        }
-      }
-    }
+    const painted = !image.complete || paintsPixels(image)
     clipImagePaint.set(url, painted)
     return painted
   }
 
-  const isSeeThroughImage = image => {
-    if (image.includes('url(')) {
-      const urls = urlsIn(image)
-      return urls.length > 0 && urls.every(url => !imagePaints(url))
-    }
-    return maskColors(image).every(isSeeThrough)
-  }
-
-  const backgroundLayers = value => {
-    const layers = []
-    let depth = 0
-    let start = 0
-    for (let index = 0; index < value.length; index++) {
-      if (value[index] === '(') depth++
-      else if (value[index] === ')') depth--
-      else if (value[index] === ',' && depth === 0) {
-        layers.push(value.slice(start, index).trim())
-        start = index + 1
-      }
-    }
-    return [...layers, value.slice(start).trim()]
-  }
-
-  const paintsClippedLayer = ({ backgroundClip, backgroundImage, backgroundColor }) => {
-    const clips = backgroundClip.split(',').map(clip => clip.trim())
-    const images = backgroundLayers(backgroundImage)
-    const isTextLayer = index => clips[index % clips.length] === 'text'
-    return (
-      (isTextLayer(images.length - 1) && !isSeeThrough(backgroundColor)) ||
-      images.some((image, index) => isTextLayer(index) && !isSeeThroughImage(image))
-    )
-  }
+  const { paintsPixels, paintsClippedLayer } = createClipText({ toHex, maskColors, imagePaints })
 
   const paintsClippedText = element => {
     for (let node = element; node; node = parentOf(node)) {
@@ -322,12 +239,19 @@ module.exports = (
       0
     )
 
-  const headingOf = element => {
+  const closestAcrossRoots = (element, matches) => {
     for (let node = element; node; node = parentOf(node)) {
-      if (HEADING_TAGS.test(node.tagName)) return node
+      if (matches(node)) return node
     }
     return null
   }
+
+  const headingOf = element => closestAcrossRoots(element, node => HEADING_TAGS.test(node.tagName))
+
+  const isInCode = element =>
+    closestAcrossRoots(element, node => node.matches(CODE_SELECTOR)) !== null
+
+  const isInked = (element, textual) => textPaint(textual) !== null || paintsClippedText(element)
 
   const tally = () => new Map()
   const add = (map, key, weight = 1) => {
@@ -619,7 +543,7 @@ module.exports = (
     node.parentElement?.namespaceURI === 'http://www.w3.org/2000/svg' ||
     hasNoBox(node) ||
     isClippedAway(node) ||
-    settledStyle(node).contentVisibility === 'hidden'
+    settledStyle(node.parentElement ?? parentOf(node)).contentVisibility === 'hidden'
 
   function * walk (root) {
     const clippers = []
@@ -865,8 +789,9 @@ module.exports = (
   const readBoxlessText = element => {
     if (!isBoxless(window.getComputedStyle(element)) || !ownTextNodes(element).length) return
     const textual = textStyleOf(element, settledStyle(element))
-    if (textPaint(textual) === null && !paintsClippedText(element)) return
-    if (!readHeadingText(element, textual) || textReadAlready.has(element)) return
+    if (!wordCharacters(element) || !paintsOwnWords(element, textual)) return
+    readHeadingText(element, textual)
+    if (textReadAlready.has(element)) return
     add(families, capFamily(textual.fontFamily), paintedTextLength(element))
     textReadFirst.push(element)
   }
@@ -888,7 +813,9 @@ module.exports = (
     (!isRevealedScope && parseFloat(style.opacity) < MIN_OPACITY)
 
   const showsThroughHidden = (element, ancestor) => {
+    if (window.getComputedStyle(ancestor).visibility !== 'visible') return true
     const { style } = ancestor
+    const hadStyle = ancestor.hasAttribute('style')
     const previous = style.getPropertyValue('visibility')
     const priority = style.getPropertyPriority('visibility')
     style.setProperty('visibility', 'hidden', 'important')
@@ -897,6 +824,7 @@ module.exports = (
     } finally {
       if (previous) style.setProperty('visibility', previous, priority)
       else style.removeProperty('visibility')
+      if (!hadStyle && ancestor.getAttribute('style') === '') ancestor.removeAttribute('style')
     }
   }
 
@@ -959,12 +887,7 @@ module.exports = (
       if (!isTextShown(node)) continue
       const parent = flatParentOf(node)
       if (paintHiddenAtEnd(parent)) continue
-      if (
-        textPaint(textStyleOf(parent, settledStyle(parent))) === null &&
-        !paintsClippedText(parent)
-      ) {
-        continue
-      }
+      if (!isInked(parent, textStyleOf(parent, settledStyle(parent)))) continue
       range.selectNodeContents(node)
       if (range.getClientRects().length && !isForScreenReaders(parent, heading)) {
         return true
@@ -973,29 +896,33 @@ module.exports = (
     return false
   }
 
+  const isTagFree = heading => (headingElements[heading.tagName] ?? heading) === heading
+
   const readHeadingBox = (element, textual) => {
-    if (element.textContent.trim() && hasShownHeadingText(element) && claimsTag(element)) {
+    if (!isTagFree(element) || !element.textContent.trim()) return
+    if (hasShownHeadingText(element) && claimsTag(element)) {
       boxHeadings[element.tagName] = textStyle(element, textual)
     }
   }
 
+  const paintsOwnWords = (element, textual) =>
+    textual.visibility === 'visible' &&
+    isInked(element, textual) &&
+    paintsHeadingText(element, hasPaintedOwnText, true)
+
   const readHeadingText = (element, textual) => {
     const words = wordCharacters(element)
-    if (
-      !words ||
-      textual.visibility !== 'visible' ||
-      !paintsHeadingText(element, hasPaintedOwnText, true)
-    ) {
-      return false
-    }
+    if (!words) return
     const size = px(textual.fontSize)
     const heading = headingOf(element)
-    if (heading && claimsTag(heading) && !(textHeadings[heading.tagName]?.size >= size)) {
+    const growsHeading = heading !== null && !(textHeadings[heading.tagName]?.size >= size)
+    const growsHeadline =
+      words >= MIN_HEADLINE_CHARACTERS && !(headline?.size >= size) && !isInCode(element)
+    if (!(growsHeading || growsHeadline) || !paintsOwnWords(element, textual)) return
+    if (growsHeading && claimsTag(heading)) {
       textHeadings[heading.tagName] = textStyle(element, textual)
     }
-    const isLargest = words >= MIN_HEADLINE_CHARACTERS && !(headline?.size >= size)
-    if (isLargest && !element.closest(CODE_SELECTOR)) headline = textStyle(element, textual)
-    return true
+    if (growsHeadline) headline = textStyle(element, textual)
   }
 
   const animationsAbove = root => {
@@ -1124,11 +1051,11 @@ module.exports = (
 
     const textual = textStyleOf(element, style)
     const glyphs = textPaint(textual)
-    const inked = readable && (glyphs !== null || paintsClippedText(element))
+    const inked = readable && style.contentVisibility !== 'hidden' && isInked(element, textual)
     const characters = inked ? paintedTextLength(element) : 0
     if (characters > 0 && !textReadAlready.has(element)) {
       const heading = /^H[1-6]$/.test(tag)
-      const linked = element.closest('a') !== null
+      const linked = closestAcrossRoots(element, node => node.matches('a')) !== null
       add(linked ? linkTexts : texts, glyphs, characters * (heading ? 4 : 1))
       add(families, capFamily(textual.fontFamily), characters)
       if (!heading && !element.closest(CODE_SELECTOR)) {

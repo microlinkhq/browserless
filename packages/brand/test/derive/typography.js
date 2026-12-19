@@ -632,3 +632,17 @@ test('a style subtracts its own linked text however many larger linked styles th
   )
   t.is(scale.body.size, 16)
 })
+
+test('a face named after the system font does not become part of system-ui', t => {
+  const { fonts } = deriveTypography(
+    raw({
+      textStyles: [[style({ family: 'system-ui, SystemUI, sans-serif' }), 900]],
+      families: [['system-ui, SystemUI, sans-serif', 900]],
+      fonts: [
+        { family: 'SystemUI', weight: '700', style: 'normal', unicodeRange: '', loaded: true }
+      ]
+    })
+  )
+  t.deepEqual(fonts[0].fallbacks, ['SystemUI', 'sans-serif'])
+  t.deepEqual(fonts[0].weights, [400])
+})
