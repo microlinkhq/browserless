@@ -80,7 +80,7 @@ module.exports =
       // A second copy means an extendPage method mentioned it; inline the user
       // code and take a full build so that call still runs.
       const copies = source.split(SLOT).length - 1
-      const fullBuild = copies > 1 || template.needsFullBuild(code, vmOpts?.esbuild)
+      const fullBuild = template.needsFullBuild(code, vmOpts?.esbuild)
       const markedFull = source.includes('if (!true || typeof require')
       const program =
       copies > 1

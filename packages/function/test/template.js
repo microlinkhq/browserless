@@ -212,6 +212,101 @@ test('stub-page template passes url to the user function', async t => {
   )
 })
 
+const runStub = (code, extendPage) => {
+  const source = template(code, { usesPage: true, needsBrowser: false, extendPage })
+  return new Function(`return (${source})`)()('https://example.com', undefined, {})
+}
+
+test('a getter on an object the page returns stays readable', async t => {
+  t.deepEqual(
+    await runStub(
+      'async ({ page }) => { const box = await page.box(); Error.stackTraceLimit = 0; return { accessibility: box.accessibility, limit: box.snap() } }',
+      {
+        box () {
+          return Object.create({
+            get accessibility () {
+              return 7
+            },
+            snap () {
+              return Error.stackTraceLimit
+            }
+          })
+        }
+      }
+    ),
+    { accessibility: 7, limit: 10 }
+  )
+})
+
+test('a string the page returns leaves String.prototype in place', async t => {
+  t.true(
+    await runStub(
+      'async ({ page }) => { const before = String.prototype.slice; await page.label(); return String.prototype.slice === before }',
+      { label: () => 'hello' }
+    )
+  )
+})
+
+test('a frozen method does not stop the next method on that prototype from being wrapped', async t => {
+  t.is(
+    await runStub(
+      'async ({ page }) => { Error.stackTraceLimit = 0; return (await page.box()).later() }',
+      {
+        box () {
+          const proto = {}
+          Object.defineProperty(proto, 'frozen', {
+            value () {
+              return 3
+            },
+            writable: false,
+            configurable: false
+          })
+          proto.later = function later () {
+            return Error.stackTraceLimit
+          }
+          return Object.create(proto)
+        }
+      }
+    ),
+    10
+  )
+})
+
+test('a constructor that requires new still constructs after the page returns the object', async t => {
+  t.true(
+    (
+      await runStub('async ({ page }) => new (await page.box()).constructor()', {
+        box () {
+          return Object.create({
+            constructor: function Box () {
+              if (!new.target) throw new Error('need new')
+              this.ok = true
+            }
+          })
+        }
+      })
+    ).ok
+  )
+})
+
+test('a synchronous throw from a wrapped method restores the stack limit', async t => {
+  t.is(
+    await runStub(
+      'async ({ page }) => { const box = await page.box(); Error.stackTraceLimit = 0; try { box.boom() } catch (error) {} return Error.stackTraceLimit }',
+      {
+        box () {
+          return Object.create({
+            boom () {
+              throw new Error('sync boom')
+            }
+          })
+        }
+      }
+    ),
+    0
+  )
+})
+
 test('stub-page target url wins over opts.url', async t => {
   const code = '({ page, url }) => url'
   const source = template(code, {

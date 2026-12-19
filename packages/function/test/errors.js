@@ -378,6 +378,16 @@ test('an error whose stack is not a string is not treated as a function throw', 
   )
 })
 
+test('a NonError is a function throw even when its stack names another frame', t => {
+  t.true(
+    isThrownByFunction({
+      name: 'NonError',
+      message: 'Non-error value: Session closed',
+      stack: 'NonError: Non-error value: Session closed\n    at host (host.js:1:1)'
+    })
+  )
+})
+
 test('a lost page Puppeteer raised and the function rethrew is still classified', async t => {
   const error = await t.throwsAsync(
     browserlessFunction(
