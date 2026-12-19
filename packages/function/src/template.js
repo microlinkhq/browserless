@@ -361,10 +361,8 @@ const KEEP_PAGE_STACKS = `
         }
         const leaveStack = () => {
           stackState.depth--
-          if (stackState.depth === 0) {
-            const current = Error.stackTraceLimit
-            if (current !== stackState.raised) Error.stackTraceLimit = current
-            else Error.stackTraceLimit = stackState.wrote ? stackState.wanted : stackState.saved
+          if (stackState.depth === 0 && Error.stackTraceLimit === stackState.raised) {
+            Error.stackTraceLimit = stackState.wrote ? stackState.wanted : stackState.saved
           }
         }
         const wrappedProtos = new WeakSet()
