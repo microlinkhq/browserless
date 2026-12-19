@@ -718,7 +718,11 @@ const createPrepare = goto => {
 
     if (codeScheme && response) {
       tasks.push({
-        fn: () => waitForPrism(page, response, { ...opts, stylesheetTimeout: timeout / 2 }),
+        fn: () =>
+          waitForPrism(page, response, {
+            ...opts,
+            stylesheetTimeout: (timeout || goto.timeouts.postNavigationStep()) / 2
+          }),
         debug: 'beforeScreenshot:waitForPrism'
       })
     }

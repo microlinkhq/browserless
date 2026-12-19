@@ -78,7 +78,8 @@ const content = (payload, contentType) =>
 
 const grammarName = contentType => (contentType === 'json' ? 'js' : 'text')
 
-const HIGHLIGHT_CHUNK_LINES = 2000
+const HIGHLIGHT_YIELD_EVERY_LINES = 2000
+const HIGHLIGHT_MAX_LINE_LENGTH = 1000
 
 let prism
 
@@ -88,16 +89,19 @@ const loadPrism = () => {
   return sandbox.module.exports
 }
 
+const highlightLine = (line, grammar) =>
+  line.length > HIGHLIGHT_MAX_LINE_LENGTH
+    ? escapeHtml(line)
+    : prism.highlight(line, prism.languages[grammar], grammar)
+
 const highlight = async (code, grammar) => {
   prism = prism || loadPrism()
   const lines = code.split('\n')
-  const chunks = []
-  for (let start = 0; start < lines.length; start += HIGHLIGHT_CHUNK_LINES) {
-    if (start > 0) await yieldToEventLoop()
-    const chunk = lines.slice(start, start + HIGHLIGHT_CHUNK_LINES).join('\n')
-    chunks.push(prism.highlight(chunk, prism.languages[grammar], grammar))
+  for (let index = 0; index < lines.length; index++) {
+    if (index > 0 && index % HIGHLIGHT_YIELD_EVERY_LINES === 0) await yieldToEventLoop()
+    lines[index] = highlightLine(lines[index], grammar)
   }
-  return chunks.join('\n')
+  return lines.join('\n')
 }
 
 const escapeHtml = str =>

@@ -577,7 +577,7 @@ test('a document that is still parsing is replaced, not appended to', async t =>
   t.is(text.trim(), 'complete response')
 })
 
-test('chunked highlighting matches highlighting the whole payload', async t => {
+test('line by line highlighting matches highlighting the whole payload', async t => {
   const sandbox = { module: { exports: {} } }
   vm.runInNewContext(readFileSync(require.resolve('../src/pretty/prism'), 'utf8'), sandbox)
   const { highlight, languages } = sandbox.module.exports
@@ -597,4 +597,28 @@ test('chunked highlighting matches highlighting the whole payload', async t => {
 
   t.true(plain.split('\n').length > 2000)
   t.is(code, highlight(plain, languages.js, 'js'))
+})
+
+test('a very long line is escaped without being tokenized', async t => {
+  const key = '`${<'.repeat(16000)
+  const started = Date.now()
+
+  const code = codeOf(await getHtml({ [key]: 1 }, { contentType: 'json', theme: '' }))
+
+  t.true(Date.now() - started < 1000)
+  t.true(code.includes('`${&lt;'.repeat(16000)))
+})
+
+test('a screenshot without a timeout still waits for the theme stylesheet', async t => {
+  const url = await servePrettyResponse(t, { body: '{}', contentType: 'application/json' })
+  const themeUrl = await serveHttpTheme(t, { delayMs: HTTP_THEME_DELAY_MS })
+  const browserless = await getBrowserContext(t)
+
+  const image = await browserless.withPage(
+    (page, goto) => async () =>
+      createScreenshot({ goto })(page)(url, { codeScheme: themeUrl, timeout: 0 })
+  )()
+
+  const { data } = await sharp(image).raw().toBuffer({ resolveWithObject: true })
+  t.deepEqual([...data.subarray(0, 3)], [1, 2, 3])
 })
