@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [17.1.10](https://github.com/microlinkhq/browserless/compare/v17.1.9...v17.1.10) (2026-12-19)
+
+### Bug Fixes
+
+* **lighthouse:** run one Lighthouse at a time per process ([#1173](https://github.com/microlinkhq/browserless/issues/1173)) ([80d74c6](https://github.com/microlinkhq/browserless/commit/80d74c6b11611cf96bad5da4e1c8000164ebcd01))
+
 ## [17.1.9](https://github.com/microlinkhq/browserless/compare/v17.1.8...v17.1.9) (2026-12-18)
 
 ### Bug Fixes
