@@ -794,3 +794,80 @@ test('a heading label after 500 unshown text nodes is not read', async t => {
   )
   t.is(scale.h1, null)
 })
+
+test('a heading whose font size animation ends larger is read at that size', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      '<h1 style="font:16px Display;animation:grow 600s forwards">Acme Corporation</h1>',
+      '@keyframes grow{from{font-size:16px}to{font-size:48px}}'
+    )
+  )
+  t.is(scale.h1?.size, 48)
+})
+
+test('a heading whose font family animation ends on the shown face is read as that face', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      '<h1 style="font:48px StartFace;animation:face 600s forwards">Acme Corporation</h1>',
+      '@keyframes face{from{font-family:StartFace}to{font-family:Display}}'
+    )
+  )
+  t.is(scale.h1?.font, 'Display')
+})
+
+test('a heading whose font weight animation ends bold is read as bold', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      '<h1 style="font:48px Display;font-weight:400;animation:weight 600s forwards">Acme Corporation</h1>',
+      '@keyframes weight{from{font-weight:400}to{font-weight:700}}'
+    )
+  )
+  t.is(scale.h1?.weight, 700)
+})
+
+test('a heading whose line height animation ends taller is read at that line height', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      '<h1 style="font:48px/48px Display;animation:lead 600s forwards">Acme Corporation</h1>',
+      '@keyframes lead{from{line-height:48px}to{line-height:72px}}'
+    )
+  )
+  t.is(scale.h1?.lineHeight, 72)
+})
+
+test('a heading whose letter spacing animation ends wider is read at that spacing', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      '<h1 style="font:48px Display;letter-spacing:0;animation:track 600s forwards">Acme Corporation</h1>',
+      '@keyframes track{from{letter-spacing:0}to{letter-spacing:4px}}'
+    )
+  )
+  t.is(scale.h1?.letterSpacing, 4)
+})
+
+test('a heading whose text fill animation ends opaque is read', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      '<h1 style="font:48px Display;-webkit-text-fill-color:transparent;animation:ink 600s forwards">Acme Corporation</h1>',
+      '@keyframes ink{from{-webkit-text-fill-color:transparent}to{-webkit-text-fill-color:#111}}'
+    )
+  )
+  t.is(scale.h1?.size, 48)
+})
+
+test('a heading whose text fill animation ends transparent is not a heading', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      '<h1 style="font:48px Display;-webkit-text-fill-color:#111;animation:ink 600s forwards">Acme Corporation</h1>',
+      '@keyframes ink{from{-webkit-text-fill-color:#111}to{-webkit-text-fill-color:transparent}}'
+    )
+  )
+  t.is(scale.h1, null)
+})
