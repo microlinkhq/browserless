@@ -363,41 +363,59 @@ const REMEMBER_BUILTINS = `
           const rememberProto = proto => {
             while (proto && !builtinProtos.has(proto)) {
               builtinProtos.add(proto)
+              builtinValues.add(proto)
               proto = Object.getPrototypeOf(proto)
             }
           }
-          const rememberValue = (value, depth) => {
-            if (depth > 2 || !value || (typeof value !== 'object' && typeof value !== 'function')) return
+          const rememberValue = value => {
+            if (!value || (typeof value !== 'object' && typeof value !== 'function')) return
             if (seenGlobals.has(value)) return
             seenGlobals.add(value)
             builtinValues.add(value)
             if (typeof value === 'function') {
               try {
-                if (value.prototype) rememberProto(value.prototype)
+                if (value.prototype) {
+                  rememberProto(value.prototype)
+                  rememberValue(value.prototype)
+                }
               } catch {}
+            } else {
+              try {
+                rememberProto(Object.getPrototypeOf(value))
+              } catch {}
+            }
+            rememberKeys(value)
+          }
+          const rememberKeys = value => {
+            let keys
+            try {
+              keys = Reflect.ownKeys(value)
+            } catch {
               return
             }
-            rememberProto(Object.getPrototypeOf(value))
-            if (depth === 2) return
-            const proto = Object.getPrototypeOf(value)
-            if (depth > 0 && proto !== Object.prototype && proto !== null) return
-            rememberKeys(value, depth)
-          }
-          const rememberKeys = (value, depth) => {
-            for (const key of Reflect.ownKeys(value)) {
-              const desc = Object.getOwnPropertyDescriptor(value, key)
+            for (const key of keys) {
+              let desc
+              try {
+                desc = Object.getOwnPropertyDescriptor(value, key)
+              } catch {
+                continue
+              }
               if (!desc) continue
               if (desc.get) {
                 try {
-                  rememberValue(desc.get.call(value), depth + 1)
+                  const next = desc.get.call(value)
+                  if (next && typeof next.then === 'function') next.then(() => {}, () => {})
+                  rememberValue(next)
                 } catch {}
                 continue
               }
-              if ('value' in desc) rememberValue(desc.value, depth + 1)
+              if ('value' in desc) rememberValue(desc.value)
             }
           }
-          rememberValue(globalThis, 0)
-          rememberKeys(globalThis, 0)
+          builtinValues.add(Object.prototype)
+          builtinValues.add(Function.prototype)
+          rememberValue(globalThis)
+          rememberKeys(globalThis)
           return { protos: builtinProtos, values: builtinValues }
         }`
 
@@ -536,7 +554,7 @@ const KEEP_PAGE_STACKS = `
         const wrapPrototype = value => {
           if (!value || (typeof value !== 'object' && typeof value !== 'function')) return
           let proto = Object.getPrototypeOf(value)
-          while (proto && !builtinProtos.has(proto)) {
+          while (proto && !builtinProtos.has(proto) && !builtinValues.has(proto)) {
             if (!wrappedProtos.has(proto)) {
               wrappedProtos.add(proto)
               for (const key of Reflect.ownKeys(proto)) {
@@ -572,7 +590,7 @@ const KEEP_PAGE_STACKS = `
         const wrappedValues = new WeakSet()
         const wrapValue = value => {
           if (!value || (typeof value !== 'object' && typeof value !== 'function')) return
-          if (builtinValues.has(value)) return
+          if (builtinValues.has(value) || builtinProtos.has(value)) return
           if (wrappedValues.has(value)) return
           wrappedValues.add(value)
           if (Array.isArray(value)) {

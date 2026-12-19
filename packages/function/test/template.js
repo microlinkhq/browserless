@@ -314,43 +314,68 @@ test('a builtin the page returns leaves that builtin prototype in place', async 
         const collect = () => {
           const found = []
           const seen = new Set()
-          const visit = (value, depth) => {
-            if (depth > 2 || !value || (typeof value !== 'object' && typeof value !== 'function') || seen.has(value)) return
+          const visit = value => {
+            if (!value || (typeof value !== 'object' && typeof value !== 'function') || seen.has(value)) return
             seen.add(value)
             found.push(value)
             if (typeof value === 'function') {
               try {
-                const Constructor = value
-                const made = new Constructor()
-                if (made && typeof made.then === 'function') made.then(() => {}, () => {})
-                else if (made) found.push(made)
+                if (value.prototype) visit(value.prototype)
               } catch {}
+            }
+            let keys
+            try {
+              keys = Reflect.ownKeys(value)
+            } catch {
               return
             }
-            if (depth === 2) return
-            const proto = Object.getPrototypeOf(value)
-            if (depth > 0 && proto !== Object.prototype && proto !== null) return
-            for (const key of Reflect.ownKeys(value)) {
-              const desc = Object.getOwnPropertyDescriptor(value, key)
+            for (const key of keys) {
+              let desc
+              try {
+                desc = Object.getOwnPropertyDescriptor(value, key)
+              } catch {
+                continue
+              }
               if (!desc) continue
               if (desc.get) {
                 try {
-                  visit(desc.get.call(value), depth + 1)
+                  const next = desc.get.call(value)
+                  if (next && typeof next.then === 'function') next.then(() => {}, () => {})
+                  visit(next)
                 } catch {}
                 continue
               }
-              if ('value' in desc) visit(desc.value, depth + 1)
+              if ('value' in desc) visit(desc.value)
             }
           }
-          visit(globalThis, 0)
+          visit(globalThis)
           return found
         }
         const before = []
         const save = holder => {
           let proto = holder
           while (proto && !before.some(entry => entry[0] === proto)) {
-            before.push([proto, Reflect.ownKeys(proto).map(key => [key, Object.getOwnPropertyDescriptor(proto, key)])])
-            proto = Object.getPrototypeOf(proto)
+            let keys = []
+            try {
+              keys = Reflect.ownKeys(proto)
+            } catch {
+              keys = []
+            }
+            before.push([
+              proto,
+              keys.map(key => {
+                try {
+                  return [key, Object.getOwnPropertyDescriptor(proto, key)]
+                } catch {
+                  return [key, undefined]
+                }
+              })
+            ])
+            try {
+              proto = Object.getPrototypeOf(proto)
+            } catch {
+              proto = null
+            }
           }
         }
         for (const sample of collect()) save(sample)
@@ -358,7 +383,13 @@ test('a builtin the page returns leaves that builtin prototype in place', async 
         const changed = []
         for (const [proto, entries] of before) {
           for (const [key, desc] of entries) {
-            const now = Object.getOwnPropertyDescriptor(proto, key)
+            if (!desc) continue
+            let now
+            try {
+              now = Object.getOwnPropertyDescriptor(proto, key)
+            } catch {
+              now = undefined
+            }
             if (!now || (typeof desc.value === 'function' && now.value !== desc.value) || now.get !== desc.get || now.set !== desc.set) {
               changed.push(typeof key === 'string' ? key : 'symbol')
             }
@@ -370,9 +401,8 @@ test('a builtin the page returns leaves that builtin prototype in place', async 
       samples () {
         const found = []
         const seen = new Set()
-        const visit = (value, depth) => {
+        const visit = value => {
           if (
-            depth > 2 ||
             !value ||
             (typeof value !== 'object' && typeof value !== 'function') ||
             seen.has(value)
@@ -383,33 +413,40 @@ test('a builtin the page returns leaves that builtin prototype in place', async 
           found.push(value)
           if (typeof value === 'function') {
             try {
-              const Constructor = value
-              const made = new Constructor()
-              if (made && typeof made.then === 'function') {
-                made.then(
-                  () => {},
-                  () => {}
-                )
-              } else if (made) found.push(made)
+              if (value.prototype) visit(value.prototype)
             } catch {}
+          }
+          let keys
+          try {
+            keys = Reflect.ownKeys(value)
+          } catch {
             return
           }
-          if (depth === 2) return
-          const proto = Object.getPrototypeOf(value)
-          if (depth > 0 && proto !== Object.prototype && proto !== null) return
-          for (const key of Reflect.ownKeys(value)) {
-            const desc = Object.getOwnPropertyDescriptor(value, key)
+          for (const key of keys) {
+            let desc
+            try {
+              desc = Object.getOwnPropertyDescriptor(value, key)
+            } catch {
+              continue
+            }
             if (!desc) continue
             if (desc.get) {
               try {
-                visit(desc.get.call(value), depth + 1)
+                const next = desc.get.call(value)
+                if (next && typeof next.then === 'function') {
+                  next.then(
+                    () => {},
+                    () => {}
+                  )
+                }
+                visit(next)
               } catch {}
               continue
             }
-            if ('value' in desc) visit(desc.value, depth + 1)
+            if ('value' in desc) visit(desc.value)
           }
         }
-        visit(globalThis, 0)
+        visit(globalThis)
         return found
       }
     }
