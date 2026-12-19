@@ -564,6 +564,151 @@ test('a frozen own method does not stop the next own method from being wrapped',
   )
 })
 
+test('an own method on an array the page returns raises the stack limit', async t => {
+  t.is(
+    await runStub(
+      'async ({ page }) => { Error.stackTraceLimit = 0; return (await page.box()).mark() }',
+      {
+        box () {
+          const value = []
+          value.mark = function mark () {
+            return Error.stackTraceLimit
+          }
+          return value
+        }
+      }
+    ),
+    10
+  )
+})
+
+test('a function item on an array the page returns stays that function', async t => {
+  t.deepEqual(
+    await runStub(
+      'async ({ page }) => { const fn = (await page.box())[0]; return { tag: fn.tag, value: fn() } }',
+      {
+        box () {
+          const kept = function kept () {
+            return 4
+          }
+          kept.tag = 1
+          return [kept]
+        }
+      }
+    ),
+    { tag: 1, value: 4 }
+  )
+})
+
+test('a method on a function prototype the page returns raises the stack limit', async t => {
+  t.is(
+    await runStub(
+      'async ({ page }) => { Error.stackTraceLimit = 0; return (await page.box()).mark() }',
+      {
+        box () {
+          const fn = function later () {}
+          Object.setPrototypeOf(fn, {
+            mark () {
+              return Error.stackTraceLimit
+            }
+          })
+          return fn
+        }
+      }
+    ),
+    10
+  )
+})
+
+test('an own method on a thenable the page returns raises the stack limit', async t => {
+  t.is(
+    await runStub(
+      'async ({ page }) => { const pending = (await page.box()).later(); Error.stackTraceLimit = 0; return pending.mark() }',
+      {
+        box () {
+          return {
+            later () {
+              return {
+                then (resolve) {
+                  resolve(1)
+                },
+                mark () {
+                  return Error.stackTraceLimit
+                }
+              }
+            }
+          }
+        }
+      }
+    ),
+    10
+  )
+})
+
+test('a getter that returns a function raises the stack limit when that function runs', async t => {
+  t.is(
+    await runStub(
+      'async ({ page }) => { Error.stackTraceLimit = 0; return (await page.box()).mark() }',
+      {
+        box () {
+          return {
+            get mark () {
+              return function mark () {
+                return Error.stackTraceLimit
+              }
+            }
+          }
+        }
+      }
+    ),
+    10
+  )
+})
+
+test('a prototype getter that returns a function raises the stack limit when that function runs', async t => {
+  t.is(
+    await runStub(
+      'async ({ page }) => { Error.stackTraceLimit = 0; return (await page.box()).mark() }',
+      {
+        box () {
+          return Object.create({
+            get mark () {
+              return function mark () {
+                return Error.stackTraceLimit
+              }
+            }
+          })
+        }
+      }
+    ),
+    10
+  )
+})
+
+test('a frozen getter does not stop the next own method from being wrapped', async t => {
+  t.is(
+    await runStub(
+      'async ({ page }) => { Error.stackTraceLimit = 0; const box = await page.box(); return box.later() }',
+      {
+        box () {
+          const value = {}
+          Object.defineProperty(value, 'frozen', {
+            get () {
+              return 1
+            },
+            configurable: false
+          })
+          value.later = function later () {
+            return Error.stackTraceLimit
+          }
+          return value
+        }
+      }
+    ),
+    10
+  )
+})
+
 test('an own method on a function the page returns raises the stack limit', async t => {
   t.is(
     await runStub(

@@ -376,7 +376,9 @@ const KEEP_PAGE_STACKS = `
           }
         }
         const wrappedProtos = new WeakSet()
-        const wrapCall = (original, receiver) => function (...args) {
+        const wrappedCalls = new WeakSet()
+        const wrapCall = (original, receiver) => {
+          const wrapped = function (...args) {
           enterStack()
           let result
           try {
@@ -438,7 +440,9 @@ const KEEP_PAGE_STACKS = `
                 }
                 if (prop === 'catch' || prop === 'finally') {
                   const current = Reflect.get(target, prop, receiver)
-                  if (typeof current === 'function') return wrapCall(current, target)
+                  if (typeof current === 'function') {
+                    return wrappedCalls.has(current) ? current : wrapCall(current, target)
+                  }
                   if (current !== undefined) return current
                   if (prop === 'catch') {
                     return function (onRejected) {
@@ -449,23 +453,50 @@ const KEEP_PAGE_STACKS = `
                     return start().finally(onFinally)
                   }
                 }
-                return Reflect.get(target, prop, receiver)
+                const current = Reflect.get(target, prop, receiver)
+                if (typeof current === 'function') {
+                  return wrappedCalls.has(current) ? current : wrapCall(current, target)
+                }
+                wrapValue(current)
+                return current
               }
             })
           }
           leaveStack()
           wrapValue(result)
           return result
+          }
+          wrappedCalls.add(wrapped)
+          return wrapped
+        }
+        const wrapGetter = (host, key, desc) => {
+          if (!desc.configurable || typeof desc.get !== 'function') return
+          const original = desc.get
+          Object.defineProperty(host, key, {
+            ...desc,
+            get () {
+              const member = original.call(this)
+              if (typeof member === 'function') {
+                return wrappedCalls.has(member) ? member : wrapCall(member, this)
+              }
+              wrapValue(member)
+              return member
+            }
+          })
         }
         const wrapPrototype = value => {
-          if (!value || typeof value !== 'object') return
+          if (!value || (typeof value !== 'object' && typeof value !== 'function')) return
           let proto = Object.getPrototypeOf(value)
-          while (proto && proto !== Object.prototype) {
+          while (proto && proto !== Object.prototype && proto !== Function.prototype) {
             if (!wrappedProtos.has(proto)) {
               wrappedProtos.add(proto)
               for (const key of Reflect.ownKeys(proto)) {
                 if (key === 'constructor') continue
                 const desc = Object.getOwnPropertyDescriptor(proto, key)
+                if (desc?.get) {
+                  wrapGetter(proto, key, desc)
+                  continue
+                }
                 if (!desc || typeof desc.value !== 'function') continue
                 if (!desc.writable && !desc.configurable) continue
                 Object.defineProperty(proto, key, { ...desc, value: wrapCall(desc.value) })
@@ -478,17 +509,24 @@ const KEEP_PAGE_STACKS = `
           if (!value || (typeof value !== 'object' && typeof value !== 'function')) return
           for (const key of Reflect.ownKeys(value)) {
             if (key === 'constructor') continue
+            if (Array.isArray(value) && typeof key === 'string' && /^(0|[1-9][0-9]*)$/.test(key)) continue
             const desc = Object.getOwnPropertyDescriptor(value, key)
+            if (desc?.get) {
+              wrapGetter(value, key, desc)
+              continue
+            }
             if (!desc || typeof desc.value !== 'function') continue
             if (!desc.writable && !desc.configurable) continue
             Object.defineProperty(value, key, { ...desc, value: wrapCall(desc.value) })
           }
         }
-        const seenArrays = new WeakSet()
+        const wrappedValues = new WeakSet()
         const wrapValue = value => {
+          if (!value || (typeof value !== 'object' && typeof value !== 'function')) return
+          if (wrappedValues.has(value)) return
+          wrappedValues.add(value)
           if (Array.isArray(value)) {
-            if (seenArrays.has(value)) return
-            seenArrays.add(value)
+            wrapOwn(value)
             for (const item of value) wrapValue(item)
             return
           }
