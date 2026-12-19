@@ -351,15 +351,20 @@ const KEEP_PAGE_STACKS = `
           if (stackState.depth === 0) {
             stackState.saved = Error.stackTraceLimit
             stackState.raised = stackState.saved < 10 ? 10 : stackState.saved
-            Error.stackTraceLimit = stackState.raised
+            stackState.wrote = false
+          } else if (Error.stackTraceLimit !== stackState.raised) {
+            stackState.wanted = Error.stackTraceLimit
+            stackState.wrote = true
           }
+          if (Error.stackTraceLimit < stackState.raised) Error.stackTraceLimit = stackState.raised
           stackState.depth++
         }
         const leaveStack = () => {
           stackState.depth--
           if (stackState.depth === 0) {
             const current = Error.stackTraceLimit
-            Error.stackTraceLimit = current === stackState.raised ? stackState.saved : current
+            if (current !== stackState.raised) Error.stackTraceLimit = current
+            else Error.stackTraceLimit = stackState.wrote ? stackState.wanted : stackState.saved
           }
         }
         const wrappedProtos = new WeakSet()

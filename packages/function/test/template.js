@@ -374,6 +374,19 @@ test('a stack limit set while a page call is pending is kept', async t => {
   )
 })
 
+test('a later page call raises the stack limit again after it was cleared', async t => {
+  t.deepEqual(
+    await runStub(
+      'async ({ page }) => { const pending = page.slow(); Error.stackTraceLimit = 0; const during = await page.limit(); await pending; return { during, after: Error.stackTraceLimit } }',
+      {
+        slow: () => new Promise(resolve => setTimeout(resolve, 20)),
+        limit: () => Error.stackTraceLimit
+      }
+    ),
+    { during: 10, after: 0 }
+  )
+})
+
 test('a returned object whose then is not a function stays an object', async t => {
   t.deepEqual(
     await runStub(
