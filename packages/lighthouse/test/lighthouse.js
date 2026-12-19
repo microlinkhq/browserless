@@ -29,7 +29,7 @@ test('isPerfMarkError ignores unrelated errors', t => {
   t.false(isPerfMarkError({}))
 })
 
-const runWithLighthouseError = message => {
+const withScriptedLighthouse = script => {
   const lighthousePath = require.resolve('lighthouse/core/index.cjs')
   const runnerPath = require.resolve('../src/lighthouse')
   const original = require.cache[lighthousePath]
@@ -37,19 +37,20 @@ const runWithLighthouseError = message => {
     id: lighthousePath,
     filename: lighthousePath,
     loaded: true,
-    exports: async () => {
-      throw new Error(message)
-    }
+    exports: script
   }
   delete require.cache[runnerPath]
-  try {
-    return require('../src/lighthouse')({ config: { settings: {} }, page: openPage() })
-  } finally {
-    delete require.cache[runnerPath]
-    if (original) require.cache[lighthousePath] = original
-    else delete require.cache[lighthousePath]
-  }
+  const run = require('../src/lighthouse')
+  delete require.cache[runnerPath]
+  if (original) require.cache[lighthousePath] = original
+  else delete require.cache[lighthousePath]
+  return (url, page = openPage()) => run({ url, config: { settings: { output: 'json' } }, page })
 }
+
+const runWithLighthouseError = message =>
+  withScriptedLighthouse(async () => {
+    throw new Error(message)
+  })('url')
 
 test('a perf-mark failure is retried by withPage', async t => {
   const error = await t.throwsAsync(runWithLighthouseError('no known mark: lh:runner:gather'))
@@ -72,31 +73,11 @@ const withHostNamespaces = (t, namespaces) => {
   t.teardown(() => debug.enable(hostNamespaces))
 }
 
-const runAtLevel = level => {
-  const lighthousePath = require.resolve('lighthouse/core/index.cjs')
-  const runnerPath = require.resolve('../src/lighthouse')
-  const original = require.cache[lighthousePath]
-  require.cache[lighthousePath] = {
-    id: lighthousePath,
-    filename: lighthousePath,
-    loaded: true,
-    exports: async () => {
-      Log.setLevel(level)
-      return { lhr: {} }
-    }
-  }
-  delete require.cache[runnerPath]
-  try {
-    return require('../src/lighthouse')({
-      config: { settings: { output: 'json' } },
-      page: openPage()
-    })
-  } finally {
-    delete require.cache[runnerPath]
-    if (original) require.cache[lighthousePath] = original
-    else delete require.cache[lighthousePath]
-  }
-}
+const runAtLevel = level =>
+  withScriptedLighthouse(async () => {
+    Log.setLevel(level)
+    return { lhr: {} }
+  })('url')
 
 test('a run at any level keeps the host debug namespaces', async t => {
   withHostNamespaces(t, 'host,other:*')
@@ -153,24 +134,6 @@ test('a host without namespaces gets only the lighthouse ones', async t => {
   t.false(debug('host').enabled)
 })
 
-const withScriptedLighthouse = (t, script) => {
-  const lighthousePath = require.resolve('lighthouse/core/index.cjs')
-  const runnerPath = require.resolve('../src/lighthouse')
-  const original = require.cache[lighthousePath]
-  require.cache[lighthousePath] = {
-    id: lighthousePath,
-    filename: lighthousePath,
-    loaded: true,
-    exports: script
-  }
-  delete require.cache[runnerPath]
-  const run = require('../src/lighthouse')
-  delete require.cache[runnerPath]
-  if (original) require.cache[lighthousePath] = original
-  else delete require.cache[lighthousePath]
-  return (url, page = openPage()) => run({ url, config: { settings: { output: 'json' } }, page })
-}
-
 const deferred = () => {
   let resolve
   const promise = new Promise(_resolve => (resolve = _resolve))
@@ -180,7 +143,7 @@ const deferred = () => {
 test.serial('a run starts only once the run before it settles', async t => {
   const events = []
   const first = deferred()
-  const run = withScriptedLighthouse(t, async url => {
+  const run = withScriptedLighthouse(async url => {
     events.push(`start ${url}`)
     if (url === 'first') await first.promise
     events.push(`end ${url}`)
@@ -203,10 +166,7 @@ test.serial('copies of this module sharing one Lighthouse take turns too', async
     if (url === 'first') await first.promise
     return { lhr: url }
   }
-  const runs = [
-    withScriptedLighthouse(t, script)('first'),
-    withScriptedLighthouse(t, script)('second')
-  ]
+  const runs = [withScriptedLighthouse(script)('first'), withScriptedLighthouse(script)('second')]
   await new Promise(resolve => setImmediate(resolve))
   t.deepEqual(started, ['first'])
   first.resolve()
@@ -214,7 +174,7 @@ test.serial('copies of this module sharing one Lighthouse take turns too', async
 })
 
 test.serial('a settled run stops listening to its page', async t => {
-  const run = withScriptedLighthouse(t, async url => ({ lhr: url }))
+  const run = withScriptedLighthouse(async url => ({ lhr: url }))
   const page = openPage()
   await run('first', page)
   t.is(page.listenerCount('close'), 0)
@@ -236,7 +196,7 @@ test.serial('a run that settles within the grace clears its timer', async t => {
     realClearTimeout(timer)
   }
   const page = openPage()
-  const run = withScriptedLighthouse(t, async url => {
+  const run = withScriptedLighthouse(async url => {
     page.close()
     return { lhr: url }
   })
@@ -246,7 +206,7 @@ test.serial('a run that settles within the grace clears its timer', async t => {
 })
 
 test.serial('a failed run lets the next one start', async t => {
-  const run = withScriptedLighthouse(t, async url => {
+  const run = withScriptedLighthouse(async url => {
     if (url === 'first') throw new Error('boom')
     return { lhr: url }
   })
@@ -261,7 +221,7 @@ test.serial(
     const keepAlive = setInterval(() => {}, 1000)
     t.teardown(() => clearInterval(keepAlive))
     const abandonedPage = openPage()
-    const run = withScriptedLighthouse(t, async url => {
+    const run = withScriptedLighthouse(async url => {
       if (url === 'abandoned') return new Promise(() => {})
       return { lhr: url }
     })
@@ -281,7 +241,7 @@ test.serial(
 test.serial('a run whose page closed while it waited never starts', async t => {
   const first = deferred()
   const started = []
-  const run = withScriptedLighthouse(t, async url => {
+  const run = withScriptedLighthouse(async url => {
     started.push(url)
     if (url === 'first') await first.promise
     return { lhr: url }
