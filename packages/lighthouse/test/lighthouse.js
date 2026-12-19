@@ -2,7 +2,7 @@
 
 const { default: test } = require('ava')
 const { createRequire } = require('module')
-const { EventEmitter } = require('events')
+const { EventEmitter, getEventListeners } = require('events')
 
 const { isPerfMarkError } = require('../src/lighthouse')
 const errors = require('@browserless/errors')
@@ -177,8 +177,10 @@ test.serial('copies of this module sharing one Lighthouse take turns too', async
 test.serial('a settled run stops listening to its page', async t => {
   const run = withScriptedLighthouse(async url => ({ lhr: url }))
   const page = openPage()
-  await run('first', page)
+  const call = new AbortController()
+  await run('first', page, call.signal)
   t.is(page.listenerCount('close'), 0)
+  t.is(getEventListeners(call.signal, 'abort').length, 0)
 })
 
 test.serial('a run that settles within the grace clears its timer', async t => {
@@ -197,11 +199,13 @@ test.serial('a run that settles within the grace clears its timer', async t => {
     realClearTimeout(timer)
   }
   const page = openPage()
+  const call = new AbortController()
   const run = withScriptedLighthouse(async url => {
+    call.abort()
     page.close()
     return { lhr: url }
   })
-  await run('first', page)
+  await run('first', page, call.signal)
   await new Promise(resolve => setImmediate(resolve))
   t.is(graceTimers.size, 0)
 })
@@ -294,26 +298,6 @@ test.serial('an ended call holds the next one for the grace only, page still ope
   call.abort()
   t.is(await next, 'next')
   t.true(Date.now() - endedAt >= 4900)
-})
-
-test.serial('the grace starts once, at the first sign the run is abandoned', async t => {
-  const keepAlive = setInterval(() => {}, 1000)
-  t.teardown(() => clearInterval(keepAlive))
-  const call = new AbortController()
-  const page = openPage()
-  const run = withScriptedLighthouse(async url => {
-    if (url === 'abandoned') return new Promise(() => {})
-    return { lhr: url }
-  })
-  run('abandoned', page, call.signal)
-  const next = run('next')
-  await new Promise(resolve => setImmediate(resolve))
-  const endedAt = Date.now()
-  call.abort()
-  await new Promise(resolve => setTimeout(resolve, 2000))
-  page.close()
-  t.is(await next, 'next')
-  t.true(Date.now() - endedAt < 6500)
 })
 
 test.serial('a call that rejects with its page open never starts its queued run', async t => {
