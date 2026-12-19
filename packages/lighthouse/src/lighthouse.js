@@ -7,7 +7,7 @@ const lighthouse = require('lighthouse/core/index.cjs')
 const debug = createRequire(require.resolve('lighthouse/core/index.cjs'))('debug')
 
 // Lighthouse keeps phase timing marks in one process-wide map that every run
-// clears when its gather ends, so two runs at once break the later one with
+// clears when a phase ends, so two runs at once break the later one with
 // `no known mark: lh:…`. Runs take turns; a mark lost to a torn-down context
 // is still mapped to a retryable error.
 const isPerfMarkError = error => error?.message?.startsWith('no known mark: ') ?? false
@@ -36,11 +36,12 @@ const keepHostNamespaces = Log => {
 const patchLogger = async () => {
   const { default: Log } = await import('lighthouse/core/lib/lighthouse-logger.js')
   keepHostNamespaces(Log)
+  return Log
 }
 
 const ABANDONED_RUN_GRACE_MS = 5000
 
-let lastTurn = Promise.resolve()
+const LAST_TURN = Symbol.for('@browserless/lighthouse/last-turn')
 
 const afterCloseGrace = page => {
   let release
@@ -58,10 +59,10 @@ const afterCloseGrace = page => {
   return { promise, cancel }
 }
 
-const takeTurn = async (page, run) => {
-  const previousTurn = lastTurn
+const takeTurn = async (queue, page, run) => {
+  const previousTurn = queue[LAST_TURN]
   let endTurn
-  lastTurn = new Promise(resolve => (endTurn = resolve))
+  queue[LAST_TURN] = new Promise(resolve => (endTurn = resolve))
   await previousTurn
   if (page.isClosed()) {
     endTurn()
@@ -77,9 +78,9 @@ const takeTurn = async (page, run) => {
 }
 
 module.exports = async ({ url, config, flags, page }) => {
-  await patchLogger()
+  const Log = await patchLogger()
   try {
-    const { lhr, report } = await takeTurn(page, () => lighthouse(url, flags, config, page))
+    const { lhr, report } = await takeTurn(Log, page, () => lighthouse(url, flags, config, page))
     return config.settings.output === 'json' ? lhr : report
   } catch (error) {
     if (isPerfMarkError(error)) throw errors.contextDisconnected()

@@ -195,6 +195,31 @@ test.serial('a run starts only once the run before it settles', async t => {
   t.deepEqual(events, ['start first', 'end first', 'start second', 'end second'])
 })
 
+test.serial('copies of this module sharing one Lighthouse take turns too', async t => {
+  const started = []
+  const first = deferred()
+  const script = async url => {
+    started.push(url)
+    if (url === 'first') await first.promise
+    return { lhr: url }
+  }
+  const runs = [
+    withScriptedLighthouse(t, script)('first'),
+    withScriptedLighthouse(t, script)('second')
+  ]
+  await new Promise(resolve => setImmediate(resolve))
+  t.deepEqual(started, ['first'])
+  first.resolve()
+  t.deepEqual(await Promise.all(runs), ['first', 'second'])
+})
+
+test.serial('a settled run stops listening to its page', async t => {
+  const run = withScriptedLighthouse(t, async url => ({ lhr: url }))
+  const page = openPage()
+  await run('first', page)
+  t.is(page.listenerCount('close'), 0)
+})
+
 test.serial('a failed run lets the next one start', async t => {
   const run = withScriptedLighthouse(t, async url => {
     if (url === 'first') throw new Error('boom')
@@ -244,5 +269,6 @@ test.serial('a run whose page closed while it waited never starts', async t => {
   await firstRun
   const error = await t.throwsAsync(waiting)
   t.is(error.code, 'EBRWSRCONTEXTCONNRESET')
-  t.deepEqual(started, ['first'])
+  t.is(await run('later'), 'later')
+  t.deepEqual(started, ['first', 'later'])
 })
