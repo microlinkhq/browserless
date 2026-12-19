@@ -445,6 +445,34 @@ test('screen reader text one pixel wide is not a heading', async t => {
   t.is(scale.h1, null)
 })
 
+test('an h4 is read as a heading', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage('<h4 style="font:28px Display">Section label</h4>')
+  )
+  t.is(scale.h4?.size, 28)
+})
+
+test('an h1 element stays the h1 when larger text is on the page', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      '<h1 style="font:32px Display">Real heading</h1><div style="font:64px Other">Bigger line of text</div>'
+    )
+  )
+  t.is(scale.h1?.size, 32)
+})
+
+test('a heading whose shown text sits in an absolute box is still the h1', async t => {
+  const { scale } = await readHtml(
+    t,
+    headingPage(
+      '<h1 style="font:48px Display;height:60px"><span style="position:absolute;overflow:hidden;white-space:nowrap;width:8px;height:60px">Visible label that extends past the clip</span></h1>'
+    )
+  )
+  t.is(scale.h1?.size, 48)
+})
+
 test('clipped text takes the color of the bottom background layer', async t => {
   const { scale } = await readHtml(
     t,
