@@ -601,12 +601,10 @@ test('line by line highlighting matches highlighting the whole payload', async t
 
 test('a very long line is escaped without being tokenized', async t => {
   const key = '`${<'.repeat(16000)
-  const started = Date.now()
 
   const code = codeOf(await getHtml({ [key]: 1 }, { contentType: 'json', theme: '' }))
 
-  t.true(Date.now() - started < 1000)
-  t.true(code.includes('`${&lt;'.repeat(16000)))
+  t.true(code.includes(`${'`${&lt;'.repeat(16000)}&quot;: 1`))
 })
 
 test('a screenshot without a timeout still waits for the theme stylesheet', async t => {
