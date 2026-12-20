@@ -25,8 +25,12 @@ function findTallestOverflowScroller (minPx) {
   return best
 }
 
+function after (ms, fn) {
+  window.AbortSignal.timeout(ms).addEventListener('abort', fn, { once: true })
+}
+
 const evaluateInPage = (page, fn, ...args) =>
-  evaluateIsolated(page, withPageHelpers([findTallestOverflowScroller], fn), ...args)
+  evaluateIsolated(page, withPageHelpers([findTallestOverflowScroller, after], fn), ...args)
 
 const waitForOverflowHeight = (page, timeout = OVERFLOW_WAIT_MS) =>
   evaluateInPage(
@@ -49,7 +53,7 @@ const waitForOverflowHeight = (page, timeout = OVERFLOW_WAIT_MS) =>
             last = height
           }
           if (Date.now() - started >= timeout) return resolve(height)
-          setTimeout(tick, tall ? 100 : 150)
+          after(tall ? 100 : 150, tick)
         }
         tick()
       })
@@ -123,7 +127,10 @@ const waitForDomStability = ({ idle, timeout } = {}) =>
         observer.disconnect()
         return resolve({ status: 'timeout' })
       }
-      window.requestAnimationFrame(check)
+      const remaining = Math.min(idle - (now - lastChange), deadline - now)
+      window.AbortSignal.timeout(Math.ceil(remaining)).addEventListener('abort', check, {
+        once: true
+      })
     })()
   })
 
@@ -195,7 +202,7 @@ const scrollFullPageToLoadContent = async (page, timeout) => {
           if (root) root.scrollBy(0, step)
           else window.scrollBy(0, step)
           currentScrollPosition += step
-          setTimeout(scrollNext, stepMs)
+          after(stepMs, scrollNext)
         }
 
         measure()
@@ -204,7 +211,7 @@ const scrollFullPageToLoadContent = async (page, timeout) => {
           const waitForRoot = () => {
             measure()
             if (root || Date.now() >= waitUntil) return scrollNext()
-            setTimeout(waitForRoot, stepMs)
+            after(stepMs, waitForRoot)
           }
           return waitForRoot()
         }

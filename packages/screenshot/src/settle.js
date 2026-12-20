@@ -129,7 +129,9 @@ async function readViewport (navigatingUrls = [], finishedUrls = []) {
 
   if (!window.__browserlessSettle) {
     window.__browserlessSettle = install()
-    await new Promise(resolve => setTimeout(resolve, 0))
+    await new Promise(resolve =>
+      window.AbortSignal.timeout(0).addEventListener('abort', resolve, { once: true })
+    )
   }
   const tracker = window.__browserlessSettle
 

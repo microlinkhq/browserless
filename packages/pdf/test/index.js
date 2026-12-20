@@ -587,3 +587,22 @@ test('a pdf claims its file before navigation', async t => {
   await first
   t.is(await readFile(filepath, 'utf8'), 'newer')
 })
+
+test('a document whose CSP sandbox disables scripts is printed', async t => {
+  const url = await runServer(t, ({ res }) => {
+    res.setHeader('content-type', 'text/plain')
+    res.setHeader(
+      'content-security-policy',
+      "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+    )
+    res.end("module.exports = n => typeof n === 'number'\n")
+  })
+
+  const browserless = await getBrowserContext(t)
+  const page = await browserless.page()
+  t.teardown(() => page.close())
+
+  const buffer = await createPdf({ goto: browserless.goto })(page)(url, { timeout: 15000 })
+
+  t.is(Buffer.from(buffer).subarray(0, 5).toString(), '%PDF-')
+})

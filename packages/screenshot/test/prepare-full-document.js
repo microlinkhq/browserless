@@ -1,10 +1,16 @@
 'use strict'
 
 const vm = require('vm')
+const { getBrowserContext, runServer } = require('@browserless/test')
 const { default: test } = require('ava')
 
-const { prepareFullDocument } = require('../src/prepare-full-document')
-const { tryHydrateScroll } = require('../src/prepare-full-document')
+const createScreenshot = require('..')
+const { evaluateIsolated } = require('../src/evaluate-isolated')
+const {
+  prepareFullDocument,
+  tryHydrateScroll,
+  waitForDomStability
+} = require('../src/prepare-full-document')
 const { CONTEXT_DESTROYED, createGoto, createPage } = require('@browserless/test/fake')
 
 test('prepareFullDocument tolerates navigation during the scroll', async t => {
@@ -180,4 +186,124 @@ test('a document without a scrolling element uses the document element', async t
 test('a scroll-lock check that throws keeps the normal detection window', async t => {
   const result = await consentWindow('throws')
   t.is(result.detectFor, 0)
+})
+
+const SANDBOX_OVERFLOW_HTML = `<!doctype html>
+<html>
+<body style="margin:0">
+  <div id="scroller" style="height:400px;overflow-y:auto">
+    <div style="height:3000px;background:linear-gradient(#c00,#00c)">tall</div>
+  </div>
+</body>
+</html>`
+
+const openHiddenPage = async (t, url) => {
+  const browserless = await getBrowserContext(t)
+  const page = await browserless.page()
+  t.teardown(() => page.close())
+  if (url) await page.goto(url, { waitUntil: 'load' })
+  const foreground = await browserless.page()
+  t.teardown(() => !foreground.isClosed() && foreground.close())
+  await foreground.goto('about:blank')
+  t.is(await page.evaluate(() => document.visibilityState), 'hidden')
+  return { page, foreground, goto: browserless.goto }
+}
+
+test('prepareFullDocument expands a hidden CSP sandbox overflow document', async t => {
+  const url = await runServer(t, ({ res }) => {
+    res.setHeader('content-type', 'text/html')
+    res.setHeader('content-security-policy', 'sandbox')
+    res.end(SANDBOX_OVERFLOW_HTML)
+  })
+  const { page, goto } = await openHiddenPage(t, url)
+
+  const result = await prepareFullDocument(page, { goto, timeout: 10000 })
+
+  t.true(result.expanded)
+  const overflow = await page.$eval('#scroller', el => window.getComputedStyle(el).overflowY)
+  t.is(overflow, 'visible')
+})
+
+test('prepareFullDocument completes on a short hidden CSP sandbox document', async t => {
+  const url = await runServer(t, ({ res }) => {
+    res.setHeader('content-type', 'text/plain')
+    res.setHeader(
+      'content-security-policy',
+      "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+    )
+    res.end("module.exports = n => typeof n === 'number'\n")
+  })
+  const { page, goto } = await openHiddenPage(t, url)
+
+  const result = await prepareFullDocument(page, { goto, timeout: 6000 })
+
+  t.false(result.expanded)
+  t.true(result.duration < 5000)
+})
+
+test('a fullPage screenshot captures a CSP sandbox document', async t => {
+  const url = await runServer(t, ({ res }) => {
+    res.setHeader('content-type', 'text/html')
+    res.setHeader('content-security-policy', 'sandbox')
+    res.end(SANDBOX_OVERFLOW_HTML)
+  })
+  const browserless = await getBrowserContext(t)
+  const page = await browserless.page()
+  t.teardown(() => page.close())
+
+  const buffer = await createScreenshot({ goto: browserless.goto })(page)(url, {
+    fullPage: true,
+    timeout: 10000,
+    adblock: false,
+    codeScheme: false
+  })
+
+  t.true(buffer.length > 0)
+})
+
+test('waitForDomStability resolves on the shorter of idle and timeout while hidden', async t => {
+  const url = await runServer(t, ({ res }) => {
+    res.setHeader('content-type', 'text/html')
+    res.setHeader('content-security-policy', 'sandbox')
+    res.end('<!doctype html><html><body>quiet</body></html>')
+  })
+  const { page } = await openHiddenPage(t, url)
+
+  const idleStarted = Date.now()
+  const idle = await evaluateIsolated(page, waitForDomStability, { idle: 50, timeout: 2000 })
+  t.is(idle.status, 'idle')
+  t.true(Date.now() - idleStarted < 1000)
+
+  const timeoutStarted = Date.now()
+  const timedOut = await evaluateIsolated(page, waitForDomStability, { idle: 2000, timeout: 50 })
+  t.is(timedOut.status, 'timeout')
+  t.true(Date.now() - timeoutStarted < 1000)
+})
+
+test('a timed-out hidden nudge cancels its pending animation frame', async t => {
+  const url = await runServer(t, ({ res }) => {
+    res.setHeader('content-type', 'text/html')
+    res.setHeader('content-security-policy', 'sandbox')
+    res.end('<!doctype html><html><body style="margin:0;height:4000px">tall</body></html>')
+  })
+  const { page, foreground, goto } = await openHiddenPage(t)
+  const screenshot = page.screenshot.bind(page)
+  let revealed = false
+  page.screenshot = async opts => {
+    if (!revealed) {
+      revealed = true
+      t.is(await evaluateIsolated(page, () => document.visibilityState), 'hidden')
+      await evaluateIsolated(page, () => window.scrollTo(0, 1000))
+      await foreground.close()
+    }
+    return screenshot(opts)
+  }
+
+  await createScreenshot({ goto })(page)(url, {
+    timeout: 10000,
+    adblock: false,
+    codeScheme: false
+  })
+
+  t.is(await evaluateIsolated(page, () => window.scrollY), 1000)
 })
