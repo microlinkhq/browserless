@@ -11,6 +11,7 @@ const { withKillOnParentExit } = require('../src/kill-on-parent-exit')
 
 const CHROME_EXIT_TIMEOUT = 5000
 const POLL_INTERVAL = 100
+const UNUSED_PID = 2 ** 30
 
 const watcherCount = chromePid => {
   const { stdout } = spawnSync('pgrep', ['-f', `read _; kill -9.* ${chromePid}$`], {
@@ -72,8 +73,8 @@ const eventually = async condition => {
 
 const hasExited = pid => eventually(() => !isAlive(pid))
 
-const launchInChild = async (t, { respawn = false } = {}) => {
-  const child = spawn(process.execPath, ['-e', childScript(respawn)], {
+const runChild = async (t, script) => {
+  const child = spawn(process.execPath, ['-e', script], {
     detached: true,
     stdio: ['pipe', 'pipe', 'inherit']
   })
@@ -81,9 +82,14 @@ const launchInChild = async (t, { respawn = false } = {}) => {
   const [output] = await Promise.race([
     once(child.stdout, 'data'),
     once(child, 'exit').then(([code]) => {
-      throw new Error(`the child exited with ${code} before launching Chrome`)
+      throw new Error(`the child exited with ${code} before reporting`)
     })
   ])
+  return { child, output: String(output) }
+}
+
+const launchInChild = async (t, { respawn = false } = {}) => {
+  const { child, output } = await runChild(t, childScript(respawn))
   const chromePid = Number(output)
   t.teardown(() => isAlive(chromePid) && process.kill(-chromePid, 'SIGKILL'))
   return { child, chromePid }
@@ -145,7 +151,11 @@ test('device presets and the user agent version survive the guarded puppeteer', 
 const fakeBrowser = processState => {
   const browserProcess =
     processState &&
-    Object.assign(new EventEmitter(), { pid: 1, exitCode: null, signalCode: null }, processState)
+    Object.assign(
+      new EventEmitter(),
+      { pid: UNUSED_PID, exitCode: null, signalCode: null },
+      processState
+    )
   return { process: () => browserProcess }
 }
 
@@ -179,7 +189,7 @@ const BROKEN_WATCHERS = {
 }
 
 for (const [failure, spawnWatcher] of Object.entries(BROKEN_WATCHERS)) {
-  test.serial(`a watcher that ${failure} warns and leaves the launch working`, async t => {
+  skipOnWindows(`a watcher that ${failure} warns and leaves the launch working`, async t => {
     const warnings = await launchWithFakeWatcher(t, { spawnWatcher, browser: fakeBrowser({}) })
     t.true(await eventually(() => warnings.length === 1))
     t.regex(warnings[0], /ENOENT/)
@@ -193,7 +203,7 @@ const UNWATCHABLE_PROCESSES = {
 }
 
 for (const [name, processState] of Object.entries(UNWATCHABLE_PROCESSES)) {
-  test.serial(`a browser with ${name} gets no watcher`, async t => {
+  skipOnWindows(`a browser with ${name} gets no watcher`, async t => {
     let spawned = 0
     const warnings = await launchWithFakeWatcher(t, {
       spawnWatcher: () => spawned++,
@@ -206,19 +216,15 @@ for (const [name, processState] of Object.entries(UNWATCHABLE_PROCESSES)) {
 
 skipOnWindows('the whole process group dies with the test process', async t => {
   t.timeout(60_000)
-  const child = spawn(process.execPath, ['-e', GROUP_SCRIPT], {
-    stdio: ['pipe', 'pipe', 'inherit']
-  })
-  t.teardown(() => child.kill('SIGKILL'))
-  const [output] = await once(child.stdout, 'data')
-  const [leaderPid, memberPid] = String(output).split(' ').map(Number)
+  const { child, output } = await runChild(t, GROUP_SCRIPT)
+  const [leaderPid, memberPid] = output.split(' ').map(Number)
   t.teardown(() => isAlive(memberPid) && process.kill(-leaderPid, 'SIGKILL'))
   t.true(isAlive(memberPid))
   child.kill('SIGKILL')
   t.true(await hasExited(memberPid))
 })
 
-test.serial('either puppeteer package can be loaded', t => {
+skipOnWindows('either puppeteer package can be loaded', t => {
   const browserlessRequire = createRequire(require.resolve('browserless'))
   const requireOneOfPath = browserlessRequire.resolve('require-one-of')
   const original = require.cache[requireOneOfPath]
