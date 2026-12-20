@@ -24,7 +24,7 @@ const killGroupOnParentExit = browserProcess => {
     watcher.on('error', warnUnwatched)
     watcher.unref()
     watcher.stdin?.unref()
-    browserProcess.once('exit', () => watcher.kill())
+    browserProcess.once('exit', () => watcher.stdin?.end())
   } catch (error) {
     warnUnwatched(error)
   }

@@ -224,6 +224,24 @@ skipOnWindows('the whole process group dies with the test process', async t => {
   t.true(await hasExited(memberPid))
 })
 
+skipOnWindows('processes left in the group die when Chrome exits', async t => {
+  t.timeout(60_000)
+  const leader = spawn('/bin/sh', ['-c', 'sleep 60 >/dev/null & echo $!; read _'], {
+    detached: true,
+    stdio: ['pipe', 'pipe', 'ignore']
+  })
+  const [output] = await once(leader.stdout, 'data')
+  const memberPid = Number(output)
+  t.teardown(() => isAlive(memberPid) && process.kill(memberPid, 'SIGKILL'))
+  const { puppeteer } = withKillOnParentExit({
+    puppeteer: { launch: async () => ({ process: () => leader }) }
+  })
+  await puppeteer.launch(withOfflineArgs())
+  t.true(isAlive(memberPid))
+  leader.stdin.end()
+  t.true(await hasExited(memberPid))
+})
+
 skipOnWindows('either puppeteer package can be loaded', t => {
   const browserlessRequire = createRequire(require.resolve('browserless'))
   const requireOneOfPath = browserlessRequire.resolve('require-one-of')
