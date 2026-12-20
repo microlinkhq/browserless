@@ -78,8 +78,9 @@ const content = (payload, contentType) =>
 
 const grammarName = contentType => (contentType === 'json' ? 'js' : 'text')
 
-const HIGHLIGHT_YIELD_EVERY_CHARS = 50000
+const HIGHLIGHT_YIELD_EVERY_CHARS = 10000
 const HIGHLIGHT_MAX_LINE_LENGTH = 1000
+const HIGHLIGHT_MAX_CHARS = 100000
 
 let prism
 
@@ -94,9 +95,15 @@ const highlightLine = (line, grammar) =>
     ? escapeHtml(line)
     : prism.highlight(line, prism.languages[grammar], grammar)
 
+const escapeTail = (tail, grammar) =>
+  grammar === 'js' ? `\n<span>${escapeHtml(tail.slice(1))}</span>` : escapeHtml(tail)
+
 const highlight = async (code, grammar) => {
   prism = prism || loadPrism()
-  const lines = code.split('\n')
+  const cut = code.indexOf('\n', HIGHLIGHT_MAX_CHARS)
+  const head = cut === -1 ? code : code.slice(0, cut)
+  const tail = cut === -1 ? '' : escapeTail(code.slice(cut), grammar)
+  const lines = head.split('\n')
   let pending = 0
   for (let index = 0; index < lines.length; index++) {
     if (pending >= HIGHLIGHT_YIELD_EVERY_CHARS) {
@@ -106,7 +113,7 @@ const highlight = async (code, grammar) => {
     pending += lines[index].length + 1
     lines[index] = highlightLine(lines[index], grammar)
   }
-  return lines.join('\n')
+  return lines.join('\n') + tail
 }
 
 const escapeHtml = str =>

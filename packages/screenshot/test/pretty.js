@@ -543,7 +543,13 @@ test('markup inside a JSON value stays text', async t => {
   t.true((await prettyPageState(page)).text.includes('</code></pre><img src=x>'))
 })
 
-const LARGE_JSON = Array.from({ length: 2000 }, (_, id) => ({ id, ok: true, tags: ['a', null] }))
+const LARGE_JSON = Array.from({ length: 600 }, (_, id) => ({ id, ok: true, tags: ['a', null] }))
+
+const OVERSIZED_JSON = Array.from({ length: 40000 }, (_, id) => ({
+  id,
+  ok: true,
+  tags: ['a', null]
+}))
 
 test('highlighting a large payload yields to the event loop without changing its tokens', async t => {
   let ticks = 0
@@ -575,7 +581,7 @@ test('highlighting long lines yields by characters, not by line count', async t 
     if (pending) setImmediate(tick)
   }
   setImmediate(tick)
-  const items = Object.fromEntries(Array.from({ length: 500 }, (_, id) => [`${id}`.padEnd(900), 1]))
+  const items = Object.fromEntries(Array.from({ length: 100 }, (_, id) => [`${id}`.padEnd(900), 1]))
 
   await getHtml(items, { contentType: 'json', theme: '' })
   pending = false
@@ -651,7 +657,7 @@ test('line by line highlighting matches highlighting the whole payload', async t
   const sandbox = { module: { exports: {} } }
   vm.runInNewContext(readFileSync(require.resolve('../src/pretty/prism'), 'utf8'), sandbox)
   const { highlight, languages } = sandbox.module.exports
-  const items = Array.from({ length: 1000 }, () => ({
+  const items = Array.from({ length: 500 }, () => ({
     'key /* open': 'a `template` /* comment',
     values: [-1.5e9, null, true, {}]
   }))
@@ -667,6 +673,102 @@ test('line by line highlighting matches highlighting the whole payload', async t
 
   t.true(plain.split('\n').length > 2000)
   t.is(code, highlight(plain, languages.js, 'js'))
+})
+
+test('a payload past the highlight budget keeps every line, tokenized only at the top', async t => {
+  const code = codeOf(await getHtml(OVERSIZED_JSON, { contentType: 'json', theme: '' })).replace(
+    /^<code class="language-js">/,
+    ''
+  )
+  const lines = code.split('\n')
+  const plain = code
+    .replace(/<[^>]+>/g, '')
+    .replace(/&quot;/g, '"')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&')
+  const linesOf = async items =>
+    codeOf(await getHtml(items, { contentType: 'json', theme: '' })).split('\n').length
+  const one = await linesOf(OVERSIZED_JSON.slice(0, 1))
+  const perItem = (await linesOf(OVERSIZED_JSON.slice(0, 2))) - one
+
+  t.true(lines[1].includes('class="token'))
+  t.false(lines.slice(-1000).some(line => line.includes('class="token')))
+  t.regex(lines.slice(-10).join('\n'), /&quot;id&quot;: 39999/)
+  t.is(lines.length, one + perItem * (OVERSIZED_JSON.length - 1))
+  t.deepEqual(JSON.parse(plain), OVERSIZED_JSON)
+})
+
+test('a payload past the highlight budget splits on a line boundary and escapes markup in the tail', async t => {
+  const payload = Object.fromEntries(
+    Array.from({ length: 1500 }, (_, id) => [`${id}`.padEnd(100, 'a'), '</code></pre><img src=x>&'])
+  )
+
+  const html = await getHtml(payload, { contentType: 'json', theme: '' })
+  const code = codeOf(html).replace(/^<code class="language-js">/, '')
+  const lines = code.split('\n')
+  const lastTokenized = lines.findLastIndex(line => line.includes('class="token'))
+
+  t.true(lastTokenized > 0)
+  t.true(lastTokenized < lines.length - 10)
+  t.true(lines[lastTokenized + 1].startsWith('<span>    &quot;'))
+  t.false(lines.slice(0, lastTokenized + 1).some(line => line.includes('&quot;')))
+  t.false(
+    lines.slice(lastTokenized + 1).some(line => line.includes('class="token') || line.includes('"'))
+  )
+  t.false(html.includes('<img src=x>'))
+  t.true(lines.at(-2).includes('&lt;/code&gt;&lt;/pre&gt;&lt;img src=x&gt;&amp;'))
+})
+
+test('a payload past the highlight budget builds markup of about its own size', async t => {
+  const text = JSON.stringify(OVERSIZED_JSON, null, 2)
+
+  const html = await getHtml(OVERSIZED_JSON, { contentType: 'json', theme: '' })
+
+  t.true(html.length < text.length * 2)
+})
+
+test('a large JSON response keeps the theme and its highlighted top', async t => {
+  const page = await getPage(t)
+  const url = await servePrettyResponse(t, {
+    body: JSON.stringify(OVERSIZED_JSON),
+    contentType: 'application/json; charset=utf-8'
+  })
+  const response = await page.goto(url)
+
+  await pretty(page, response, { codeScheme: 'dracula' })
+
+  const { background, tokens, text } = await prettyPageState(page)
+  const typography = await page.evaluate(() => {
+    const metrics = el => {
+      const style = window.getComputedStyle(el)
+      return {
+        fontSize: style.fontSize,
+        lineHeight: style.lineHeight,
+        fontFamily: style.fontFamily
+      }
+    }
+    return {
+      head: metrics(document.querySelector('code > span.token')),
+      tail: metrics(document.querySelector('code > span:not(.token)'))
+    }
+  })
+  t.is(background, DRACULA_BACKGROUND)
+  t.true(tokens > 0)
+  t.regex(text, /"id": 39999/)
+  t.deepEqual(typography.tail, typography.head)
+})
+
+test('a text payload past the highlight budget keeps every line escaped without adding spans', async t => {
+  const input = Array.from({ length: 4000 }, (_, i) => `line-${i} </code><img src=x>&`).join('\n')
+
+  const html = await getHtml(input, { contentType: 'text', theme: '' })
+  const code = codeOf(html).replace(/^<code class="language-text">/, '')
+
+  t.false(code.includes('<span'))
+  t.false(html.includes('<img src=x>'))
+  t.is(code.split('\n').length, 4000)
+  t.true(code.endsWith('line-3999 &lt;/code&gt;&lt;img src=x&gt;&amp;'))
 })
 
 test('a very long line is escaped without being tokenized', async t => {
