@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [17.1.14](https://github.com/microlinkhq/browserless/compare/v17.1.13...v17.1.14) (2026-12-20)
+
+### Bug Fixes
+
+* **screenshot:** wait on animation frames while preparing a full document ([#1175](https://github.com/microlinkhq/browserless/issues/1175)) ([a7e74c6](https://github.com/microlinkhq/browserless/commit/a7e74c6a0a6048dcbb817fa68673374f19de74d2))
+
 ## [17.1.13](https://github.com/microlinkhq/browserless/compare/v17.1.12...v17.1.13) (2026-12-20)
 
 ### Bug Fixes
