@@ -240,6 +240,7 @@ skipOnWindows('processes left in the group die when Chrome exits', async t => {
     detached: true,
     stdio: ['pipe', 'pipe', 'ignore']
   })
+  t.teardown(() => leader.stdin.end())
   const [output] = await once(leader.stdout, 'data')
   const memberPid = Number(output)
   t.teardown(() => isAlive(memberPid) && process.kill(memberPid, 'SIGKILL'))
