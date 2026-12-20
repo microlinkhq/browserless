@@ -285,6 +285,15 @@ test.serial('a timed-out hidden nudge cancels its pending animation frame', asyn
     res.end('<!doctype html><html><body style="margin:0;height:4000px">tall</body></html>')
   })
   const { page, goto } = await openHiddenPage(t)
+  const screenshot = page.screenshot.bind(page)
+  let scrolled = false
+  page.screenshot = async opts => {
+    if (!scrolled) {
+      scrolled = true
+      await evaluateIsolated(page, () => window.scrollTo(0, 1000))
+    }
+    return screenshot(opts)
+  }
 
   await createScreenshot({ goto })(page)(url, {
     timeout: 10000,
@@ -292,7 +301,6 @@ test.serial('a timed-out hidden nudge cancels its pending animation frame', asyn
     codeScheme: false
   })
 
-  await evaluateIsolated(page, () => window.scrollTo(0, 1000))
   await page.bringToFront()
   await evaluateIsolated(
     page,
