@@ -514,7 +514,13 @@ test('markup inside a JSON value stays text', async t => {
   t.true((await prettyPageState(page)).text.includes('</code></pre><img src=x>'))
 })
 
-const LARGE_JSON = Array.from({ length: 2000 }, (_, id) => ({ id, ok: true, tags: ['a', null] }))
+const LARGE_JSON = Array.from({ length: 600 }, (_, id) => ({ id, ok: true, tags: ['a', null] }))
+
+const OVERSIZED_JSON = Array.from({ length: 40000 }, (_, id) => ({
+  id,
+  ok: true,
+  tags: ['a', null]
+}))
 
 const codeOf = html => html.slice(html.indexOf('<code'), html.indexOf('</code>'))
 
@@ -548,7 +554,7 @@ test('highlighting long lines yields by characters, not by line count', async t 
     if (pending) setImmediate(tick)
   }
   setImmediate(tick)
-  const items = Object.fromEntries(Array.from({ length: 500 }, (_, id) => [`${id}`.padEnd(900), 1]))
+  const items = Object.fromEntries(Array.from({ length: 100 }, (_, id) => [`${id}`.padEnd(900), 1]))
 
   await getHtml(items, { contentType: 'json', theme: '' })
   pending = false
@@ -624,7 +630,7 @@ test('line by line highlighting matches highlighting the whole payload', async t
   const sandbox = { module: { exports: {} } }
   vm.runInNewContext(readFileSync(require.resolve('../src/pretty/prism'), 'utf8'), sandbox)
   const { highlight, languages } = sandbox.module.exports
-  const items = Array.from({ length: 1000 }, () => ({
+  const items = Array.from({ length: 500 }, () => ({
     'key /* open': 'a `template` /* comment',
     values: [-1.5e9, null, true, {}]
   }))
@@ -640,6 +646,39 @@ test('line by line highlighting matches highlighting the whole payload', async t
 
   t.true(plain.split('\n').length > 2000)
   t.is(code, highlight(plain, languages.js, 'js'))
+})
+
+test('a payload past the highlight budget keeps every line, tokenized only at the top', async t => {
+  const code = codeOf(await getHtml(OVERSIZED_JSON, { contentType: 'json', theme: '' }))
+  const lines = code.split('\n')
+
+  t.true(lines[1].includes('class="token'))
+  t.false(lines.slice(-1000).some(line => line.includes('class="token')))
+  t.regex(lines.slice(-10).join('\n'), /&quot;id&quot;: 39999/)
+})
+
+test('a payload past the highlight budget builds markup of about its own size', async t => {
+  const text = JSON.stringify(OVERSIZED_JSON, null, 2)
+
+  const html = await getHtml(OVERSIZED_JSON, { contentType: 'json', theme: '' })
+
+  t.true(html.length < text.length * 2)
+})
+
+test('a large JSON response keeps the theme and its highlighted top', async t => {
+  const page = await getPage(t)
+  const url = await servePrettyResponse(t, {
+    body: JSON.stringify(OVERSIZED_JSON),
+    contentType: 'application/json; charset=utf-8'
+  })
+  const response = await page.goto(url)
+
+  await pretty(page, response, { codeScheme: 'dracula' })
+
+  const { background, tokens, text } = await prettyPageState(page)
+  t.is(background, DRACULA_BACKGROUND)
+  t.true(tokens > 0)
+  t.regex(text, /"id": 39999/)
 })
 
 test('a very long line is escaped without being tokenized', async t => {
