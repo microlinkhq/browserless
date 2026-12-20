@@ -1,0 +1,137 @@
+'use strict'
+
+const { spawn, spawnSync } = require('node:child_process')
+const { EventEmitter, once } = require('node:events')
+const { default: test } = require('ava')
+
+const { withOfflineArgs } = require('../src/offline')
+const createHelpers = require('../src/create')
+
+const CHROME_EXIT_TIMEOUT = 5000
+const POLL_INTERVAL = 100
+
+const watcherCount = chromePid => {
+  const { stdout } = spawnSync('pgrep', ['-f', `read _; kill -9.* ${chromePid}$`], {
+    encoding: 'utf8'
+  })
+  return stdout.split('\n').filter(Boolean).length
+}
+
+const childScript = respawn => `
+process.stdin.on('end', () => process.exit()).resume()
+const ava = require.resolve('ava', { paths: [${JSON.stringify(__dirname)}] })
+require.cache[ava] = { id: ava, filename: ava, loaded: true, exports: { registerCompletionHandler () {} } }
+const { getBrowser } = require(${JSON.stringify(require.resolve('../src/create'))})()
+;(async () => {
+  if (${respawn}) {
+    await getBrowser().browser()
+    await getBrowser().respawn()
+  }
+  const browser = await getBrowser().browser()
+  process.stdout.write(browser.process().pid + '\\n')
+})()
+`
+
+const isAlive = pid => {
+  try {
+    return process.kill(pid, 0)
+  } catch {
+    return false
+  }
+}
+
+const eventually = async condition => {
+  const deadline = Date.now() + CHROME_EXIT_TIMEOUT
+  while (!condition() && Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, POLL_INTERVAL))
+  }
+  return condition()
+}
+
+const hasExited = pid => eventually(() => !isAlive(pid))
+
+const launchInChild = async (t, { respawn = false } = {}) => {
+  const child = spawn(process.execPath, ['-e', childScript(respawn)], {
+    stdio: ['pipe', 'pipe', 'inherit']
+  })
+  t.teardown(() => child.kill('SIGKILL'))
+  const [output] = await Promise.race([
+    once(child.stdout, 'data'),
+    once(child, 'exit').then(([code]) => {
+      throw new Error(`the child exited with ${code} before launching Chrome`)
+    })
+  ])
+  const chromePid = Number(output)
+  t.teardown(() => isAlive(chromePid) && process.kill(-chromePid, 'SIGKILL'))
+  return { child, chromePid }
+}
+
+const skipOnWindows = process.platform === 'win32' ? test.skip : test
+
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGKILL']) {
+  skipOnWindows(`Chrome exits when the test process dies by ${signal}`, async t => {
+    t.timeout(60_000)
+    const { child, chromePid } = await launchInChild(t)
+    t.true(isAlive(chromePid))
+    child.kill(signal)
+    await once(child, 'exit')
+    t.true(await hasExited(chromePid))
+  })
+}
+
+skipOnWindows('a respawned Chrome exits when the test process dies', async t => {
+  t.timeout(60_000)
+  const { child, chromePid } = await launchInChild(t, { respawn: true })
+  child.kill('SIGTERM')
+  await once(child, 'exit')
+  t.true(await hasExited(chromePid))
+})
+
+skipOnWindows('the watcher ends with the Chrome it watches', async t => {
+  t.timeout(60_000)
+  const browserless = createHelpers().getBrowser()
+  t.teardown(() => browserless.close())
+  const chromePid = (await browserless.browser()).process().pid
+  t.is(watcherCount(chromePid), 1)
+  await browserless.respawn()
+  t.true(await hasExited(chromePid))
+  t.true(await eventually(() => watcherCount(chromePid) === 0))
+})
+
+test('device presets and the user agent version survive the guarded puppeteer', async t => {
+  t.timeout(60_000)
+  const browserless = await createHelpers().getBrowserContext(t)
+  t.deepEqual(browserless.getDevice({ device: 'iPhone 6' }).viewport, {
+    width: 375,
+    height: 667,
+    deviceScaleFactor: 2,
+    isMobile: true,
+    hasTouch: true,
+    isLandscape: false
+  })
+})
+
+test.serial('a watcher that cannot start warns and leaves the launch working', async t => {
+  const childProcess = require('node:child_process')
+  const modulePath = require.resolve('../src/kill-on-parent-exit')
+  const { spawn: realSpawn } = childProcess
+  const { emitWarning } = process
+  const warnings = []
+  t.teardown(() => {
+    childProcess.spawn = realSpawn
+    process.emitWarning = emitWarning
+    delete require.cache[modulePath]
+  })
+  childProcess.spawn = () => realSpawn('/nonexistent/sh', [], { stdio: 'pipe' })
+  process.emitWarning = warning => warnings.push(warning)
+  delete require.cache[modulePath]
+
+  const browser = { process: () => new EventEmitter() }
+  const { puppeteer } = require(modulePath).withKillOnParentExit({
+    puppeteer: { launch: async () => browser }
+  })
+
+  t.is(await puppeteer.launch(withOfflineArgs()), browser)
+  t.true(await eventually(() => warnings.length === 1))
+  t.regex(warnings[0], /ENOENT/)
+})

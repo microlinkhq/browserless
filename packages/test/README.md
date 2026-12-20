@@ -41,6 +41,12 @@ const browser = await puppeteer.launch(withOfflineArgs({ args: ['--no-sandbox'] 
 
 A test that really needs the internet runs with `BROWSERLESS_TEST_ONLINE=1`, as `pnpm --filter browserless test:e2e` does. Nothing else turns the rule off.
 
+## Chrome never outlives the test process
+
+A browser from these helpers is killed when its test process ends, however it ends: a normal exit, an `ava` timeout, `Ctrl+C` or `kill -9`. A small `/bin/sh` watcher per browser holds a pipe from the test process and kills Chrome's process group when that pipe closes.
+
+It does not cover Windows, a browser the test launches itself, or a process that dies while Chrome is still starting. It follows the test process, not the `ava` command: killing only the `ava` main process leaves a hung worker, and its Chrome, running.
+
 ## License
 
 **@browserless/test** © [Microlink](https://microlink.io), released under the [MIT](https://github.com/microlinkhq/browserless/blob/master/LICENSE.md) License.<br>
