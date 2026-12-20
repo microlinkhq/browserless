@@ -500,24 +500,27 @@ test('a response without CSP keeps its URL', async t => {
   t.is(page.url(), url)
 })
 
+const codeOf = html => html.slice(html.indexOf('<code'), html.indexOf('</code>'))
+
 const codeText = html =>
-  html
-    .slice(html.indexOf('<code'), html.indexOf('</code>'))
+  codeOf(html)
     .replace(/<[^>]*>/g, '')
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
     .replace(/&amp;/g, '&')
 
 test('a text line cut at the limit keeps its indentation', async t => {
   const long = 'const hostname = new URL(url).hostname + something + somethingElse + more'
   const text = ['module.exports = () => {', `\t${long}`, `    ${long}`, '}'].join('\n')
   const lines = codeText(await getHtml(text, { contentType: 'text', theme: '' })).split('\n')
+  t.is(lines[0], 'module.exports = () => {')
   t.true(lines[1].startsWith('\tconst hostname'))
   t.true(lines[2].startsWith('    const hostname'))
   t.true(lines[1].endsWith('…'))
   t.true(lines[2].endsWith('…'))
+  t.false(lines[2].endsWith(' …'))
+  t.is(lines[3], '}')
 })
 
 test('a JSON string cut at the limit keeps its leading spaces and drops trailing ones', async t => {
@@ -541,8 +544,6 @@ test('markup inside a JSON value stays text', async t => {
 })
 
 const LARGE_JSON = Array.from({ length: 2000 }, (_, id) => ({ id, ok: true, tags: ['a', null] }))
-
-const codeOf = html => html.slice(html.indexOf('<code'), html.indexOf('</code>'))
 
 test('highlighting a large payload yields to the event loop without changing its tokens', async t => {
   let ticks = 0
