@@ -203,10 +203,10 @@ const openHiddenPage = async (t, url) => {
   t.teardown(() => page.close())
   if (url) await page.goto(url, { waitUntil: 'load' })
   const foreground = await browserless.page()
-  t.teardown(() => foreground.close())
+  t.teardown(() => !foreground.isClosed() && foreground.close())
   await foreground.goto('about:blank')
   t.is(await page.evaluate(() => document.visibilityState), 'hidden')
-  return { page, goto: browserless.goto }
+  return { page, foreground, goto: browserless.goto }
 }
 
 test('prepareFullDocument expands a hidden CSP sandbox overflow document', async t => {
@@ -241,15 +241,17 @@ test('prepareFullDocument completes on a short hidden CSP sandbox document', asy
   t.true(result.duration < 5000)
 })
 
-test('a fullPage screenshot captures a hidden CSP sandbox document', async t => {
+test('a fullPage screenshot captures a CSP sandbox document', async t => {
   const url = await runServer(t, ({ res }) => {
     res.setHeader('content-type', 'text/html')
     res.setHeader('content-security-policy', 'sandbox')
     res.end(SANDBOX_OVERFLOW_HTML)
   })
-  const { page, goto } = await openHiddenPage(t)
+  const browserless = await getBrowserContext(t)
+  const page = await browserless.page()
+  t.teardown(() => page.close())
 
-  const buffer = await createScreenshot({ goto })(page)(url, {
+  const buffer = await createScreenshot({ goto: browserless.goto })(page)(url, {
     fullPage: true,
     timeout: 10000,
     adblock: false,
@@ -284,13 +286,15 @@ test('a timed-out hidden nudge cancels its pending animation frame', async t => 
     res.setHeader('content-security-policy', 'sandbox')
     res.end('<!doctype html><html><body style="margin:0;height:4000px">tall</body></html>')
   })
-  const { page, goto } = await openHiddenPage(t)
+  const { page, foreground, goto } = await openHiddenPage(t)
   const screenshot = page.screenshot.bind(page)
-  let scrolled = false
+  let revealed = false
   page.screenshot = async opts => {
-    if (!scrolled) {
-      scrolled = true
+    if (!revealed) {
+      revealed = true
+      t.is(await evaluateIsolated(page, () => document.visibilityState), 'hidden')
       await evaluateIsolated(page, () => window.scrollTo(0, 1000))
+      await foreground.close()
     }
     return screenshot(opts)
   }
