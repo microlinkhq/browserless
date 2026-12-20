@@ -711,9 +711,36 @@ test('a large JSON response keeps the theme and its highlighted top', async t =>
   await pretty(page, response, { codeScheme: 'dracula' })
 
   const { background, tokens, text } = await prettyPageState(page)
+  const typography = await page.evaluate(() => {
+    const metrics = el => {
+      const style = window.getComputedStyle(el)
+      return {
+        fontSize: style.fontSize,
+        lineHeight: style.lineHeight,
+        fontFamily: style.fontFamily
+      }
+    }
+    return {
+      head: metrics(document.querySelector('code > span.token')),
+      tail: metrics(document.querySelector('code > span:not(.token)'))
+    }
+  })
   t.is(background, DRACULA_BACKGROUND)
   t.true(tokens > 0)
   t.regex(text, /"id": 39999/)
+  t.deepEqual(typography.tail, typography.head)
+})
+
+test('a text payload past the highlight budget keeps every line escaped without adding spans', async t => {
+  const input = Array.from({ length: 4000 }, (_, i) => `line-${i} </code><img src=x>&`).join('\n')
+
+  const html = await getHtml(input, { contentType: 'text', theme: '' })
+  const code = codeOf(html).replace(/^<code class="language-text">/, '')
+
+  t.false(code.includes('<span'))
+  t.false(html.includes('<img src=x>'))
+  t.is(code.split('\n').length, 4000)
+  t.true(code.endsWith('line-3999 &lt;/code&gt;&lt;img src=x&gt;&amp;'))
 })
 
 test('a very long line is escaped without being tokenized', async t => {

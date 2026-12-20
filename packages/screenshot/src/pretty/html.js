@@ -95,11 +95,14 @@ const highlightLine = (line, grammar) =>
     ? escapeHtml(line)
     : prism.highlight(line, prism.languages[grammar], grammar)
 
+const escapeTail = (tail, grammar) =>
+  grammar === 'js' ? `\n<span>${escapeHtml(tail.slice(1))}</span>` : escapeHtml(tail)
+
 const highlight = async (code, grammar) => {
   prism = prism || loadPrism()
   const cut = code.indexOf('\n', HIGHLIGHT_MAX_CHARS)
   const head = cut === -1 ? code : code.slice(0, cut)
-  const tail = cut === -1 ? '' : escapeHtml(code.slice(cut))
+  const tail = cut === -1 ? '' : escapeTail(code.slice(cut), grammar)
   const lines = head.split('\n')
   let pending = 0
   for (let index = 0; index < lines.length; index++) {
