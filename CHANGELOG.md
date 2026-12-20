@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [17.1.15](https://github.com/microlinkhq/browserless/compare/v17.1.14...v17.1.15) (2026-12-20)
+
+### Bug Fixes
+
+* **screenshot:** highlight only the top of a large pretty payload ([#1174](https://github.com/microlinkhq/browserless/issues/1174)) ([724acf4](https://github.com/microlinkhq/browserless/commit/724acf4347625d8f9bcad0243d0bfd91ccd0537b))
+
 ## [17.1.14](https://github.com/microlinkhq/browserless/compare/v17.1.13...v17.1.14) (2026-12-20)
 
 ### Bug Fixes
