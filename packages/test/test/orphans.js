@@ -6,6 +6,7 @@ const { default: test } = require('ava')
 
 const { withOfflineArgs } = require('../src/offline')
 const createHelpers = require('../src/create')
+const { withKillOnParentExit } = require('../src/kill-on-parent-exit')
 
 const CHROME_EXIT_TIMEOUT = 5000
 const POLL_INTERVAL = 100
@@ -52,6 +53,7 @@ const hasExited = pid => eventually(() => !isAlive(pid))
 
 const launchInChild = async (t, { respawn = false } = {}) => {
   const child = spawn(process.execPath, ['-e', childScript(respawn)], {
+    detached: true,
     stdio: ['pipe', 'pipe', 'inherit']
   })
   t.teardown(() => child.kill('SIGKILL'))
@@ -73,11 +75,19 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGKILL']) {
     t.timeout(60_000)
     const { child, chromePid } = await launchInChild(t)
     t.true(isAlive(chromePid))
-    child.kill(signal)
+    process.kill(-child.pid, signal)
     await once(child, 'exit')
     t.true(await hasExited(chromePid))
   })
 }
+
+skipOnWindows('Chrome exits when the test process exits', async t => {
+  t.timeout(60_000)
+  const { child, chromePid } = await launchInChild(t)
+  child.stdin.end()
+  await once(child, 'exit')
+  t.true(await hasExited(chromePid))
+})
 
 skipOnWindows('a respawned Chrome exits when the test process dies', async t => {
   t.timeout(60_000)
@@ -111,7 +121,14 @@ test('device presets and the user agent version survive the guarded puppeteer', 
   })
 })
 
-test.serial('a watcher that cannot start warns and leaves the launch working', async t => {
+const fakeBrowser = processState => {
+  const browserProcess =
+    processState &&
+    Object.assign(new EventEmitter(), { pid: 1, exitCode: null, signalCode: null }, processState)
+  return { process: () => browserProcess }
+}
+
+const launchWithFakeWatcher = async (t, { spawnWatcher, browser }) => {
   const childProcess = require('node:child_process')
   const modulePath = require.resolve('../src/kill-on-parent-exit')
   const { spawn: realSpawn } = childProcess
@@ -122,16 +139,57 @@ test.serial('a watcher that cannot start warns and leaves the launch working', a
     process.emitWarning = emitWarning
     delete require.cache[modulePath]
   })
-  childProcess.spawn = () => realSpawn('/nonexistent/sh', [], { stdio: 'pipe' })
+  childProcess.spawn = () => spawnWatcher(realSpawn)
   process.emitWarning = warning => warnings.push(warning)
   delete require.cache[modulePath]
 
-  const browser = { process: () => new EventEmitter() }
   const { puppeteer } = require(modulePath).withKillOnParentExit({
     puppeteer: { launch: async () => browser }
   })
-
   t.is(await puppeteer.launch(withOfflineArgs()), browser)
-  t.true(await eventually(() => warnings.length === 1))
-  t.regex(warnings[0], /ENOENT/)
+  return warnings
+}
+
+const BROKEN_WATCHERS = {
+  'cannot start': realSpawn => realSpawn('/nonexistent/sh', [], { stdio: 'pipe' }),
+  'throws on spawn': () => {
+    throw new Error('spawn ENOENT')
+  }
+}
+
+for (const [failure, spawnWatcher] of Object.entries(BROKEN_WATCHERS)) {
+  test.serial(`a watcher that ${failure} warns and leaves the launch working`, async t => {
+    const warnings = await launchWithFakeWatcher(t, { spawnWatcher, browser: fakeBrowser({}) })
+    t.true(await eventually(() => warnings.length === 1))
+    t.regex(warnings[0], /ENOENT/)
+  })
+}
+
+const UNWATCHABLE_PROCESSES = {
+  'no local process': null,
+  'a process that already exited': { exitCode: 0 },
+  'a process already killed': { signalCode: 'SIGKILL' }
+}
+
+for (const [name, processState] of Object.entries(UNWATCHABLE_PROCESSES)) {
+  test.serial(`a browser with ${name} gets no watcher`, async t => {
+    let spawned = 0
+    const warnings = await launchWithFakeWatcher(t, {
+      spawnWatcher: () => spawned++,
+      browser: fakeBrowser(processState)
+    })
+    t.is(spawned, 0)
+    t.deepEqual(warnings, [])
+  })
+}
+
+test('connect runs on the puppeteer it was given', async t => {
+  class Puppeteer {
+    #endpoint = 'ws://remote'
+    connect () {
+      return this.#endpoint
+    }
+  }
+  const { puppeteer } = withKillOnParentExit({ puppeteer: new Puppeteer() })
+  t.is(puppeteer.connect(), 'ws://remote')
 })

@@ -5,26 +5,29 @@ const { spawn } = require('node:child_process')
 
 const KILL_GROUP_ON_STDIN_EOF = 'read _; kill -9 -"$0" 2>/dev/null'
 
-const loadPuppeteer = () => {
-  const load = createRequire(require.resolve('browserless'))
-  try {
-    return load('puppeteer')
-  } catch {
-    return load('puppeteer-core')
-  }
-}
+const loadPuppeteer = () =>
+  createRequire(require.resolve('browserless'))('require-one-of')(['puppeteer', 'puppeteer-core'])
+
+const warnUnwatched = error =>
+  process.emitWarning(`Chrome may outlive this process: ${error.message}`)
+
+const isRunning = browserProcess =>
+  browserProcess?.exitCode === null && browserProcess.signalCode === null
 
 const killGroupOnParentExit = browserProcess => {
-  const watcher = spawn('/bin/sh', ['-c', KILL_GROUP_ON_STDIN_EOF, String(browserProcess.pid)], {
-    detached: true,
-    stdio: ['pipe', 'ignore', 'ignore']
-  })
-  watcher.on('error', error =>
-    process.emitWarning(`Chrome may outlive this process: ${error.message}`)
-  )
-  watcher.unref()
-  watcher.stdin?.unref()
-  browserProcess.once('exit', () => watcher.kill())
+  if (!isRunning(browserProcess)) return
+  try {
+    const watcher = spawn('/bin/sh', ['-c', KILL_GROUP_ON_STDIN_EOF, String(browserProcess.pid)], {
+      detached: true,
+      stdio: ['pipe', 'ignore', 'ignore']
+    })
+    watcher.on('error', warnUnwatched)
+    watcher.unref()
+    watcher.stdin?.unref()
+    browserProcess.once('exit', () => watcher.kill())
+  } catch (error) {
+    warnUnwatched(error)
+  }
 }
 
 const withKillOnParentExit = (opts = {}) => {
