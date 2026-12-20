@@ -2,6 +2,7 @@
 
 const { spawn, spawnSync } = require('node:child_process')
 const { EventEmitter, once } = require('node:events')
+const { createRequire } = require('node:module')
 const { default: test } = require('ava')
 
 const { withOfflineArgs } = require('../src/offline')
@@ -31,6 +32,26 @@ const { getBrowser } = require(${JSON.stringify(require.resolve('../src/create')
   const browser = await getBrowser().browser()
   process.stdout.write(browser.process().pid + '\\n')
 })()
+`
+
+const GROUP_SCRIPT = `
+process.stdin.on('end', () => process.exit()).resume()
+const { spawn } = require('node:child_process')
+const { withKillOnParentExit } = require(${JSON.stringify(
+  require.resolve('../src/kill-on-parent-exit')
+)})
+const { withOfflineArgs } = require(${JSON.stringify(require.resolve('../src/offline'))})
+const leader = spawn('/bin/sh', ['-c', 'sleep 60 >/dev/null & echo $!; wait'], {
+  detached: true,
+  stdio: ['ignore', 'pipe', 'ignore']
+})
+leader.stdout.once('data', async member => {
+  const { puppeteer } = withKillOnParentExit({
+    puppeteer: { launch: async () => ({ process: () => leader }) }
+  })
+  await puppeteer.launch(withOfflineArgs())
+  process.stdout.write(leader.pid + ' ' + member)
+})
 `
 
 const isAlive = pid => {
@@ -182,6 +203,38 @@ for (const [name, processState] of Object.entries(UNWATCHABLE_PROCESSES)) {
     t.deepEqual(warnings, [])
   })
 }
+
+skipOnWindows('the whole process group dies with the test process', async t => {
+  t.timeout(60_000)
+  const child = spawn(process.execPath, ['-e', GROUP_SCRIPT], {
+    stdio: ['pipe', 'pipe', 'inherit']
+  })
+  t.teardown(() => child.kill('SIGKILL'))
+  const [output] = await once(child.stdout, 'data')
+  const [leaderPid, memberPid] = String(output).split(' ').map(Number)
+  t.teardown(() => isAlive(memberPid) && process.kill(-leaderPid, 'SIGKILL'))
+  t.true(isAlive(memberPid))
+  child.kill('SIGKILL')
+  t.true(await hasExited(memberPid))
+})
+
+test.serial('either puppeteer package can be loaded', t => {
+  const browserlessRequire = createRequire(require.resolve('browserless'))
+  const requireOneOfPath = browserlessRequire.resolve('require-one-of')
+  const original = require.cache[requireOneOfPath]
+  t.teardown(() => (require.cache[requireOneOfPath] = original))
+  const requested = []
+  require.cache[requireOneOfPath] = {
+    id: requireOneOfPath,
+    filename: requireOneOfPath,
+    loaded: true,
+    exports: names => requested.push(...names) && {}
+  }
+
+  withKillOnParentExit()
+
+  t.deepEqual(requested, ['puppeteer', 'puppeteer-core'])
+})
 
 test('connect runs on the puppeteer it was given', async t => {
   class Puppeteer {
