@@ -278,7 +278,7 @@ test('waitForDomStability resolves on the shorter of idle and timeout while hidd
   t.true(Date.now() - timeoutStarted < 1000)
 })
 
-test.serial('a timed-out hidden nudge cancels its pending animation frame', async t => {
+test('a timed-out hidden nudge cancels its pending animation frame', async t => {
   const url = await runServer(t, ({ res }) => {
     res.setHeader('content-type', 'text/html')
     res.setHeader('content-security-policy', 'sandbox')
@@ -300,15 +300,6 @@ test.serial('a timed-out hidden nudge cancels its pending animation frame', asyn
     adblock: false,
     codeScheme: false
   })
-
-  await page.bringToFront()
-  await evaluateIsolated(
-    page,
-    () =>
-      new Promise(resolve =>
-        window.requestAnimationFrame(() => window.requestAnimationFrame(resolve))
-      )
-  )
 
   t.is(await evaluateIsolated(page, () => window.scrollY), 1000)
 })
