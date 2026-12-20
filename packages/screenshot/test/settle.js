@@ -873,3 +873,27 @@ test('settle state is removed when the screenshot returns', async t => {
     t.false(await evaluateIsolated(page, () => Boolean(window.__browserlessSettle)))
   })()
 })
+
+test('a document whose CSP sandbox disables scripts still settles', async t => {
+  const url = await runServer(t, ({ res }) => {
+    res.setHeader('content-type', 'text/html')
+    res.setHeader(
+      'content-security-policy',
+      "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+    )
+    res.end(STATIC_PAGE)
+  })
+  const browserless = await getBrowserContext(t)
+  const page = await browserless.page()
+  t.teardown(() => page.close())
+  await page.setViewport({ width: 1280, height: 800 })
+  const settle = createSettle(page)
+  try {
+    await page.goto(url, { waitUntil: 'load' })
+    const result = await settle.wait({ timeout: SETTLE_CAP_MS })
+    t.true(result.settled)
+    t.true(result.waited < SETTLE_CAP_MS, `waited ${result.waited}ms`)
+  } finally {
+    await settle.stop()
+  }
+})

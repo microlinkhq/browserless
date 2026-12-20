@@ -83,11 +83,13 @@ const nudgeViewport = page =>
         const x = window.scrollX
         const y = window.scrollY
         let settled = false
+        const timeout = window.AbortSignal.timeout(timeoutMs)
         const scrollTo = (left, top) => window.scrollTo({ left, top, behavior: 'instant' })
 
         const finish = () => {
           if (settled) return
           settled = true
+          timeout.removeEventListener('abort', finish)
           // Height first: scrolling while the root is still the temporary
           // three-viewport height clamps a saved position below that range.
           root.style.height = previousHeight
@@ -100,13 +102,10 @@ const nudgeViewport = page =>
           behaviorNode.style.scrollBehavior = 'auto'
           root.style.height = `${(window.innerHeight || 800) * 3}px`
           scrollTo(0, window.innerHeight || 800)
-          const timer = window.setTimeout(finish, timeoutMs)
+          timeout.addEventListener('abort', finish, { once: true })
           window.requestAnimationFrame(() => {
             scrollTo(x, y)
-            window.requestAnimationFrame(() => {
-              window.clearTimeout(timer)
-              finish()
-            })
+            window.requestAnimationFrame(finish)
           })
         } catch {
           finish()

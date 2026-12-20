@@ -1,8 +1,10 @@
 'use strict'
 
 const vm = require('vm')
+const { getBrowserContext, runServer } = require('@browserless/test')
 const { default: test } = require('ava')
 
+const createScreenshot = require('..')
 const { prepareFullDocument } = require('../src/prepare-full-document')
 const { tryHydrateScroll } = require('../src/prepare-full-document')
 const { CONTEXT_DESTROYED, createGoto, createPage } = require('@browserless/test/fake')
@@ -180,4 +182,75 @@ test('a document without a scrolling element uses the document element', async t
 test('a scroll-lock check that throws keeps the normal detection window', async t => {
   const result = await consentWindow('throws')
   t.is(result.detectFor, 0)
+})
+
+const SANDBOX_OVERFLOW_HTML = `<!doctype html>
+<html>
+<body style="margin:0">
+  <div id="scroller" style="height:400px;overflow-y:auto">
+    <div style="height:3000px;background:linear-gradient(#c00,#00c)">tall</div>
+  </div>
+</body>
+</html>`
+
+const openHiddenPage = async (t, url) => {
+  const browserless = await getBrowserContext(t)
+  const page = await browserless.page()
+  t.teardown(() => page.close())
+  if (url) await page.goto(url, { waitUntil: 'load' })
+  const foreground = await browserless.page()
+  t.teardown(() => foreground.close())
+  await foreground.goto('about:blank')
+  t.is(await page.evaluate(() => document.visibilityState), 'hidden')
+  return { page, goto: browserless.goto }
+}
+
+test('prepareFullDocument expands a hidden CSP sandbox overflow document', async t => {
+  const url = await runServer(t, ({ res }) => {
+    res.setHeader('content-type', 'text/html')
+    res.setHeader('content-security-policy', 'sandbox')
+    res.end(SANDBOX_OVERFLOW_HTML)
+  })
+  const { page, goto } = await openHiddenPage(t, url)
+
+  const result = await prepareFullDocument(page, { goto, timeout: 10000 })
+
+  t.true(result.expanded)
+  const overflow = await page.$eval('#scroller', el => window.getComputedStyle(el).overflowY)
+  t.is(overflow, 'visible')
+})
+
+test('prepareFullDocument completes on a short hidden CSP sandbox document', async t => {
+  const url = await runServer(t, ({ res }) => {
+    res.setHeader('content-type', 'text/plain')
+    res.setHeader(
+      'content-security-policy',
+      "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+    )
+    res.end("module.exports = n => typeof n === 'number'\n")
+  })
+  const { page, goto } = await openHiddenPage(t, url)
+
+  const result = await prepareFullDocument(page, { goto, timeout: 6000 })
+
+  t.false(result.expanded)
+  t.true(result.duration < 5000)
+})
+
+test('a fullPage screenshot captures a hidden CSP sandbox document', async t => {
+  const url = await runServer(t, ({ res }) => {
+    res.setHeader('content-type', 'text/html')
+    res.setHeader('content-security-policy', 'sandbox')
+    res.end(SANDBOX_OVERFLOW_HTML)
+  })
+  const { page, goto } = await openHiddenPage(t)
+
+  const buffer = await createScreenshot({ goto })(page)(url, {
+    fullPage: true,
+    timeout: 10000,
+    adblock: false,
+    codeScheme: false
+  })
+
+  t.true(buffer.length > 0)
 })
