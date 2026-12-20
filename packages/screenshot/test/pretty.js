@@ -684,6 +684,7 @@ test('a payload past the highlight budget splits on a line boundary and escapes 
 
   t.true(lastTokenized > 0)
   t.true(lastTokenized < lines.length - 10)
+  t.true(lines[lastTokenized + 1].startsWith('<span>    &quot;'))
   t.false(lines.slice(0, lastTokenized + 1).some(line => line.includes('&quot;')))
   t.false(
     lines.slice(lastTokenized + 1).some(line => line.includes('class="token') || line.includes('"'))
