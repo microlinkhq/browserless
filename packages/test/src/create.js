@@ -2,9 +2,9 @@
 
 const { registerCompletionHandler } = require('ava')
 const { default: listen } = require('async-listen')
-const { onExit } = require('signal-exit')
 const { createServer } = require('http')
 
+const { withKillOnParentExit } = require('./kill-on-parent-exit')
 const { withOfflineArgs } = require('./offline')
 
 const LOOPBACK = '127.0.0.1'
@@ -33,10 +33,7 @@ module.exports = opts => {
   let exitRegistered = false
 
   const createBrowser = () => {
-    const browser = require('browserless')(withOfflineArgs(opts))
-    onExit(() => {
-      browser.close()
-    })
+    const browser = require('browserless')(withKillOnParentExit(withOfflineArgs(opts)))
     // The shared browser stays open until the process exits. AVA 6+ no longer
     // exits the worker for us, so close it from a completion handler.
     if (!exitRegistered) {
