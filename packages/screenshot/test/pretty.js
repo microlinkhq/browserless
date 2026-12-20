@@ -649,12 +649,50 @@ test('line by line highlighting matches highlighting the whole payload', async t
 })
 
 test('a payload past the highlight budget keeps every line, tokenized only at the top', async t => {
-  const code = codeOf(await getHtml(OVERSIZED_JSON, { contentType: 'json', theme: '' }))
+  const code = codeOf(await getHtml(OVERSIZED_JSON, { contentType: 'json', theme: '' })).replace(
+    /^<code class="language-js">/,
+    ''
+  )
   const lines = code.split('\n')
+  const plain = code
+    .replace(/<[^>]+>/g, '')
+    .replace(/&quot;/g, '"')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&')
+  const one = codeOf(
+    await getHtml(OVERSIZED_JSON.slice(0, 1), { contentType: 'json', theme: '' })
+  ).split('\n').length
+  const perItem =
+    codeOf(await getHtml(OVERSIZED_JSON.slice(0, 2), { contentType: 'json', theme: '' })).split(
+      '\n'
+    ).length - one
 
   t.true(lines[1].includes('class="token'))
   t.false(lines.slice(-1000).some(line => line.includes('class="token')))
   t.regex(lines.slice(-10).join('\n'), /&quot;id&quot;: 39999/)
+  t.is(lines.length, one + perItem * (OVERSIZED_JSON.length - 1))
+  t.deepEqual(JSON.parse(plain), OVERSIZED_JSON)
+})
+
+test('a payload past the highlight budget splits on a line boundary and escapes markup in the tail', async t => {
+  const payload = Object.fromEntries(
+    Array.from({ length: 1500 }, (_, id) => [`${id}`.padEnd(100, 'a'), '</code></pre><img src=x>&'])
+  )
+
+  const html = await getHtml(payload, { contentType: 'json', theme: '' })
+  const code = codeOf(html).replace(/^<code class="language-js">/, '')
+  const lines = code.split('\n')
+  const lastTokenized = lines.findLastIndex(line => line.includes('class="token'))
+
+  t.true(lastTokenized > 0)
+  t.true(lastTokenized < lines.length - 10)
+  t.false(lines.slice(0, lastTokenized + 1).some(line => line.includes('&quot;')))
+  t.false(
+    lines.slice(lastTokenized + 1).some(line => line.includes('class="token') || line.includes('"'))
+  )
+  t.false(html.includes('<img src=x>'))
+  t.true(lines.at(-2).includes('&lt;/code&gt;&lt;/pre&gt;&lt;img src=x&gt;&amp;'))
 })
 
 test('a payload past the highlight budget builds markup of about its own size', async t => {
