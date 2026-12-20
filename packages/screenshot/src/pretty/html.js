@@ -44,7 +44,7 @@ const TEXT_MAX_LENGTH = 96 * 0.6
 
 const truncate = (input, maxLength) => {
   let text = input.slice(0, maxLength)
-  if (text.length < input.length) text = text.trim() + '…'
+  if (text.length < input.length) text = text.trimEnd() + '…'
   return text
 }
 
