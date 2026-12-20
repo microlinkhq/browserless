@@ -5,8 +5,12 @@ const { getBrowserContext, runServer } = require('@browserless/test')
 const { default: test } = require('ava')
 
 const createScreenshot = require('..')
-const { prepareFullDocument } = require('../src/prepare-full-document')
-const { tryHydrateScroll } = require('../src/prepare-full-document')
+const { evaluateIsolated } = require('../src/evaluate-isolated')
+const {
+  prepareFullDocument,
+  tryHydrateScroll,
+  waitForDomStability
+} = require('../src/prepare-full-document')
 const { CONTEXT_DESTROYED, createGoto, createPage } = require('@browserless/test/fake')
 
 test('prepareFullDocument tolerates navigation during the scroll', async t => {
@@ -253,4 +257,50 @@ test('a fullPage screenshot captures a hidden CSP sandbox document', async t => 
   })
 
   t.true(buffer.length > 0)
+})
+
+test('waitForDomStability resolves on the shorter of idle and timeout while hidden', async t => {
+  const url = await runServer(t, ({ res }) => {
+    res.setHeader('content-type', 'text/html')
+    res.setHeader('content-security-policy', 'sandbox')
+    res.end('<!doctype html><html><body>quiet</body></html>')
+  })
+  const { page } = await openHiddenPage(t, url)
+
+  const idleStarted = Date.now()
+  const idle = await evaluateIsolated(page, waitForDomStability, { idle: 50, timeout: 2000 })
+  t.is(idle.status, 'idle')
+  t.true(Date.now() - idleStarted < 1000)
+
+  const timeoutStarted = Date.now()
+  const timedOut = await evaluateIsolated(page, waitForDomStability, { idle: 2000, timeout: 50 })
+  t.is(timedOut.status, 'timeout')
+  t.true(Date.now() - timeoutStarted < 1000)
+})
+
+test.serial('a timed-out hidden nudge cancels its pending animation frame', async t => {
+  const url = await runServer(t, ({ res }) => {
+    res.setHeader('content-type', 'text/html')
+    res.setHeader('content-security-policy', 'sandbox')
+    res.end('<!doctype html><html><body style="margin:0;height:4000px">tall</body></html>')
+  })
+  const { page, goto } = await openHiddenPage(t)
+
+  await createScreenshot({ goto })(page)(url, {
+    timeout: 10000,
+    adblock: false,
+    codeScheme: false
+  })
+
+  await evaluateIsolated(page, () => window.scrollTo(0, 1000))
+  await page.bringToFront()
+  await evaluateIsolated(
+    page,
+    () =>
+      new Promise(resolve =>
+        window.requestAnimationFrame(() => window.requestAnimationFrame(resolve))
+      )
+  )
+
+  t.is(await evaluateIsolated(page, () => window.scrollY), 1000)
 })
