@@ -2,7 +2,7 @@
   "name": "@browserless/capture",
   "description": "Record a Puppeteer page to video using the Chrome tabCapture API via Browserless.",
   "homepage": "https://browserless.js.org/#/?id=capturepage-options",
-  "version": "17.1.15",
+  "version": "17.1.16",
   "main": "src/index.js",
   "exports": {
     ".": "./src/index.js",

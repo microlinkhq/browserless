@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [17.1.16](https://github.com/microlinkhq/browserless/compare/v17.1.15...v17.1.16) (2026-12-20)
+
+### Bug Fixes
+
+* **test:** kill Chrome when the test process ends ([#1177](https://github.com/microlinkhq/browserless/issues/1177)) ([c79f99d](https://github.com/microlinkhq/browserless/commit/c79f99d0d239704a7bff6b2b701fd5bfc72ae439))
+
 ## [17.1.15](https://github.com/microlinkhq/browserless/compare/v17.1.14...v17.1.15) (2026-12-20)
 
 **Note:** Version bump only for package @browserless/test
