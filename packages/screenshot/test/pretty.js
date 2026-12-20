@@ -660,13 +660,10 @@ test('a payload past the highlight budget keeps every line, tokenized only at th
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&amp;/g, '&')
-  const one = codeOf(
-    await getHtml(OVERSIZED_JSON.slice(0, 1), { contentType: 'json', theme: '' })
-  ).split('\n').length
-  const perItem =
-    codeOf(await getHtml(OVERSIZED_JSON.slice(0, 2), { contentType: 'json', theme: '' })).split(
-      '\n'
-    ).length - one
+  const linesOf = async items =>
+    codeOf(await getHtml(items, { contentType: 'json', theme: '' })).split('\n').length
+  const one = await linesOf(OVERSIZED_JSON.slice(0, 1))
+  const perItem = (await linesOf(OVERSIZED_JSON.slice(0, 2))) - one
 
   t.true(lines[1].includes('class="token'))
   t.false(lines.slice(-1000).some(line => line.includes('class="token')))
