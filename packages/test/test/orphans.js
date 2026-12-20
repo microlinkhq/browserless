@@ -196,6 +196,16 @@ for (const [failure, spawnWatcher] of Object.entries(BROKEN_WATCHERS)) {
   })
 }
 
+skipOnWindows('a watcher left without a pipe survives the Chrome exit', async t => {
+  const browser = fakeBrowser({})
+  const warnings = await launchWithFakeWatcher(t, {
+    spawnWatcher: () => Object.assign(new EventEmitter(), { unref () {} }),
+    browser
+  })
+  t.notThrows(() => browser.process().emit('exit'))
+  t.deepEqual(warnings, [])
+})
+
 const UNWATCHABLE_PROCESSES = {
   'no local process': null,
   'a process that already exited': { exitCode: 0 },
