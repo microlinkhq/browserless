@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [17.1.13](https://github.com/microlinkhq/browserless/compare/v17.1.12...v17.1.13) (2026-12-20)
+
+### Bug Fixes
+
+* **screenshot:** keep the indentation of a pretty line cut at the limit ([#1176](https://github.com/microlinkhq/browserless/issues/1176)) ([3419670](https://github.com/microlinkhq/browserless/commit/34196708412836b75d9b5e04fee05a47e9ae1fbf))
+
 ## [17.1.12](https://github.com/microlinkhq/browserless/compare/v17.1.11...v17.1.12) (2026-12-19)
 
 ### Bug Fixes

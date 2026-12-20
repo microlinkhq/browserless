@@ -3,6 +3,10 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [17.1.13](https://github.com/microlinkhq/browserless/compare/v17.1.12...v17.1.13) (2026-12-20)
+
+**Note:** Version bump only for package @browserless/lighthouse
+
 ## [17.1.12](https://github.com/microlinkhq/browserless/compare/v17.1.11...v17.1.12) (2026-12-19)
 
 **Note:** Version bump only for package @browserless/lighthouse
