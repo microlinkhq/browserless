@@ -523,6 +523,75 @@ test('interact with a page', async t => {
   t.true(!!logging)
 })
 
+test('a response body streams to the function while the page is still receiving it', async t => {
+  let heldBody
+  const url = await runServer(t, ({ req, res }) => {
+    if (req.url === '/body') {
+      res.setHeader('content-type', 'text/plain')
+      res.write('first,')
+      heldBody = res
+      return
+    }
+    if (req.url === '/release') {
+      heldBody.end('second')
+      return res.end('released')
+    }
+    res.setHeader('content-type', 'text/html')
+    res.end('<!doctype html><html><body></body></html>')
+  })
+
+  const code = async ({ page }) => {
+    const streamed = new Promise((resolve, reject) => {
+      page.on('response', response => {
+        if (!response.url().endsWith('/body')) return
+        const read = async () => {
+          const reader = (await response.stream()).getReader()
+          const decoder = new TextDecoder()
+          const first = await reader.read()
+          const beforeRelease = decoder.decode(first.value, { stream: true })
+          await page.evaluate(() => fetch('/release').then(release => release.text()))
+          let rest = ''
+          for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+            rest += decoder.decode(chunk.value, { stream: true })
+          }
+          return { beforeRelease, body: beforeRelease + rest + decoder.decode() }
+        }
+        read().then(resolve, reject)
+      })
+    })
+    await page.evaluate(() => {
+      fetch('/body').then(body => body.text())
+    })
+    return streamed
+  }
+
+  const { logging, profiling, ...result } = await browserlessFunction(code, opts)(url)
+
+  t.deepEqual(result, {
+    isFulfilled: true,
+    value: { beforeRelease: 'first,', body: 'first,second' }
+  })
+})
+
+test('a response that finished loading still streams its whole body', async t => {
+  const code = async ({ page }) => {
+    const response = await page.reload()
+    const reader = (await response.stream()).getReader()
+    const decoder = new TextDecoder()
+    let body = ''
+    for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+      body += decoder.decode(chunk.value, { stream: true })
+    }
+    return body + decoder.decode()
+  }
+
+  const url = await serveExample(t)
+  const { logging, profiling, ...result } = await browserlessFunction(code, opts)(url)
+
+  t.true(result.isFulfilled)
+  t.true(result.value.includes('<title>Example Domain</title>'))
+})
+
 test('pass goto options', async t => {
   const url = await serveExample(t)
   const code = ({ page }) => page.evaluate('jQuery.fn.jquery')
