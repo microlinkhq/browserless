@@ -48,6 +48,12 @@ for (const ProtocolError of PROTOCOL_ERRORS) {
   })
 }
 
+test('a host page method that loses its page is classified', async t => {
+  const error = await t.throwsAsync(run(READ, rejectWith(new Error('Session closed'))))
+
+  t.is(error.code, 'EBRWSRCONTEXTCONNRESET')
+})
+
 test('a host page lookalike is the function result', async t => {
   const result = await run(READ, rejectWith(new Error('Protocol error: my own message')))
 
