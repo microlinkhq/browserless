@@ -543,22 +543,21 @@ test('a response body streams to the function while the page is still receiving 
   })
 
   const code = async ({ page }) => {
-    const streamed = new Promise((resolve, reject) => {
+    const readWhileHeld = async response => {
+      const reader = (await response.stream()).getReader()
+      const decoder = new TextDecoder()
+      const first = await reader.read()
+      const beforeRelease = decoder.decode(first.value, { stream: true })
+      await page.evaluate(() => fetch('/release').then(release => release.text()))
+      let rest = ''
+      for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+        rest += decoder.decode(chunk.value, { stream: true })
+      }
+      return { beforeRelease, body: beforeRelease + rest + decoder.decode() }
+    }
+    const streamed = new Promise(resolve => {
       page.on('response', response => {
-        if (!response.url().endsWith('/body')) return
-        const read = async () => {
-          const reader = (await response.stream()).getReader()
-          const decoder = new TextDecoder()
-          const first = await reader.read()
-          const beforeRelease = decoder.decode(first.value, { stream: true })
-          await page.evaluate(() => fetch('/release').then(release => release.text()))
-          let rest = ''
-          for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
-            rest += decoder.decode(chunk.value, { stream: true })
-          }
-          return { beforeRelease, body: beforeRelease + rest + decoder.decode() }
-        }
-        read().then(resolve, reject)
+        if (response.url().endsWith('/body')) resolve(readWhileHeld(response))
       })
     })
     await page.evaluate(() => {
@@ -578,13 +577,7 @@ test('a response body streams to the function while the page is still receiving 
 test('a response that finished loading still streams its whole body', async t => {
   const code = async ({ page }) => {
     const response = await page.reload()
-    const reader = (await response.stream()).getReader()
-    const decoder = new TextDecoder()
-    let body = ''
-    for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
-      body += decoder.decode(chunk.value, { stream: true })
-    }
-    return body + decoder.decode()
+    return new Response(await response.stream()).text()
   }
 
   const url = await serveExample(t)
