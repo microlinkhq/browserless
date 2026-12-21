@@ -19,6 +19,8 @@ const fileUrl = `file://${path.join(__dirname, './fixtures/example.html')}`
 
 const EXAMPLE_HTML = fs.readFileSync(path.join(__dirname, './fixtures/example.html'), 'utf8')
 
+const SERVED_EXAMPLE_HTML = EXAMPLE_HTML.replace('https://www.iana.org/domains/example', '/domains')
+
 const serveExample = t =>
   runServer(t, ({ req, res }) => {
     if (req.url === '/jquery.js') {
@@ -31,7 +33,7 @@ const serveExample = t =>
         '<!doctype html><html><head><title>Example Domains</title></head><body></body></html>'
       )
     }
-    res.end(EXAMPLE_HTML.replace('https://www.iana.org/domains/example', '/domains'))
+    res.end(SERVED_EXAMPLE_HTML)
   })
 
 // Fills the slot the way isolated-function does: user code is compiled with
@@ -521,6 +523,67 @@ test('interact with a page', async t => {
 
   t.true(!!profiling)
   t.true(!!logging)
+})
+
+test('a response body streams to the function while the page is still receiving it', async t => {
+  let heldBody
+  const url = await runServer(t, ({ req, res }) => {
+    if (req.url === '/body') {
+      res.setHeader('content-type', 'text/plain')
+      res.write('first,')
+      heldBody = res
+      return
+    }
+    if (req.url === '/release') {
+      heldBody.end('second')
+      return res.end('released')
+    }
+    res.setHeader('content-type', 'text/html')
+    res.end('<!doctype html><html><body></body></html>')
+  })
+
+  const code = async ({ page }) => {
+    const readWhileHeld = async response => {
+      const reader = (await response.stream()).getReader()
+      const decoder = new TextDecoder()
+      const first = await reader.read()
+      const beforeRelease = decoder.decode(first.value, { stream: true })
+      await page.evaluate(() => fetch('/release').then(release => release.text()))
+      let rest = ''
+      for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+        rest += decoder.decode(chunk.value, { stream: true })
+      }
+      return { beforeRelease, body: beforeRelease + rest + decoder.decode() }
+    }
+    const streamed = new Promise(resolve => {
+      page.on('response', response => {
+        if (response.url().endsWith('/body')) resolve(readWhileHeld(response))
+      })
+    })
+    await page.evaluate(() => {
+      fetch('/body').then(body => body.text())
+    })
+    return streamed
+  }
+
+  const { logging, profiling, ...result } = await browserlessFunction(code, opts)(url)
+
+  t.deepEqual(result, {
+    isFulfilled: true,
+    value: { beforeRelease: 'first,', body: 'first,second' }
+  })
+})
+
+test('a response that finished loading still streams its whole body', async t => {
+  const code = async ({ page }) => {
+    const response = await page.reload()
+    return new Response(await response.stream()).text()
+  }
+
+  const url = await serveExample(t)
+  const { logging, profiling, ...result } = await browserlessFunction(code, opts)(url)
+
+  t.deepEqual(result, { isFulfilled: true, value: SERVED_EXAMPLE_HTML })
 })
 
 test('pass goto options', async t => {
