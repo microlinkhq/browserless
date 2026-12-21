@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [17.2.0](https://github.com/microlinkhq/browserless/compare/v17.1.16...v17.2.0) (2026-12-21)
+
+### Features
+
+* **function:** move the sandbox to @cloudflare/puppeteer 3.0.0 ([#1178](https://github.com/microlinkhq/browserless/issues/1178)) ([4ace55c](https://github.com/microlinkhq/browserless/commit/4ace55cd1507964f24fe139c6e6c8673d40a99a6)), references [microlink/api#17](https://github.com/microlink/api/issues/17)
+
 ## [17.1.16](https://github.com/microlinkhq/browserless/compare/v17.1.15...v17.1.16) (2026-12-20)
 
 ### Bug Fixes
