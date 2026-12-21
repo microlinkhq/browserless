@@ -19,6 +19,8 @@ const fileUrl = `file://${path.join(__dirname, './fixtures/example.html')}`
 
 const EXAMPLE_HTML = fs.readFileSync(path.join(__dirname, './fixtures/example.html'), 'utf8')
 
+const SERVED_EXAMPLE_HTML = EXAMPLE_HTML.replace('https://www.iana.org/domains/example', '/domains')
+
 const serveExample = t =>
   runServer(t, ({ req, res }) => {
     if (req.url === '/jquery.js') {
@@ -31,7 +33,7 @@ const serveExample = t =>
         '<!doctype html><html><head><title>Example Domains</title></head><body></body></html>'
       )
     }
-    res.end(EXAMPLE_HTML.replace('https://www.iana.org/domains/example', '/domains'))
+    res.end(SERVED_EXAMPLE_HTML)
   })
 
 // Fills the slot the way isolated-function does: user code is compiled with
@@ -588,8 +590,7 @@ test('a response that finished loading still streams its whole body', async t =>
   const url = await serveExample(t)
   const { logging, profiling, ...result } = await browserlessFunction(code, opts)(url)
 
-  t.true(result.isFulfilled)
-  t.true(result.value.includes('<title>Example Domain</title>'))
+  t.deepEqual(result, { isFulfilled: true, value: SERVED_EXAMPLE_HTML })
 })
 
 test('pass goto options', async t => {
