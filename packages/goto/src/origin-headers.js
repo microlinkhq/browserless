@@ -1,5 +1,6 @@
 'use strict'
 
+const { CDPSessionEvent } = require('puppeteer')
 const debug = require('debug-logfmt')('browserless:goto:origin')
 
 const PAUSED_REQUEST = 'Fetch.requestPaused'
@@ -27,8 +28,22 @@ const mergeHeaders = (requestHeaders, headers) => {
   }))
 }
 
-const openSession = async (page, sent) => {
-  const session = await page.createCDPSession()
+const CHILD_FRAMES = {
+  autoAttach: true,
+  waitForDebuggerOnStart: true,
+  flatten: true,
+  filter: [{ type: 'iframe' }]
+}
+
+const reportFailure = error => debug('session:failed', { error: error.message })
+
+const intercept = (session, sent) =>
+  sent.origin === undefined
+    ? session.send('Fetch.disable')
+    : session.send('Fetch.enable', { patterns: patternsOf(sent.origin) })
+
+const watchSession = (session, sent) => {
+  sent.sessions.add(session)
   session.on(PAUSED_REQUEST, ({ requestId, request }) => {
     const isOnOrigin = httpOriginOf(request.url) === sent.origin
     session
@@ -42,13 +57,27 @@ const openSession = async (page, sent) => {
       })
       .catch(() => {})
   })
-  return session
+  session.on(CDPSessionEvent.SessionAttached, child => {
+    watchSession(child, sent)
+    Promise.all([
+      intercept(child, sent),
+      child.send('Target.setAutoAttach', CHILD_FRAMES),
+      child.send('Runtime.runIfWaitingForDebugger')
+    ]).catch(reportFailure)
+  })
+  session.on(CDPSessionEvent.SessionDetached, child => sent.sessions.delete(child))
+}
+
+const openSession = async (page, sent) => {
+  const session = await page.createCDPSession()
+  watchSession(session, sent)
+  await session.send('Target.setAutoAttach', CHILD_FRAMES)
 }
 
 const trackPage = page => {
-  const sent = { origin: undefined, headers: {} }
-  sent.session = openSession(page, sent)
-  sent.session.catch(() => sentHeaders.delete(page))
+  const sent = { origin: undefined, headers: {}, sessions: new Set() }
+  sent.opening = openSession(page, sent)
+  sent.opening.catch(() => sentHeaders.delete(page))
   sentHeaders.set(page, sent)
   return sent
 }
@@ -60,14 +89,12 @@ const setOriginHeaders = async (page, url, headers) => {
   if (isDisabled && !sentHeaders.has(page)) return
 
   const sent = sentHeaders.get(page) ?? trackPage(page)
-  Object.assign(sent, { origin, headers })
+  Object.assign(sent, { origin: isDisabled ? undefined : origin, headers })
 
-  const session = await sent.session
+  await sent.opening
   await Promise.all([
     page.setBypassServiceWorker(!isDisabled),
-    isDisabled
-      ? session.send('Fetch.disable')
-      : session.send('Fetch.enable', { patterns: patternsOf(origin) })
+    ...[...sent.sessions].map(session => intercept(session, sent).catch(reportFailure))
   ])
 }
 

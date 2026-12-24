@@ -3,6 +3,8 @@
 const { default: test } = require('ava')
 
 const { runServer, getPage, getBrowserContext } = require('@browserless/test')
+const createTest = require('../../../../test/src/create')
+const { driver } = require('browserless')
 
 const setOriginHeaders = require('../../../src/origin-headers')
 
@@ -154,6 +156,21 @@ test('the credentials of the last navigation replace the previous ones', async t
   t.deepEqual(other.secretsAt('/third'), [[]])
 })
 
+test('a navigation without headers withdraws the credentials', async t => {
+  const { site } = await createSite(t)
+  const { browserless, page } = await visit(t, { url: `${site.origin}/first`, headers: SECRETS })
+
+  await browserless.goto(page, {
+    adblock: false,
+    url: site.origin,
+    html: `<img src="${site.origin}/own.png">`
+  })
+  await browserless.goto(page, { adblock: false, url: `${site.origin}/second` })
+
+  t.deepEqual(site.secretsAt('/own.png'), [[]])
+  t.deepEqual(site.secretsAt('/second'), [[]])
+})
+
 test('the credentials win over the ones the page sets, whatever their case', async t => {
   const { site } = await createSite(t)
   const { page } = await visit(t, { url: `${site.origin}/first`, headers: SECRETS })
@@ -223,12 +240,61 @@ test('a service worker does not take the credentials away', async t => {
   t.is(await whoAnswers(), 'from worker')
 })
 
+const isolated = createTest({
+  timeout: 120000,
+  args: driver.defaultArgs
+    .filter(arg => !arg.startsWith('--disable-features') && !arg.includes('site-isolation'))
+    .concat('--site-per-process')
+})
+
+test('a cross-site iframe in its own process gets the credentials on the origin alone', async t => {
+  const routes = {}
+  const other = await runRecorder(t, routes)
+  const site = await runRecorder(t, {
+    '/page': {
+      body: `<iframe src="${other.origin.replace('127.0.0.1', 'localhost')}/frame"></iframe>`
+    }
+  })
+  routes['/frame'] = {
+    body: `<img src="${site.origin}/from-frame"><img src="/own-in-frame">
+      <iframe src="${other.origin.replace('127.0.0.1', 'deep.localhost')}/nested"></iframe>`
+  }
+  routes['/nested'] = { body: `<img src="${site.origin}/from-nested-frame">` }
+  const browserless = await isolated.getBrowserContext(t)
+  const page = await browserless.page()
+  t.teardown(() => page.close())
+
+  await browserless.goto(page, {
+    adblock: false,
+    url: `${site.origin}/page`,
+    headers: SECRETS,
+    waitUntil: 'load'
+  })
+
+  t.deepEqual(site.secretsAt('/from-frame'), [ALL_SECRETS])
+  t.deepEqual(site.secretsAt('/from-nested-frame'), [ALL_SECRETS])
+  t.deepEqual(other.secretsAt('/frame'), [[]])
+  t.deepEqual(other.secretsAt('/own-in-frame'), [[]])
+})
+
+const createFakeSession = ({ name, sent, failing = [] }) => {
+  const listeners = {}
+  return {
+    listeners,
+    emit: (event, value) => listeners[event](value),
+    on: (event, listener) => (listeners[event] = listener),
+    send: async (method, params) => {
+      sent.push([name, method, params])
+      if (failing.includes(method)) throw new Error(`${method} failed`)
+    }
+  }
+}
+
 const createFakePage = ({ failures = 0 } = {}) => {
   const fake = { attempts: 0, sent: [] }
-  const session = {
-    on: (event, listener) => (fake.pause = listener),
-    send: async (method, params) => fake.sent.push([method, params])
-  }
+  const session = createFakeSession({ name: 'page', sent: fake.sent })
+  fake.session = session
+  fake.pause = (...args) => session.emit('Fetch.requestPaused', ...args)
   fake.page = {
     createCDPSession: async () => {
       fake.attempts += 1
@@ -240,6 +306,11 @@ const createFakePage = ({ failures = 0 } = {}) => {
   return fake
 }
 
+const withoutAttach = sent =>
+  sent
+    .filter(([, method]) => method !== 'Target.setAutoAttach')
+    .map(([, method, params]) => (params ? [method, params] : [method]))
+
 test('an https url gets the credentials on its own origin alone', async t => {
   const fake = createFakePage()
 
@@ -248,7 +319,7 @@ test('an https url gets the credentials on its own origin alone', async t => {
   fake.pause({ requestId: 'own', request: { url: 'https://example.com/a', headers } })
   fake.pause({ requestId: 'plain', request: { url: 'http://example.com/a', headers } })
 
-  t.deepEqual(fake.sent, [
+  t.deepEqual(withoutAttach(fake.sent), [
     [
       'Fetch.enable',
       {
@@ -283,7 +354,7 @@ test('requests stop being paused when there is nothing to send', async t => {
   await setOriginHeaders(fake.page, 'https://example.com', {})
 
   t.deepEqual(
-    fake.sent.map(([method]) => method),
+    withoutAttach(fake.sent).map(([method]) => method),
     ['Fetch.enable', 'Fetch.disable', 'Fetch.disable']
   )
 })
@@ -295,4 +366,23 @@ test('a session that failed to open is opened again', async t => {
   await setOriginHeaders(fake.page, 'https://example.com', SECRETS)
 
   t.is(fake.attempts, 2)
+})
+
+test('a frame that fails or goes away does not affect the others', async t => {
+  const fake = createFakePage()
+  await setOriginHeaders(fake.page, 'https://example.com', SECRETS)
+
+  const broken = createFakeSession({ name: 'broken', sent: fake.sent, failing: ['Fetch.enable'] })
+  const gone = createFakeSession({ name: 'gone', sent: fake.sent })
+  fake.session.emit('sessionattached', broken)
+  fake.session.emit('sessionattached', gone)
+  fake.session.emit('sessiondetached', gone)
+  fake.sent.length = 0
+
+  await setOriginHeaders(fake.page, 'https://example.com', SECRETS)
+
+  t.deepEqual(
+    fake.sent.map(([name, method]) => `${name} ${method}`),
+    ['page Fetch.enable', 'broken Fetch.enable']
+  )
 })

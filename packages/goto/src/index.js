@@ -616,14 +616,17 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
             fn: page.setExtraHTTPHeaders(headers.extra),
             timeout: actionTimeout,
             debug: { headers: Object.keys(headers.extra) }
-          }),
-          run({
-            fn: setOriginHeaders(page, url, headers.credentials),
-            timeout: actionTimeout,
-            debug: { originHeaders: Object.keys(headers.credentials) }
           })
         )
       }
+
+      prePromises.push(
+        run({
+          fn: setOriginHeaders(page, url, headers.credentials),
+          timeout: actionTimeout,
+          debug: { originHeaders: Object.keys(headers.credentials) }
+        })
+      )
 
       if (timezone) {
         prePromises.push(
