@@ -190,9 +190,10 @@ test('a header Chrome refuses does not hold the request', async t => {
 
 test('a header without a value is not sent', async t => {
   const { site } = await createSite(t)
-  const headers = { authorization: 'Bearer secret', 'x-session-token': undefined }
+  const headers = { authorization: 'Bearer secret', 'x-session-token': undefined, 'x-retry': 3 }
   await visit(t, { url: `${site.origin}/first`, headers })
   t.deepEqual(site.secretsAt('/first'), [['authorization']])
+  t.is(site.requests.find(({ path }) => path === '/first').headers['x-retry'], '3')
 })
 
 test('a service worker does not take the credentials away', async t => {
@@ -248,4 +249,22 @@ test('an https url gets the credentials on its own origin alone', async t => {
       ['plain', undefined]
     ]
   )
+})
+
+test('a session that failed to open is opened again', async t => {
+  let attempts = 0
+  const session = { on: () => {}, send: async () => {} }
+  const page = {
+    createCDPSession: async () => {
+      attempts += 1
+      if (attempts === 1) throw new Error('target closed')
+      return session
+    },
+    setBypassServiceWorker: async () => {}
+  }
+
+  await t.throwsAsync(setOriginHeaders(page, 'https://example.com', SECRETS))
+  await setOriginHeaders(page, 'https://example.com', SECRETS)
+
+  t.is(attempts, 2)
 })
