@@ -230,7 +230,7 @@ Every request gets `accept`, `accept-encoding`, `accept-language`, `cache-contro
 
 When `url` is missing, as in `goto(page, { html })`, no request gets them. The next navigation of a page replaces them, and one without headers removes them.
 
-While they are set, the page bypasses service workers, since the requests a worker makes cannot carry them. WebSocket handshakes never get them either. Cross-site iframes get them too when the browser runs them in their own process. A header Chrome refuses, such as a value with a line break, is dropped and the request goes on without the credentials.
+While they are set, the page bypasses service workers, since the requests a worker makes cannot carry them. WebSocket handshakes never get them either. Requests to that origin from a cross-site iframe do get them, also when the browser runs the frame in its own process. A header Chrome refuses, such as a value with a line break, is dropped and the request goes on without the credentials.
 
 ### Return value
 
