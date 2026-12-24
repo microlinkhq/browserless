@@ -275,6 +275,18 @@ test('a cross-site iframe in its own process gets the credentials on the origin 
   t.deepEqual(site.secretsAt('/from-nested-frame'), [ALL_SECRETS])
   t.deepEqual(other.secretsAt('/frame'), [[]])
   t.deepEqual(other.secretsAt('/own-in-frame'), [[]])
+
+  for (const headers of [PUBLIC, SECRETS]) {
+    site.requests.length = 0
+    await browserless.goto(page, {
+      adblock: false,
+      url: `${site.origin}/page`,
+      headers,
+      waitUntil: 'load'
+    })
+    const expected = headers === SECRETS ? ALL_SECRETS : []
+    t.deepEqual(site.secretsAt('/from-frame'), [expected])
+  }
 })
 
 const createFakeSession = ({ name, sent, failing = [] }) => {
@@ -400,7 +412,9 @@ test('a frame that fails or goes away does not affect the others', async t => {
   })
 
   t.deepEqual(
-    fake.sent.map(([name, method]) => `${name} ${method}`),
+    fake.sent
+      .filter(([, method]) => method.startsWith('Fetch.'))
+      .map(([name, method]) => `${name} ${method}`),
     ['page Fetch.enable', 'broken Fetch.enable']
   )
 })
@@ -465,7 +479,50 @@ test('requests that could not stop being paused are retried by the next navigati
   await setOriginHeaders(fake.page, 'https://example.com', {})
 
   t.deepEqual(
-    fake.sent.map(([, method]) => method),
+    withoutAttach(fake.sent).map(([method]) => method),
     ['Fetch.disable']
   )
+})
+
+test('withdrawing stops attaching to frames and asks the page alone', async t => {
+  const fake = createFakePage()
+  await setOriginHeaders(fake.page, 'https://example.com', SECRETS)
+  fake.session.emit('sessionattached', createFakeSession({ name: 'frame', sent: fake.sent }))
+  fake.sent.length = 0
+
+  await setOriginHeaders(fake.page, 'https://example.com', {})
+
+  t.deepEqual(
+    fake.sent.map(([name, method, params]) => [name, method, params?.autoAttach]),
+    [
+      ['page', 'Target.setAutoAttach', false],
+      ['page', 'Fetch.disable', undefined]
+    ]
+  )
+})
+
+test('a value with no string form does not hold the request', async t => {
+  const fake = createFakePage()
+  await setOriginHeaders(fake.page, 'https://example.com', { 'x-token': Object.create(null) })
+  fake.sent.length = 0
+
+  fake.pause({ requestId: '1', request: { url: 'https://example.com/', headers: {} } })
+  await new Promise(setImmediate)
+
+  t.deepEqual(withoutAttach(fake.sent), [['Fetch.continueRequest', { requestId: '1' }]])
+})
+
+test('the call does not end while a command is still in flight', async t => {
+  const fake = createFakePage()
+  let finish
+  fake.page.setBypassServiceWorker = () => new Promise(resolve => (finish = resolve))
+  fake.failing.push('Fetch.enable')
+  let ended = false
+
+  const call = setOriginHeaders(fake.page, 'https://example.com', SECRETS)
+  const outcome = t.throwsAsync(call).then(() => (ended = true))
+  await new Promise(setImmediate)
+  t.false(ended)
+  finish()
+  await outcome
 })

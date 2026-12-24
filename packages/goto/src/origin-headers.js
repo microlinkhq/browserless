@@ -35,35 +35,49 @@ const CHILD_FRAMES = {
   filter: [{ type: 'iframe' }]
 }
 
+const NO_CHILD_FRAMES = { autoAttach: false, waitForDebuggerOnStart: false, flatten: true }
+
 const reportFailure = error => debug('session:failed', { error: error.message })
 
-const intercept = (session, sent) =>
-  sent.origin === undefined
-    ? session.send('Fetch.disable')
-    : session.send('Fetch.enable', { patterns: patternsOf(sent.origin) })
+const settleAll = async promises => {
+  const results = await Promise.allSettled(promises)
+  const failure = results.find(({ status }) => status === 'rejected')
+  if (failure) throw failure.reason
+}
+
+const intercept = (session, sent) => {
+  const isDisabled = sent.origin === undefined
+  return settleAll([
+    session.send('Target.setAutoAttach', isDisabled ? NO_CHILD_FRAMES : CHILD_FRAMES),
+    isDisabled
+      ? session.send('Fetch.disable')
+      : session.send('Fetch.enable', { patterns: patternsOf(sent.origin) })
+  ])
+}
+
+const continueRequest = async (session, sent, { requestId, request }) => {
+  const isOnOrigin = httpOriginOf(request.url) === sent.origin
+  await session.send('Fetch.continueRequest', {
+    requestId,
+    ...(isOnOrigin && { headers: mergeHeaders(request.headers, sent.headers) })
+  })
+}
 
 const watchSession = (session, sent) => {
   sent.sessions.add(session)
-  session.on(PAUSED_REQUEST, ({ requestId, request }) => {
-    const isOnOrigin = httpOriginOf(request.url) === sent.origin
-    session
-      .send('Fetch.continueRequest', {
-        requestId,
-        ...(isOnOrigin && { headers: mergeHeaders(request.headers, sent.headers) })
-      })
+  session.on(PAUSED_REQUEST, event => {
+    continueRequest(session, sent, event)
       .catch(error => {
         debug('continueRequest:failed', { error: error.message })
-        return session.send('Fetch.continueRequest', { requestId })
+        return session.send('Fetch.continueRequest', { requestId: event.requestId })
       })
       .catch(() => {})
   })
   session.on(CDPSessionEvent.SessionAttached, child => {
     watchSession(child, sent)
-    Promise.all([
-      intercept(child, sent),
-      child.send('Target.setAutoAttach', CHILD_FRAMES),
-      child.send('Runtime.runIfWaitingForDebugger')
-    ]).catch(reportFailure)
+    settleAll([intercept(child, sent), child.send('Runtime.runIfWaitingForDebugger')]).catch(
+      reportFailure
+    )
   })
   session.on(CDPSessionEvent.SessionDetached, child => sent.sessions.delete(child))
 }
@@ -71,7 +85,7 @@ const watchSession = (session, sent) => {
 const openSession = async (page, sent) => {
   const session = await page.createCDPSession()
   watchSession(session, sent)
-  await session.send('Target.setAutoAttach', CHILD_FRAMES)
+  return session
 }
 
 const trackPage = page => {
@@ -94,10 +108,11 @@ const setOriginHeaders = async (page, url, headers) => {
 
   const update = ++sent.updates
 
-  await sent.opening
-  await Promise.all([
+  const pageSession = await sent.opening
+  const sessions = isDisabled ? [pageSession] : [...sent.sessions]
+  await settleAll([
     page.setBypassServiceWorker(!isDisabled || sent.wasBypassed),
-    ...[...sent.sessions].map(session => intercept(session, sent))
+    ...sessions.map(session => intercept(session, sent))
   ])
   if (isDisabled && update === sent.updates) sent.wasBypassed = undefined
 }
