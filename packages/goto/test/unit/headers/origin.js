@@ -4,6 +4,8 @@ const { default: test } = require('ava')
 
 const { runServer, getPage, getBrowserContext } = require('@browserless/test')
 
+const setOriginHeaders = require('../../../src/origin-headers')
+
 const SECRETS = {
   authorization: 'Bearer secret',
   'x-session-token': 'secret'
@@ -39,6 +41,7 @@ const runRecorder = async (t, routes = {}) => {
 const pageWithAssets = other => ({
   type: 'text/html',
   body: `<img src="/own.png"><img src="/redirect.png"><img src="${other}/image.png">
+    <img src="/moved.png">
     <script src="${other}/script.js"></script>
     <script>window.done = Promise.allSettled([
       fetch('/api', { method: 'POST', body: '1' }), fetch('${other}/api')
@@ -50,7 +53,8 @@ const createSite = async t => {
   const site = await runRecorder(t, {
     '/page': pageWithAssets(other.origin),
     '/redirect.png': { location: `${other.origin}/redirected.png` },
-    '/leave': { location: `${other.origin}/landed` }
+    '/leave': { location: `${other.origin}/landed` },
+    '/moved.png': { location: '/moved-here.png' }
   })
   return { site, other }
 }
@@ -65,7 +69,7 @@ const visit = async (t, opts) => {
 }
 
 const assertOnlyOnOrigin = (t, { site, other }) => {
-  for (const path of ['/page', '/own.png', '/redirect.png', '/api']) {
+  for (const path of ['/page', '/own.png', '/redirect.png', '/moved-here.png', '/api']) {
     t.deepEqual(site.secretsAt(path), [ALL_SECRETS], path)
   }
   for (const path of ['/image.png', '/script.js', '/api', '/redirected.png']) {
@@ -173,4 +177,75 @@ test('no session is opened for a page with no credentials', async t => {
   t.is(sessions, 0)
   await browserless.goto(page, { url: `${site.origin}/first`, adblock: false, headers: SECRETS })
   t.is(sessions, 1)
+})
+
+test('a header Chrome refuses does not hold the request', async t => {
+  const { site } = await createSite(t)
+  const headers = { authorization: 'Bearer secret', 'x-session-token': 'line\nbreak' }
+  const { response, error } = await visit(t, { url: `${site.origin}/first`, headers })
+  t.is(error, undefined)
+  t.is(response.status(), 200)
+  t.deepEqual(site.secretsAt('/first'), [[]])
+})
+
+test('a header without a value is not sent', async t => {
+  const { site } = await createSite(t)
+  const headers = { authorization: 'Bearer secret', 'x-session-token': undefined }
+  await visit(t, { url: `${site.origin}/first`, headers })
+  t.deepEqual(site.secretsAt('/first'), [['authorization']])
+})
+
+test('a service worker does not take the credentials away', async t => {
+  const site = await runRecorder(t, {
+    '/sw.js': {
+      type: 'text/javascript',
+      body: `addEventListener('activate', event => event.waitUntil(clients.claim()))
+        addEventListener('fetch', event => event.respondWith(new Response('from worker')))`
+    }
+  })
+  const url = `${site.origin}/first`
+  const { browserless, page } = await visit(t, { url, headers: SECRETS })
+  const whoAnswers = () => page.evaluate(() => fetch('/api').then(res => res.text()))
+  await page.evaluate(async () => {
+    const claimed = new Promise(resolve => {
+      navigator.serviceWorker.addEventListener('controllerchange', resolve)
+    })
+    await navigator.serviceWorker.register('/sw.js')
+    await claimed
+  })
+
+  t.is(await whoAnswers(), 'ok')
+  t.deepEqual(site.secretsAt('/api'), [ALL_SECRETS])
+
+  await browserless.goto(page, { adblock: false, url: 'about:blank', headers: PUBLIC })
+  await browserless.goto(page, { adblock: false, url, headers: PUBLIC })
+  t.is(await page.evaluate(() => fetch('/api').then(res => res.text())), 'from worker')
+})
+
+test('an https url gets the credentials on its own origin alone', async t => {
+  const sent = []
+  let pause
+  const session = {
+    on: (event, listener) => (pause = listener),
+    send: async (method, params) => sent.push([method, params])
+  }
+  const page = { createCDPSession: async () => session, setBypassServiceWorker: async () => {} }
+
+  await setOriginHeaders(page, 'https://example.com/path', SECRETS)
+  pause({ requestId: 'own', request: { url: 'https://example.com/a', headers: {} } })
+  pause({ requestId: 'plain', request: { url: 'http://example.com/a', headers: {} } })
+
+  t.deepEqual(sent[0], [
+    'Fetch.enable',
+    {
+      patterns: [{ urlPattern: 'https://example.com/*' }, { urlPattern: 'https://*@example.com/*' }]
+    }
+  ])
+  t.deepEqual(
+    sent.slice(1).map(([, { requestId, headers }]) => [requestId, headers?.length]),
+    [
+      ['own', 2],
+      ['plain', undefined]
+    ]
+  )
 })

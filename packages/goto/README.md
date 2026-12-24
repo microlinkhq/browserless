@@ -230,6 +230,8 @@ Every request gets `accept`, `accept-encoding`, `accept-language`, `cache-contro
 
 When `url` is missing, as in `goto(page, { html })`, no request gets them.
 
+While they are set, the page bypasses service workers, since the requests a worker makes cannot carry them. WebSocket handshakes never get them either. A header Chrome refuses, such as a value with a line break, is dropped and the request goes on without the credentials.
+
 ### Return value
 
 The `goto` function returns:

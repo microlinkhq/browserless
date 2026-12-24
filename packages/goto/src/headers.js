@@ -20,7 +20,8 @@ const splitHeaders = (rawHeaders, deviceUserAgent) => {
   const extra = {}
   const credentials = {}
   for (const name of Object.keys(headers)) {
-    if (isPerRequestMetadata(name) || (name === 'cookie' && cookie)) continue
+    if (headers[name] == null || isPerRequestMetadata(name)) continue
+    if (name === 'cookie' && cookie) continue
     const group = NOT_A_CREDENTIAL.test(name) ? extra : credentials
     group[name] = headers[name]
   }
@@ -33,7 +34,6 @@ const countHeaders = ({ extra, credentials }) =>
 const isUserAgentAlone = headers =>
   !headers.cookie && Boolean(headers.userAgent) && countHeaders(headers) === 1
 
-const hasExtraHeaders = headers =>
-  countHeaders(headers) > 0 && !isUserAgentAlone(headers)
+const hasExtraHeaders = headers => countHeaders(headers) > 0 && !isUserAgentAlone(headers)
 
 module.exports = { splitHeaders, hasExtraHeaders }

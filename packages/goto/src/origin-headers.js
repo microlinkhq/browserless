@@ -1,5 +1,7 @@
 'use strict'
 
+const debug = require('debug-logfmt')('browserless:goto:origin')
+
 const PAUSED_REQUEST = 'Fetch.requestPaused'
 
 const sentHeaders = new WeakMap()
@@ -34,6 +36,10 @@ const openSession = async (page, sent) => {
         requestId,
         ...(isOnOrigin && { headers: mergeHeaders(request.headers, sent.headers) })
       })
+      .catch(error => {
+        debug('continueRequest:failed', { error: error.message })
+        return session.send('Fetch.continueRequest', { requestId })
+      })
       .catch(() => {})
   })
   return session
@@ -62,9 +68,12 @@ const setOriginHeaders = async (page, url, headers) => {
   Object.assign(sent, { origin, headers })
 
   const session = await sent.session
-  return isDisabled
-    ? session.send('Fetch.disable')
-    : session.send('Fetch.enable', { patterns: patternsOf(origin) })
+  await Promise.all([
+    page.setBypassServiceWorker(!isDisabled),
+    isDisabled
+      ? session.send('Fetch.disable')
+      : session.send('Fetch.enable', { patterns: patternsOf(origin) })
+  ])
 }
 
 module.exports = setOriginHeaders
