@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [17.4.0](https://github.com/microlinkhq/browserless/compare/v17.3.0...v17.4.0) (2026-12-24)
+
+### Features
+
+* **goto:** send credential headers only to the origin of the url ([#1180](https://github.com/microlinkhq/browserless/issues/1180)) ([ff0fbee](https://github.com/microlinkhq/browserless/commit/ff0fbee3a0e03a5db7d706313f1cafde03222fe3))
+
 ## [17.3.0](https://github.com/microlinkhq/browserless/compare/v17.2.0...v17.3.0) (2026-12-24)
 
 **Note:** Version bump only for package @browserless/goto
