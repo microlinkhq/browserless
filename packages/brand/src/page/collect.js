@@ -653,16 +653,9 @@ module.exports = (
 
   const isInlineBox = element => INLINE_DISPLAY.test(window.getComputedStyle(element).display)
 
-  const nearestBlockOf = element => {
-    let block = element
-    for (let parent = parentOf(block); parent && isInlineBox(block); parent = parentOf(block)) {
-      block = parent
-    }
-    return block
-  }
-
   const blockOf = element =>
-    closestAcrossRoots(element, node => node.matches('p')) ?? nearestBlockOf(element)
+    closestAcrossRoots(element, node => node.matches('p')) ??
+    closestAcrossRoots(element, node => !isInlineBox(node))
 
   const NOT_BODY_COPY = `a, [role=link], ${ANY_HEADING}, ${CODE_SELECTOR}, ${PAGE_CHROME}`
 
