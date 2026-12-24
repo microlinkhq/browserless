@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [17.3.0](https://github.com/microlinkhq/browserless/compare/v17.2.0...v17.3.0) (2026-12-24)
+
+### Features
+
+* **brand:** read colors.text from paragraphs ([#1179](https://github.com/microlinkhq/browserless/issues/1179)) ([7b20106](https://github.com/microlinkhq/browserless/commit/7b20106f00e967f14ad0c4422fa4569615ce179f))
+
 ## [17.2.0](https://github.com/microlinkhq/browserless/compare/v17.1.16...v17.2.0) (2026-12-21)
 
 ### Features
