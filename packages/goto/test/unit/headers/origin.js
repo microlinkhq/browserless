@@ -291,7 +291,7 @@ const createFakeSession = ({ name, sent, failing = [] }) => {
 }
 
 const createFakePage = ({ failures = 0 } = {}) => {
-  const fake = { attempts: 0, sent: [] }
+  const fake = { attempts: 0, sent: [], bypassed: false }
   const session = createFakeSession({ name: 'page', sent: fake.sent })
   fake.session = session
   fake.pause = (...args) => session.emit('Fetch.requestPaused', ...args)
@@ -301,7 +301,8 @@ const createFakePage = ({ failures = 0 } = {}) => {
       if (fake.attempts <= failures) throw new Error('target closed')
       return session
     },
-    setBypassServiceWorker: async () => {}
+    isServiceWorkerBypassed: () => fake.bypassed,
+    setBypassServiceWorker: async bypass => (fake.bypassed = bypass)
   }
   return fake
 }
@@ -355,8 +356,22 @@ test('requests stop being paused when there is nothing to send', async t => {
 
   t.deepEqual(
     withoutAttach(fake.sent).map(([method]) => method),
-    ['Fetch.enable', 'Fetch.disable', 'Fetch.disable']
+    ['Fetch.enable', 'Fetch.disable']
   )
+})
+
+test('the service worker bypass goes back to what the caller had', async t => {
+  for (const callerBypass of [true, false]) {
+    const fake = createFakePage()
+    fake.bypassed = callerBypass
+
+    await setOriginHeaders(fake.page, 'https://example.com', SECRETS)
+    await setOriginHeaders(fake.page, 'https://example.org', SECRETS)
+    t.true(fake.bypassed)
+    await setOriginHeaders(fake.page, 'https://example.com', {})
+
+    t.is(fake.bypassed, callerBypass)
+  }
 })
 
 test('a session that failed to open is opened again', async t => {
