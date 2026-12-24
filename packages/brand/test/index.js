@@ -1109,6 +1109,19 @@ test('block lines slotted into a block of a component are not part of the paragr
   t.deepEqual(raw.paragraphTexts, [])
 })
 
+const slottedText = (template, text) =>
+  `<x-text style="color:#64748D"><template shadowrootmode="open">${template}</template>${text}</x-text>`
+
+test('text slotted straight into the paragraph of a component is measured with it', async t => {
+  const raw = await rawOf(t, slottedText(`<p>${'b'.repeat(25)}<slot></slot></p>`, 'a'.repeat(25)))
+  t.deepEqual(raw.paragraphTexts, [['#64748D', 50]])
+})
+
+test('paragraph text leaves out what is slotted straight into the nav of a component', async t => {
+  const raw = await rawOf(t, slottedText('<nav><slot></slot></nav>', PARAGRAPH))
+  t.deepEqual(raw.paragraphTexts, [])
+})
+
 test('paragraph text leaves out a component inside a nav', async t => {
   const raw = await rawOf(t, `<nav>${inShadow('x-menu', `<p>${PARAGRAPH}</p>`)}</nav>`)
   t.deepEqual(raw.paragraphTexts, [])

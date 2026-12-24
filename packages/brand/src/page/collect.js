@@ -681,11 +681,12 @@ module.exports = (
   }
 
   const addBlockText = (element, color, characters) => {
-    const block = blockOf(element)
+    const textParent = slotOfOwnText(element) ?? element
+    const block = blockOf(textParent)
     if (!blockTexts.has(block)) blockTexts.set(block, { length: 0, colors: tally() })
     const text = blockTexts.get(block)
     text.length += characters
-    if (isBodyCopy(element)) add(text.colors, color, characters)
+    if (isBodyCopy(textParent)) add(text.colors, color, characters)
   }
 
   const paragraphTexts = () => {

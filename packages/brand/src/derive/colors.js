@@ -306,7 +306,7 @@ module.exports = (raw, { logoColors = [] } = {}) => {
   const background = pickBackground(areas, raw.canvas)
   const texts = bodyTexts(raw)
   const text = pickText(
-    { paragraphs: raw.paragraphTexts, texts, links: raw.links },
+    { paragraphs: raw.paragraphTexts ?? [], texts, links: raw.links },
     background,
     findPaintedVariable(variables, TEXT_VARIABLE, texts)
   )

@@ -187,6 +187,14 @@ test('text is the paragraph color over a declared one and over the most painted 
   t.is(colors.text, '#0000008A')
 })
 
+test('a raw read with no paragraph tally takes its most used text', t => {
+  const { paragraphTexts, ...withoutParagraphs } = raw({
+    paint: [['#FFFFFF', 1]],
+    texts: [['#64748D', 100]]
+  })
+  t.is(deriveColors(withoutParagraphs).text, '#64748D')
+})
+
 test('a paragraph color that does not read on the background is not the text', t => {
   const colors = deriveColors(
     raw({
