@@ -71,6 +71,17 @@ test('a header not known to be public is a credential, whatever its case', t => 
   t.deepEqual(credentials, secrets)
 })
 
+test('a header without a value is skipped', t => {
+  const { extra, credentials } = splitHeaders({
+    accept: null,
+    'x-session-token': undefined,
+    'x-retry': 3
+  })
+
+  t.deepEqual(extra, {})
+  t.deepEqual(credentials, { 'x-retry': 3 })
+})
+
 test('the headers passed in are not modified', t => {
   const headers = Object.freeze({ 'x-foo': 'bar' })
 
