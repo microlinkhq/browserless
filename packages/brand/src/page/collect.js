@@ -652,11 +652,16 @@ module.exports = (
   let nav = null
   let examined = 0
 
-  const boxOutside = (element, display) =>
-    closestAcrossRoots(element, node => !display.test(window.getComputedStyle(node).display))
+  const isDisplayed = (element, display) => display.test(window.getComputedStyle(element).display)
+
+  const paragraphOf = element =>
+    closestAcrossRoots(
+      element,
+      node => node.matches('p') || !isDisplayed(node, INLINE_LEVEL_DISPLAY)
+    ).closest('p')
 
   const blockOf = element =>
-    boxOutside(element, INLINE_LEVEL_DISPLAY).closest('p') ?? boxOutside(element, INLINE_DISPLAY)
+    paragraphOf(element) ?? closestAcrossRoots(element, node => !isDisplayed(node, INLINE_DISPLAY))
 
   const NOT_BODY_COPY = `a, [role=link], ${ANY_HEADING}, ${CODE_SELECTOR}, ${PAGE_CHROME}`
 

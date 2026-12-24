@@ -1011,6 +1011,18 @@ for (const display of ['inline', 'contents']) {
   })
 }
 
+for (const display of ['block', 'inline', 'inline-block', 'contents']) {
+  test(`a display: ${display} paragraph of inline-block words is measured whole and alone`, async t => {
+    const word = `<span style="display:inline-block">${'a'.repeat(15)}</span>`
+    const raw = await rawOf(
+      t,
+      `<div><p style="display:${display};color:#64748D">${word.repeat(3)}</p>
+      <p style="display:${display};color:#A00001">${'b'.repeat(25)}</p></div>`
+    )
+    t.deepEqual(raw.paragraphTexts, [['#64748D', 45]])
+  })
+}
+
 const inShadow = (host, content) =>
   `<${host}><template shadowrootmode="open">${content}</template></${host}>`
 
