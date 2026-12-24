@@ -292,7 +292,8 @@ const createFakeSession = ({ name, sent, failing = [] }) => {
 
 const createFakePage = ({ failures = 0 } = {}) => {
   const fake = { attempts: 0, sent: [], bypassed: false }
-  const session = createFakeSession({ name: 'page', sent: fake.sent })
+  fake.failing = []
+  const session = createFakeSession({ name: 'page', sent: fake.sent, failing: fake.failing })
   fake.session = session
   fake.pause = (...args) => session.emit('Fetch.requestPaused', ...args)
   fake.page = {
@@ -394,7 +395,9 @@ test('a frame that fails or goes away does not affect the others', async t => {
   fake.session.emit('sessiondetached', gone)
   fake.sent.length = 0
 
-  await setOriginHeaders(fake.page, 'https://example.com', SECRETS)
+  await t.throwsAsync(setOriginHeaders(fake.page, 'https://example.com', SECRETS), {
+    message: 'Fetch.enable failed'
+  })
 
   t.deepEqual(
     fake.sent.map(([name, method]) => `${name} ${method}`),
@@ -428,4 +431,41 @@ test('a navigation that sets credentials while others are withdrawn keeps the ca
   await setOriginHeaders(fake.page, 'https://example.com', {})
 
   t.false(fake.bypassed)
+})
+
+test('an earlier update that finishes late does not lose the caller value', async t => {
+  const fake = createFakePage()
+  const restore = fake.page.setBypassServiceWorker
+  await setOriginHeaders(fake.page, 'https://example.com', SECRETS)
+
+  let finish
+  fake.page.setBypassServiceWorker = () => new Promise(resolve => (finish = resolve))
+  const earlier = setOriginHeaders(fake.page, 'https://example.com', SECRETS)
+  await new Promise(setImmediate)
+  fake.page.setBypassServiceWorker = async () => {
+    throw new Error('target closed')
+  }
+  await t.throwsAsync(setOriginHeaders(fake.page, 'https://example.com', {}))
+  finish()
+  await earlier
+  fake.page.setBypassServiceWorker = restore
+  await setOriginHeaders(fake.page, 'https://example.com', {})
+
+  t.false(fake.bypassed)
+})
+
+test('requests that could not stop being paused are retried by the next navigation', async t => {
+  const fake = createFakePage()
+  await setOriginHeaders(fake.page, 'https://example.com', SECRETS)
+
+  fake.failing.push('Fetch.disable')
+  await t.throwsAsync(setOriginHeaders(fake.page, 'https://example.com', {}))
+  fake.failing.length = 0
+  fake.sent.length = 0
+  await setOriginHeaders(fake.page, 'https://example.com', {})
+
+  t.deepEqual(
+    fake.sent.map(([, method]) => method),
+    ['Fetch.disable']
+  )
 })

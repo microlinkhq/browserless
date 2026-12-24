@@ -75,7 +75,7 @@ const openSession = async (page, sent) => {
 }
 
 const trackPage = page => {
-  const sent = { origin: undefined, headers: {}, sessions: new Set() }
+  const sent = { origin: undefined, headers: {}, sessions: new Set(), updates: 0 }
   sent.opening = openSession(page, sent)
   sent.opening.catch(() => sentHeaders.delete(page))
   sentHeaders.set(page, sent)
@@ -92,12 +92,14 @@ const setOriginHeaders = async (page, url, headers) => {
   sent.wasBypassed ??= page.isServiceWorkerBypassed()
   Object.assign(sent, { origin: isDisabled ? undefined : origin, headers })
 
+  const update = ++sent.updates
+
   await sent.opening
   await Promise.all([
     page.setBypassServiceWorker(!isDisabled || sent.wasBypassed),
-    ...[...sent.sessions].map(session => intercept(session, sent).catch(reportFailure))
+    ...[...sent.sessions].map(session => intercept(session, sent))
   ])
-  if (sent.origin === undefined) sent.wasBypassed = undefined
+  if (isDisabled && update === sent.updates) sent.wasBypassed = undefined
 }
 
 module.exports = setOriginHeaders
