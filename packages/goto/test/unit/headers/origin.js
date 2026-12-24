@@ -223,48 +223,76 @@ test('a service worker does not take the credentials away', async t => {
   t.is(await page.evaluate(() => fetch('/api').then(res => res.text())), 'from worker')
 })
 
-test('an https url gets the credentials on its own origin alone', async t => {
-  const sent = []
-  let pause
+const createFakePage = ({ failures = 0 } = {}) => {
+  const fake = { attempts: 0, sent: [] }
   const session = {
-    on: (event, listener) => (pause = listener),
-    send: async (method, params) => sent.push([method, params])
+    on: (event, listener) => (fake.pause = listener),
+    send: async (method, params) => fake.sent.push([method, params])
   }
-  const page = { createCDPSession: async () => session, setBypassServiceWorker: async () => {} }
-
-  await setOriginHeaders(page, 'https://example.com/path', SECRETS)
-  pause({ requestId: 'own', request: { url: 'https://example.com/a', headers: {} } })
-  pause({ requestId: 'plain', request: { url: 'http://example.com/a', headers: {} } })
-
-  t.deepEqual(sent[0], [
-    'Fetch.enable',
-    {
-      patterns: [{ urlPattern: 'https://example.com/*' }, { urlPattern: 'https://*@example.com/*' }]
-    }
-  ])
-  t.deepEqual(
-    sent.slice(1).map(([, { requestId, headers }]) => [requestId, headers?.length]),
-    [
-      ['own', 2],
-      ['plain', undefined]
-    ]
-  )
-})
-
-test('a session that failed to open is opened again', async t => {
-  let attempts = 0
-  const session = { on: () => {}, send: async () => {} }
-  const page = {
+  fake.page = {
     createCDPSession: async () => {
-      attempts += 1
-      if (attempts === 1) throw new Error('target closed')
+      fake.attempts += 1
+      if (fake.attempts <= failures) throw new Error('target closed')
       return session
     },
     setBypassServiceWorker: async () => {}
   }
+  return fake
+}
 
-  await t.throwsAsync(setOriginHeaders(page, 'https://example.com', SECRETS))
-  await setOriginHeaders(page, 'https://example.com', SECRETS)
+test('an https url gets the credentials on its own origin alone', async t => {
+  const fake = createFakePage()
 
-  t.is(attempts, 2)
+  await setOriginHeaders(fake.page, 'https://example.com/path', { authorization: 'secret' })
+  const headers = { Authorization: 'own', 'X-Own': 'kept' }
+  fake.pause({ requestId: 'own', request: { url: 'https://example.com/a', headers } })
+  fake.pause({ requestId: 'plain', request: { url: 'http://example.com/a', headers } })
+
+  t.deepEqual(fake.sent, [
+    [
+      'Fetch.enable',
+      {
+        patterns: [
+          { urlPattern: 'https://example.com/*' },
+          { urlPattern: 'https://*@example.com/*' }
+        ]
+      }
+    ],
+    [
+      'Fetch.continueRequest',
+      {
+        requestId: 'own',
+        headers: [
+          { name: 'X-Own', value: 'kept' },
+          { name: 'authorization', value: 'secret' }
+        ]
+      }
+    ],
+    ['Fetch.continueRequest', { requestId: 'plain' }]
+  ])
+})
+
+test('requests stop being paused when there is nothing to send', async t => {
+  const fake = createFakePage()
+
+  await setOriginHeaders(fake.page, undefined, SECRETS)
+  t.is(fake.attempts, 0)
+
+  await setOriginHeaders(fake.page, 'https://example.com', SECRETS)
+  await setOriginHeaders(fake.page, undefined, SECRETS)
+  await setOriginHeaders(fake.page, 'https://example.com', {})
+
+  t.deepEqual(
+    fake.sent.map(([method]) => method),
+    ['Fetch.enable', 'Fetch.disable', 'Fetch.disable']
+  )
+})
+
+test('a session that failed to open is opened again', async t => {
+  const fake = createFakePage({ failures: 1 })
+
+  await t.throwsAsync(setOriginHeaders(fake.page, 'https://example.com', SECRETS))
+  await setOriginHeaders(fake.page, 'https://example.com', SECRETS)
+
+  t.is(fake.attempts, 2)
 })
