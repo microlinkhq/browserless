@@ -655,10 +655,8 @@ module.exports = (
   const boxOutside = (element, display) =>
     closestAcrossRoots(element, node => !display.test(window.getComputedStyle(node).display))
 
-  const paragraphOf = element =>
-    element.closest('p') ?? boxOutside(element, INLINE_LEVEL_DISPLAY).closest('p')
-
-  const blockOf = element => paragraphOf(element) ?? boxOutside(element, INLINE_DISPLAY)
+  const blockOf = element =>
+    boxOutside(element, INLINE_LEVEL_DISPLAY).closest('p') ?? boxOutside(element, INLINE_DISPLAY)
 
   const NOT_BODY_COPY = `a, [role=link], ${ANY_HEADING}, ${CODE_SELECTOR}, ${PAGE_CHROME}`
 

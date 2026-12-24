@@ -1047,6 +1047,24 @@ test('inline-block words slotted into the paragraph of a component are measured 
   t.deepEqual(raw.paragraphTexts, [['#64748D', 60]])
 })
 
+test('inline-block words a component wraps in display: contents join the paragraph around it', async t => {
+  const word = `<b style="display:inline-block">${'b'.repeat(20)}</b>`
+  const raw = await rawOf(
+    t,
+    `<p style="color:#64748D">${'a'.repeat(25)}${inShadow(
+      'x-words',
+      `<span style="display:contents">${word}</span>`
+    )}</p>`
+  )
+  t.deepEqual(raw.paragraphTexts, [['#64748D', 45]])
+})
+
+test('inline-block labels outside a paragraph are not measured together', async t => {
+  const label = `<span style="display:inline-block">${'a'.repeat(20)}</span>`
+  const raw = await rawOf(t, `<div>${label.repeat(3)}</div>`)
+  t.deepEqual(raw.paragraphTexts, [])
+})
+
 test('paragraph text leaves out a component inside a nav', async t => {
   const raw = await rawOf(t, `<nav>${inShadow('x-menu', `<p>${PARAGRAPH}</p>`)}</nav>`)
   t.deepEqual(raw.paragraphTexts, [])
