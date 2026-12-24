@@ -135,7 +135,8 @@ const contrastsWith =
 
 const isSolidText = ([hex]) => alphaOf(hex) >= SOLID_TEXT_MIN_ALPHA
 
-const pickText = ({ texts, links }, background, declared) =>
+const pickText = ({ paragraphs = [], texts, links }, background, declared) =>
+  paragraphs.find(contrastsWith(background))?.[0] ??
   (declared && contrastsWith(background)([declared]) ? declared : null) ??
   texts.filter(isSolidText).find(contrastsWith(background))?.[0] ??
   texts.find(contrastsWith(background))?.[0] ??
@@ -305,7 +306,7 @@ module.exports = (raw, { logoColors = [] } = {}) => {
   const background = pickBackground(areas, raw.canvas)
   const texts = bodyTexts(raw)
   const text = pickText(
-    { texts, links: raw.links },
+    { paragraphs: raw.paragraphTexts, texts, links: raw.links },
     background,
     findPaintedVariable(variables, TEXT_VARIABLE, texts)
   )

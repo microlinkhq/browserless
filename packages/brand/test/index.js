@@ -927,6 +927,59 @@ test('text colors painted on as many characters are listed by hex', async t => {
   ])
 })
 
+const PARAGRAPH = 'A paragraph long enough to be read as body copy.'
+
+test('paragraph text leaves out headings, links, code, chrome and short labels', async t => {
+  const raw = await rawOf(
+    t,
+    `<header style="color:#A00001">${PARAGRAPH}</header>
+    <nav style="color:#A00002">${PARAGRAPH}</nav>
+    <h1 style="color:#A00003">${PARAGRAPH}</h1>
+    <h6><span style="color:#A00004">${PARAGRAPH}</span></h6>
+    <pre style="color:#A00005">${PARAGRAPH}</pre>
+    <button style="color:#A00006">${PARAGRAPH}</button>
+    <div role="button" style="color:#A00007">${PARAGRAPH}</div>
+    <p><a href="#" style="color:#A00008">${PARAGRAPH}</a></p>
+    <div style="color:#A00009">Short label</div>
+    <p style="color:#64748D">${PARAGRAPH}</p>
+    <footer style="color:#A0000A">${PARAGRAPH}</footer>`
+  )
+  t.deepEqual(raw.paragraphTexts, [['#64748D', PARAGRAPH.length]])
+})
+
+test('a paragraph split by inline elements is measured whole', async t => {
+  const raw = await rawOf(
+    t,
+    '<p style="color:#64748D">Twenty characters ab<b style="color:#111111">bold words</b><a href="#" style="color:#533AFD">twelve chars</a></p>'
+  )
+  t.deepEqual(raw.paragraphTexts, [
+    ['#64748D', 20],
+    ['#111111', 10]
+  ])
+})
+
+test('a heading counts its characters once, like any other text', async t => {
+  const raw = await rawOf(
+    t,
+    '<h1 style="color:#111111">abcd</h1><div style="color:#64748D">abcdef</div>'
+  )
+  t.deepEqual(raw.texts, [
+    ['#64748D', 6],
+    ['#111111', 4]
+  ])
+})
+
+test('text is the paragraph color on a page of larger headings', async t => {
+  const { page, brand } = await openPage(t)
+  const url = await servePage(
+    t,
+    `<!doctype html><body style="margin:0;color:#061B31">
+      <h1>${LOREM}</h1><h2>${LOREM}</h2><p style="color:#64748D">${PARAGRAPH}</p></body>`
+  )
+  const { colors } = await brand(page)(url)
+  t.is(colors.text, '#64748D')
+})
+
 test('a zero-width border with a style and a color is no border', async t => {
   const raw = await rawOf(
     t,

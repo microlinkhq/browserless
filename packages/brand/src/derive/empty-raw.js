@@ -8,6 +8,7 @@ module.exports = Object.freeze({
   paint: [],
   texts: [],
   linkTexts: [],
+  paragraphTexts: [],
   links: [],
   borders: [],
   radius: [],

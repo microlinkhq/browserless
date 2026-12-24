@@ -59,6 +59,9 @@ module.exports = (
   const KIND_WIDTH_STEP = 10
   const MAX_TILE_SCAN = 50
   const REVEALED_SCOPE = 'revealed'
+  const PARAGRAPH_MIN_LENGTH = 40
+  const PAGE_CHROME = 'nav, header, footer, button, [role=button]'
+  const INLINE_DISPLAY = /^(?:inline|contents)$/
   const PROSE_PARENTS = 'p, li, td, dd, blockquote, figcaption'
   const TEXT_INPUTS =
     'input:not([type]), input[type=text], input[type=email], input[type=search], input[type=password], input[type=url], input[type=tel], textarea'
@@ -205,6 +208,7 @@ module.exports = (
   }
 
   const HEADING_TAGS = /^H[1-4]$/
+  const ANY_HEADING = 'h1, h2, h3, h4, h5, h6'
   const WORD_CHARACTER = /[\p{L}\p{N}]/gu
   const MIN_HEADLINE_CHARACTERS = 3
 
@@ -624,6 +628,7 @@ module.exports = (
   const layerElements = []
   const texts = tally()
   const linkTexts = tally()
+  const blockTexts = new Map()
   const links = tally()
   const borders = tally()
   const radius = tally()
@@ -644,6 +649,39 @@ module.exports = (
   let input = null
   let nav = null
   let examined = 0
+
+  const isInlineBox = element => INLINE_DISPLAY.test(window.getComputedStyle(element).display)
+
+  const blockOf = element => {
+    let block = element
+    for (let parent = parentOf(block); parent && isInlineBox(block); parent = parentOf(block)) {
+      block = parent
+    }
+    return block
+  }
+
+  const isInside = (element, selector) =>
+    closestAcrossRoots(element, node => node.matches(selector)) !== null
+
+  const addBlockText = (element, color, characters, { linked }) => {
+    const block = blockOf(element)
+    if (!blockTexts.has(block)) {
+      const isParagraph = !isInside(block, `${ANY_HEADING}, ${CODE_SELECTOR}, ${PAGE_CHROME}`)
+      blockTexts.set(block, { length: 0, colors: tally(), isParagraph })
+    }
+    const text = blockTexts.get(block)
+    text.length += characters
+    if (!linked) add(text.colors, color, characters)
+  }
+
+  const paragraphTexts = () => {
+    const paragraphs = tally()
+    for (const { length, colors, isParagraph } of blockTexts.values()) {
+      if (!isParagraph || length < PARAGRAPH_MIN_LENGTH) continue
+      for (const [color, characters] of colors) add(paragraphs, color, characters)
+    }
+    return entries(paragraphs)
+  }
 
   const FLOATING_POSITION = /^(?:absolute|fixed)$/
   const isFloating = element => FLOATING_POSITION.test(window.getComputedStyle(element).position)
@@ -1059,7 +1097,8 @@ module.exports = (
     if (characters > 0 && !textReadAlready.has(element)) {
       const heading = /^H[1-6]$/.test(tag)
       const linked = closestAcrossRoots(element, node => node.matches('a')) !== null
-      add(linked ? linkTexts : texts, glyphs, characters * (heading ? 4 : 1))
+      add(linked ? linkTexts : texts, glyphs, characters)
+      addBlockText(element, glyphs, characters, { linked })
       add(families, capFamily(textual.fontFamily), characters)
       if (!heading && !element.closest(CODE_SELECTOR)) {
         const key = JSON.stringify(textStyle(element, textual))
@@ -1279,6 +1318,7 @@ module.exports = (
   const walked = {
     texts: entries(texts),
     linkTexts: entries(linkTexts),
+    paragraphTexts: paragraphTexts(),
     links: entries(links),
     borders: entries(borders),
     radius: entries(radius),
