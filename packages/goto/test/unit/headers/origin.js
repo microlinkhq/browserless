@@ -13,9 +13,9 @@ const SECRETS = {
 
 const PUBLIC = { 'accept-language': 'es' }
 
-const secretsOf = headers => Object.keys(SECRETS).filter(name => headers[name] !== undefined)
-
 const ALL_SECRETS = Object.keys(SECRETS)
+
+const secretsOf = headers => ALL_SECRETS.filter(name => headers[name] !== undefined)
 
 const runRecorder = async (t, routes = {}) => {
   const requests = []
@@ -220,7 +220,7 @@ test('a service worker does not take the credentials away', async t => {
 
   await browserless.goto(page, { adblock: false, url: 'about:blank', headers: PUBLIC })
   await browserless.goto(page, { adblock: false, url, headers: PUBLIC })
-  t.is(await page.evaluate(() => fetch('/api').then(res => res.text())), 'from worker')
+  t.is(await whoAnswers(), 'from worker')
 })
 
 const createFakePage = ({ failures = 0 } = {}) => {

@@ -53,12 +53,7 @@ const trackPage = page => {
   return sent
 }
 
-/**
- * Sends `headers` only with the requests to the origin of `url`, which
- * `page.setExtraHTTPHeaders` cannot do: it adds them to every request of the
- * page. Chromium does not carry the headers set here to a redirect, so each hop
- * is matched on its own.
- */
+/* Chromium does not carry the headers set here to a redirect, so each hop is matched on its own. */
 const setOriginHeaders = async (page, url, headers) => {
   const origin = httpOriginOf(url)
   const isDisabled = origin === undefined || isEmpty(headers)
