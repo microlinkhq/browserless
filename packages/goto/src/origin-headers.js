@@ -86,10 +86,10 @@ const trackPage = page => {
 const setOriginHeaders = async (page, url, headers) => {
   const origin = httpOriginOf(url)
   const isDisabled = origin === undefined || isEmpty(headers)
-  if (isDisabled && sentHeaders.get(page)?.origin === undefined) return
+  if (isDisabled && sentHeaders.get(page)?.wasBypassed === undefined) return
 
   const sent = sentHeaders.get(page) ?? trackPage(page)
-  if (sent.origin === undefined) sent.wasBypassed = page.isServiceWorkerBypassed()
+  sent.wasBypassed ??= page.isServiceWorkerBypassed()
   Object.assign(sent, { origin: isDisabled ? undefined : origin, headers })
 
   await sent.opening
@@ -97,6 +97,7 @@ const setOriginHeaders = async (page, url, headers) => {
     page.setBypassServiceWorker(!isDisabled || sent.wasBypassed),
     ...[...sent.sessions].map(session => intercept(session, sent).catch(reportFailure))
   ])
+  if (sent.origin === undefined) sent.wasBypassed = undefined
 }
 
 module.exports = setOriginHeaders

@@ -3,7 +3,7 @@
 const { default: test } = require('ava')
 
 const { runServer, getPage, getBrowserContext } = require('@browserless/test')
-const createTest = require('../../../../test/src/create')
+const createTest = require('@browserless/test/create')
 const { driver } = require('browserless')
 
 const setOriginHeaders = require('../../../src/origin-headers')
@@ -400,4 +400,32 @@ test('a frame that fails or goes away does not affect the others', async t => {
     fake.sent.map(([name, method]) => `${name} ${method}`),
     ['page Fetch.enable', 'broken Fetch.enable']
   )
+})
+
+test('a bypass that could not be restored is restored by the next navigation', async t => {
+  const fake = createFakePage()
+  const restore = fake.page.setBypassServiceWorker
+  await setOriginHeaders(fake.page, 'https://example.com', SECRETS)
+
+  fake.page.setBypassServiceWorker = async () => {
+    throw new Error('target closed')
+  }
+  await t.throwsAsync(setOriginHeaders(fake.page, 'https://example.com', {}))
+  fake.page.setBypassServiceWorker = restore
+  await setOriginHeaders(fake.page, 'https://example.com', {})
+
+  t.false(fake.bypassed)
+})
+
+test('a navigation that sets credentials while others are withdrawn keeps the caller value', async t => {
+  const fake = createFakePage()
+  await setOriginHeaders(fake.page, 'https://example.com', SECRETS)
+
+  await Promise.all([
+    setOriginHeaders(fake.page, 'https://example.com', {}),
+    setOriginHeaders(fake.page, 'https://example.org', SECRETS)
+  ])
+  await setOriginHeaders(fake.page, 'https://example.com', {})
+
+  t.false(fake.bypassed)
 })
