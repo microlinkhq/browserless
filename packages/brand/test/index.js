@@ -1077,6 +1077,38 @@ test('inline-block labels outside a paragraph are not measured together', async 
   t.deepEqual(raw.paragraphTexts, [])
 })
 
+const slottedLines = (template, { around = 'div' } = {}) => {
+  const line = `<span style="display:block">${'a'.repeat(25)}</span>`
+  return `<${around} style="color:#64748D"><x-lines><template shadowrootmode="open">${template}</template>${line.repeat(
+    2
+  )}</x-lines></${around}>`
+}
+
+for (const [name, body] of [
+  ['slotted into the paragraph of a component', slottedLines('<p><slot></slot></p>')],
+  [
+    'slotted through a component inside a paragraph',
+    slottedLines('<slot></slot>', { around: 'p' })
+  ],
+  [
+    'slotted into a component inside the paragraph of another',
+    `<div style="color:#64748D">${inShadow(
+      'x-outer',
+      `<p>${slottedLines('<b><slot></slot></b>', { around: 'i' })}</p>`
+    )}</div>`
+  ]
+]) {
+  test(`block lines ${name} are measured whole`, async t => {
+    const raw = await rawOf(t, body)
+    t.deepEqual(raw.paragraphTexts, [['#64748D', 50]])
+  })
+}
+
+test('block lines slotted into a block of a component are not part of the paragraph around it', async t => {
+  const raw = await rawOf(t, slottedLines('<div><slot></slot></div>', { around: 'p' }))
+  t.deepEqual(raw.paragraphTexts, [])
+})
+
 test('paragraph text leaves out a component inside a nav', async t => {
   const raw = await rawOf(t, `<nav>${inShadow('x-menu', `<p>${PARAGRAPH}</p>`)}</nav>`)
   t.deepEqual(raw.paragraphTexts, [])

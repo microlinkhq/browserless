@@ -654,11 +654,17 @@ module.exports = (
 
   const isDisplayed = (element, display) => display.test(window.getComputedStyle(element).display)
 
-  const paragraphOf = element =>
-    closestAcrossRoots(
-      element,
-      node => node.matches('p') || !isDisplayed(node, INLINE_LEVEL_DISPLAY)
-    ).closest('p')
+  const paragraphOf = element => {
+    const componentsWithBlock = new Set()
+    for (let node = element; node; node = parentOf(node)) {
+      if (node.matches('p')) return node
+      const { host } = node.getRootNode()
+      if (!host) continue
+      if (!isDisplayed(node, INLINE_LEVEL_DISPLAY)) componentsWithBlock.add(host)
+      if (parentOf(node) === host && componentsWithBlock.has(host)) return null
+    }
+    return null
+  }
 
   const blockOf = element =>
     paragraphOf(element) ?? closestAcrossRoots(element, node => !isDisplayed(node, INLINE_DISPLAY))
