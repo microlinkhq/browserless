@@ -185,7 +185,7 @@ test('sec-fetch-* headers are not forwarded via setExtraHTTPHeaders', async t =>
     const { response } = await goto(page, {
       url,
       headers: {
-        'x-foo': 'bar',
+        'accept-language': 'es',
         'sec-fetch-site': 'same-origin',
         'sec-fetch-mode': 'navigate',
         'sec-fetch-dest': 'document',
@@ -199,12 +199,12 @@ test('sec-fetch-* headers are not forwarded via setExtraHTTPHeaders', async t =>
   const { body } = await run()
 
   t.truthy(extraHTTPHeaders)
-  t.is(extraHTTPHeaders['x-foo'], 'bar')
+  t.is(extraHTTPHeaders['accept-language'], 'es')
   t.false(Object.prototype.hasOwnProperty.call(extraHTTPHeaders, 'sec-fetch-site'))
   t.false(Object.prototype.hasOwnProperty.call(extraHTTPHeaders, 'sec-fetch-mode'))
   t.false(Object.prototype.hasOwnProperty.call(extraHTTPHeaders, 'sec-fetch-dest'))
   t.false(Object.prototype.hasOwnProperty.call(extraHTTPHeaders, 'sec-fetch-user'))
-  t.is(body.headers['x-foo'], 'bar')
+  t.is(body.headers['accept-language'], 'es')
 })
 
 test('sec-fetch-* headers are not sent to cross-origin subrequests', async t => {
@@ -293,7 +293,7 @@ test('cookies are not sent to subrequests via extra headers', async t => {
       url,
       waitForFunction: () => window.__subrequest_complete === true,
       headers: {
-        'x-foo': 'bar',
+        'accept-language': 'es',
         cookie: 'secret_token=top_secret'
       }
     })
@@ -305,7 +305,7 @@ test('cookies are not sent to subrequests via extra headers', async t => {
   const { cookies } = await run()
 
   t.truthy(subrequestHeaders)
-  t.is(subrequestHeaders['x-foo'], 'bar')
+  t.is(subrequestHeaders['accept-language'], 'es')
   t.falsy(subrequestHeaders.cookie)
   t.true(cookies.some(({ name, value }) => name === 'secret_token' && value === 'top_secret'))
 })

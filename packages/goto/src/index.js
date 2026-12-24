@@ -13,6 +13,7 @@ const { DEFAULT_INTERCEPT_RESOLUTION_PRIORITY, CDPSessionEvent } = require('pupp
 const { getClientHints } = require('./client-hints')
 const inPageFlattenShadowDOM = require('./flatten-shadow-dom')
 const { splitHeaders, hasExtraHeaders } = require('./headers')
+const setOriginHeaders = require('./origin-headers')
 const networkIdle = require('./network-idle')
 const adblock = require('./adblock')
 const dismiss = require('./dismiss')
@@ -618,6 +619,14 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
           })
         )
       }
+
+      prePromises.push(
+        run({
+          fn: setOriginHeaders(page, url, headers.credentials),
+          timeout: actionTimeout,
+          debug: { originHeaders: Object.keys(headers.credentials) }
+        })
+      )
 
       if (timezone) {
         prePromises.push(

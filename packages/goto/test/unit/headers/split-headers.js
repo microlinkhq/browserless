@@ -7,10 +7,10 @@ const { splitHeaders, hasExtraHeaders } = require('../../../src/headers')
 const DEVICE_USER_AGENT = 'device-agent'
 
 test('the device user agent fills in when the caller sent none', t => {
-  const { userAgent, extra } = splitHeaders({ 'x-foo': 'bar' }, DEVICE_USER_AGENT)
+  const { userAgent, extra } = splitHeaders({ accept: '*/*' }, DEVICE_USER_AGENT)
 
   t.is(userAgent, DEVICE_USER_AGENT)
-  t.deepEqual(extra, { 'x-foo': 'bar', 'user-agent': DEVICE_USER_AGENT })
+  t.deepEqual(extra, { accept: '*/*', 'user-agent': DEVICE_USER_AGENT })
 })
 
 test('a user agent the caller sent wins over the device one', t => {
@@ -21,28 +21,65 @@ test('a user agent the caller sent wins over the device one', t => {
 })
 
 test('without any user agent nothing is invented', t => {
-  t.deepEqual(splitHeaders({ 'x-foo': 'bar' }), {
+  t.deepEqual(splitHeaders({ accept: '*/*' }), {
     cookie: undefined,
     userAgent: undefined,
-    extra: { 'x-foo': 'bar' }
+    extra: { accept: '*/*' },
+    credentials: {}
   })
 })
 
 test('the cookie is split out of the extra headers', t => {
-  const { cookie, extra } = splitHeaders({ cookie: 'a=b', 'x-foo': 'bar' })
+  const { cookie, extra } = splitHeaders({ cookie: 'a=b', accept: '*/*' })
 
   t.is(cookie, 'a=b')
-  t.deepEqual(extra, { 'x-foo': 'bar' })
+  t.deepEqual(extra, { accept: '*/*' })
 })
 
-test('sec-fetch-* headers never reach the extra headers', t => {
-  const { extra } = splitHeaders({
+test('sec-fetch-* headers are never sent', t => {
+  const { extra, credentials } = splitHeaders({
     'sec-fetch-site': 'same-origin',
     'sec-fetch-mode': 'navigate',
-    'x-foo': 'bar'
+    accept: '*/*'
   })
 
-  t.deepEqual(extra, { 'x-foo': 'bar' })
+  t.deepEqual(extra, { accept: '*/*' })
+  t.deepEqual(credentials, {})
+})
+
+test('a header not known to be public is a credential, whatever its case', t => {
+  const publicHeaders = {
+    Accept: '*/*',
+    'accept-encoding': 'gzip',
+    'Accept-Language': 'es',
+    'cache-control': 'no-cache',
+    dnt: '1',
+    referer: 'https://example.com',
+    'sec-ch-ua': '"Chromium"',
+    'sec-gpc': '1'
+  }
+  const secrets = {
+    Authorization: 'Bearer secret',
+    'accept-token': 'secret',
+    'x-referer': 'secret',
+    'x-session-token': 'secret'
+  }
+
+  const { extra, credentials } = splitHeaders({ ...publicHeaders, ...secrets })
+
+  t.deepEqual(extra, publicHeaders)
+  t.deepEqual(credentials, secrets)
+})
+
+test('a header without a value is skipped', t => {
+  const { extra, credentials } = splitHeaders({
+    accept: null,
+    'x-session-token': undefined,
+    'x-retry': 3
+  })
+
+  t.deepEqual(extra, {})
+  t.deepEqual(credentials, { 'x-retry': 3 })
 })
 
 test('the headers passed in are not modified', t => {
@@ -66,11 +103,12 @@ test('a single header that is not a user agent is still sent', t => {
   t.true(hasExtraHeaders(splitHeaders({ 'x-foo': 'bar' })))
 })
 
-test('an empty cookie stays among the extra headers', t => {
-  const { cookie, extra } = splitHeaders({ cookie: '' })
+test('an empty cookie is sent as a credential', t => {
+  const { cookie, extra, credentials } = splitHeaders({ cookie: '' })
 
   t.is(cookie, '')
-  t.deepEqual(extra, { cookie: '' })
+  t.deepEqual(extra, {})
+  t.deepEqual(credentials, { cookie: '' })
 })
 
 test('a cookie alone sends no extra headers', t => {

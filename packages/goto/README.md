@@ -67,7 +67,7 @@ const { response, device, error } = await goto(page, {
 | `waitUntil` | `string\|string[]` | `'auto'` | Navigation wait condition |
 | `timeout` | `number` | `30000` | Navigation timeout in ms |
 | `device` | `string` | `'Macbook Pro 13'` | Device to emulate; a desktop device supplies the viewport, while the platform token inside the user agent follows the host OS |
-| `headers` | `object` | `{}` | Extra HTTP headers |
+| `headers` | `object` | `{}` | Extra HTTP headers. The ones that can hold a secret go only to the origin of `url`, see [Credentials](#credentials) |
 | `javascript` | `boolean` | `true` | Enable/disable JavaScript |
 | `notifications` | `boolean` | `false` | Allow the notifications permission prompt |
 | `animations` | `boolean` | `false` | Enable CSS animations |
@@ -211,6 +211,26 @@ await goto(page, {
 ```
 
 Device names are matched loosely, so `'macbook pro 13'` finds `'Macbook Pro 13'`; the same lookup serves `device` and the `defaultDevice` factory option. The user agent of a device without a `headers['user-agent']` of your own advertises the Chrome version of the running browser. The `headers` object you pass is never modified.
+
+### Credentials
+
+A header that can hold a secret, such as `authorization` or a custom `x-session-token`, is sent only with the requests to the exact origin of `url`. Another subdomain, a third-party image or script and a redirect to another origin never get it. That is also what Chrome does with its own HTTP login.
+
+```js
+await goto(page, {
+  url: 'https://example.com',
+  headers: {
+    authorization: 'Bearer token', // only https://example.com
+    'accept-language': 'es' // every request
+  }
+})
+```
+
+Every request gets `accept`, `accept-encoding`, `accept-language`, `cache-control`, `dnt`, `referer`, `sec-gpc`, `sec-ch-*` and `user-agent`. Any other name counts as a secret, except `sec-fetch-*`, which the browser sets on its own. `cookie` is set as cookies for the host of `url`.
+
+When `url` is missing, as in `goto(page, { html })`, no request gets them. The next navigation of a page replaces them, and one without headers removes them. `page.setExtraHTTPHeaders` does not reach them.
+
+While they are set, the page bypasses service workers, since the requests a worker makes cannot carry them. WebSocket handshakes never get them either. Requests to that origin from a cross-site iframe do get them, also when the browser runs the frame in its own process. A header Chrome refuses, such as a value with a line break, is dropped and the request goes on without the credentials.
 
 ### Return value
 

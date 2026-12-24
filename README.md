@@ -680,7 +680,9 @@ It specifies the [device](#devices) descriptor used to retrieve `userAgent` and 
 
 type: `object`
 
-An object containing additional HTTP headers to send with every request.
+An object containing additional HTTP headers to send.
+
+A header that can hold a secret, such as `authorization` or a custom `x-session-token`, is sent only to the exact origin of `url`. The others, such as `accept-language`, are sent with every request.
 
 ```js
 const browserless = require('browserless')
