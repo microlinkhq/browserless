@@ -502,14 +502,21 @@ test('withdrawing stops attaching to frames and asks the page alone', async t =>
 })
 
 test('a value with no string form does not hold the request', async t => {
-  const fake = createFakePage()
-  await setOriginHeaders(fake.page, 'https://example.com', { 'x-token': Object.create(null) })
-  fake.sent.length = 0
+  const throwsNothing = {
+    toString: () => {
+      throw null // eslint-disable-line no-throw-literal
+    }
+  }
+  for (const value of [Object.create(null), throwsNothing]) {
+    const fake = createFakePage()
+    await setOriginHeaders(fake.page, 'https://example.com', { 'x-token': value })
+    fake.sent.length = 0
 
-  fake.pause({ requestId: '1', request: { url: 'https://example.com/', headers: {} } })
-  await new Promise(setImmediate)
+    fake.pause({ requestId: '1', request: { url: 'https://example.com/', headers: {} } })
+    await new Promise(setImmediate)
 
-  t.deepEqual(withoutAttach(fake.sent), [['Fetch.continueRequest', { requestId: '1' }]])
+    t.deepEqual(withoutAttach(fake.sent), [['Fetch.continueRequest', { requestId: '1' }]])
+  }
 })
 
 test('the call does not end while a command is still in flight', async t => {

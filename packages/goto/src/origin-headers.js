@@ -37,7 +37,7 @@ const CHILD_FRAMES = {
 
 const NO_CHILD_FRAMES = { autoAttach: false, waitForDebuggerOnStart: false, flatten: true }
 
-const reportFailure = error => debug('session:failed', { error: error.message })
+const reportFailure = error => debug('session:failed', { error: error?.message })
 
 const settleAll = async promises => {
   const results = await Promise.allSettled(promises)
@@ -68,7 +68,7 @@ const watchSession = (session, sent) => {
   session.on(PAUSED_REQUEST, event => {
     continueRequest(session, sent, event)
       .catch(error => {
-        debug('continueRequest:failed', { error: error.message })
+        debug('continueRequest:failed', { error: error?.message })
         return session.send('Fetch.continueRequest', { requestId: event.requestId })
       })
       .catch(() => {})
