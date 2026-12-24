@@ -929,22 +929,63 @@ test('text colors painted on as many characters are listed by hex', async t => {
 
 const PARAGRAPH = 'A paragraph long enough to be read as body copy.'
 
-test('paragraph text leaves out headings, links, code, chrome and short labels', async t => {
+const NOT_BODY_COPY = [
+  ...['a', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'code', 'pre', 'kbd', 'samp'],
+  ...['nav', 'header', 'footer', 'button']
+]
+const NOT_BODY_COPY_ROLES = [
+  ...['link', 'heading', 'button', 'navigation', 'banner', 'contentinfo']
+]
+
+for (const [name, open, close] of [
+  ...NOT_BODY_COPY.map(tag => [`<${tag}>`, tag, tag]),
+  ...NOT_BODY_COPY_ROLES.map(role => [`role=${role}`, `div role="${role}"`, 'div'])
+]) {
+  for (const display of ['block', 'inline']) {
+    test(`paragraph text leaves out a ${display} ${name}`, async t => {
+      const raw = await rawOf(
+        t,
+        `<div style="color:#64748D">${PARAGRAPH}
+          <${open} style="display:${display};color:#A00001"><span>${PARAGRAPH}</span></${close}>
+        </div>`
+      )
+      t.deepEqual(
+        raw.paragraphTexts.map(([hex]) => hex),
+        ['#64748D']
+      )
+    })
+  }
+}
+
+test('a block is a paragraph from 40 characters', async t => {
   const raw = await rawOf(
     t,
-    `<header style="color:#A00001">${PARAGRAPH}</header>
-    <nav style="color:#A00002">${PARAGRAPH}</nav>
-    <h1 style="color:#A00003">${PARAGRAPH}</h1>
-    <h6><span style="color:#A00004">${PARAGRAPH}</span></h6>
-    <pre style="color:#A00005">${PARAGRAPH}</pre>
-    <button style="color:#A00006">${PARAGRAPH}</button>
-    <div role="button" style="color:#A00007">${PARAGRAPH}</div>
-    <p><a href="#" style="color:#A00008">${PARAGRAPH}</a></p>
-    <div style="color:#A00009">Short label</div>
-    <p style="color:#64748D">${PARAGRAPH}</p>
-    <footer style="color:#A0000A">${PARAGRAPH}</footer>`
+    `<div style="color:#64748D">${'a'.repeat(40)}</div><div style="color:#A00001">${'a'.repeat(
+      39
+    )}</div>`
   )
-  t.deepEqual(raw.paragraphTexts, [['#64748D', PARAGRAPH.length]])
+  t.deepEqual(raw.paragraphTexts, [['#64748D', 40]])
+})
+
+test('a paragraph split into inline-block words is measured whole', async t => {
+  const words = LOREM.split(' ').map(word => `<span style="display:inline-block">${word}</span>`)
+  const raw = await rawOf(t, `<p style="color:#64748D">${words.join(' ')}</p>`)
+  t.deepEqual(
+    raw.paragraphTexts.map(([hex]) => hex),
+    ['#64748D']
+  )
+})
+
+test('text of a display: contents element counts in its paragraph', async t => {
+  const raw = await rawOf(
+    t,
+    `<div style="color:#64748D">Ten chars <span style="display:contents"><b>${PARAGRAPH}</b></span></div>
+    <div style="color:#111111">Ten chars <span style="display:contents">${PARAGRAPH}</span></div>`
+  )
+  t.deepEqual(
+    raw.paragraphTexts.map(([hex]) => hex),
+    ['#111111', '#64748D']
+  )
 })
 
 test('a paragraph split by inline elements is measured whole', async t => {
@@ -3212,6 +3253,40 @@ test('text of a section with no background a script reveals after a delay counts
   const { colors, typography } = await createBrand.extract(page)
   t.is(colors.text, '#0B5345')
   t.is(typography.scale.h2?.size, 70)
+})
+
+const textColorWithLateRest = async (t, { shown, late, other }) => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      `<!doctype html><body style="margin:0;background:#FFFFFF;font-family:Helvetica,sans-serif"><h1 style="color:#111111">${LOREM}</h1>
+      <p style="color:#5B2C6F">${other}</p><div style="height:100vh"></div>
+      <p style="color:#0B5345;font-size:40px">${shown}<span class="panel" style="opacity:0;display:inline-block;transition:opacity 300ms">${late}</span></p>
+      <div style="height:100vh"></div>
+      ${observeOnce('setTimeout(() => { entry.target.style.opacity = 1 }, 300)')}</body>`
+    )
+  )
+  const { colors } = await createBrand.extract(page)
+  return colors.text
+}
+
+test('a paragraph shown in part and revealed in part is measured whole', async t => {
+  const text = await textColorWithLateRest(t, {
+    shown: 'a'.repeat(25),
+    late: 'b'.repeat(25),
+    other: 'c'.repeat(45)
+  })
+  t.is(text, '#0B5345')
+})
+
+test('the shown part of a paragraph counts once when the rest is revealed', async t => {
+  const text = await textColorWithLateRest(t, {
+    shown: 'a'.repeat(45),
+    late: 'b'.repeat(5),
+    other: 'c'.repeat(80)
+  })
+  t.is(text, '#5B2C6F')
 })
 
 test('boxes hidden with visibility down a long page never count, however many screens show them', async t => {

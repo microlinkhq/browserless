@@ -60,7 +60,8 @@ module.exports = (
   const MAX_TILE_SCAN = 50
   const REVEALED_SCOPE = 'revealed'
   const PARAGRAPH_MIN_LENGTH = 40
-  const PAGE_CHROME = 'nav, header, footer, button, [role=button]'
+  const PAGE_CHROME =
+    'nav, header, footer, button, [role=navigation], [role=banner], [role=contentinfo], [role=button]'
   const INLINE_DISPLAY = /^(?:inline|contents)$/
   const PROSE_PARENTS = 'p, li, td, dd, blockquote, figcaption'
   const TEXT_INPUTS =
@@ -208,7 +209,7 @@ module.exports = (
   }
 
   const HEADING_TAGS = /^H[1-4]$/
-  const ANY_HEADING = 'h1, h2, h3, h4, h5, h6'
+  const ANY_HEADING = 'h1, h2, h3, h4, h5, h6, [role=heading]'
   const WORD_CHARACTER = /[\p{L}\p{N}]/gu
   const MIN_HEADLINE_CHARACTERS = 3
 
@@ -652,7 +653,7 @@ module.exports = (
 
   const isInlineBox = element => INLINE_DISPLAY.test(window.getComputedStyle(element).display)
 
-  const blockOf = element => {
+  const nearestBlockOf = element => {
     let block = element
     for (let parent = parentOf(block); parent && isInlineBox(block); parent = parentOf(block)) {
       block = parent
@@ -660,25 +661,32 @@ module.exports = (
     return block
   }
 
-  const isInside = (element, selector) =>
-    closestAcrossRoots(element, node => node.matches(selector)) !== null
+  const blockOf = element =>
+    closestAcrossRoots(element, node => node.matches('p')) ?? nearestBlockOf(element)
 
-  const addBlockText = (element, color, characters, { linked }) => {
+  const NOT_BODY_COPY = `a, [role=link], ${ANY_HEADING}, ${CODE_SELECTOR}, ${PAGE_CHROME}`
+
+  const isBodyCopy = element =>
+    closestAcrossRoots(element, node => node.matches(NOT_BODY_COPY)) === null
+
+  const addBlockText = (element, color, characters) => {
     const block = blockOf(element)
-    if (!blockTexts.has(block)) {
-      const isParagraph = !isInside(block, `${ANY_HEADING}, ${CODE_SELECTOR}, ${PAGE_CHROME}`)
-      blockTexts.set(block, { length: 0, colors: tally(), isParagraph })
-    }
+    if (!blockTexts.has(block)) blockTexts.set(block, { length: 0, colors: tally() })
     const text = blockTexts.get(block)
     text.length += characters
-    if (!linked) add(text.colors, color, characters)
+    if (isBodyCopy(element)) add(text.colors, color, characters)
   }
 
   const paragraphTexts = () => {
     const paragraphs = tally()
-    for (const { length, colors, isParagraph } of blockTexts.values()) {
-      if (!isParagraph || length < PARAGRAPH_MIN_LENGTH) continue
+    const addColors = colors => {
       for (const [color, characters] of colors) add(paragraphs, color, characters)
+    }
+    for (const [block, { length, colors }] of blockTexts) {
+      const shown = shownFirst?.blockTexts.get(block) ?? { length: 0, colors: [] }
+      if (length + shown.length < PARAGRAPH_MIN_LENGTH) continue
+      addColors(colors)
+      if (shown.length < PARAGRAPH_MIN_LENGTH) addColors(shown.colors)
     }
     return entries(paragraphs)
   }
@@ -857,6 +865,7 @@ module.exports = (
     if (textReadAlready.has(element)) return
     const characters = paintedTextLength(element)
     if (!characters) return
+    addBlockText(element, textPaint(textual), characters)
     add(families, capFamily(textual.fontFamily), characters)
     textReadFirst.push(element)
   }
@@ -1098,7 +1107,7 @@ module.exports = (
       const heading = /^H[1-6]$/.test(tag)
       const linked = closestAcrossRoots(element, node => node.matches('a')) !== null
       add(linked ? linkTexts : texts, glyphs, characters)
-      addBlockText(element, glyphs, characters, { linked })
+      addBlockText(element, glyphs, characters)
       add(families, capFamily(textual.fontFamily), characters)
       if (!heading && !element.closest(CODE_SELECTOR)) {
         const key = JSON.stringify(textStyle(element, textual))
@@ -1347,7 +1356,12 @@ module.exports = (
     const { left, top, right, bottom } = element.getBoundingClientRect()
     return [left, top + window.scrollY, right, bottom + window.scrollY, window.scrollY]
   })
-  globalThis[SHOWN_KEY] = { read: readFirst, textRead: textReadFirst, headings: headingElements }
+  globalThis[SHOWN_KEY] = {
+    read: readFirst,
+    textRead: textReadFirst,
+    headings: headingElements,
+    blockTexts
+  }
 
   return {
     viewport: { width: viewportWidth, height: viewportHeight },
