@@ -6,6 +6,9 @@
 // overriding Chrome's correct per-request values for cross-origin sub-resources.
 const isPerRequestMetadata = name => name.startsWith('sec-fetch-')
 
+const NOT_A_CREDENTIAL =
+  /^(accept|accept-encoding|accept-language|cache-control|dnt|referer|user-agent|sec-gpc|sec-ch-.+)$/i
+
 const withDeviceUserAgent = (rawHeaders, deviceUserAgent) =>
   deviceUserAgent && !rawHeaders['user-agent']
     ? { ...rawHeaders, 'user-agent': deviceUserAgent }
@@ -15,17 +18,22 @@ const splitHeaders = (rawHeaders, deviceUserAgent) => {
   const headers = withDeviceUserAgent(rawHeaders, deviceUserAgent)
   const { cookie, 'user-agent': userAgent } = headers
   const extra = {}
+  const credentials = {}
   for (const name of Object.keys(headers)) {
     if (isPerRequestMetadata(name) || (name === 'cookie' && cookie)) continue
-    extra[name] = headers[name]
+    const group = NOT_A_CREDENTIAL.test(name) ? extra : credentials
+    group[name] = headers[name]
   }
-  return { cookie, userAgent, extra }
+  return { cookie, userAgent, extra, credentials }
 }
 
-const isUserAgentAlone = ({ cookie, userAgent, extra }) =>
-  !cookie && Boolean(userAgent) && Object.keys(extra).length === 1
+const countHeaders = ({ extra, credentials }) =>
+  Object.keys(extra).length + Object.keys(credentials).length
+
+const isUserAgentAlone = headers =>
+  !headers.cookie && Boolean(headers.userAgent) && countHeaders(headers) === 1
 
 const hasExtraHeaders = headers =>
-  Object.keys(headers.extra).length > 0 && !isUserAgentAlone(headers)
+  countHeaders(headers) > 0 && !isUserAgentAlone(headers)
 
 module.exports = { splitHeaders, hasExtraHeaders }
