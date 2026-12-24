@@ -1011,6 +1011,36 @@ for (const display of ['inline', 'contents']) {
   })
 }
 
+const inShadow = (host, content) =>
+  `<${host}><template shadowrootmode="open">${content}</template></${host}>`
+
+test('block text a component paints is not part of the paragraph around it', async t => {
+  const raw = await rawOf(
+    t,
+    `<p style="color:#64748D">${'a'.repeat(25)}${inShadow(
+      'x-note',
+      `<div style="color:#A00001">${'b'.repeat(25)}</div>`
+    )}</p>`
+  )
+  t.deepEqual(raw.paragraphTexts, [])
+})
+
+test('inline text a component paints is part of the paragraph around it', async t => {
+  const raw = await rawOf(
+    t,
+    `<p style="color:#64748D">${'a'.repeat(25)}${inShadow(
+      'x-note',
+      `<b>${'b'.repeat(25)}</b>`
+    )}</p>`
+  )
+  t.deepEqual(raw.paragraphTexts, [['#64748D', 50]])
+})
+
+test('paragraph text leaves out a component inside a nav', async t => {
+  const raw = await rawOf(t, `<nav>${inShadow('x-menu', `<p>${PARAGRAPH}</p>`)}</nav>`)
+  t.deepEqual(raw.paragraphTexts, [])
+})
+
 test('a heading counts its characters once, like any other text', async t => {
   const raw = await rawOf(
     t,
