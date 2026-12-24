@@ -135,7 +135,7 @@ const contrastsWith =
 
 const isSolidText = ([hex]) => alphaOf(hex) >= SOLID_TEXT_MIN_ALPHA
 
-const pickText = ({ paragraphs = [], texts, links }, background, declared) =>
+const pickText = ({ paragraphs, texts, links }, background, declared) =>
   paragraphs.find(contrastsWith(background))?.[0] ??
   (declared && contrastsWith(background)([declared]) ? declared : null) ??
   texts.filter(isSolidText).find(contrastsWith(background))?.[0] ??

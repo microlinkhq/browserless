@@ -999,6 +999,18 @@ test('a paragraph split by inline elements is measured whole', async t => {
   ])
 })
 
+for (const display of ['inline', 'contents']) {
+  test(`a paragraph with no p split by a display: ${display} element is measured whole`, async t => {
+    const raw = await rawOf(
+      t,
+      `<div style="color:#64748D">${'a'.repeat(20)}<span style="display:${display}"><b>${'b'.repeat(
+        20
+      )}</b></span></div>`
+    )
+    t.deepEqual(raw.paragraphTexts, [['#64748D', 40]])
+  })
+}
+
 test('a heading counts its characters once, like any other text', async t => {
   const raw = await rawOf(
     t,
