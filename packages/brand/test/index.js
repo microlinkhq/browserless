@@ -1036,6 +1036,17 @@ test('inline text a component paints is part of the paragraph around it', async 
   t.deepEqual(raw.paragraphTexts, [['#64748D', 50]])
 })
 
+test('inline-block words slotted into the paragraph of a component are measured whole', async t => {
+  const words = ['a', 'b', 'c']
+    .map(letter => `<span style="display:inline-block">${letter.repeat(20)}</span>`)
+    .join('')
+  const raw = await rawOf(
+    t,
+    `<x-text style="color:#64748D"><template shadowrootmode="open"><p><slot></slot></p></template>${words}</x-text>`
+  )
+  t.deepEqual(raw.paragraphTexts, [['#64748D', 60]])
+})
+
 test('paragraph text leaves out a component inside a nav', async t => {
   const raw = await rawOf(t, `<nav>${inShadow('x-menu', `<p>${PARAGRAPH}</p>`)}</nav>`)
   t.deepEqual(raw.paragraphTexts, [])

@@ -63,6 +63,7 @@ module.exports = (
   const PAGE_CHROME =
     'nav, header, footer, button, [role=navigation], [role=banner], [role=contentinfo], [role=button]'
   const INLINE_DISPLAY = /^(?:inline|contents)$/
+  const INLINE_LEVEL_DISPLAY = /^(?:inline|contents)/
   const PROSE_PARENTS = 'p, li, td, dd, blockquote, figcaption'
   const TEXT_INPUTS =
     'input:not([type]), input[type=text], input[type=email], input[type=search], input[type=password], input[type=url], input[type=tel], textarea'
@@ -651,10 +652,13 @@ module.exports = (
   let nav = null
   let examined = 0
 
-  const isInlineBox = element => INLINE_DISPLAY.test(window.getComputedStyle(element).display)
+  const boxOutside = (element, display) =>
+    closestAcrossRoots(element, node => !display.test(window.getComputedStyle(node).display))
 
-  const blockOf = element =>
-    element.closest('p') ?? closestAcrossRoots(element, node => !isInlineBox(node))
+  const paragraphOf = element =>
+    element.closest('p') ?? boxOutside(element, INLINE_LEVEL_DISPLAY).closest('p')
+
+  const blockOf = element => paragraphOf(element) ?? boxOutside(element, INLINE_DISPLAY)
 
   const NOT_BODY_COPY = `a, [role=link], ${ANY_HEADING}, ${CODE_SELECTOR}, ${PAGE_CHROME}`
 
