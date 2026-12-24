@@ -927,6 +927,228 @@ test('text colors painted on as many characters are listed by hex', async t => {
   ])
 })
 
+const PARAGRAPH = 'A paragraph long enough to be read as body copy.'
+
+const NOT_BODY_COPY = [
+  ...['a', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'code', 'pre', 'kbd', 'samp'],
+  ...['nav', 'header', 'footer', 'button']
+]
+const NOT_BODY_COPY_ROLES = [
+  ...['link', 'heading', 'button', 'navigation', 'banner', 'contentinfo']
+]
+
+for (const [name, open, close] of [
+  ...NOT_BODY_COPY.map(tag => [`<${tag}>`, tag, tag]),
+  ...NOT_BODY_COPY_ROLES.map(role => [`role=${role}`, `div role="${role}"`, 'div'])
+]) {
+  for (const display of ['block', 'inline']) {
+    test(`paragraph text leaves out a ${display} ${name}`, async t => {
+      const raw = await rawOf(
+        t,
+        `<div style="color:#64748D">${PARAGRAPH}
+          <${open} style="display:${display};color:#A00001"><span>${PARAGRAPH}</span></${close}>
+        </div>`
+      )
+      t.deepEqual(
+        raw.paragraphTexts.map(([hex]) => hex),
+        ['#64748D']
+      )
+    })
+  }
+}
+
+test('a block is a paragraph from 40 characters', async t => {
+  const raw = await rawOf(
+    t,
+    `<div style="color:#64748D">${'a'.repeat(40)}</div><div style="color:#A00001">${'a'.repeat(
+      39
+    )}</div>`
+  )
+  t.deepEqual(raw.paragraphTexts, [['#64748D', 40]])
+})
+
+test('a paragraph split into inline-block words is measured whole', async t => {
+  const words = LOREM.split(' ').map(word => `<span style="display:inline-block">${word}</span>`)
+  const raw = await rawOf(t, `<p style="color:#64748D">${words.join(' ')}</p>`)
+  t.deepEqual(
+    raw.paragraphTexts.map(([hex]) => hex),
+    ['#64748D']
+  )
+})
+
+test('text of a display: contents element counts in its paragraph', async t => {
+  const raw = await rawOf(
+    t,
+    `<div style="color:#64748D">Ten chars <span style="display:contents"><b>${PARAGRAPH}</b></span></div>
+    <div style="color:#111111">Ten chars <span style="display:contents">${PARAGRAPH}</span></div>`
+  )
+  t.deepEqual(
+    raw.paragraphTexts.map(([hex]) => hex),
+    ['#111111', '#64748D']
+  )
+})
+
+test('a paragraph split by inline elements is measured whole', async t => {
+  const raw = await rawOf(
+    t,
+    '<p style="color:#64748D">Twenty characters ab<b style="color:#111111">bold words</b><a href="#" style="color:#533AFD">twelve chars</a></p>'
+  )
+  t.deepEqual(raw.paragraphTexts, [
+    ['#64748D', 20],
+    ['#111111', 10]
+  ])
+})
+
+for (const display of ['inline', 'contents']) {
+  test(`a paragraph with no p split by a display: ${display} element is measured whole`, async t => {
+    const raw = await rawOf(
+      t,
+      `<div style="color:#64748D">${'a'.repeat(20)}<span style="display:${display}"><b>${'b'.repeat(
+        20
+      )}</b></span></div>`
+    )
+    t.deepEqual(raw.paragraphTexts, [['#64748D', 40]])
+  })
+}
+
+for (const display of ['block', 'inline', 'inline-block', 'contents']) {
+  test(`a display: ${display} paragraph of inline-block words is measured whole and alone`, async t => {
+    const word = `<span style="display:inline-block">${'a'.repeat(15)}</span>`
+    const raw = await rawOf(
+      t,
+      `<div><p style="display:${display};color:#64748D">${word.repeat(3)}</p>
+      <p style="display:${display};color:#A00001">${'b'.repeat(25)}</p></div>`
+    )
+    t.deepEqual(raw.paragraphTexts, [['#64748D', 45]])
+  })
+}
+
+const inShadow = (host, content) =>
+  `<${host}><template shadowrootmode="open">${content}</template></${host}>`
+
+test('block text a component paints is not part of the paragraph around it', async t => {
+  const raw = await rawOf(
+    t,
+    `<p style="color:#64748D">${'a'.repeat(25)}${inShadow(
+      'x-note',
+      `<div style="color:#A00001">${'b'.repeat(25)}</div>`
+    )}</p>`
+  )
+  t.deepEqual(raw.paragraphTexts, [])
+})
+
+test('inline text a component paints is part of the paragraph around it', async t => {
+  const raw = await rawOf(
+    t,
+    `<p style="color:#64748D">${'a'.repeat(25)}${inShadow(
+      'x-note',
+      `<b>${'b'.repeat(25)}</b>`
+    )}</p>`
+  )
+  t.deepEqual(raw.paragraphTexts, [['#64748D', 50]])
+})
+
+test('inline-block words slotted into the paragraph of a component are measured whole', async t => {
+  const words = ['a', 'b', 'c']
+    .map(letter => `<span style="display:inline-block">${letter.repeat(20)}</span>`)
+    .join('')
+  const raw = await rawOf(
+    t,
+    `<x-text style="color:#64748D"><template shadowrootmode="open"><p><slot></slot></p></template>${words}</x-text>`
+  )
+  t.deepEqual(raw.paragraphTexts, [['#64748D', 60]])
+})
+
+test('inline-block words a component wraps in display: contents join the paragraph around it', async t => {
+  const word = `<b style="display:inline-block">${'b'.repeat(20)}</b>`
+  const raw = await rawOf(
+    t,
+    `<p style="color:#64748D">${'a'.repeat(25)}${inShadow(
+      'x-words',
+      `<span style="display:contents">${word}</span>`
+    )}</p>`
+  )
+  t.deepEqual(raw.paragraphTexts, [['#64748D', 45]])
+})
+
+test('inline-block labels outside a paragraph are not measured together', async t => {
+  const label = `<span style="display:inline-block">${'a'.repeat(20)}</span>`
+  const raw = await rawOf(t, `<div>${label.repeat(3)}</div>`)
+  t.deepEqual(raw.paragraphTexts, [])
+})
+
+const slottedLines = (template, { around = 'div' } = {}) => {
+  const line = `<span style="display:block">${'a'.repeat(25)}</span>`
+  return `<${around} style="color:#64748D"><x-lines><template shadowrootmode="open">${template}</template>${line.repeat(
+    2
+  )}</x-lines></${around}>`
+}
+
+for (const [name, body] of [
+  ['slotted into the paragraph of a component', slottedLines('<p><slot></slot></p>')],
+  [
+    'slotted through a component inside a paragraph',
+    slottedLines('<slot></slot>', { around: 'p' })
+  ],
+  [
+    'slotted into a component inside the paragraph of another',
+    `<div style="color:#64748D">${inShadow(
+      'x-outer',
+      `<p>${slottedLines('<b><slot></slot></b>', { around: 'i' })}</p>`
+    )}</div>`
+  ]
+]) {
+  test(`block lines ${name} are measured whole`, async t => {
+    const raw = await rawOf(t, body)
+    t.deepEqual(raw.paragraphTexts, [['#64748D', 50]])
+  })
+}
+
+test('block lines slotted into a block of a component are not part of the paragraph around it', async t => {
+  const raw = await rawOf(t, slottedLines('<div><slot></slot></div>', { around: 'p' }))
+  t.deepEqual(raw.paragraphTexts, [])
+})
+
+const slottedText = (template, text) =>
+  `<x-text style="color:#64748D"><template shadowrootmode="open">${template}</template>${text}</x-text>`
+
+test('text slotted straight into the paragraph of a component is measured with it', async t => {
+  const raw = await rawOf(t, slottedText(`<p>${'b'.repeat(25)}<slot></slot></p>`, 'a'.repeat(25)))
+  t.deepEqual(raw.paragraphTexts, [['#64748D', 50]])
+})
+
+test('paragraph text leaves out what is slotted straight into the nav of a component', async t => {
+  const raw = await rawOf(t, slottedText('<nav><slot></slot></nav>', PARAGRAPH))
+  t.deepEqual(raw.paragraphTexts, [])
+})
+
+test('paragraph text leaves out a component inside a nav', async t => {
+  const raw = await rawOf(t, `<nav>${inShadow('x-menu', `<p>${PARAGRAPH}</p>`)}</nav>`)
+  t.deepEqual(raw.paragraphTexts, [])
+})
+
+test('a heading counts its characters once, like any other text', async t => {
+  const raw = await rawOf(
+    t,
+    '<h1 style="color:#111111">abcd</h1><div style="color:#64748D">abcdef</div>'
+  )
+  t.deepEqual(raw.texts, [
+    ['#64748D', 6],
+    ['#111111', 4]
+  ])
+})
+
+test('text is the paragraph color on a page of larger headings', async t => {
+  const { page, brand } = await openPage(t)
+  const url = await servePage(
+    t,
+    `<!doctype html><body style="margin:0;color:#061B31">
+      <h1>${LOREM}</h1><h2>${LOREM}</h2><p style="color:#64748D">${PARAGRAPH}</p></body>`
+  )
+  const { colors } = await brand(page)(url)
+  t.is(colors.text, '#64748D')
+})
+
 test('a zero-width border with a style and a color is no border', async t => {
   const raw = await rawOf(
     t,
@@ -3159,6 +3381,40 @@ test('text of a section with no background a script reveals after a delay counts
   const { colors, typography } = await createBrand.extract(page)
   t.is(colors.text, '#0B5345')
   t.is(typography.scale.h2?.size, 70)
+})
+
+const textColorWithLateRest = async (t, { shown, late, other }) => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      `<!doctype html><body style="margin:0;background:#FFFFFF;font-family:Helvetica,sans-serif"><h1 style="color:#111111">${LOREM}</h1>
+      <p style="color:#5B2C6F">${other}</p><div style="height:100vh"></div>
+      <p style="color:#0B5345;font-size:40px">${shown}<span class="panel" style="opacity:0;display:inline-block;transition:opacity 300ms">${late}</span></p>
+      <div style="height:100vh"></div>
+      ${observeOnce('setTimeout(() => { entry.target.style.opacity = 1 }, 300)')}</body>`
+    )
+  )
+  const { colors } = await createBrand.extract(page)
+  return colors.text
+}
+
+test('a paragraph shown in part and revealed in part is measured whole', async t => {
+  const text = await textColorWithLateRest(t, {
+    shown: 'a'.repeat(25),
+    late: 'b'.repeat(25),
+    other: 'c'.repeat(45)
+  })
+  t.is(text, '#0B5345')
+})
+
+test('the shown part of a paragraph counts once when the rest is revealed', async t => {
+  const text = await textColorWithLateRest(t, {
+    shown: 'a'.repeat(45),
+    late: 'b'.repeat(5),
+    other: 'c'.repeat(80)
+  })
+  t.is(text, '#5B2C6F')
 })
 
 test('boxes hidden with visibility down a long page never count, however many screens show them', async t => {

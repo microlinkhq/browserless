@@ -173,6 +173,42 @@ test('a declared text color wins only when the page paints it', t => {
   t.is(unpainted.text, '#8A8F98')
 })
 
+test('text is the paragraph color over a declared one and over the most painted one', t => {
+  const colors = deriveColors(
+    raw({
+      variables: { '--foreground': { value: '#061B31', color: '#061B31' } },
+      paragraphTexts: [['#0000008A', 400]],
+      texts: [
+        ['#061B31', 900],
+        ['#0000008A', 400]
+      ]
+    })
+  )
+  t.is(colors.text, '#0000008A')
+})
+
+test('a raw read with no paragraph tally takes its most used text', t => {
+  const { paragraphTexts, ...withoutParagraphs } = raw({
+    paint: [['#FFFFFF', 1]],
+    texts: [['#64748D', 100]]
+  })
+  t.is(deriveColors(withoutParagraphs).text, '#64748D')
+})
+
+test('a paragraph color that does not read on the background is not the text', t => {
+  const colors = deriveColors(
+    raw({
+      paint: [['#FFFFFF', 1]],
+      paragraphTexts: [
+        ['#FAF9FB', 900],
+        ['#64748D', 100]
+      ],
+      texts: [['#FAF9FB', 900]]
+    })
+  )
+  t.is(colors.text, '#64748D')
+})
+
 test('border prefers the declared variable', t => {
   const colors = deriveColors(
     raw({

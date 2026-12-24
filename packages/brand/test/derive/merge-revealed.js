@@ -164,3 +164,19 @@ test('linked characters from a revealed section add to the page', t => {
     [revealedLink, 7, 7]
   ])
 })
+
+test('paragraph colors of revealed text are added to the page ones', t => {
+  const merged = mergeRevealed(
+    { paragraphTexts: [['#111111', 50]] },
+    {
+      paragraphTexts: [
+        ['#64748D', 60],
+        ['#111111', 20]
+      ]
+    }
+  )
+  t.deepEqual(merged.paragraphTexts, [
+    ['#111111', 70],
+    ['#64748D', 60]
+  ])
+})

@@ -5,6 +5,7 @@ const { MAX_TALLY_ENTRIES } = require('../limits')
 const TALLIES = [
   'texts',
   'linkTexts',
+  'paragraphTexts',
   'links',
   'borders',
   'radius',

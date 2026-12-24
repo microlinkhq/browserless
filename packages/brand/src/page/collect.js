@@ -59,6 +59,11 @@ module.exports = (
   const KIND_WIDTH_STEP = 10
   const MAX_TILE_SCAN = 50
   const REVEALED_SCOPE = 'revealed'
+  const PARAGRAPH_MIN_LENGTH = 40
+  const PAGE_CHROME =
+    'nav, header, footer, button, [role=navigation], [role=banner], [role=contentinfo], [role=button]'
+  const INLINE_DISPLAY = /^(?:inline|contents)$/
+  const INLINE_LEVEL_DISPLAY = /^(?:inline|contents)/
   const PROSE_PARENTS = 'p, li, td, dd, blockquote, figcaption'
   const TEXT_INPUTS =
     'input:not([type]), input[type=text], input[type=email], input[type=search], input[type=password], input[type=url], input[type=tel], textarea'
@@ -205,6 +210,7 @@ module.exports = (
   }
 
   const HEADING_TAGS = /^H[1-4]$/
+  const ANY_HEADING = 'h1, h2, h3, h4, h5, h6, [role=heading]'
   const WORD_CHARACTER = /[\p{L}\p{N}]/gu
   const MIN_HEADLINE_CHARACTERS = 3
 
@@ -624,6 +630,7 @@ module.exports = (
   const layerElements = []
   const texts = tally()
   const linkTexts = tally()
+  const blockTexts = new Map()
   const links = tally()
   const borders = tally()
   const radius = tally()
@@ -644,6 +651,57 @@ module.exports = (
   let input = null
   let nav = null
   let examined = 0
+
+  const isDisplayed = (element, display) => display.test(window.getComputedStyle(element).display)
+
+  const paragraphOf = element => {
+    const componentsWithBlock = new Set()
+    for (let node = element; node; node = parentOf(node)) {
+      if (node.matches('p')) return node
+      const { host } = node.getRootNode()
+      if (!host) continue
+      if (!isDisplayed(node, INLINE_LEVEL_DISPLAY)) componentsWithBlock.add(host)
+      if (parentOf(node) === host && componentsWithBlock.has(host)) return null
+    }
+    return null
+  }
+
+  const blockOf = element =>
+    paragraphOf(element) ?? closestAcrossRoots(element, node => !isDisplayed(node, INLINE_DISPLAY))
+
+  const NOT_BODY_COPY = `a, [role=link], ${ANY_HEADING}, ${CODE_SELECTOR}, ${PAGE_CHROME}`
+
+  const bodyCopy = new Map()
+  const isBodyCopy = element => {
+    if (!element) return true
+    if (!bodyCopy.has(element)) {
+      bodyCopy.set(element, !element.matches(NOT_BODY_COPY) && isBodyCopy(parentOf(element)))
+    }
+    return bodyCopy.get(element)
+  }
+
+  const addBlockText = (element, color, characters) => {
+    const textParent = slotOfOwnText(element) ?? element
+    const block = blockOf(textParent)
+    if (!blockTexts.has(block)) blockTexts.set(block, { length: 0, colors: tally() })
+    const text = blockTexts.get(block)
+    text.length += characters
+    if (isBodyCopy(textParent)) add(text.colors, color, characters)
+  }
+
+  const paragraphTexts = () => {
+    const paragraphs = tally()
+    const addColors = colors => {
+      for (const [color, characters] of colors) add(paragraphs, color, characters)
+    }
+    for (const [block, { length, colors }] of blockTexts) {
+      const shown = shownFirst?.blockTexts.get(block) ?? { length: 0, colors: [] }
+      if (length + shown.length < PARAGRAPH_MIN_LENGTH) continue
+      addColors(colors)
+      if (shown.length < PARAGRAPH_MIN_LENGTH) addColors(shown.colors)
+    }
+    return entries(paragraphs)
+  }
 
   const FLOATING_POSITION = /^(?:absolute|fixed)$/
   const isFloating = element => FLOATING_POSITION.test(window.getComputedStyle(element).position)
@@ -819,6 +877,7 @@ module.exports = (
     if (textReadAlready.has(element)) return
     const characters = paintedTextLength(element)
     if (!characters) return
+    addBlockText(element, textPaint(textual), characters)
     add(families, capFamily(textual.fontFamily), characters)
     textReadFirst.push(element)
   }
@@ -1059,7 +1118,8 @@ module.exports = (
     if (characters > 0 && !textReadAlready.has(element)) {
       const heading = /^H[1-6]$/.test(tag)
       const linked = closestAcrossRoots(element, node => node.matches('a')) !== null
-      add(linked ? linkTexts : texts, glyphs, characters * (heading ? 4 : 1))
+      add(linked ? linkTexts : texts, glyphs, characters)
+      addBlockText(element, glyphs, characters)
       add(families, capFamily(textual.fontFamily), characters)
       if (!heading && !element.closest(CODE_SELECTOR)) {
         const key = JSON.stringify(textStyle(element, textual))
@@ -1279,6 +1339,7 @@ module.exports = (
   const walked = {
     texts: entries(texts),
     linkTexts: entries(linkTexts),
+    paragraphTexts: paragraphTexts(),
     links: entries(links),
     borders: entries(borders),
     radius: entries(radius),
@@ -1307,7 +1368,12 @@ module.exports = (
     const { left, top, right, bottom } = element.getBoundingClientRect()
     return [left, top + window.scrollY, right, bottom + window.scrollY, window.scrollY]
   })
-  globalThis[SHOWN_KEY] = { read: readFirst, textRead: textReadFirst, headings: headingElements }
+  globalThis[SHOWN_KEY] = {
+    read: readFirst,
+    textRead: textReadFirst,
+    headings: headingElements,
+    blockTexts
+  }
 
   return {
     viewport: { width: viewportWidth, height: viewportHeight },
