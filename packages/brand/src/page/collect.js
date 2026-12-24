@@ -659,8 +659,14 @@ module.exports = (
 
   const NOT_BODY_COPY = `a, [role=link], ${ANY_HEADING}, ${CODE_SELECTOR}, ${PAGE_CHROME}`
 
-  const isBodyCopy = element =>
-    closestAcrossRoots(element, node => node.matches(NOT_BODY_COPY)) === null
+  const bodyCopy = new Map()
+  const isBodyCopy = element => {
+    if (!element) return true
+    if (!bodyCopy.has(element)) {
+      bodyCopy.set(element, !element.matches(NOT_BODY_COPY) && isBodyCopy(parentOf(element)))
+    }
+    return bodyCopy.get(element)
+  }
 
   const addBlockText = (element, color, characters) => {
     const block = blockOf(element)
