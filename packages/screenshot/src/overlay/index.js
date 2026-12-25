@@ -44,8 +44,8 @@ const withoutUrl = ({ name, code, message, response }) =>
     { name, code }
   )
 
-const downloadBackground = url =>
-  download(url)
+const downloadBackground = (url, gotOpts) =>
+  download(url, gotOpts)
     .buffer()
     .catch(error => {
       throw withoutUrl(error)
@@ -53,7 +53,16 @@ const downloadBackground = url =>
 
 const NO_FRAMING = { defs: '', body: '' }
 
-const compose = async ({ background, canvas, frame, barHeight, screenshot, left, top }) => {
+const compose = async ({
+  background,
+  barHeight,
+  canvas,
+  frame,
+  gotOpts,
+  left,
+  screenshot,
+  top
+}) => {
   const framing = frame ? frame.markup({ left, top }) : NO_FRAMING
   const shot = { input: screenshot, left, top: top + barHeight }
 
@@ -63,7 +72,7 @@ const compose = async ({ background, canvas, frame, barHeight, screenshot, left,
   }
 
   const layers = frame ? [{ input: svgDocument(canvas, framing) }, shot] : [shot]
-  return sharp(await downloadBackground(background))
+  return sharp(await downloadBackground(background, gotOpts))
     .resize(canvas.width, canvas.height, { fit: 'cover' })
     .composite(layers)
 }
@@ -91,6 +100,7 @@ module.exports = async (
   {
     browser: theme,
     background,
+    gotOpts,
     margin = DEFAULT_MARGIN,
     path,
     quality,
@@ -112,7 +122,16 @@ module.exports = async (
   const format = outputFormat({ type, path })
   if (format === 'webp') assertWebpSide(canvas)
 
-  const image = await compose({ background, canvas, frame, barHeight, screenshot, left, top })
+  const image = await compose({
+    background,
+    barHeight,
+    canvas,
+    frame,
+    gotOpts,
+    left,
+    screenshot,
+    top
+  })
   const encoded = image.toFormat(format, { quality: encoderQuality(quality) })
   if (path) return encoded.toFile(path)
   if (resolveWithObject) return encoded.toBuffer({ resolveWithObject: true })
