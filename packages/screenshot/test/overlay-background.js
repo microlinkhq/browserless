@@ -2,6 +2,7 @@
 
 const { getBrowserContext, runServer } = require('@browserless/test')
 const { default: test } = require('ava')
+const got = require('got').default
 const sharp = require('sharp')
 
 const overlay = require('../src/overlay')
@@ -67,6 +68,14 @@ test('a hook can refuse the background, with its error code', async t => {
   const error = await t.throwsAsync(
     frameOver(server.url('/image.png'), { hooks: { beforeRequest: [refuse] } })
   )
+  t.is(error.code, 'EREFUSED')
+  t.deepEqual(server.requests, [])
+})
+
+test('got options built by a got instance keep their hooks', async t => {
+  const server = await imageServer(t)
+  const { options } = got.extend({ hooks: { beforeRequest: [refuse] } }).defaults
+  const error = await t.throwsAsync(frameOver(server.url('/image.png'), options))
   t.is(error.code, 'EREFUSED')
   t.deepEqual(server.requests, [])
 })

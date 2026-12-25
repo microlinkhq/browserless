@@ -44,8 +44,9 @@ const withoutUrl = ({ name, code, message, response }) =>
     { name, code }
   )
 
-const downloadBackground = (url, gotOpts) =>
-  download(url, { ...gotOpts, responseType: 'buffer' })
+const downloadBackground = (url, gotOpts = {}) =>
+  download
+    .extend(gotOpts, { responseType: 'buffer' })(url)
     .buffer()
     .catch(error => {
       throw withoutUrl(error)
