@@ -4,7 +4,7 @@ const svgGradient = require('svg-gradient')
 const isHttpUrl = require('is-url-http')
 const sharp = require('sharp')
 const { extname } = require('path')
-const got = require('@kikobeats/got')
+const got = require('got').default
 
 const { assertWebpSide } = require('../webp-side')
 const browserFrame = require('./browser-frame')

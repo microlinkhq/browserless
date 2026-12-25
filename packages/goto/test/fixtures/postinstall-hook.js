@@ -20,15 +20,16 @@ const reply = body => {
 }
 
 Module.prototype.require = function (id) {
-  if (id === '@kikobeats/got') {
-    return (url, options = {}) => {
-      if (options.timeout !== 60000) throw new Error('download is missing its timeout')
+  if (id === 'got') {
+    const got = (url, options = {}) => {
+      if (options.timeout?.request !== 60000) throw new Error('download is missing its timeout')
       if (url === 'https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/pro.txt') {
         return reply('||tracker.example^\n')
       }
       if (url.endsWith('/ublock-origin/resources.json')) return reply(resources)
       return reply('||ads.example^$script')
     }
+    return { default: got }
   }
   if (id === 'fs') {
     const real = realRequire.apply(this, arguments)
