@@ -45,7 +45,7 @@ const withoutUrl = ({ name, code, message, response }) =>
   )
 
 const downloadBackground = (url, gotOpts) =>
-  download(url, gotOpts)
+  download(url, { ...gotOpts, responseType: 'buffer' })
     .buffer()
     .catch(error => {
       throw withoutUrl(error)

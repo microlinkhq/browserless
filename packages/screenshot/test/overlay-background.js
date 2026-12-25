@@ -56,6 +56,12 @@ test('an image background needs no got options', async t => {
   t.deepEqual(await firstPixel(framed), [255, 0, 0])
 })
 
+test('an image background is read as bytes, whatever the response type asked', async t => {
+  const server = await imageServer(t)
+  const framed = await frameOver(server.url('/image.png'), { responseType: 'json' })
+  t.deepEqual(await firstPixel(framed), [255, 0, 0])
+})
+
 test('a hook can refuse the background, with its error code', async t => {
   const server = await imageServer(t)
   const error = await t.throwsAsync(
