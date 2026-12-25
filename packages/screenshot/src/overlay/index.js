@@ -34,6 +34,23 @@ const download = got.extend({
   }
 })
 
+const withoutUrl = ({ name, code, message, response }) =>
+  Object.assign(
+    new Error(
+      name === 'HTTPError'
+        ? `Response code ${response.statusCode} (${response.statusMessage})`
+        : message
+    ),
+    { name, code }
+  )
+
+const downloadBackground = url =>
+  download(url)
+    .buffer()
+    .catch(error => {
+      throw withoutUrl(error)
+    })
+
 const NO_FRAMING = { defs: '', body: '' }
 
 const compose = async ({ background, canvas, frame, barHeight, screenshot, left, top }) => {
@@ -46,7 +63,7 @@ const compose = async ({ background, canvas, frame, barHeight, screenshot, left,
   }
 
   const layers = frame ? [{ input: svgDocument(canvas, framing) }, shot] : [shot]
-  return sharp(await download(background).buffer())
+  return sharp(await downloadBackground(background))
     .resize(canvas.width, canvas.height, { fit: 'cover' })
     .composite(layers)
 }

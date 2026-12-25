@@ -3,6 +3,7 @@
 const { runServer } = require('@browserless/test')
 const { default: test } = require('ava')
 const sharp = require('sharp')
+const { inspect } = require('util')
 
 const browserFrame = require('../src/overlay/browser-frame')
 const overlay = require('../src/overlay')
@@ -173,6 +174,45 @@ for (const [failure, fail] of Object.entries(FIRST_ATTEMPT_FAILURES)) {
     const { at } = await pixelReader(out)
     t.true(near(at(1, 1), { r: 20, g: 160, b: 60 }))
     t.is(requests, 2)
+  })
+}
+
+const SIGNATURE = 's1gn4ture'
+
+const FAILED_DOWNLOADS = [
+  {
+    failure: 'is missing',
+    fail: res => {
+      res.statusCode = 404
+      res.end()
+    },
+    expected: {
+      name: 'HTTPError',
+      code: 'ERR_NON_2XX_3XX_RESPONSE',
+      message: 'Response code 404 (Not Found)'
+    }
+  },
+  {
+    failure: 'never answers',
+    fail: res => res.socket.destroy(),
+    expected: { name: 'RequestError', code: 'ECONNRESET', message: 'socket hang up' }
+  }
+]
+
+for (const { failure, fail, expected } of FAILED_DOWNLOADS) {
+  test(`a signed background that ${failure} keeps its url out of the error`, async t => {
+    const url = await runServer(t, ({ res }) => fail(res))
+    const error = await t.throwsAsync(async () =>
+      overlay(await solid(40, 30), {
+        browser: 'light',
+        background: `${url}?sig=${SIGNATURE}`,
+        scale: 1
+      })
+    )
+    t.false(inspect(error, { showHidden: true, depth: Infinity }).includes(SIGNATURE))
+    t.is(error.name, expected.name)
+    t.is(error.code, expected.code)
+    t.is(error.message, expected.message)
   })
 }
 
