@@ -14,7 +14,7 @@ const resources = JSON.stringify({
 const reply = body => {
   const promise = Promise.resolve(body)
   promise.text = () => promise
-  promise.buffer = () => Promise.resolve(Buffer.from(body))
+  promise.buffer = () => Promise.resolve(new Uint8Array(Buffer.from(body)))
   promise.json = () => Promise.resolve({})
   return promise
 }
@@ -29,6 +29,8 @@ Module.prototype.require = function (id) {
       if (url.endsWith('/ublock-origin/resources.json')) return reply(resources)
       return reply('||ads.example^$script')
     }
+    got.defaults = realRequire.apply(this, arguments).default.defaults
+    got.extend = () => got
     return { default: got }
   }
   if (id === 'fs') {
