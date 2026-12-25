@@ -1,6 +1,6 @@
 'use strict'
 
-const { runServer } = require('@browserless/test')
+const { getBrowserContext, runServer } = require('@browserless/test')
 const { default: test } = require('ava')
 const sharp = require('sharp')
 
@@ -23,6 +23,11 @@ const imageServer = async t => {
       return res.end()
     }
     res.setHeader('content-type', 'image/png')
+    if (req.url === '/never') return
+    if (req.url === '/cut-off') {
+      res.setHeader('content-length', png.length + 1)
+      return res.write(png, () => res.destroy())
+    }
     res.end(png)
   })
   return { requests, url: path => new URL(path, url).toString() }
@@ -78,4 +83,46 @@ test('a hook can refuse where the background redirects', async t => {
     server.requests.map(({ url }) => url),
     ['/redirect']
   )
+})
+
+test('a timeout limits the background download', async t => {
+  const server = await imageServer(t)
+  const error = await t.throwsAsync(
+    overlay(await image('#fff'), {
+      background: server.url('/never'),
+      gotOpts: { timeout: { request: 100 }, retry: { limit: 0 } }
+    })
+  )
+  t.is(error.code, 'ETIMEDOUT')
+})
+
+test('a retry limit keeps retrying a cut off background', async t => {
+  const server = await imageServer(t)
+  const error = await t.throwsAsync(
+    overlay(await image('#fff'), {
+      background: server.url('/cut-off'),
+      gotOpts: { retry: { limit: 1 } }
+    })
+  )
+  t.is(error.code, 'ERR_HTTP_CONTENT_LENGTH_MISMATCH')
+  t.is(server.requests.length, 2)
+})
+
+test('only `overlay.gotOpts` reaches the background of a screenshot', async t => {
+  const browserless = await getBrowserContext(t)
+  const server = await imageServer(t)
+  const headers = value => ({ headers: { 'x-background': value } })
+  const capture = overlayGotOpts =>
+    browserless.screenshot(server.url('/image.png'), {
+      adblock: false,
+      gotOpts: headers('page'),
+      overlay: { background: server.url('/background'), ...overlayGotOpts }
+    })
+  const backgroundHeaders = () =>
+    server.requests.filter(({ url }) => url === '/background').map(({ header }) => header)
+
+  await capture({})
+  await capture({ gotOpts: headers('overlay') })
+
+  t.deepEqual(backgroundHeaders(), [undefined, 'overlay'])
 })
