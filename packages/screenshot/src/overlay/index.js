@@ -28,7 +28,13 @@ const colorFill = (background, { width, height }) =>
     { width: `${width}px`, height: `${height}px` }
   )
 
+const readAsBytes = (options, next) => {
+  if (options) options.responseType = 'buffer'
+  return next(options)
+}
+
 const download = got.extend({
+  handlers: [readAsBytes],
   retry: {
     errorCodes: [...got.defaults.options.retry.errorCodes, 'ERR_HTTP_CONTENT_LENGTH_MISMATCH']
   }
@@ -44,9 +50,8 @@ const withoutUrl = ({ name, code, message, response }) =>
     { name, code }
   )
 
-const downloadBackground = (url, gotOpts = {}) =>
-  download
-    .extend(gotOpts, { responseType: 'buffer' })(url)
+const downloadBackground = (url, gotOpts) =>
+  download(url, gotOpts)
     .buffer()
     .catch(error => {
       throw withoutUrl(error)

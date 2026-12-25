@@ -72,11 +72,11 @@ test('a hook can refuse the background, with its error code', async t => {
   t.deepEqual(server.requests, [])
 })
 
-test('got options built by a got instance keep their hooks', async t => {
+test('got options that got refuses are reported, never dropped', async t => {
   const server = await imageServer(t)
   const { options } = got.extend({ hooks: { beforeRequest: [refuse] } }).defaults
   const error = await t.throwsAsync(frameOver(server.url('/image.png'), options))
-  t.is(error.code, 'EREFUSED')
+  t.is(error.code, 'ERR_GOT_REQUEST_ERROR')
   t.deepEqual(server.requests, [])
 })
 
