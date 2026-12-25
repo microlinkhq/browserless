@@ -21,8 +21,7 @@ const reply = body => {
 
 Module.prototype.require = function (id) {
   if (id === 'got') {
-    const got = (url, options = {}) => {
-      if (options.timeout?.request !== 60000) throw new Error('download is missing its timeout')
+    const got = url => {
       if (url === 'https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/pro.txt') {
         return reply('||tracker.example^\n')
       }
@@ -30,7 +29,10 @@ Module.prototype.require = function (id) {
       return reply('||ads.example^$script')
     }
     got.defaults = realRequire.apply(this, arguments).default.defaults
-    got.extend = () => got
+    got.extend = options => {
+      if (options.timeout?.request !== 60000) throw new Error('download is missing its timeout')
+      return got
+    }
     return { default: got }
   }
   if (id === 'fs') {

@@ -28,13 +28,12 @@ const OUTPUT_FILENAME = 'src/engine.bin'
 
 const DOWNLOAD_TIMEOUT = 60000
 
-const client = got.extend({
+const download = got.extend({
+  timeout: { request: DOWNLOAD_TIMEOUT },
   retry: {
     errorCodes: [...got.defaults.options.retry.errorCodes, 'ERR_HTTP_CONTENT_LENGTH_MISMATCH']
   }
 })
-
-const download = url => client(url, { timeout: { request: DOWNLOAD_TIMEOUT } })
 
 const fetch = url =>
   Promise.resolve({

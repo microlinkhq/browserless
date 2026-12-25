@@ -28,7 +28,7 @@ const colorFill = (background, { width, height }) =>
     { width: `${width}px`, height: `${height}px` }
   )
 
-const client = got.extend({
+const download = got.extend({
   retry: {
     errorCodes: [...got.defaults.options.retry.errorCodes, 'ERR_HTTP_CONTENT_LENGTH_MISMATCH']
   }
@@ -46,7 +46,7 @@ const compose = async ({ background, canvas, frame, barHeight, screenshot, left,
   }
 
   const layers = frame ? [{ input: svgDocument(canvas, framing) }, shot] : [shot]
-  return sharp(await client(background).buffer())
+  return sharp(await download(background).buffer())
     .resize(canvas.width, canvas.height, { fit: 'cover' })
     .composite(layers)
 }
