@@ -1093,6 +1093,7 @@ const createScreenshot = ({ goto, ...gotoOpts }) => {
           ? await overlay(shot, {
             ...opts,
             ...overlayOpts,
+            gotOpts: overlayOpts.gotOpts,
             path: undefined,
             ...(overlayType !== undefined ? { type: overlayType } : {}),
             url: addressBarText(

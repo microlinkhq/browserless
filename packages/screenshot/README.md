@@ -70,7 +70,7 @@ const buffer = await browserless.screenshot('https://example.com', {
 | `codeScheme`  | `string`   | `'atom-dark'`               | Prism.js theme for code highlighting                                          |
 | `waitUntil`   | `string`   | `'auto'`                    | When to consider navigation done                                              |
 | `isPageReady` | `function` | `({ isWhite }) => !isWhite` | Custom readiness predicate for retry loop                                     |
-| `overlay`     | `object`   | `{}`                        | Browser overlay options (`browser`, `background`, `margin`, `url`)            |
+| `overlay`     | `object`   | `{}`                        | Browser overlay options (`browser`, `background`, `gotOpts`, `margin`, `url`) |
 
 All [Puppeteer page.screenshot() options](https://pptr.dev/api/puppeteer.screenshotoptions) are supported.
 
@@ -115,6 +115,15 @@ overlay: { background: 'linear-gradient(45deg, #12c2e9, #c471ed, #f64f59)' }
 
 // Image URL
 overlay: { background: 'https://picsum.photos/1920/1080' }
+```
+
+An image URL is downloaded with [got](https://github.com/sindresorhus/got). Pass `gotOpts` to set its [options](https://github.com/sindresorhus/got/blob/main/documentation/2-options.md), such as a timeout, headers or hooks:
+
+```js
+overlay: {
+  background: 'https://picsum.photos/1920/1080',
+  gotOpts: { timeout: { request: 5000 } }
+}
 ```
 
 ### Element Screenshots
