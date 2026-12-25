@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [17.4.1](https://github.com/microlinkhq/browserless/compare/v17.4.0...v17.4.1) (2026-12-25)
+
+### Bug Fixes
+
+* **goto,screenshot:** use got 16 ([#1181](https://github.com/microlinkhq/browserless/issues/1181)) ([d03c6f1](https://github.com/microlinkhq/browserless/commit/d03c6f152d9192442b425b47d89dcc7151a54aba))
+
 ## [17.4.0](https://github.com/microlinkhq/browserless/compare/v17.3.0...v17.4.0) (2026-12-24)
 
 ### Features
