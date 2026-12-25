@@ -13,6 +13,10 @@ const image = background =>
     .png()
     .toBuffer()
 
+const refuse = () => {
+  throw Object.assign(new Error('refused'), { code: 'EREFUSED' })
+}
+
 const imageServer = async t => {
   const requests = []
   const png = await image(RED)
@@ -33,35 +37,29 @@ const imageServer = async t => {
   return { requests, url: path => new URL(path, url).toString() }
 }
 
+const frameOver = async (background, gotOpts) =>
+  overlay(await image('#fff'), { background, gotOpts })
+
 const firstPixel = async buffer =>
   [...(await sharp(buffer).removeAlpha().raw().toBuffer())].slice(0, 3)
 
 test('an image background is downloaded with the given got options', async t => {
   const server = await imageServer(t)
-  const framed = await overlay(await image('#fff'), {
-    background: server.url('/image.png'),
-    gotOpts: { headers: { 'x-background': 'yes' } }
-  })
+  const framed = await frameOver(server.url('/image.png'), { headers: { 'x-background': 'yes' } })
   t.deepEqual(await firstPixel(framed), [255, 0, 0])
   t.deepEqual(server.requests, [{ url: '/image.png', header: 'yes' }])
 })
 
 test('an image background needs no got options', async t => {
   const server = await imageServer(t)
-  const framed = await overlay(await image('#fff'), { background: server.url('/image.png') })
+  const framed = await frameOver(server.url('/image.png'))
   t.deepEqual(await firstPixel(framed), [255, 0, 0])
 })
 
 test('a hook can refuse the background, with its error code', async t => {
   const server = await imageServer(t)
-  const refuse = () => {
-    throw Object.assign(new Error('refused'), { code: 'EREFUSED' })
-  }
   const error = await t.throwsAsync(
-    overlay(await image('#fff'), {
-      background: server.url('/image.png'),
-      gotOpts: { hooks: { beforeRequest: [refuse] } }
-    })
+    frameOver(server.url('/image.png'), { hooks: { beforeRequest: [refuse] } })
   )
   t.is(error.code, 'EREFUSED')
   t.deepEqual(server.requests, [])
@@ -69,14 +67,8 @@ test('a hook can refuse the background, with its error code', async t => {
 
 test('a hook can refuse where the background redirects', async t => {
   const server = await imageServer(t)
-  const refuse = () => {
-    throw Object.assign(new Error('refused'), { code: 'EREFUSED' })
-  }
   const error = await t.throwsAsync(
-    overlay(await image('#fff'), {
-      background: server.url('/redirect'),
-      gotOpts: { hooks: { beforeRedirect: [refuse] } }
-    })
+    frameOver(server.url('/redirect'), { hooks: { beforeRedirect: [refuse] } })
   )
   t.is(error.code, 'EREFUSED')
   t.deepEqual(
@@ -88,22 +80,14 @@ test('a hook can refuse where the background redirects', async t => {
 test('a timeout limits the background download', async t => {
   const server = await imageServer(t)
   const error = await t.throwsAsync(
-    overlay(await image('#fff'), {
-      background: server.url('/never'),
-      gotOpts: { timeout: { request: 100 }, retry: { limit: 0 } }
-    })
+    frameOver(server.url('/never'), { timeout: { request: 100 }, retry: { limit: 0 } })
   )
   t.is(error.code, 'ETIMEDOUT')
 })
 
 test('a retry limit keeps retrying a cut off background', async t => {
   const server = await imageServer(t)
-  const error = await t.throwsAsync(
-    overlay(await image('#fff'), {
-      background: server.url('/cut-off'),
-      gotOpts: { retry: { limit: 1 } }
-    })
-  )
+  const error = await t.throwsAsync(frameOver(server.url('/cut-off'), { retry: { limit: 1 } }))
   t.is(error.code, 'ERR_HTTP_CONTENT_LENGTH_MISMATCH')
   t.is(server.requests.length, 2)
 })
