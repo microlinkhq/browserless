@@ -15,7 +15,7 @@ const names = [...body.matchAll(/^\s*(\w+)\s*:/gm)].map(match => match[1])
 
 if (!names.length) throw new Error('FetchResponse declares no methods')
 
-fetch('https://example.invalid/list.txt')
+fetch('https://example.invalid/ublock-origin/resources.json')
   .then(async response => {
     const seen = []
     for (const name of names) {

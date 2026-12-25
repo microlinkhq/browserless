@@ -152,20 +152,29 @@ test('a background image smaller than the canvas covers it', async t => {
   t.true(near(at(expected.left + 1, expected.top + expected.barHeight + 1), SHOT_COLOR))
 })
 
-test('a background image cut short of its content length is retried', async t => {
-  const image = await solid(64, 64, { r: 20, g: 160, b: 60 })
-  let requests = 0
-  const url = await runServer(t, ({ res }) => {
-    res.setHeader('content-type', 'image/png')
-    if (++requests > 1) return res.end(image)
+const FIRST_ATTEMPT_FAILURES = {
+  'cut short of its content length': (res, image) => {
     res.setHeader('content-length', image.length)
     res.write(image.subarray(0, 8), () => res.socket.end())
+  },
+  'dropped before the response': res => res.socket.destroy()
+}
+
+for (const [failure, fail] of Object.entries(FIRST_ATTEMPT_FAILURES)) {
+  test(`a background image ${failure} is retried`, async t => {
+    const image = await solid(64, 64, { r: 20, g: 160, b: 60 })
+    let requests = 0
+    const url = await runServer(t, ({ res }) => {
+      res.setHeader('content-type', 'image/png')
+      if (++requests > 1) return res.end(image)
+      fail(res, image)
+    })
+    const out = await overlay(await solid(40, 30), { browser: 'light', background: url, scale: 1 })
+    const { at } = await pixelReader(out)
+    t.true(near(at(1, 1), { r: 20, g: 160, b: 60 }))
+    t.is(requests, 2)
   })
-  const out = await overlay(await solid(40, 30), { browser: 'light', background: url, scale: 1 })
-  const { at } = await pixelReader(out)
-  t.true(near(at(1, 1), { r: 20, g: 160, b: 60 }))
-  t.is(requests, 2)
-})
+}
 
 test('a frame narrower than its window controls keeps them inside the window', async t => {
   const out = await overlay(await solid(40, 30), {

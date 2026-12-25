@@ -15,7 +15,7 @@ const reply = body => {
   const promise = Promise.resolve(body)
   promise.text = () => promise
   promise.buffer = () => Promise.resolve(new Uint8Array(Buffer.from(body)))
-  promise.json = () => Promise.resolve({})
+  promise.json = () => promise.then(JSON.parse)
   return promise
 }
 
