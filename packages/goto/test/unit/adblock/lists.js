@@ -4,12 +4,14 @@ const { spawnSync } = require('child_process')
 const { default: test } = require('ava')
 const { PuppeteerBlocker, Request, fullLists } = require('@ghostery/adblocker-puppeteer')
 const fs = require('fs')
+const http = require('http')
 const os = require('os')
 const path = require('path')
 
 const {
   HAGEZI_MULTI_PRO_URL,
   buildEngine,
+  fetch,
   toThirdPartyRules
 } = require('../../../scripts/postinstall')
 
@@ -79,6 +81,29 @@ test('builds the engine from every ghostery list, its resources, and third-party
     ['void 0']
   )
 })
+
+const FIRST_ATTEMPT_FAILURES = {
+  'cut short of its content length': res => {
+    res.writeHead(200, { 'content-length': 100 })
+    res.write('||ads', () => res.socket.end())
+  },
+  'dropped before the response': res => res.socket.destroy()
+}
+
+for (const [failure, fail] of Object.entries(FIRST_ATTEMPT_FAILURES)) {
+  test(`a download ${failure} is retried`, async t => {
+    let requests = 0
+    const server = http.createServer((req, res) => {
+      if (++requests > 1) return res.end('||ads.example^')
+      fail(res)
+    })
+    await new Promise(resolve => server.listen(0, resolve))
+    t.teardown(() => server.close())
+    const response = await fetch(`http://127.0.0.1:${server.address().port}`)
+    t.is(await response.text(), '||ads.example^')
+    t.is(requests, 2)
+  })
+}
 
 test('fetch supplies every response method the adblocker declares', t => {
   const result = spawnSync(

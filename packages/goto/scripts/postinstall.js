@@ -7,7 +7,7 @@ const {
   fullLists
 } = require('@ghostery/adblocker-puppeteer')
 const { promisify } = require('util')
-const got = require('@kikobeats/got')
+const got = require('got').default
 const fs = require('fs')
 
 const HAGEZI_MULTI_PRO_URL =
@@ -28,7 +28,12 @@ const OUTPUT_FILENAME = 'src/engine.bin'
 
 const DOWNLOAD_TIMEOUT = 60000
 
-const download = url => got(url, { timeout: DOWNLOAD_TIMEOUT })
+const download = got.extend({
+  timeout: { request: DOWNLOAD_TIMEOUT },
+  retry: {
+    errorCodes: [...got.defaults.options.retry.errorCodes, 'ERR_HTTP_CONTENT_LENGTH_MISMATCH']
+  }
+})
 
 const fetch = url =>
   Promise.resolve({

@@ -14,21 +14,26 @@ const resources = JSON.stringify({
 const reply = body => {
   const promise = Promise.resolve(body)
   promise.text = () => promise
-  promise.buffer = () => Promise.resolve(Buffer.from(body))
-  promise.json = () => Promise.resolve({})
+  promise.buffer = () => Promise.resolve(new Uint8Array(Buffer.from(body)))
+  promise.json = () => promise.then(JSON.parse)
   return promise
 }
 
 Module.prototype.require = function (id) {
-  if (id === '@kikobeats/got') {
-    return (url, options = {}) => {
-      if (options.timeout !== 60000) throw new Error('download is missing its timeout')
+  if (id === 'got') {
+    const got = url => {
       if (url === 'https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/pro.txt') {
         return reply('||tracker.example^\n')
       }
       if (url.endsWith('/ublock-origin/resources.json')) return reply(resources)
       return reply('||ads.example^$script')
     }
+    got.defaults = realRequire.apply(this, arguments).default.defaults
+    got.extend = options => {
+      if (options.timeout?.request !== 60000) throw new Error('download is missing its timeout')
+      return got
+    }
+    return { default: got }
   }
   if (id === 'fs') {
     const real = realRequire.apply(this, arguments)

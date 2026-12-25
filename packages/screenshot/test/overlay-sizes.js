@@ -3,6 +3,7 @@
 const { runServer } = require('@browserless/test')
 const { default: test } = require('ava')
 const sharp = require('sharp')
+const { inspect } = require('util')
 
 const browserFrame = require('../src/overlay/browser-frame')
 const overlay = require('../src/overlay')
@@ -151,6 +152,69 @@ test('a background image smaller than the canvas covers it', async t => {
   )
   t.true(near(at(expected.left + 1, expected.top + expected.barHeight + 1), SHOT_COLOR))
 })
+
+const FIRST_ATTEMPT_FAILURES = {
+  'cut short of its content length': (res, image) => {
+    res.setHeader('content-length', image.length)
+    res.write(image.subarray(0, 8), () => res.socket.end())
+  },
+  'dropped before the response': res => res.socket.destroy()
+}
+
+for (const [failure, fail] of Object.entries(FIRST_ATTEMPT_FAILURES)) {
+  test(`a background image ${failure} is retried`, async t => {
+    const image = await solid(64, 64, { r: 20, g: 160, b: 60 })
+    let requests = 0
+    const url = await runServer(t, ({ res }) => {
+      res.setHeader('content-type', 'image/png')
+      if (++requests > 1) return res.end(image)
+      fail(res, image)
+    })
+    const out = await overlay(await solid(40, 30), { browser: 'light', background: url, scale: 1 })
+    const { at } = await pixelReader(out)
+    t.true(near(at(1, 1), { r: 20, g: 160, b: 60 }))
+    t.is(requests, 2)
+  })
+}
+
+const SIGNATURE = 's1gn4ture'
+
+const FAILED_DOWNLOADS = [
+  {
+    failure: 'is missing',
+    fail: res => {
+      res.statusCode = 404
+      res.end()
+    },
+    expected: {
+      name: 'HTTPError',
+      code: 'ERR_NON_2XX_3XX_RESPONSE',
+      message: 'Response code 404 (Not Found)'
+    }
+  },
+  {
+    failure: 'never answers',
+    fail: res => res.socket.destroy(),
+    expected: { name: 'RequestError', code: 'ECONNRESET', message: 'socket hang up' }
+  }
+]
+
+for (const { failure, fail, expected } of FAILED_DOWNLOADS) {
+  test(`a signed background that ${failure} keeps its url out of the error`, async t => {
+    const url = await runServer(t, ({ res }) => fail(res))
+    const error = await t.throwsAsync(async () =>
+      overlay(await solid(40, 30), {
+        browser: 'light',
+        background: `${url}?sig=${SIGNATURE}`,
+        scale: 1
+      })
+    )
+    t.false(inspect(error, { showHidden: true, depth: Infinity }).includes(SIGNATURE))
+    t.is(error.name, expected.name)
+    t.is(error.code, expected.code)
+    t.is(error.message, expected.message)
+  })
+}
 
 test('a frame narrower than its window controls keeps them inside the window', async t => {
   const out = await overlay(await solid(40, 30), {
