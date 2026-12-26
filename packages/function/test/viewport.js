@@ -20,6 +20,28 @@ const serve = async t => {
   return { url, documentsServed: () => documents }
 }
 
+const MOBILE_VIEWPORT = {
+  width: 390,
+  height: 844,
+  deviceScaleFactor: 3,
+  isMobile: true,
+  hasTouch: true
+}
+
+const openPage = async (t, url, viewport) => {
+  const context = await browserless.createContext()
+  t.teardown(() => context.destroyContext())
+  const page = await context.page('viewport')
+  await page.setViewport(viewport)
+  await page.goto(url)
+  return page
+}
+
+const runWithPage = (url, code, supplied) =>
+  browserlessFunction(code, { getPage: async () => supplied, timeout: 120000 })(url)
+
+const READ_SCREEN = '({ innerWidth, width: screen.width, height: screen.height })'
+
 const run = (url, code, gotoOpts) =>
   browserlessFunction(code, {
     getBrowserless: () => browserless,
@@ -34,7 +56,7 @@ const READ_PAGE = `async ({ page, device }) => {
     scale: devicePixelRatio,
     touch: navigator.maxTouchPoints > 0
   }))
-  return { window, viewport: page.viewport(), device: device.viewport }
+  return { window, viewport: page.viewport(), device: device && device.viewport }
 }`
 
 test('a function runs in the viewport the page was opened with', async t => {
@@ -94,4 +116,155 @@ test('a page the function opens takes the same viewport', async t => {
   )
   t.is(value.width, 500)
   t.is(value.viewport.width, 500)
+})
+
+test('a page the function opens takes the emulation of a mobile page', async t => {
+  const { url } = await serve(t)
+  const { value } = await run(
+    url,
+    `async ({ page }) => {
+      const read = async opened => {
+        const touch = await opened.evaluate(() => navigator.maxTouchPoints > 0)
+        const viewport = opened.viewport()
+        await opened.close()
+        return { touch, isSameViewport: JSON.stringify(viewport) === JSON.stringify(page.viewport()) }
+      }
+      const popup = new Promise(resolve => page.once('popup', resolve))
+      await page.evaluate(() => { window.open('about:blank') })
+      return [await read(await page.browser().newPage()), await read(await popup)]
+    }`,
+    { device: 'iPhone 13' }
+  )
+  const expected = { touch: true, isSameViewport: true }
+  t.deepEqual(value, [expected, expected])
+})
+
+test('resizing a mobile page does not load it again', async t => {
+  const { url, documentsServed } = await serve(t)
+  const { value } = await run(
+    url,
+    `async ({ page }) => {
+      await page.setViewport({ ...page.viewport(), width: 500 })
+      await page.screenshot({ fullPage: true, captureBeyondViewport: false })
+      return { width: await page.evaluate(() => innerWidth), viewport: page.viewport() }
+    }`,
+    { device: 'iPhone 13' }
+  )
+  t.is(value.width, 500)
+  t.is(value.viewport.width, 500)
+  t.is(documentsServed(), 1)
+})
+
+for (const [name, viewport] of [
+  ['desktop', { width: 500, height: 700 }],
+  ['mobile', MOBILE_VIEWPORT]
+]) {
+  test(`a function can clear the viewport of a ${name} page`, async t => {
+    const { url } = await serve(t)
+    const { value } = await run(
+      url,
+      `async ({ page }) => {
+        const readWidth = () => page.evaluate('innerWidth')
+        const before = await readWidth()
+        await page.setViewport(null)
+        const cleared = await readWidth()
+        await page.setViewport(null)
+        return { before, isCleared: cleared !== before, viewport: page.viewport() }
+      }`,
+      { viewport }
+    )
+    t.deepEqual(value, { before: viewport.width, isCleared: true, viewport: null })
+  })
+}
+
+test('the screen of a page is the same inside the function and after it', async t => {
+  const context = await browserless.createContext()
+  t.teardown(() => context.destroyContext())
+  const { url } = await serve(t)
+  await context.withPage((page, goto) => async () => {
+    const { device } = await goto(page, { url })
+    const before = await page.evaluate(READ_SCREEN)
+    const { value } = await runWithPage(url, `({ page }) => page.evaluate('${READ_SCREEN}')`, {
+      page,
+      device
+    })
+    t.deepEqual(value, before)
+    t.deepEqual(await page.evaluate(READ_SCREEN), before)
+  })()
+})
+
+for (const [name, viewport] of [
+  ['mobile and touch', MOBILE_VIEWPORT],
+  ['touch only', { width: 700, height: 844, hasTouch: true }],
+  ['mobile only', { width: 390, height: 844, isMobile: true }]
+]) {
+  test(`a supplied page keeps its viewport: ${name}`, async t => {
+    const { url, documentsServed } = await serve(t)
+    const page = await openPage(t, url, viewport)
+    const { value } = await runWithPage(url, READ_PAGE, { page })
+    t.is(value.window.width, viewport.width)
+    t.deepEqual(value.viewport, viewport)
+    t.is(documentsServed(), 1)
+  })
+}
+
+for (const [name, deviceViewport] of [
+  ['another size', { width: 1280, height: 800 }],
+  ['a mobile one', MOBILE_VIEWPORT],
+  ['none', undefined]
+]) {
+  test(`the viewport is the one of the page when the device names ${name}`, async t => {
+    const { url } = await serve(t)
+    const viewport = { width: 500, height: 700 }
+    const page = await openPage(t, url, viewport)
+    const device = { userAgent: 'custom', viewport: deviceViewport }
+    const { value } = await runWithPage(url, READ_PAGE, { page, device })
+    t.is(value.window.width, 500)
+    t.false(value.window.touch)
+    t.deepEqual(value.viewport, viewport)
+    t.deepEqual(value.device, deviceViewport)
+  })
+}
+
+test('a page without a viewport is left without one', async t => {
+  const { url } = await serve(t)
+  const page = await openPage(t, url, null)
+  const width = await page.evaluate('innerWidth')
+  const { value } = await runWithPage(url, READ_PAGE, { page })
+  t.is(value.viewport, null)
+  t.is(value.window.width, width)
+})
+
+test('a page that cannot tell its viewport keeps its emulation', async t => {
+  const { url } = await serve(t)
+  const page = await openPage(t, url, { width: 500, height: 700 })
+  page.viewport = undefined
+  const { value } = await runWithPage(url, READ_PAGE, { page })
+  t.is(value.window.width, 500)
+  t.is(value.viewport, null)
+})
+
+test('a page found by scanning the browser keeps its emulation', async t => {
+  const { url, documentsServed } = await serve(t)
+  const withoutTargetId = {
+    createContext: async opts => {
+      const context = await browserless.createContext(opts)
+      const withPage = fn =>
+        context.withPage((page, goto) => {
+          page.createCDPSession = async () => {
+            throw new Error('target id unavailable')
+          }
+          return fn(page, goto)
+        })
+      return { ...context, withPage }
+    }
+  }
+  const { value } = await browserlessFunction(READ_PAGE, {
+    getBrowserless: () => withoutTargetId,
+    timeout: 120000,
+    gotoOpts: { device: 'iPhone 13' }
+  })(url)
+  t.is(value.window.width, 390)
+  t.deepEqual(value.viewport, value.device)
+  t.is(documentsServed(), 1)
 })

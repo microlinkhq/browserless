@@ -252,7 +252,7 @@ const applyHostPage = (hostPage, extendPage) =>
 // _response is a plain JSON object serialized via isolated-function;
 // wrap each value as a method to match Puppeteer's HTTPResponse API.
 const withResponse = `
-  const { _response: _r, pageValues, targetId: _t, strictTarget: _s, args, ...rest } = opts
+  const { _response: _r, pageValues, targetId: _t, strictTarget: _s, _viewport, args, ...rest } = opts
   const response = _r
     ? Object.fromEntries(Object.entries(_r).map(([k, v]) => [k, () => v]))
     : undefined
@@ -327,20 +327,37 @@ const RESOLVE_PAGE = `
         }`
 
 /**
- * `puppeteer.connect` emulates its own 800x600 on every page it attaches to
- * unless it is given a viewport. Puppeteer reloads the page when that turns
- * touch or mobile emulation on, so a page of such a device keeps the emulation
- * it already has, and only `page.viewport()` is told about it.
+ * Puppeteer emulates `defaultViewport` on every page it attaches to, and reloads
+ * the page when that turns touch or mobile emulation on. The supplied page is
+ * already emulated by the session that opened it, `screen` included, so while
+ * attaching to it puppeteer only records the viewport.
+ *
+ * A session clears only an override of its own, and a reload brings back the one
+ * of the other session. So `setViewport(null)` first takes the override over as
+ * a desktop one, which leaves the reload, if any, before the clear.
  */
-const VIEWPORT = `
-      const deviceViewport = opts.device && opts.device.viewport
-      const isTouchDevice = !!deviceViewport && !!(deviceViewport.isMobile || deviceViewport.hasTouch)
-      const connectOpts = deviceViewport
-        ? { browserWSEndpoint, defaultViewport: isTouchDevice ? null : deviceViewport }
-        : { browserWSEndpoint }
-      const reportViewport = page => {
-        const ownViewport = page.viewport.bind(page)
-        page.viewport = () => ownViewport() ?? { ...deviceViewport }
+const KEEP_EMULATION = `
+      const { CdpPage } = require('@cloudflare/puppeteer/internal/cdp/Page.js')
+      const keepEmulation = attach => {
+        const { setViewport } = CdpPage.prototype
+        CdpPage.prototype.setViewport = function (viewport) {
+          const client = this._client()
+          client.send = async () => {}
+          this.reload = async () => {}
+          this.setViewport = async next => {
+            const current = this.viewport()
+            const isClearing = !next && current
+            if (isClearing) await setViewport.call(this, { ...current, isMobile: false, hasTouch: false })
+            return setViewport.call(this, next)
+          }
+          return setViewport.call(this, viewport).finally(() => {
+            delete client.send
+            delete this.reload
+          })
+        }
+        return attach().finally(() => {
+          CdpPage.prototype.setViewport = setViewport
+        })
       }`
 
 const template = (code, usesPageOrOpts) => {
@@ -379,17 +396,19 @@ const template = (code, usesPageOrOpts) => {
       ${prelude}
       const timed = globalThis.__isolated_time
       const puppeteer = await timed('require', () => require('@cloudflare/puppeteer'))
-      ${VIEWPORT}
-      const browser = await timed('connect', () => puppeteer.connect(connectOpts))
+      ${KEEP_EMULATION}
+      const browser = await timed('connect', () =>
+        puppeteer.connect({ browserWSEndpoint, defaultViewport: _viewport })
+      )
       ${RESOLVE_PAGE}
       ${PAGE_OF_TARGET}
       try {
         const { targetId, strictTarget } = opts
         let page = targetId
-          ? await timed('target', () => pageOfTarget(browser, targetId))
+          ? await timed('target', () => keepEmulation(() => pageOfTarget(browser, targetId)))
           : undefined
         if (!page) {
-          const pages = await timed('pages', () => browser.pages())
+          const pages = await timed('pages', () => keepEmulation(() => browser.pages()))
           if (targetId && (strictTarget || pages.length > 1)) {
             page = await timed('resolve', () => resolvePage(pages, targetId))
           }
@@ -398,7 +417,6 @@ const template = (code, usesPageOrOpts) => {
             page = pages[pages.length - 1]
           }
         }
-        if (isTouchDevice) reportViewport(page)
         ${extensions}
         return await (${code})(toInput({ page, response }))
       } finally {

@@ -178,6 +178,7 @@ module.exports = ({ tmpdir } = {}) => {
           ...(isHttpResponse(response) && { _response: serializeResponse(response) }),
           browserWSEndpoint,
           targetId,
+          _viewport: page.viewport?.() ?? null,
           ...(strictTarget && { strictTarget: true }),
           ...(args && { args })
         },
