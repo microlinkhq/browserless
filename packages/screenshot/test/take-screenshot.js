@@ -189,3 +189,22 @@ test('a capture that never finishes does not hold a capture of another page', as
   const image = await Promise.race([takeScreenshot(other), delay(1000, 'held')])
   t.is(image.toString(), 'shot')
 })
+
+test('a capture that waited its turn uses the client the page has by then', async t => {
+  const page = createPage()
+  const answerWith = (image, onSend = () => {}) => ({
+    ...page._client(),
+    send: async () => {
+      onSend()
+      return { data: Buffer.from(image).toString('base64') }
+    }
+  })
+  const activated = answerWith('activated')
+  let client = answerWith('initial', () => {
+    client = activated
+  })
+  page._client = () => client
+
+  const captures = await Promise.all([takeScreenshot(page), takeScreenshot(page)])
+  t.deepEqual(captures.map(String), ['initial', 'activated'])
+})

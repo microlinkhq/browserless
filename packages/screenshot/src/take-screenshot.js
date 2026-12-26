@@ -98,9 +98,8 @@ const takeScreenshot = async (page, opts = {}) => {
   const type = opts.type ?? 'png'
   assertScreenshotOpts({ type, quality, clip, fullPage })
   const captureBeyondViewport = clip || fullPage ? opts.captureBeyondViewport ?? true : false
-  const client = page._client()
 
-  const send = async () => {
+  const send = async client => {
     const data = await captureUnlessNavigated(page, client, {
       format: type,
       optimizeForSpeed: opts.optimizeForSpeed ?? false,
@@ -112,8 +111,12 @@ const takeScreenshot = async (page, opts = {}) => {
     return Buffer.from(data, 'base64')
   }
 
-  const capture = () =>
-    omitBackground && ALPHA_TYPES.has(type) ? withTransparentBackground(client, send) : send()
+  const capture = () => {
+    const client = page._client()
+    return omitBackground && ALPHA_TYPES.has(type)
+      ? withTransparentBackground(client, () => send(client))
+      : send(client)
+  }
 
   return afterLastCapture(page, () =>
     fullPage && !captureBeyondViewport ? withDocumentViewport(page, capture) : capture()
