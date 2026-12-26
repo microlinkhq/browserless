@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [17.5.4](https://github.com/microlinkhq/browserless/compare/v17.5.3...v17.5.4) (2026-12-26)
+
+### Bug Fixes
+
+* **screenshot:** reject a capture the main frame navigates away from ([#1186](https://github.com/microlinkhq/browserless/issues/1186)) ([39307a6](https://github.com/microlinkhq/browserless/commit/39307a6a510f2b3f233989ef69cd424e37f5d068))
+
 ## [17.5.3](https://github.com/microlinkhq/browserless/compare/v17.5.2...v17.5.3) (2026-12-26)
 
 **Note:** Version bump only for package @browserless/screenshot
