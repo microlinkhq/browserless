@@ -268,3 +268,31 @@ test('a page found by scanning the browser keeps its emulation', async t => {
   t.deepEqual(value.viewport, value.device)
   t.is(documentsServed(), 1)
 })
+
+test('a function can load a mobile page again', async t => {
+  const { url, documentsServed } = await serve(t)
+  await run(url, 'async ({ page }) => { await page.reload() }', { device: 'iPhone 13' })
+  t.is(documentsServed(), 2)
+})
+
+for (const device of ['Macbook Pro 13', 'iPhone 13']) {
+  test(`the last of two overlapping viewport changes wins: ${device}`, async t => {
+    const { url } = await serve(t)
+    const { value } = await run(
+      url,
+      `async ({ page }) => {
+        const next = { width: 333, height: 444 }
+        const read = async () => [await page.evaluate('innerWidth'), page.viewport()]
+        await Promise.all([page.setViewport(null), page.setViewport(next)])
+        const resized = await read()
+        await Promise.all([page.setViewport(next), page.setViewport(null)])
+        const cleared = await read()
+        return { resized, cleared }
+      }`,
+      { device }
+    )
+    t.deepEqual(value.resized, [333, { width: 333, height: 444 }])
+    t.not(value.cleared[0], 333)
+    t.is(value.cleared[1], null)
+  })
+}

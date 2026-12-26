@@ -344,11 +344,13 @@ const KEEP_EMULATION = `
           const client = this._client()
           client.send = async () => {}
           this.reload = async () => {}
+          let lastCall
           this.setViewport = async next => {
+            const call = (lastCall = {})
             const current = this.viewport()
             const isClearing = !next && current
             if (isClearing) await setViewport.call(this, { ...current, isMobile: false, hasTouch: false })
-            return setViewport.call(this, next)
+            if (lastCall === call) return setViewport.call(this, next)
           }
           return setViewport.call(this, viewport).finally(() => {
             delete client.send
