@@ -7,13 +7,11 @@ const isMainFrame = ({ frame }) => frame.parentId === undefined
 
 const watchMainFrameNavigation = page => {
   const client = page._client()
-  let onNavigated
-  const navigated = new Promise((resolve, reject) => {
-    onNavigated = event => {
-      if (isMainFrame(event)) reject(new Error(NAVIGATED_DURING_CAPTURE))
-    }
-    client.on('Page.frameNavigated', onNavigated)
-  })
+  const { promise: navigated, reject } = Promise.withResolvers()
+  const onNavigated = event => {
+    if (isMainFrame(event)) reject(new Error(NAVIGATED_DURING_CAPTURE))
+  }
+  client.on('Page.frameNavigated', onNavigated)
   return { navigated, stop: () => client.off('Page.frameNavigated', onNavigated) }
 }
 
