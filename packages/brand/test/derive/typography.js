@@ -977,7 +977,9 @@ for (const [stack, loaded, expected] of [
   ['ui-sans-serif, serif', true, 'serif'],
   ['-apple-system, monospace', true, 'monospace'],
   ['-apple-system, ui-sans-serif, Georgia, serif', true, 'Georgia'],
-  ['ui-sans-serif', true, 'system-ui']
+  ['ui-sans-serif', true, 'system-ui'],
+  ['-apple-system, "system-ui", Inter', true, 'system-ui'],
+  ['__Inter_Fallback_a1b2c3', true, null]
 ]) {
   test(`${stack} with Inter ${loaded ? 'loaded' : 'not loaded'} paints ${expected}`, t => {
     const { scale } = deriveTypography(
@@ -1067,4 +1069,18 @@ test('a loaded face named after a generic is that face when the stack quotes it'
     })
   )
   t.is(scale.body.font, 'serif')
+})
+
+test('a stack that paints the system font does not spell a loaded one', t => {
+  const { scale } = deriveTypography(
+    raw({
+      textStyles: [[style({ family: 'Inter, sans-serif' }), 900]],
+      families: [
+        ['Segoe UI, inter', 2000],
+        ['Inter, sans-serif', 900]
+      ],
+      fonts: [fontNamed('Inter', true)]
+    })
+  )
+  t.is(scale.body.font, 'Inter')
 })
