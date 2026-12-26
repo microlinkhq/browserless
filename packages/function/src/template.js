@@ -336,6 +336,17 @@ const RESOLVE_PAGE = `
  * A session clears only an override of its own, and a reload brings back the one
  * of the other session. So `setViewport(null)` first takes the override over as
  * a desktop one, which leaves the reload, if any, before the clear.
+ *
+ * Chrome captures at the scale the capturing session emulates, or at 1 when it
+ * emulates none. So the first screenshot takes over the metrics Puppeteer
+ * recorded, with the size, scale and `screen` the page has by then. Only a
+ * mobile page tells its emulated size as the outer one.
+ *
+ * They are cleared before disconnecting, with nothing sent after that, and the
+ * `release` span tells the host to emulate its page again. The reply to the
+ * clear waits for the page, which can be busy or show a dialog. Chrome runs the
+ * commands of a connection in order, so the reply of the browser to a later one
+ * is enough.
  */
 const KEEP_EMULATION = `
       const { CdpPage } = require('@cloudflare/puppeteer/internal/cdp/Page.js')
@@ -347,22 +358,61 @@ const KEEP_EMULATION = `
           if (!isAttaching) return setViewport.call(this, viewport)
         }
       }
+      let releaseMetrics
       const recordViewport = page => {
+        const client = page._client()
+        let metricsToTake
+        const release = () => {
+          client.send('Emulation.clearDeviceMetricsOverride').catch(() => {})
+          client.send = () => new Promise(() => {})
+          return client.connection().send('Browser.getVersion').catch(() => {})
+        }
+        const metricsReplaced = () => { metricsToTake = undefined }
+        const takeMetricsOver = () => {
+          if (!metricsToTake) return
+          return page
+            .mainFrame()
+            .isolatedRealm()
+            .evaluate(
+              mobile => ({
+                width: mobile ? window.outerWidth : window.innerWidth,
+                height: mobile ? window.outerHeight : window.innerHeight,
+                deviceScaleFactor: window.devicePixelRatio,
+                screenWidth: window.screen.width,
+                screenHeight: window.screen.height
+              }),
+              metricsToTake.mobile
+            )
+            .catch(() => ({}))
+            .then(current => {
+              releaseMetrics = release
+              return client.send('Emulation.setDeviceMetricsOverride', { ...metricsToTake, ...current })
+            })
+            .then(metricsReplaced)
+        }
         const changeViewport = async viewport => {
+          releaseMetrics = release
           const current = page.viewport()
           const isClearing = !viewport && current
           if (isClearing) await setViewport.call(page, { ...current, isMobile: false, hasTouch: false })
-          return setViewport.call(page, viewport)
+          return setViewport.call(page, viewport).then(metricsReplaced)
         }
         let lastChange = Promise.resolve()
+        const inOrder = change => {
+          const pending = lastChange.then(change)
+          lastChange = pending.catch(() => {})
+          return pending
+        }
         page.setViewport = viewport => {
           const requested = viewport && { ...viewport }
-          const change = lastChange.then(() => changeViewport(requested))
-          lastChange = change.catch(() => {})
-          return change
+          return inOrder(() => changeViewport(requested))
         }
-        const client = page._client()
-        client.send = async () => {}
+        const { screenshot } = page
+        page.screenshot = options =>
+          inOrder(takeMetricsOver).then(() => screenshot.call(page, options))
+        client.send = async (method, params) => {
+          if (method === 'Emulation.setDeviceMetricsOverride') metricsToTake = params
+        }
         page.reload = async () => {}
         return setViewport.call(page, _viewport).finally(() => {
           delete client.send
@@ -415,23 +465,26 @@ const template = (code, usesPageOrOpts) => {
       ${PAGE_OF_TARGET}
       try {
         const { targetId, strictTarget } = opts
+        let isAnotherPage = false
         let page = targetId
           ? await timed('target', () => pageOfTarget(browser, targetId))
           : undefined
         if (!page) {
           const pages = await timed('pages', () => browser.pages())
-          if (targetId && (strictTarget || pages.length > 1)) {
+          if (targetId) {
             page = await timed('resolve', () => resolvePage(pages, targetId))
           }
           if (!page) {
             if (strictTarget) throw new Error(${JSON.stringify(PAGE_NOT_FOUND)})
             page = pages[pages.length - 1]
+            isAnotherPage = Boolean(targetId)
           }
         }
-        if (_viewport) await timed('viewport', () => recordViewport(page))
+        if (_viewport && !isAnotherPage) await timed('viewport', () => recordViewport(page))
         ${extensions}
         return await (${code})(toInput({ page, response }))
       } finally {
+        if (releaseMetrics) await timed('release', releaseMetrics)
         await timed('disconnect', () => browser.disconnect())
       }
     }`
