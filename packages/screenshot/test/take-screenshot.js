@@ -12,6 +12,7 @@ const sharp = require('sharp')
 const { takeScreenshot } = require('..')
 
 const RASTER_NOISE = 2
+const GC_PASSES = 20
 
 const servePage = t =>
   runServer(t, ({ res }) => {
@@ -216,8 +217,10 @@ test('a page does not keep the last image it captured in memory', async t => {
   const collectGarbage = runInNewContext('gc')
   const page = createPage()
   const image = new WeakRef(await takeScreenshot(page))
-  await delay(0)
-  collectGarbage()
+  for (let pass = 0; pass < GC_PASSES && image.deref() !== undefined; pass++) {
+    await delay(10)
+    collectGarbage()
+  }
 
   t.is(image.deref(), undefined)
   t.truthy(await takeScreenshot(page))
