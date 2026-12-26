@@ -358,3 +358,18 @@ test('a function without a viewport can set the one of another open page', async
   )(url, { otherUrl: other.url() })
   t.deepEqual(value, [333, { width: 333, height: 444 }])
 })
+
+test('a viewport changed by its owner after the call is not applied', async t => {
+  const { url } = await serve(t)
+  const { value } = await run(
+    url,
+    `async ({ page }) => {
+      const viewport = { width: 333, height: 444 }
+      const change = page.setViewport(viewport)
+      viewport.width = 500
+      await change
+      return [await page.evaluate('innerWidth'), page.viewport()]
+    }`
+  )
+  t.deepEqual(value, [333, { width: 333, height: 444 }])
+})

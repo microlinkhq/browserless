@@ -356,7 +356,8 @@ const KEEP_EMULATION = `
         }
         let lastChange = Promise.resolve()
         page.setViewport = viewport => {
-          const change = lastChange.then(() => changeViewport(viewport))
+          const requested = viewport && { ...viewport }
+          const change = lastChange.then(() => changeViewport(requested))
           lastChange = change.catch(() => {})
           return change
         }
