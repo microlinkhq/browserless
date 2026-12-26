@@ -68,10 +68,13 @@ test('a full page webp over the side limit fails at once with EIMAGESIZE', async
       { fullPage: true, type: 'webp', viewport: RETINA },
       browserPage => {
         attempts += 1
-        const screenshot = browserPage.screenshot.bind(browserPage)
-        browserPage.screenshot = opts => {
-          if (opts?.type === 'webp') webpCaptures.push(opts)
-          return screenshot(opts)
+        const client = browserPage._client()
+        const send = client.send.bind(client)
+        client.send = (method, params, ...args) => {
+          if (method === 'Page.captureScreenshot' && params?.format === 'webp') {
+            webpCaptures.push(params)
+          }
+          return send(method, params, ...args)
         }
       }
     )

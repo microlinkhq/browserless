@@ -287,16 +287,17 @@ test('a timed-out hidden nudge cancels its pending animation frame', async t => 
     res.end('<!doctype html><html><body style="margin:0;height:4000px">tall</body></html>')
   })
   const { page, foreground, goto } = await openHiddenPage(t)
-  const screenshot = page.screenshot.bind(page)
+  const client = page._client()
+  const send = client.send.bind(client)
   let revealed = false
-  page.screenshot = async opts => {
-    if (!revealed) {
+  client.send = async (method, ...args) => {
+    if (method === 'Page.captureScreenshot' && !revealed) {
       revealed = true
       t.is(await evaluateIsolated(page, () => document.visibilityState), 'hidden')
       await evaluateIsolated(page, () => window.scrollTo(0, 1000))
       await foreground.close()
     }
-    return screenshot(opts)
+    return send(method, ...args)
   }
 
   await createScreenshot({ goto })(page)(url, {

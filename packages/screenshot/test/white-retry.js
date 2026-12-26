@@ -3,6 +3,7 @@
 const { mkdtemp, rm } = require('node:fs/promises')
 const { tmpdir } = require('node:os')
 const { join } = require('node:path')
+const { isDeepStrictEqual } = require('node:util')
 
 const { default: test } = require('ava')
 
@@ -30,6 +31,14 @@ const recordOptions = (shot, seen = []) => {
   screenshot.seen = seen
   return screenshot
 }
+
+const TRANSPARENT = { r: 0, g: 0, b: 0, a: 0 }
+
+const backgroundAroundCaptures = page =>
+  page.sent.map(({ method, params }) => {
+    if (method === 'Page.captureScreenshot') return 'capture'
+    return isDeepStrictEqual(params.color, TRANSPARENT) ? 'transparent' : 'opaque'
+  })
 
 test('retries capture when navigation destroys the execution context', async t => {
   const { red } = await images()
@@ -160,29 +169,50 @@ test('a fullPage readiness probe is a cheap viewport jpeg that writes no file, t
 
   const [probe, output] = screenshot.seen
   t.is(screenshot.seen.length, 2)
-  t.deepEqual(probe, { optimizeForSpeed: true, type: 'jpeg', quality: 30 })
-  t.is(output.fullPage, true)
-  t.is(output.path, undefined)
-  t.is(output.quality, 80)
+  t.deepEqual(probe, {
+    format: 'jpeg',
+    optimizeForSpeed: true,
+    fromSurface: true,
+    quality: 30,
+    captureBeyondViewport: false
+  })
+  t.deepEqual(output, {
+    format: 'jpeg',
+    optimizeForSpeed: false,
+    fromSurface: true,
+    quality: 80,
+    captureBeyondViewport: true
+  })
 })
 
 test('a fullPage probe keeps a transparent background, which a jpeg cannot hold', async t => {
   const { red } = await images()
   const screenshot = recordOptions(red)
+  const page = createPage({ screenshot })
 
-  await createScreenshot({ goto: createGoto() })(createPage({ screenshot }))(
-    'https://example.com',
-    {
-      codeScheme: false,
-      fullPage: true,
-      omitBackground: true,
-      path: await privateFile(t, 'out.png')
-    }
-  )
+  await createScreenshot({ goto: createGoto() })(page)('https://example.com', {
+    codeScheme: false,
+    fullPage: true,
+    omitBackground: true,
+    path: await privateFile(t, 'out.png')
+  })
 
-  t.deepEqual(screenshot.seen[0], { omitBackground: true, fullPage: false })
-  t.is(screenshot.seen[1].fullPage, true)
-  t.is(screenshot.seen[1].omitBackground, true)
+  t.deepEqual(screenshot.seen[0], {
+    format: 'png',
+    optimizeForSpeed: false,
+    fromSurface: true,
+    captureBeyondViewport: false
+  })
+  t.is(screenshot.seen[1].captureBeyondViewport, true)
+  t.is(screenshot.seen[1].clip, undefined)
+  t.deepEqual(backgroundAroundCaptures(page), [
+    'transparent',
+    'capture',
+    'opaque',
+    'transparent',
+    'capture',
+    'opaque'
+  ])
 })
 
 test('a transparent fullPage probe keeps the capture options a jpeg would drop', async t => {
@@ -198,9 +228,8 @@ test('a transparent fullPage probe keeps the capture options a jpeg would drop',
   for (const type of ['png', 'webp']) {
     const screenshot = recordOptions(red)
 
-    await createScreenshot({ goto: createGoto() })(createPage({ screenshot }))(
-      'https://example.com',
-      {
+    const error = await t.throwsAsync(
+      createScreenshot({ goto: createGoto() })(createPage({ screenshot }))('https://example.com', {
         codeScheme: false,
         fullPage: true,
         omitBackground: true,
@@ -208,36 +237,40 @@ test('a transparent fullPage probe keeps the capture options a jpeg would drop',
         quality: 80,
         type,
         ...kept
-      }
+      })
     )
 
-    t.deepEqual(screenshot.seen[0], { omitBackground: true, fullPage: false, ...kept })
-    t.is(screenshot.seen[1].quality, type === 'png' ? undefined : 80)
-    t.is(screenshot.seen[1].path, undefined)
+    t.deepEqual(screenshot.seen, [
+      {
+        format: 'png',
+        optimizeForSpeed: false,
+        fromSurface: false,
+        clip: { x: 1, y: 2, width: 3, height: 4, scale: 1 },
+        captureBeyondViewport: false
+      }
+    ])
+    t.is(error.message, "'clip' and 'fullPage' are mutually exclusive")
   }
 })
 
 test('a transparent fullPage probe captures in png while the output keeps its jpeg type', async t => {
   const { red } = await images()
   const screenshot = recordOptions(red)
+  const page = createPage({ screenshot })
 
-  await createScreenshot({ goto: createGoto() })(createPage({ screenshot }))(
-    'https://example.com',
-    {
-      codeScheme: false,
-      fullPage: true,
-      omitBackground: true,
-      path: await privateFile(t, 'out.jpg'),
-      quality: 80,
-      type: 'jpeg'
-    }
-  )
+  await createScreenshot({ goto: createGoto() })(page)('https://example.com', {
+    codeScheme: false,
+    fullPage: true,
+    omitBackground: true,
+    path: await privateFile(t, 'out.jpg'),
+    quality: 80,
+    type: 'jpeg'
+  })
 
-  t.deepEqual(screenshot.seen[0], { omitBackground: true, fullPage: false })
-  t.is(screenshot.seen[1].type, 'jpeg')
-  t.is(screenshot.seen[1].omitBackground, true)
-  t.is(screenshot.seen[1].path, undefined)
+  t.is(screenshot.seen[0].format, 'png')
+  t.is(screenshot.seen[1].format, 'jpeg')
   t.is(screenshot.seen[1].quality, 80)
+  t.deepEqual(backgroundAroundCaptures(page), ['transparent', 'capture', 'opaque', 'capture'])
 })
 
 test('a viewport screenshot is the readiness probe and keeps its path and quality', async t => {

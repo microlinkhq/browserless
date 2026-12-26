@@ -36,7 +36,7 @@ test('element clip is read once when the matched node is stable', async t => {
   const page = createPage([BOX])
   await capture(page)
   t.is(page.waitForSelectorCalls, 1)
-  t.deepEqual(page.screenshots[0].clip, BOX)
+  t.deepEqual(page.screenshots[0].clip, { ...BOX, scale: 1 })
 })
 
 test('element clip re-queries when the matched node is replaced before it is measured', async t => {
@@ -44,7 +44,7 @@ test('element clip re-queries when the matched node is replaced before it is mea
   await capture(page)
   t.is(page.waitForSelectorCalls, 2)
   t.is(page.screenshots.length, 1)
-  t.deepEqual(page.screenshots[0].clip, BOX)
+  t.deepEqual(page.screenshots[0].clip, { ...BOX, scale: 1 })
 })
 
 test('element screenshot throws instead of capturing the viewport when the node keeps detaching', async t => {

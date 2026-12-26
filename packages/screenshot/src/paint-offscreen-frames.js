@@ -3,6 +3,7 @@
 const debug = require('debug-logfmt')('browserless:screenshot')
 const sharp = require('sharp')
 
+const captureUnlessNavigated = require('./capture-unless-navigated')
 const { evaluateIsolated } = require('./evaluate-isolated')
 const timeSpan = require('./time-span')
 
@@ -259,14 +260,13 @@ const captureClip = async (page, clip, omitBackground, slot, cleanupBudget) => {
     await session.send('Emulation.setDefaultBackgroundColorOverride', { color: CLIP_BACKGROUND })
     if (slot.cancelled) return releaseClipSession(page, slot, cleanupBudget())
   }
-  const { data } = await session.send('Page.captureScreenshot', {
+  return captureUnlessNavigated(page, session, {
     format: 'png',
     optimizeForSpeed: false,
     fromSurface: true,
     captureBeyondViewport: true,
     clip: { x: clip.x, y: clip.y, width: clip.width, height: clip.height, scale }
   })
-  return data
 }
 
 const paintFrame = async (page, element, { bounded, omitBackground, cleanupBudget }) => {

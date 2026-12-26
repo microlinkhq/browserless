@@ -31,6 +31,8 @@ const createElement = () => ({
   })
 })
 
+const listeningClient = { on: () => {}, off: () => {} }
+
 const createPage = ({ frames, screenshot, getProperties }) => {
   const elements = frames.map(createElement)
   const handles = elements.map(elementHandle)
@@ -54,6 +56,7 @@ const createPage = ({ frames, screenshot, getProperties }) => {
   const bypass = []
   const page = {
     screenshot,
+    _client: () => listeningClient,
     setBypassCSP: async value => {
       bypass.push(value)
     },
@@ -795,6 +798,7 @@ test('a clip capture waits until the background override is cleared', async t =>
     }
   })
   page._client = () => ({
+    ...listeningClient,
     send: () => gate
   })
   page.createCDPSession = async () => ({
@@ -825,7 +829,7 @@ test('a clip capture ignores a browser client that cannot send', async t => {
       t.fail('screenshot')
     }
   })
-  page._client = () => ({})
+  page._client = () => ({ ...listeningClient })
   page.createCDPSession = async () => ({
     send: async method => {
       if (method === 'Page.captureScreenshot') return { data: 'aW1n' }
@@ -848,6 +852,7 @@ test('a clip capture uses its own session and detaches it', async t => {
     }
   })
   page._client = () => ({
+    ...listeningClient,
     send: async method => {
       commands.push(`primary:${method}`)
     }
@@ -883,6 +888,7 @@ test('a timed out clip capture is detached before the painter returns', async t 
     }
   })
   page._client = () => ({
+    ...listeningClient,
     send: async method => {
       cleared.push(method)
     }
@@ -921,6 +927,7 @@ test('a clip capture without a transparent background still returns the image', 
     }
   })
   page._client = () => ({
+    ...listeningClient,
     send: async method => {
       cleared.push(method)
     }
@@ -993,7 +1000,7 @@ test('a transparent clip that finishes after the slice does not capture', async 
       t.fail('screenshot')
     }
   })
-  page._client = () => ({ send: async () => {} })
+  page._client = () => ({ ...listeningClient, send: async () => {} })
   page.createCDPSession = async () => ({
     send: method => {
       if (method === 'Emulation.setDefaultBackgroundColorOverride') return color
@@ -1031,6 +1038,7 @@ test('a timed out clip without a transparent background does not clear it', asyn
     }
   })
   page._client = () => ({
+    ...listeningClient,
     send: async method => {
       cleared.push(method)
     }
@@ -1090,6 +1098,7 @@ test('a clip background reset that never finishes does not hold the painter', as
     }
   })
   page._client = () => ({
+    ...listeningClient,
     send: () => new Promise(() => {})
   })
   page.createCDPSession = async () => ({

@@ -21,6 +21,13 @@ const paintOffscreenFrames = require('./paint-offscreen-frames')
 const { fullPageScale, placeSnapshots } = paintOffscreenFrames
 const { assertWebpSide } = require('./webp-side')
 const {
+  intersectClip,
+  readDocumentScrollSize,
+  readVisualViewport,
+  roundClip,
+  takeScreenshot
+} = require('./take-screenshot')
+const {
   expandOverflow,
   prepareFullDocument,
   resolveScrollTimeout,
@@ -163,37 +170,6 @@ const deviceScaleFactor = page => page.viewport()?.deviceScaleFactor || 1
 const imageDimensions = ({ width, height }, scale) => ({
   width: Math.round(width * scale),
   height: Math.round(height * scale)
-})
-
-const roundClip = clip => {
-  const x = Math.round(clip.x)
-  const y = Math.round(clip.y)
-  return {
-    x,
-    y,
-    width: Math.round(clip.width + clip.x - x),
-    height: Math.round(clip.height + clip.y - y),
-    scale: clip.scale
-  }
-}
-
-const readVisualViewport = () => {
-  const { height, pageLeft: x, pageTop: y, width } = window.visualViewport
-  return { x, y, height, width }
-}
-
-const intersectClip = (clip, viewport) => {
-  const x = Math.max(clip.x, viewport.x)
-  const y = Math.max(clip.y, viewport.y)
-  return {
-    width: Math.min(clip.x + clip.width, viewport.x + viewport.width) - x,
-    height: Math.min(clip.y + clip.height, viewport.y + viewport.height) - y
-  }
-}
-
-const readDocumentScrollSize = () => ({
-  width: document.documentElement.scrollWidth,
-  height: document.documentElement.scrollHeight
 })
 
 const readDocumentSize = async page => {
@@ -786,7 +762,7 @@ const createPrepare = goto => {
           await assertCaptureSide(page, probeOpts)
           screenshotScale = captureScale(page, probeOpts)
           screenshotUrl = page.url()
-          return page.screenshot(probeOpts)
+          return takeScreenshot(page, probeOpts)
         },
         {
           page,
@@ -1060,7 +1036,7 @@ const createScreenshot = ({ goto, ...gotoOpts }) => {
         outputScale = captureScale(page, captureOpts)
         outputUrl = page.url()
         return {
-          image: await page.screenshot(omitPath(captureOpts)),
+          image: await takeScreenshot(page, omitPath(captureOpts)),
           scale: captureOpts.clip?.scale ?? 1,
           resizesViewport: captureResizesViewport(captureOpts)
         }
@@ -1152,4 +1128,6 @@ module.exports.reserveOutputClaim = reserveOutputClaim
 module.exports.finishReservation = finishReservation
 module.exports.createCapture = createCapture
 module.exports.isWhiteScreenshot = isWhiteScreenshot
+module.exports.takeScreenshot = takeScreenshot
+module.exports.captureUnlessNavigated = require('./capture-unless-navigated')
 module.exports.SCREENSHOT_DEFAULT_OPTS = SCREENSHOT_DEFAULT_OPTS
