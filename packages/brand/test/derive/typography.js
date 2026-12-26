@@ -924,6 +924,12 @@ const fontNamed = (family, loaded) => ({
 for (const [name, stacks, fonts, expected] of [
   ['one loaded font', ['Inter, sans-serif', '"Inter", serif'], { Inter: true }, 18],
   ['the system font', ['system-ui, Inter', '-apple-system, sans-serif'], { Inter: true }, 18],
+  [
+    'the system font as Chrome spells it',
+    ['-apple-system, "system-ui"', 'system-ui, sans-serif'],
+    { Inter: true },
+    18
+  ],
   ['the system font and a loaded one', ['system-ui, Inter', 'Inter, serif'], { Inter: true }, 14],
   [
     'a generic font and a loaded one',
