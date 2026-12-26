@@ -528,6 +528,103 @@ test('a function takes the metrics of the page over once', async t => {
   })
 })
 
+for (const [name, viewport, resized] of [
+  ['desktop', DESKTOP_VIEWPORT, { width: 333, height: 444, deviceScaleFactor: 3 }],
+  ['mobile', MOBILE_VIEWPORT, { ...MOBILE_VIEWPORT, width: 333, height: 444 }]
+]) {
+  test(`a function captures a ${name} page as its owner resized it meanwhile`, async t => {
+    const { url } = await serveTallPage(t)
+    const page = await openPage(t, url, viewport)
+    const pending = runWithPage(
+      url,
+      `async ({ page }) => {
+        await page.evaluate("document.title = 'started'")
+        await page.waitForFunction('innerWidth === 333')
+        return (${READ_SIZE})(await page.screenshot())
+      }`,
+      { page }
+    )
+    await page.waitForFunction("document.title === 'started'")
+    await page.setViewport(resized)
+    const { value } = await pending
+    t.deepEqual(value, [999, 1332])
+    t.is(await page.evaluate('innerWidth'), 333)
+  })
+}
+
+for (const deviceScaleFactor of [1.1, 1.3, 2.625]) {
+  test(`a function captures at scale ${deviceScaleFactor} as the owner of the page does`, async t => {
+    const viewport = { width: 501, height: 703, deviceScaleFactor }
+    await withOpenedPage(t, viewport, async ({ url, page, device }) => {
+      const { value } = await runWithPage(
+        url,
+        `async ({ page }) => (${READ_SIZE})(await page.screenshot())`,
+        { page, device }
+      )
+      const png = Buffer.from(await page.screenshot())
+      t.deepEqual(value, [png.readUInt32BE(16), png.readUInt32BE(20)])
+    })
+  })
+}
+
+test('a function captures the screen of a mobile page with wider content', async t => {
+  const url = await runServer(t, ({ res }) => {
+    res.setHeader('content-type', 'text/html')
+    res.end(`${HTML}<div style="width:1500px;height:3000px"></div>`)
+  })
+  const page = await openPage(t, url, MOBILE_VIEWPORT)
+  t.true((await page.evaluate('innerWidth')) > MOBILE_VIEWPORT.width)
+  const { value } = await runWithPage(
+    url,
+    `async ({ page }) => (${READ_SIZE})(await page.screenshot())`,
+    { page }
+  )
+  t.deepEqual(value, [1170, 2532])
+})
+
+test('a capture keeps the orientation the function set', async t => {
+  await withOpenedPage(t, DESKTOP_VIEWPORT, async ({ url, page, device }) => {
+    const { value } = await runWithPage(
+      url,
+      `async ({ page }) => {
+        await page.setViewport({ width: 444, height: 333, isLandscape: true })
+        await page.screenshot()
+        return page.evaluate('screen.orientation.type')
+      }`,
+      { page, device }
+    )
+    t.is(value, 'landscape-primary')
+  })
+})
+
+test('a function that lands on another page does not emulate it', async t => {
+  const { url } = await serve(t)
+  const targetIsGone = {
+    createContext: async opts => {
+      const context = await browserless.createContext(opts)
+      const withPage = fn =>
+        context.withPage((page, goto) => {
+          page.createCDPSession = async () => ({
+            send: async () => ({ targetInfo: { targetId: 'gone' } }),
+            detach: async () => {}
+          })
+          return fn(page, goto)
+        })
+      return { ...context, withPage }
+    }
+  }
+  const { isFulfilled, profiling } = await browserlessFunction(
+    'async ({ page }) => { await page.screenshot() }',
+    {
+      getBrowserless: () => targetIsGone,
+      timeout: 120000,
+      gotoOpts: { viewport: DESKTOP_VIEWPORT }
+    }
+  )(url)
+  t.true(isFulfilled)
+  t.false('release' in profiling.phases)
+})
+
 test('a capture waits for the viewport change before it', async t => {
   await withOpenedPage(t, DESKTOP_VIEWPORT, async ({ url, page, device }) => {
     const { value } = await runWithPage(
