@@ -982,6 +982,32 @@ test('paragraph styles leave out links, menus and short blocks', async t => {
   )
 })
 
+for (const [stack, paintsLoaded] of [
+  ['ui-sans-serif, Loaded', true],
+  ['-apple-system, Loaded', true],
+  ['system-ui, Loaded', false],
+  ['BlinkMacSystemFont, Loaded', false]
+]) {
+  test(`${stack} is reported as the font Chrome paints`, async t => {
+    const { page, brand } = await openPage(t)
+    const face = '@font-face{font-family:Loaded;src:local("Courier New"),local("Liberation Mono")}'
+    const { typography } = await brand(page)(
+      await servePage(
+        t,
+        `<!doctype html><style>${face}p{font-size:18px}</style>
+        <p style="font-family:${stack}">${LOREM.repeat(3)}</p>
+        <p><span id="painted" style="font-family:${stack}">illlliWWW</span>
+        <span id="loaded" style="font-family:Loaded">illlliWWW</span></p>`
+      )
+    )
+    const [painted, loaded] = await page.evaluate(() =>
+      ['painted', 'loaded'].map(id => document.getElementById(id).offsetWidth)
+    )
+    t.is(painted === loaded, paintsLoaded)
+    t.is(typography.scale.body.font, paintsLoaded ? 'Loaded' : 'system-ui')
+  })
+}
+
 test('text styles leave out headings and code', async t => {
   const raw = await rawOf(
     t,

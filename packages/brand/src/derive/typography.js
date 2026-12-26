@@ -17,6 +17,7 @@ const SYSTEM_FAMILIES = new Set([
   'ui-sans-serif',
   'segoe ui'
 ])
+const SYSTEM_FAMILIES_CHROME_SKIPS = new Set(['-apple-system', 'ui-sans-serif'])
 const BUILDER_HASH_MIN_LENGTH = 5
 const HEX_DIGITS = /^[0-9a-f]+$/i
 const FALLBACK_ALIAS = /(?:^__.+_Fallback_[0-9a-f]+$|\sFallback$)/i
@@ -64,7 +65,15 @@ const splitStack = stack =>
     .filter(name => name && !FALLBACK_ALIAS.test(name))
     .map(cleanFamily)
 
-const isSystemStack = families => SYSTEM_FAMILIES.has((families[0] || '').toLowerCase())
+const isSystemStack = (families, { loaded }) => {
+  const names = families.map(family => family.toLowerCase())
+  if (!SYSTEM_FAMILIES.has(names[0])) return false
+  const painted = names.find(
+    name =>
+      loaded.has(name) || (SYSTEM_FAMILIES.has(name) && !SYSTEM_FAMILIES_CHROME_SKIPS.has(name))
+  )
+  return !painted || SYSTEM_FAMILIES.has(painted)
+}
 
 const loadedMatch = (families, { loaded, declared }) => {
   const face = families.find(family => loaded.has(family.toLowerCase()))
@@ -78,7 +87,7 @@ const loadedMatch = (families, { loaded, declared }) => {
 
 const paintedFace = (stack, fontSet) => {
   const families = splitStack(stack)
-  if (isSystemStack(families)) return 'system-ui'
+  if (isSystemStack(families, fontSet)) return 'system-ui'
   return loadedMatch(families, fontSet)?.face ?? stack
 }
 
@@ -89,7 +98,7 @@ const spellingsByFace = (stacks, fontSet) => {
   const spellings = new Map()
   for (const stack of stacks) {
     const families = splitStack(stack)
-    const match = !isSystemStack(families) && loadedMatch(families, fontSet)
+    const match = !isSystemStack(families, fontSet) && loadedMatch(families, fontSet)
     if (match && !spellings.has(match.face)) spellings.set(match.face, match.spelling)
   }
   return spellings
@@ -98,7 +107,7 @@ const spellingsByFace = (stacks, fontSet) => {
 const renderedFamily = (stack, fontSet) => {
   const { declared, spellings } = fontSet
   const families = splitStack(stack)
-  if (isSystemStack(families)) return 'system-ui'
+  if (isSystemStack(families, fontSet)) return 'system-ui'
   const match = loadedMatch(families, fontSet)
   if (match) return spellings.get(match.face) ?? match.spelling
   return families.find(family => !declared.has(family.toLowerCase())) ?? null
@@ -118,16 +127,29 @@ const mostUsed = (textStyles, predicate) =>
     ([style, characters]) => characters >= MIN_STYLE_CHARACTERS && predicate(style)
   )?.[0] ?? null
 
-const paragraphStyle = (paragraphStyles, fontSet) => {
-  const faces = new Map()
-  for (const [style, characters] of paragraphStyles) {
-    if (style.size > MAX_PARAGRAPH_SIZE) continue
-    const face = `${style.size} ${paintedFace(style.family, fontSet)}`
-    const entry = faces.get(face) ?? { style, characters: 0 }
-    entry.characters += characters
-    faces.set(face, entry)
+const addUp = (paragraphs, keyOf) => {
+  const sums = new Map()
+  for (const paragraph of paragraphs) {
+    const key = keyOf(paragraph)
+    const sum = sums.get(key) ?? { ...paragraph, characters: 0 }
+    sum.characters += paragraph.characters
+    sums.set(key, sum)
   }
-  const [top] = [...faces.values()].sort((a, b) => b.characters - a.characters)
+  return [...sums.values()].sort((a, b) => b.characters - a.characters)
+}
+
+const paragraphStyle = (paragraphStyles, fontSet) => {
+  const paragraphs = paragraphStyles
+    .filter(([{ size }]) => size <= MAX_PARAGRAPH_SIZE)
+    .map(([style, characters]) => ({
+      style,
+      characters,
+      face: `${style.size} ${paintedFace(style.family, fontSet)}`
+    }))
+  const styles = addUp(paragraphs, ({ face, style: { weight, lineHeight, letterSpacing } }) =>
+    [weight, lineHeight, letterSpacing, face].join(' ')
+  )
+  const [top] = addUp(styles, ({ face }) => face)
   return top && top.characters >= MIN_STYLE_CHARACTERS ? top.style : null
 }
 
@@ -228,7 +250,8 @@ const familyUsage = (raw, fontSet) => {
     entry.characters += characters
     usage.set(family, entry)
   }
-  for (const stack of headingStacks(raw)) {
+  const paragraphStacks = raw.paragraphStyles.map(([{ family }]) => family)
+  for (const stack of [...headingStacks(raw), ...paragraphStacks]) {
     const family = renderedFamily(stack, fontSet)
     if (family && !usage.has(family)) usage.set(family, { stack, characters: 0 })
   }

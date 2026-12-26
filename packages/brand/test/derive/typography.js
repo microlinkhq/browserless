@@ -945,3 +945,64 @@ for (const [name, stacks, fonts, expected] of [
     t.is(body.size, expected)
   })
 }
+
+for (const [stack, loaded, expected] of [
+  ['ui-sans-serif, Inter', true, 'Inter'],
+  ['-apple-system, Inter', true, 'Inter'],
+  ['ui-sans-serif, system-ui, Inter', true, 'system-ui'],
+  ['-apple-system, BlinkMacSystemFont, Inter', true, 'system-ui'],
+  ['Segoe UI, Inter', true, 'system-ui'],
+  ['ui-sans-serif, Inter', false, 'system-ui'],
+  ['ui-sans-serif, sans-serif', true, 'system-ui']
+]) {
+  test(`${stack} with Inter ${loaded ? 'loaded' : 'not loaded'} paints ${expected}`, t => {
+    const { scale } = deriveTypography(
+      raw({
+        textStyles: [[style({ family: stack }), 900]],
+        fonts: [fontNamed('Inter', loaded)]
+      })
+    )
+    t.is(scale.body.font, expected)
+  })
+}
+
+for (const [trait, mostUsed, other] of [
+  ['lineHeight', 24, 28],
+  ['weight', 400, 700],
+  ['letterSpacing', 0, 0.5]
+]) {
+  test(`paragraphs take the ${trait} most used by the font they paint`, t => {
+    const { body } = deriveTypography(
+      raw({
+        paragraphStyles: [
+          [style({ family: 'Inter, sans-serif', [trait]: other }), 300],
+          [style({ family: 'Inter, serif', [trait]: mostUsed }), 250],
+          [style({ family: 'Inter, system-ui', [trait]: mostUsed }), 200]
+        ],
+        fonts: [fontNamed('Inter', true)]
+      })
+    ).scale
+    t.is(body[trait], mostUsed)
+  })
+}
+
+test('the body font is listed when the font tally was capped before it', t => {
+  const { families, ...rest } = proseUnderLinks()
+  const { fonts } = deriveTypography({ ...rest, families: families.slice(0, 1) })
+  t.deepEqual(
+    fonts.map(({ family, role }) => [family, role]),
+    [
+      ['Menu', 'sans'],
+      ['Prose', 'sans']
+    ]
+  )
+})
+
+test('a paragraph font the scale does not use is not listed when the tally left it out', t => {
+  const { paragraphStyles, ...rest } = proseUnderLinks()
+  const { fonts } = deriveTypography({
+    ...rest,
+    paragraphStyles: [...paragraphStyles, [style({ family: 'Aside, serif', size: 15 }), 60]]
+  })
+  t.false(fonts.some(({ family }) => family === 'Aside'))
+})
