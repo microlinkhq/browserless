@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [17.5.2](https://github.com/microlinkhq/browserless/compare/v17.5.1...v17.5.2) (2026-12-26)
+
+### Bug Fixes
+
+* **function:** capture at the scale of the page ([#1184](https://github.com/microlinkhq/browserless/issues/1184)) ([ec9ca36](https://github.com/microlinkhq/browserless/commit/ec9ca360fb1fc1542a2cfe9b1d76c65a3c41e163))
+
 ## [17.5.1](https://github.com/microlinkhq/browserless/compare/v17.5.0...v17.5.1) (2026-12-26)
 
 ### Bug Fixes
