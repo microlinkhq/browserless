@@ -142,9 +142,12 @@ const renderedFamily = (stack, fontSet) => {
   if (isSystemStack(stack, fontSet)) return 'system-ui'
   const match = loadedMatch(stack, fontSet)
   if (match) return spellings.get(match.face) ?? match.spelling
-  const canPaint = family =>
+  const isAvailable = family =>
     !declared.has(family.toLowerCase()) && !SYSTEM_FAMILIES_CHROME_SKIPS.has(family.toLowerCase())
-  return splitStack(stack).find(canPaint) ?? null
+  const painted = namesOf(stack).find(
+    name => isPaintedGeneric(name) || toFamilies([name]).some(isAvailable)
+  )
+  return painted ? toFamilies([painted])[0] : null
 }
 
 const toScaleEntry = (style, fontSet) =>

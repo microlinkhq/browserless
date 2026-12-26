@@ -1103,6 +1103,25 @@ test('a loaded face named after a generic is that face when the stack quotes it'
   t.is(scale.body.font, 'serif')
 })
 
+for (const [stack, loaded, expected] of [
+  ['serif', true, 'serif'],
+  ['serif, Georgia', false, 'serif'],
+  ['"serif", Georgia', false, 'Georgia'],
+  ['"serif"', false, null]
+]) {
+  test(`${stack} paints ${expected} when a face named serif is ${
+    loaded ? 'loaded' : 'declared'
+  }`, t => {
+    const { scale } = deriveTypography(
+      raw({
+        paragraphStyles: [[style({ family: stack }), 300]],
+        fonts: [fontNamed('serif', loaded)]
+      })
+    )
+    t.is(scale.body.font, expected)
+  })
+}
+
 test('a stack that paints the system font does not spell a loaded one', t => {
   const { scale } = deriveTypography(
     raw({
