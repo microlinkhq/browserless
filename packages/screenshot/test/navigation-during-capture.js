@@ -56,6 +56,44 @@ test('a capture the main frame navigates away from rejects and does not stall an
   t.true(isRed(await centerPixel(await takeScreenshot(navigating, JPEG))))
 })
 
+test('a capture completes while an iframe navigates', async t => {
+  t.timeout(BOUND_MS)
+  const url = await runServer(t, ({ req, res }) => {
+    res.setHeader('content-type', 'text/html')
+    res.end(req.url === '/' ? '<body><iframe src="/frame"></iframe></body>' : `<p>${req.url}</p>`)
+  })
+  const page = await getPage(t)
+  await page.goto(url)
+  const client = page._client()
+  const send = client.send.bind(client)
+  client.send = async (method, ...args) => {
+    if (method === 'Page.captureScreenshot') {
+      const navigated = new Promise(resolve => client.once('Page.frameNavigated', resolve))
+      await page.evaluate(() => window.frames[0].location.replace('/next'))
+      t.not((await navigated).frame.parentId, undefined)
+    }
+    return send(method, ...args)
+  }
+
+  t.true(isJpeg(await takeScreenshot(page, JPEG)))
+})
+
+test('a capture stops listening for navigations once it settles', async t => {
+  t.timeout(BOUND_MS)
+  const url = await serveRedirectingPage(t)
+  const page = await getPage(t)
+  await page.goto(url)
+  const listeners = () => page._client().listenerCount('Page.frameNavigated')
+  const before = listeners()
+
+  await takeScreenshot(page, JPEG)
+  t.is(listeners(), before)
+
+  const lost = await captureWhileNavigating(page, () => takeScreenshot(page, JPEG))
+  t.is(lost.status, 'rejected')
+  t.is(listeners(), before)
+})
+
 test('a screenshot is not blocked by a capture another page lost to a navigation', async t => {
   t.timeout(BOUND_MS)
   const url = await serveRedirectingPage(t)

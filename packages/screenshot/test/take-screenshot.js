@@ -39,7 +39,8 @@ const PARITY_CASES = [
   [2, { clip: { x: 0, y: 1000, width: 300, height: 300, scale: 0.5 } }],
   [1, { omitBackground: true }],
   [1, { omitBackground: true, type: 'webp', quality: 90 }],
-  [1, { optimizeForSpeed: true, type: 'jpeg', quality: 30.4 }]
+  [1, { optimizeForSpeed: true, type: 'jpeg', quality: 30.4 }],
+  [1, { type: null, optimizeForSpeed: null, fromSurface: null, fullPage: null, clip: null }]
 ]
 
 test('a capture is the image page.screenshot takes for the same options', async t => {
@@ -94,4 +95,47 @@ test('a transparent capture leaves the next capture on the background it had bef
   t.is(before[3], 255)
   t.is(transparent[3], 0)
   t.deepEqual(after, before)
+})
+
+test('overlapping captures of a page each keep their own background and size', async t => {
+  const page = await getPage(t)
+  await page.setViewport({ width: 800, height: 600, deviceScaleFactor: 1 })
+  await page.setContent(
+    '<html style="background:transparent"><body style="margin:0"><div style="width:1500px;height:2600px"></div></body></html>'
+  )
+
+  const captures = await Promise.all(
+    [
+      { omitBackground: true },
+      {},
+      { fullPage: true, captureBeyondViewport: false },
+      { omitBackground: true },
+      {}
+    ].map(opts => takeScreenshot(page, opts).then(decode))
+  )
+
+  t.deepEqual(
+    captures.map(({ data, info }) => [info.width, info.height, data[3]]),
+    [
+      [800, 600, 0],
+      [800, 600, 255],
+      [1500, 2600, 255],
+      [800, 600, 0],
+      [800, 600, 255]
+    ]
+  )
+  t.deepEqual(page.viewport(), { width: 800, height: 600, deviceScaleFactor: 1 })
+})
+
+test('a capture that fails does not hold or fail the next capture of the page', async t => {
+  const page = await getPage(t)
+  await page.setContent('<h1>next</h1>')
+
+  const [failed, next] = await Promise.allSettled([
+    takeScreenshot(page, { type: 'gif' }),
+    takeScreenshot(page)
+  ])
+
+  t.is(failed.status, 'rejected')
+  t.is(next.status, 'fulfilled')
 })

@@ -54,9 +54,17 @@ const createPage = ({ frames, screenshot, getProperties }) => {
   }
   const scrolls = []
   const bypass = []
+  const backgrounds = []
   const page = {
     screenshot,
     _client: () => listeningClient,
+    createCDPSession: async () => ({
+      send: async (method, params) => {
+        if (method === 'Page.captureScreenshot') return { data: await screenshot(params) }
+        backgrounds.push(params.color)
+      },
+      detach: async () => {}
+    }),
     setBypassCSP: async value => {
       bypass.push(value)
     },
@@ -69,12 +77,12 @@ const createPage = ({ frames, screenshot, getProperties }) => {
       })
     })
   }
-  return { page, list, handles, length, scrolls, bypass }
+  return { page, list, handles, length, scrolls, bypass, backgrounds }
 }
 
 test('a paint disposes every handle, restores scroll, and copies the clip', async t => {
   const shots = []
-  const { page, list, handles, length, scrolls, bypass } = createPage({
+  const { page, list, handles, length, scrolls, bypass, backgrounds } = createPage({
     frames: [0, 1, 2],
     screenshot: async opts => {
       shots.push(opts)
@@ -94,12 +102,12 @@ test('a paint disposes every handle, restores scroll, and copies the clip', asyn
     ]
   )
   t.is(shots.length, 3)
-  t.true(shots.every(opts => opts.omitBackground === true))
+  t.deepEqual(backgrounds, Array(3).fill({ r: 0, g: 0, b: 0, a: 0 }))
   t.true(shots.every(opts => opts.captureBeyondViewport === true))
-  t.true(shots.every(opts => opts.encoding === 'base64' && opts.type === 'png'))
+  t.true(shots.every(opts => opts.format === 'png'))
   t.deepEqual(
     shots.map(opts => opts.clip),
-    [contentBox, contentBox, contentBox]
+    Array(3).fill({ ...contentBox, scale: 1 })
   )
   t.deepEqual(scrolls, ['scrollToTop', 'nextPaint'])
   t.deepEqual(bypass, [])
@@ -177,7 +185,10 @@ test('a frame that crosses the page edge is stamped on the visible part', async 
     await paintOffscreenFrames(page, { goto: createGoto(), timeout: 5000, omitBackground: false }),
     clips.map(clip => ({ image: 'aW1n', clip }))
   )
-  t.deepEqual(shots, clips)
+  t.deepEqual(
+    shots,
+    clips.map(clip => ({ ...clip, scale: 1 }))
+  )
   t.deepEqual(scrolled, [0, 1, 2, 5, 6, 7, 8, 9])
 })
 

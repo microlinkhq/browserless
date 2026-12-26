@@ -242,16 +242,6 @@ const releaseClipSession = async (page, slot, budget = MAX_FRAME_PAINT_MS) => {
 
 const captureClip = async (page, clip, omitBackground, slot, cleanupBudget) => {
   const scale = scaleWithinRaster(clip.width, clip.height, deviceScaleFactor(page))
-  const shot = scale === 1 ? clip : { ...clip, scale }
-  if (typeof page.createCDPSession !== 'function') {
-    return page.screenshot({
-      captureBeyondViewport: true,
-      clip: shot,
-      encoding: 'base64',
-      omitBackground,
-      type: 'png'
-    })
-  }
   const session = await page.createCDPSession()
   slot.session = session
   if (slot.cancelled) return releaseClipSession(page, slot, cleanupBudget())

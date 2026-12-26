@@ -303,7 +303,7 @@ const buffer = await takeScreenshot(page, { type: 'jpeg', quality: 80 })
 const base64 = await captureUnlessNavigated(page, cdpSession, { format: 'png' })
 ```
 
-- `takeScreenshot(page, options)` takes the options of `page.screenshot` (except `path` and `encoding`), refuses the same invalid ones with the same messages, and returns a `Buffer`. It takes no browser-wide lock.
+- `takeScreenshot(page, options)` takes the options of `page.screenshot` (except `path` and `encoding`), refuses the same invalid ones with the same messages, and returns a `Buffer`. Captures of the same page run one at a time, and captures of different pages never wait for each other.
 - `captureUnlessNavigated(page, session, params)` sends `Page.captureScreenshot` with `params` on `session` and resolves its base64 `data`.
 
 Both reject with an `Execution context was destroyed` error when the main frame navigates while the capture is pending. `isContextDestroyed` from `@browserless/errors` matches it, and the screenshot pipeline takes the shot again. A capture lost this way stays pending on its CDP session until the session detaches or its page closes.

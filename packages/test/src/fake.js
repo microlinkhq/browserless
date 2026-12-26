@@ -115,6 +115,7 @@ const createPage = ({
     listeners,
     sent,
     _client: () => client,
+    createCDPSession: async () => ({ send: client.send, detach: async () => {} }),
     setViewport: async () => {},
     on: (event, fn) => listeners.set(event, fn),
     off: (event, fn) => listeners.get(event) === fn && listeners.delete(event),
