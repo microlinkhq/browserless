@@ -465,20 +465,21 @@ const template = (code, usesPageOrOpts) => {
       ${PAGE_OF_TARGET}
       try {
         const { targetId, strictTarget } = opts
+        let isAnotherPage = false
         let page = targetId
           ? await timed('target', () => pageOfTarget(browser, targetId))
           : undefined
         if (!page) {
           const pages = await timed('pages', () => browser.pages())
-          if (targetId && (strictTarget || pages.length > 1)) {
+          if (targetId) {
             page = await timed('resolve', () => resolvePage(pages, targetId))
           }
           if (!page) {
             if (strictTarget) throw new Error(${JSON.stringify(PAGE_NOT_FOUND)})
             page = pages[pages.length - 1]
+            isAnotherPage = Boolean(targetId)
           }
         }
-        const isAnotherPage = targetId && knownTargetId(page) !== targetId
         if (_viewport && !isAnotherPage) await timed('viewport', () => recordViewport(page))
         ${extensions}
         return await (${code})(toInput({ page, response }))

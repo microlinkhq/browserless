@@ -619,6 +619,41 @@ test('resolvePage asks over the session when the id is not carried', async t => 
   t.is(wanted.detached, 1)
 })
 
+test('a page known only by asking the browser records its viewport', async t => {
+  class CdpPage {
+    async setViewport () {}
+  }
+  const client = {}
+  const page = Object.assign(new CdpPage(), {
+    _client: () => client,
+    target: () => ({}),
+    mainFrame: () => ({}),
+    createCDPSession: async () => ({
+      send: async () => ({ targetInfo: { targetId: 'wanted' } }),
+      detach: async () => {}
+    })
+  })
+  const browser = { targets: () => [], pages: async () => [page], disconnect: () => {} }
+  const requireFake = id =>
+    id.endsWith('Page.js') ? { CdpPage } : { connect: async () => browser }
+  const spans = []
+  globalThis.__isolated_time = async (name, thunk) => {
+    spans.push(name)
+    return thunk()
+  }
+  t.teardown(() => delete globalThis.__isolated_time)
+
+  const source = template('({ page }) => page', { usesPage: true, needsBrowser: true })
+  const run = new Function('require', `return (${source})`)(requireFake)
+  const received = await run('https://example.com', 'ws://browser', {
+    targetId: 'wanted',
+    _viewport: { width: 500, height: 700 }
+  })
+
+  t.is(received, page)
+  t.true(spans.includes('viewport'))
+})
+
 test('the browser path names every span but the snippet', t => {
   const source = template('CODE', { usesPage: true, needsBrowser: true })
 

@@ -262,7 +262,7 @@ test('a page found by scanning the browser keeps its emulation', async t => {
   const { url, documentsServed } = await serve(t)
   const browser = await browserless.browser()
   t.is((await browser.pages()).length, 0)
-  const { value } = await browserlessFunction(READ_PAGE, {
+  const { value, profiling } = await browserlessFunction(READ_PAGE, {
     getBrowserless: () => withoutTargetId,
     timeout: 120000,
     gotoOpts: { device: 'iPhone 13' }
@@ -270,6 +270,7 @@ test('a page found by scanning the browser keeps its emulation', async t => {
   t.is(value.window.width, 390)
   t.deepEqual(value.viewport, value.device)
   t.is(documentsServed(), 1)
+  t.false('resolve' in profiling.phases)
 })
 
 test('a function can load a mobile page again', async t => {
