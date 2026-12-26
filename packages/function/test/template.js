@@ -36,7 +36,7 @@ test('a strict target miss disconnects the browser', t => {
   t.true(tryAt !== -1 && tryAt < throwAt && throwAt < finallyAt)
   t.regex(
     source.slice(finallyAt),
-    /finally\s*\{\s*await timed\('disconnect', \(\) => browser\.disconnect\(\)\)/
+    /finally\s*\{[^}]*await timed\('disconnect', \(\) => browser\.disconnect\(\)\)/
   )
 })
 
@@ -622,7 +622,15 @@ test('resolvePage asks over the session when the id is not carried', async t => 
 test('the browser path names every span but the snippet', t => {
   const source = template('CODE', { usesPage: true, needsBrowser: true })
 
-  for (const name of ['require', 'connect', 'pages', 'resolve', 'viewport', 'disconnect']) {
+  for (const name of [
+    'require',
+    'connect',
+    'pages',
+    'resolve',
+    'viewport',
+    'release',
+    'disconnect'
+  ]) {
     t.true(source.includes(`timed('${name}'`), name)
   }
 })

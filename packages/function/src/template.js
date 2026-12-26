@@ -336,6 +336,11 @@ const RESOLVE_PAGE = `
  * A session clears only an override of its own, and a reload brings back the one
  * of the other session. So `setViewport(null)` first takes the override over as
  * a desktop one, which leaves the reload, if any, before the clear.
+ *
+ * Chrome captures at the scale the capturing session emulates, or at 1 when it
+ * emulates none. So the first screenshot takes the metrics over, `screen`
+ * included. They are cleared before disconnecting, and the `release` span
+ * tells the host to emulate its page again.
  */
 const KEEP_EMULATION = `
       const { CdpPage } = require('@cloudflare/puppeteer/internal/cdp/Page.js')
@@ -347,21 +352,51 @@ const KEEP_EMULATION = `
           if (!isAttaching) return setViewport.call(this, viewport)
         }
       }
+      let releaseMetrics
       const recordViewport = page => {
+        const client = page._client()
+        const clearMetrics = () => client.send('Emulation.clearDeviceMetricsOverride').catch(() => {})
+        const takeMetricsOver = () => {
+          if (releaseMetrics) return
+          const { width, height, deviceScaleFactor = 1, isMobile = false, isLandscape = false } = _viewport
+          const [type, angle] = isLandscape ? ['landscapePrimary', 90] : ['portraitPrimary', 0]
+          return page
+            .mainFrame()
+            .isolatedRealm()
+            .evaluate(() => ({ screenWidth: window.screen.width, screenHeight: window.screen.height }))
+            .catch(() => ({}))
+            .then(screen => {
+              releaseMetrics = clearMetrics
+              return client.send('Emulation.setDeviceMetricsOverride', {
+                width,
+                height,
+                deviceScaleFactor,
+                mobile: isMobile,
+                screenOrientation: { angle, type },
+                ...screen
+              })
+            })
+        }
         const changeViewport = async viewport => {
+          releaseMetrics = clearMetrics
           const current = page.viewport()
           const isClearing = !viewport && current
           if (isClearing) await setViewport.call(page, { ...current, isMobile: false, hasTouch: false })
           return setViewport.call(page, viewport)
         }
         let lastChange = Promise.resolve()
+        const inOrder = change => {
+          const pending = lastChange.then(change)
+          lastChange = pending.catch(() => {})
+          return pending
+        }
         page.setViewport = viewport => {
           const requested = viewport && { ...viewport }
-          const change = lastChange.then(() => changeViewport(requested))
-          lastChange = change.catch(() => {})
-          return change
+          return inOrder(() => changeViewport(requested))
         }
-        const client = page._client()
+        const { screenshot } = page
+        page.screenshot = options =>
+          inOrder(takeMetricsOver).then(() => screenshot.call(page, options))
         client.send = async () => {}
         page.reload = async () => {}
         return setViewport.call(page, _viewport).finally(() => {
@@ -432,6 +467,7 @@ const template = (code, usesPageOrOpts) => {
         ${extensions}
         return await (${code})(toInput({ page, response }))
       } finally {
+        if (releaseMetrics) await timed('release', releaseMetrics)
         await timed('disconnect', () => browser.disconnect())
       }
     }`

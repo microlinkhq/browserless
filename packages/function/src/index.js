@@ -61,6 +61,20 @@ const readDevice = async page => {
   return userAgent && viewport ? { userAgent, viewport } : undefined
 }
 
+const hasReleasedMetrics = ({ profiling }) => profiling?.phases?.release !== undefined
+
+/**
+ * Chrome skips an override equal to the one the session already has, although
+ * another session replaced it meanwhile. So it is cleared first. Commands of a
+ * session run in order, so nothing waits for these.
+ */
+const emulateAgain = page => {
+  const viewport = page.viewport?.()
+  if (!viewport) return
+  pReflect(page._client().send('Emulation.clearDeviceMetricsOverride'))
+  pReflect(page.setViewport(viewport))
+}
+
 const isPageNotFound = error => error?.message === template.PAGE_NOT_FOUND
 
 const withResult = (error, result) =>
@@ -186,6 +200,12 @@ module.exports = ({ tmpdir } = {}) => {
       )
     }
 
+    const runOnPage = async (page, runOpts) => {
+      const result = await runFunction(runOpts)
+      if (hasReleasedMetrics(result)) emulateAgain(page)
+      return result
+    }
+
     const settle = result => {
       if (result.isFulfilled || isLookalikeProtocolError(result.value)) return result
       const error = ensureError(result.value)
@@ -206,7 +226,8 @@ module.exports = ({ tmpdir } = {}) => {
       const run = async () => {
         abortIfTimedOut()
         const { page, device, response } = await getPage()
-        const result = await runFunction(
+        const result = await runOnPage(
+          page,
           await buildRunOpts({ page, device, response, url, call, strictTarget: true })
         )
         if (!result.isFulfilled && isPageNotFound(ensureError(result.value))) {
@@ -241,7 +262,7 @@ module.exports = ({ tmpdir } = {}) => {
         .withPage((page, goto) => async () => {
           const { device, response } = await goto(page, { url, timeout, ...gotoOpts })
           return settle(
-            await runFunction(await buildRunOpts({ page, device, response, url, call }))
+            await runOnPage(page, await buildRunOpts({ page, device, response, url, call }))
           )
         })()
         .finally(() => pReflect(browserless.destroyContext()))
