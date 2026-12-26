@@ -427,7 +427,7 @@ const template = (code, usesPageOrOpts) => {
             page = pages[pages.length - 1]
           }
         }
-        if (_viewport) await recordViewport(page)
+        await timed('viewport', () => recordViewport(page))
         ${extensions}
         return await (${code})(toInput({ page, response }))
       } finally {

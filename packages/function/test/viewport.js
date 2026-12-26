@@ -341,3 +341,20 @@ test('another open page is left as it is', async t => {
   })
   t.is(documentsServed(), 1)
 })
+
+test('a function without a viewport can set the one of another open page', async t => {
+  const { url } = await serve(t)
+  const { url: otherUrl } = await serve(t)
+  const page = await openPage(t, url, null)
+  const other = await openPage(t, otherUrl, { width: 700, height: 500 })
+  const { value } = await browserlessFunction(
+    `async ({ page, otherUrl }) => {
+      const pages = await page.browser().pages()
+      const other = pages.find(candidate => candidate.url() === otherUrl)
+      await other.setViewport({ width: 333, height: 444 })
+      return [await other.evaluate('innerWidth'), other.viewport()]
+    }`,
+    { getPage: async () => ({ page }), timeout: 120000 }
+  )(url, { otherUrl: other.url() })
+  t.deepEqual(value, [333, { width: 333, height: 444 }])
+})
