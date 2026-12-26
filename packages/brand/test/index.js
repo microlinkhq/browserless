@@ -967,6 +967,21 @@ test('a block is a paragraph from 40 characters', async t => {
   t.deepEqual(raw.paragraphTexts, [['#64748D', 40]])
 })
 
+test('paragraph styles leave out links, menus and short blocks', async t => {
+  const raw = await rawOf(
+    t,
+    `<nav style="font-size:13px">${PARAGRAPH}</nav>
+    <p style="font-size:18px">${'a'.repeat(
+      40
+    )}<a href="#" style="font-size:14px">${PARAGRAPH}</a></p>
+    <div style="font-size:15px">${'a'.repeat(39)}</div>`
+  )
+  t.deepEqual(
+    raw.paragraphStyles.map(([{ size }, characters]) => [size, characters]),
+    [[18, 40]]
+  )
+})
+
 test('a paragraph split into inline-block words is measured whole', async t => {
   const words = LOREM.split(' ').map(word => `<span style="display:inline-block">${word}</span>`)
   const raw = await rawOf(t, `<p style="color:#64748D">${words.join(' ')}</p>`)
@@ -985,6 +1000,17 @@ test('text of a display: contents element counts in its paragraph', async t => {
   t.deepEqual(
     raw.paragraphTexts.map(([hex]) => hex),
     ['#111111', '#64748D']
+  )
+})
+
+test('text of a display: contents element counts in the style of its paragraph', async t => {
+  const raw = await rawOf(
+    t,
+    `<div style="font-size:18px"><span style="display:contents">${PARAGRAPH}</span></div>`
+  )
+  t.deepEqual(
+    raw.paragraphStyles.map(([{ size }]) => size),
+    [18]
   )
 })
 

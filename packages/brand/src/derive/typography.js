@@ -4,6 +4,7 @@ const { MAX_FAMILY_LENGTH, MAX_FONT_FACES, MAX_STYLESHEET_FACES } = require('../
 
 const MIN_STYLE_CHARACTERS = 200
 const MIN_BODY_SIZE = 12
+const MAX_PARAGRAPH_SIZE = 24
 const MIN_FAMILY_SHARE = 0.02
 const DISPLAY_MIN_CHARACTERS = 20
 const WEIGHT_KEYWORDS = { normal: 400, bold: 700 }
@@ -111,7 +112,22 @@ const mostUsed = (textStyles, predicate) =>
     ([style, characters]) => characters >= MIN_STYLE_CHARACTERS && predicate(style)
   )?.[0] ?? null
 
-const pickBody = textStyles => {
+const paragraphStyle = paragraphStyles => {
+  const faces = new Map()
+  for (const [style, characters] of paragraphStyles) {
+    if (style.size > MAX_PARAGRAPH_SIZE) continue
+    const face = `${style.size} ${style.family}`
+    const entry = faces.get(face) ?? { style, characters: 0 }
+    entry.characters += characters
+    faces.set(face, entry)
+  }
+  const [top] = [...faces.values()].sort((a, b) => b.characters - a.characters)
+  return top && top.characters >= MIN_STYLE_CHARACTERS ? top.style : null
+}
+
+const pickBody = ({ textStyles, paragraphStyles }) => {
+  const paragraph = paragraphStyle(paragraphStyles)
+  if (paragraph) return paragraph
   const dominant = textStyles[0]?.[0] ?? null
   if (!dominant || dominant.size >= MIN_BODY_SIZE) return dominant
   const prose = textStyles
@@ -120,8 +136,8 @@ const pickBody = textStyles => {
   return mostUsed(prose, () => true) ?? dominant
 }
 
-const toScale = ({ textStyles, headings, headline, code }, fontSet) => {
-  const body = pickBody(textStyles)
+const toScale = ({ textStyles, paragraphStyles, headings, headline, code }, fontSet) => {
+  const body = pickBody({ textStyles, paragraphStyles })
   const { H2: h2, H3: h3, H4: h4 } = headings
   const h1 = headings.H1 ?? (body && headline?.size > body.size ? headline : null)
   const leadCeiling = (h3 ?? h2 ?? h1)?.size ?? Infinity
@@ -280,6 +296,10 @@ const withCappedFamilies = raw => ({
   ...raw,
   families: mergeCapped(raw.families.map(([family, weight]) => [capFamily(family), weight])),
   textStyles: raw.textStyles.map(([style, ...weights]) => [capStyle(style), ...weights]),
+  paragraphStyles: (raw.paragraphStyles ?? []).map(([style, characters]) => [
+    capStyle(style),
+    characters
+  ]),
   headline: capStyle(raw.headline),
   headings: Object.fromEntries(
     Object.entries(raw.headings).map(([tag, style]) => [tag, capStyle(style)])

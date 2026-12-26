@@ -800,3 +800,55 @@ test('a tallied spelling of a face wins over an untallied heading spelling', t =
   )
   t.is(scale.h1.font, 'Brand Sans')
 })
+
+const paragraphsBody = (paragraphStyles, dominant = style({ size: 14 })) => {
+  const { body } = deriveTypography(
+    raw({ textStyles: [[dominant, 4000, 4000]], paragraphStyles })
+  ).scale
+  return body
+}
+
+test('the paragraphs set the body, not a longer list of links', t => {
+  t.is(paragraphsBody([[style({ size: 18 }), 500]]).size, 18)
+})
+
+test('paragraphs of one font and size add up across line heights', t => {
+  const body = paragraphsBody([
+    [style({ size: 20 }), 300],
+    [style({ size: 16, lineHeight: 24 }), 250],
+    [style({ size: 16, lineHeight: 28 }), 200]
+  ])
+
+  t.is(body.size, 16)
+  t.is(body.lineHeight, 24)
+})
+
+test('paragraphs of one size in two fonts do not add up', t => {
+  const body = paragraphsBody([
+    [style({ size: 18, family: 'Brand' }), 400],
+    [style({ size: 12, family: 'Brand' }), 250],
+    [style({ size: 12, family: 'Mono' }), 250]
+  ])
+
+  t.is(body.size, 18)
+})
+
+for (const [size, expected] of [
+  [24, 24],
+  [25, 14]
+]) {
+  test(`paragraphs of ${size}px ${size === expected ? 'can' : 'cannot'} be the body`, t => {
+    t.is(paragraphsBody([[style({ size }), 500]]).size, expected)
+  })
+}
+
+for (const [characters, expected] of [
+  [200, 18],
+  [199, 14]
+]) {
+  test(`${characters} characters of paragraphs ${
+    expected === 18 ? 'are' : 'are not'
+  } enough to set the body`, t => {
+    t.is(paragraphsBody([[style({ size: 18 }), characters]]).size, expected)
+  })
+}

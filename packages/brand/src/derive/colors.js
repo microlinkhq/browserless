@@ -5,6 +5,7 @@ const {
   alphaOf,
   chroma,
   composite,
+  contrastRatio,
   hueDistance,
   isGrey,
   isLight,
@@ -22,6 +23,7 @@ const AREA_ONLY_MAX_LUMINANCE = 0.85
 const AREA_ONLY_MIN_CHROMA = 96
 const MUTED_SATURATION = 0.15
 const SOLID_TEXT_MIN_ALPHA = 0.8
+const READABLE_MIN_CONTRAST = 3
 const DECLARED_BOOST = 120
 const ACCENT_MIN_HUE_DISTANCE = 30
 const ACCENT_MIN_CHROMA = 60
@@ -128,10 +130,13 @@ const pickSurface = (areas, background, declared) => {
   return (declaredSurface ?? surfaces[0])?.[0] ?? null
 }
 
+const isReadable = (hex, background) =>
+  contrastRatio(composite(hex, background), background) >= READABLE_MIN_CONTRAST
+
 const contrastsWith =
   background =>
     ([hex]) =>
-      isLight(composite(hex, background)) !== isLight(background)
+      isReadable(hex, background)
 
 const isSolidText = ([hex]) => alphaOf(hex) >= SOLID_TEXT_MIN_ALPHA
 
@@ -152,7 +157,7 @@ const isMutedText = (hex, text, background) => {
     seen !== seenText &&
     chroma(seen) < MUTED_MAX_CHROMA &&
     contrastDistance(seen, background) < contrastDistance(seenText, background) &&
-    isLight(seen) !== isLight(background)
+    isReadable(hex, background)
   )
 }
 

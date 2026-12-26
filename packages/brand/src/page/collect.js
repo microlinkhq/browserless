@@ -680,25 +680,29 @@ module.exports = (
     return bodyCopy.get(element)
   }
 
-  const addBlockText = (element, color, characters) => {
+  const styleKeyOf = (element, textual) => JSON.stringify(textStyle(element, textual))
+
+  const addBlockText = (element, textual, characters) => {
     const textParent = slotOfOwnText(element) ?? element
     const block = blockOf(textParent)
-    if (!blockTexts.has(block)) blockTexts.set(block, { length: 0, colors: tally() })
+    if (!blockTexts.has(block)) { blockTexts.set(block, { length: 0, colors: tally(), styles: tally() }) }
     const text = blockTexts.get(block)
     text.length += characters
-    if (isBodyCopy(textParent)) add(text.colors, color, characters)
+    if (!isBodyCopy(textParent)) return
+    add(text.colors, textPaint(textual), characters)
+    add(text.styles, styleKeyOf(element, textual), characters)
   }
 
-  const paragraphTexts = () => {
+  const paragraphsBy = trait => {
     const paragraphs = tally()
-    const addColors = colors => {
-      for (const [color, characters] of colors) add(paragraphs, color, characters)
+    const addTraits = traits => {
+      for (const [value, characters] of traits) add(paragraphs, value, characters)
     }
-    for (const [block, { length, colors }] of blockTexts) {
-      const shown = shownFirst?.blockTexts.get(block) ?? { length: 0, colors: [] }
-      if (length + shown.length < PARAGRAPH_MIN_LENGTH) continue
-      addColors(colors)
-      if (shown.length < PARAGRAPH_MIN_LENGTH) addColors(shown.colors)
+    for (const [block, text] of blockTexts) {
+      const shown = shownFirst?.blockTexts.get(block) ?? { length: 0, [trait]: [] }
+      if (text.length + shown.length < PARAGRAPH_MIN_LENGTH) continue
+      addTraits(text[trait])
+      if (shown.length < PARAGRAPH_MIN_LENGTH) addTraits(shown[trait])
     }
     return entries(paragraphs)
   }
@@ -877,7 +881,7 @@ module.exports = (
     if (textReadAlready.has(element)) return
     const characters = paintedTextLength(element)
     if (!characters) return
-    addBlockText(element, textPaint(textual), characters)
+    addBlockText(element, textual, characters)
     add(families, capFamily(textual.fontFamily), characters)
     textReadFirst.push(element)
   }
@@ -1119,12 +1123,12 @@ module.exports = (
       const heading = /^H[1-6]$/.test(tag)
       const linked = closestAcrossRoots(element, node => node.matches('a')) !== null
       add(linked ? linkTexts : texts, glyphs, characters)
-      addBlockText(element, glyphs, characters)
+      addBlockText(element, textual, characters)
       add(families, capFamily(textual.fontFamily), characters)
       if (!heading && !element.closest(CODE_SELECTOR)) {
-        const key = JSON.stringify(textStyle(element, textual))
-        add(textStyles, key, characters)
-        if (linked) add(linkStyles, key, characters)
+        const styleKey = styleKeyOf(element, textual)
+        add(textStyles, styleKey, characters)
+        if (linked) add(linkStyles, styleKey, characters)
       }
       if (tag === 'A') add(links, glyphs)
     }
@@ -1339,7 +1343,11 @@ module.exports = (
   const walked = {
     texts: entries(texts),
     linkTexts: entries(linkTexts),
-    paragraphTexts: paragraphTexts(),
+    paragraphTexts: paragraphsBy('colors'),
+    paragraphStyles: paragraphsBy('styles').map(([key, characters]) => [
+      JSON.parse(key),
+      characters
+    ]),
     links: entries(links),
     borders: entries(borders),
     radius: entries(radius),
