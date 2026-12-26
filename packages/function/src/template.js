@@ -252,7 +252,7 @@ const applyHostPage = (hostPage, extendPage) =>
 // _response is a plain JSON object serialized via isolated-function;
 // wrap each value as a method to match Puppeteer's HTTPResponse API.
 const withResponse = `
-  const { _response: _r, pageValues, targetId: _t, strictTarget: _s, args, ...rest } = opts
+  const { _response: _r, pageValues, targetId: _t, strictTarget: _s, _viewport, args, ...rest } = opts
   const response = _r
     ? Object.fromEntries(Object.entries(_r).map(([k, v]) => [k, () => v]))
     : undefined
@@ -326,6 +326,50 @@ const RESOLVE_PAGE = `
           }
         }`
 
+/**
+ * Puppeteer emulates `defaultViewport` on every page it attaches to, and reloads
+ * the page when that turns touch or mobile emulation on. A page that was open
+ * before connecting is already emulated by the session that opened it, `screen`
+ * included, so only the pages opened later take it. Of the open ones, the page
+ * the function runs in records its viewport, with nothing sent to the browser.
+ *
+ * A session clears only an override of its own, and a reload brings back the one
+ * of the other session. So `setViewport(null)` first takes the override over as
+ * a desktop one, which leaves the reload, if any, before the clear.
+ */
+const KEEP_EMULATION = `
+      const { CdpPage } = require('@cloudflare/puppeteer/internal/cdp/Page.js')
+      const { setViewport } = CdpPage.prototype
+      const keepOpenPages = browser => {
+        const openTargets = new Set(browser.targets())
+        CdpPage.prototype.setViewport = async function (viewport) {
+          const isAttaching = openTargets.delete(this.target())
+          if (!isAttaching) return setViewport.call(this, viewport)
+        }
+      }
+      const recordViewport = page => {
+        const changeViewport = async viewport => {
+          const current = page.viewport()
+          const isClearing = !viewport && current
+          if (isClearing) await setViewport.call(page, { ...current, isMobile: false, hasTouch: false })
+          return setViewport.call(page, viewport)
+        }
+        let lastChange = Promise.resolve()
+        page.setViewport = viewport => {
+          const requested = viewport && { ...viewport }
+          const change = lastChange.then(() => changeViewport(requested))
+          lastChange = change.catch(() => {})
+          return change
+        }
+        const client = page._client()
+        client.send = async () => {}
+        page.reload = async () => {}
+        return setViewport.call(page, _viewport).finally(() => {
+          delete client.send
+          delete page.reload
+        })
+      }`
+
 const template = (code, usesPageOrOpts) => {
   const {
     usesPage,
@@ -362,7 +406,11 @@ const template = (code, usesPageOrOpts) => {
       ${prelude}
       const timed = globalThis.__isolated_time
       const puppeteer = await timed('require', () => require('@cloudflare/puppeteer'))
-      const browser = await timed('connect', () => puppeteer.connect({ browserWSEndpoint }))
+      ${KEEP_EMULATION}
+      const browser = await timed('connect', () =>
+        puppeteer.connect({ browserWSEndpoint, defaultViewport: _viewport })
+      )
+      if (_viewport) keepOpenPages(browser)
       ${RESOLVE_PAGE}
       ${PAGE_OF_TARGET}
       try {
@@ -380,6 +428,7 @@ const template = (code, usesPageOrOpts) => {
             page = pages[pages.length - 1]
           }
         }
+        if (_viewport) await timed('viewport', () => recordViewport(page))
         ${extensions}
         return await (${code})(toInput({ page, response }))
       } finally {

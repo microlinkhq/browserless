@@ -622,7 +622,7 @@ test('resolvePage asks over the session when the id is not carried', async t => 
 test('the browser path names every span but the snippet', t => {
   const source = template('CODE', { usesPage: true, needsBrowser: true })
 
-  for (const name of ['require', 'connect', 'pages', 'resolve', 'disconnect']) {
+  for (const name of ['require', 'connect', 'pages', 'resolve', 'viewport', 'disconnect']) {
     t.true(source.includes(`timed('${name}'`), name)
   }
 })
