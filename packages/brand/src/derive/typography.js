@@ -137,18 +137,23 @@ const spellingsByFace = (stacks, fontSet) => {
   return spellings
 }
 
-const renderedFamily = (stack, fontSet) => {
-  const { declared, spellings } = fontSet
-  if (isSystemStack(stack, fontSet)) return 'system-ui'
-  const match = loadedMatch(stack, fontSet)
-  if (match) return spellings.get(match.face) ?? match.spelling
+const unloadedName = (stack, { declared }) => {
   const isAvailable = family =>
     !declared.has(family.toLowerCase()) && !SYSTEM_FAMILIES_CHROME_SKIPS.has(family.toLowerCase())
-  const painted = namesOf(stack).find(
-    name => isPaintedGeneric(name) || toFamilies([name]).some(isAvailable)
-  )
-  return painted ? toFamilies([painted])[0] : null
+  return namesOf(stack).find(name => isPaintedGeneric(name) || toFamilies([name]).some(isAvailable))
 }
+
+const renderedFamily = (stack, fontSet) => {
+  if (isSystemStack(stack, fontSet)) return 'system-ui'
+  const match = loadedMatch(stack, fontSet)
+  if (match) return fontSet.spellings.get(match.face) ?? match.spelling
+  const name = unloadedName(stack, fontSet)
+  return name ? toFamilies([name])[0] : null
+}
+
+const paintsNamedFont = (stack, fontSet) =>
+  !isSystemStack(stack, fontSet) &&
+  (Boolean(loadedMatch(stack, fontSet)) || !isPaintedGeneric(unloadedName(stack, fontSet)))
 
 const toScaleEntry = (style, fontSet) =>
   style && {
@@ -278,18 +283,17 @@ const pickFiles = faces => {
 
 const familyUsage = (raw, fontSet) => {
   const usage = new Map()
-  for (const [stack, characters] of raw.families) {
+  const record = (stack, characters) => {
     const family = renderedFamily(stack, fontSet)
-    if (!family) continue
-    const entry = usage.get(family) ?? { stack, characters: 0 }
+    if (!family) return
+    const entry = usage.get(family) ?? { stack, characters: 0, isNamed: false }
     entry.characters += characters
+    entry.isNamed ||= paintsNamedFont(stack, fontSet)
     usage.set(family, entry)
   }
-  const paragraphStacks = raw.paragraphStyles.map(([{ family }]) => family)
-  for (const stack of [...headingStacks(raw), ...paragraphStacks]) {
-    const family = renderedFamily(stack, fontSet)
-    if (family && !usage.has(family)) usage.set(family, { stack, characters: 0 })
-  }
+  for (const [stack, characters] of raw.families) record(stack, characters)
+  for (const stack of headingStacks(raw)) record(stack, 0)
+  for (const [{ family }] of raw.paragraphStyles) record(family, 0)
   return usage
 }
 
@@ -328,11 +332,12 @@ const toFonts = (raw, scale, fontSet, fontFaces) => {
         (characters === 0 && usedWeights(family).length > 0)
     )
     .sort((a, b) => b[1].characters - a[1].characters)
-    .map(([family, { stack }]) => {
+    .map(([family, { stack, isNamed }]) => {
       const isFamily = name => isSameFace(name, family, fontSet.declared)
-      const faces = raw.fonts.filter(face => face.loaded && isFamily(cleanFamily(face.family)))
+      const isOwnFace = name => isNamed && isFamily(name)
+      const faces = raw.fonts.filter(face => face.loaded && isOwnFace(cleanFamily(face.family)))
       const files = pickFiles(
-        [...stylesheetFaces].filter(([name]) => isFamily(name)).flatMap(([, grouped]) => grouped)
+        [...stylesheetFaces].filter(([name]) => isOwnFace(name)).flatMap(([, grouped]) => grouped)
       )
       return {
         family,

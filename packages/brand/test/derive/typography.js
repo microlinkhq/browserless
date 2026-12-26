@@ -1135,3 +1135,76 @@ test('a stack that paints the system font does not spell a loaded one', t => {
   )
   t.is(scale.body.font, 'Inter')
 })
+
+const serifFile = {
+  family: 'serif',
+  url: 'https://example.com/serif.woff2',
+  format: 'woff2',
+  weight: '400',
+  style: 'normal'
+}
+
+for (const [name, stacks, loaded, files, source] of [
+  ['the generic serif', ['serif'], false, 0, 'system'],
+  ['the generic serif beside a loaded face of its name', ['serif'], true, 0, 'system'],
+  ['a loaded face named serif', ['"serif"'], true, 1, 'self-hosted'],
+  [
+    'the generic serif more than a loaded face of its name',
+    ['serif', '"serif"'],
+    true,
+    1,
+    'self-hosted'
+  ],
+  [
+    'the generic serif less than a loaded face of its name',
+    ['"serif"', 'serif'],
+    true,
+    1,
+    'self-hosted'
+  ]
+]) {
+  test(`a page painting ${name} lists ${files} of its files`, t => {
+    const { fonts } = deriveTypography(
+      raw({
+        textStyles: stacks.map(family => [style({ family }), 300]),
+        families: stacks.map((family, index) => [family, 900 - index]),
+        fonts: [fontNamed('serif', loaded)]
+      }),
+      { fontFaces: [serifFile] }
+    )
+    t.deepEqual(
+      fonts.map(font => [font.family, font.files.length, font.source]),
+      [['serif', files, source]]
+    )
+  })
+}
+
+for (const stack of ['system-ui', '-apple-system', 'Segoe UI']) {
+  test(`${stack} takes no files from a declared face named system-ui`, t => {
+    const { fonts } = deriveTypography(
+      raw({
+        textStyles: [[style({ family: stack }), 300]],
+        families: [[stack, 300]]
+      }),
+      { fontFaces: [{ ...serifFile, family: 'system-ui' }] }
+    )
+    t.deepEqual(
+      fonts.map(({ family, files }) => [family, files]),
+      [['system-ui', []]]
+    )
+  })
+}
+
+test('a font known only from the stylesheets lists its files', t => {
+  const { fonts } = deriveTypography(
+    raw({
+      textStyles: [[style({ family: 'Brand, serif' }), 300]],
+      families: [['Brand, serif', 300]]
+    }),
+    { fontFaces: [{ ...serifFile, family: 'Brand' }] }
+  )
+  t.deepEqual(
+    fonts.map(({ family, files }) => [family, files.length]),
+    [['Brand', 1]]
+  )
+})
