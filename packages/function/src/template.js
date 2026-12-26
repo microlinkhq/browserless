@@ -358,12 +358,11 @@ const KEEP_EMULATION = `
       let releaseMetrics
       const recordViewport = page => {
         const client = page._client()
-        const connection = client.connection()
         let metricsToTake
         const release = () => {
           client.send('Emulation.clearDeviceMetricsOverride').catch(() => {})
           client.send = () => new Promise(() => {})
-          return connection.send('Browser.getVersion').catch(() => {})
+          return client.connection().send('Browser.getVersion').catch(() => {})
         }
         const metricsReplaced = () => { metricsToTake = undefined }
         const takeMetricsOver = () => {
