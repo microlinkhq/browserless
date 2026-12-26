@@ -326,6 +326,23 @@ const RESOLVE_PAGE = `
           }
         }`
 
+/**
+ * `puppeteer.connect` emulates its own 800x600 on every page it attaches to
+ * unless it is given a viewport. Puppeteer reloads the page when that turns
+ * touch or mobile emulation on, so a page of such a device keeps the emulation
+ * it already has, and only `page.viewport()` is told about it.
+ */
+const VIEWPORT = `
+      const deviceViewport = opts.device && opts.device.viewport
+      const isTouchDevice = !!deviceViewport && !!(deviceViewport.isMobile || deviceViewport.hasTouch)
+      const connectOpts = deviceViewport
+        ? { browserWSEndpoint, defaultViewport: isTouchDevice ? null : deviceViewport }
+        : { browserWSEndpoint }
+      const reportViewport = page => {
+        const ownViewport = page.viewport.bind(page)
+        page.viewport = () => ownViewport() ?? { ...deviceViewport }
+      }`
+
 const template = (code, usesPageOrOpts) => {
   const {
     usesPage,
@@ -362,7 +379,8 @@ const template = (code, usesPageOrOpts) => {
       ${prelude}
       const timed = globalThis.__isolated_time
       const puppeteer = await timed('require', () => require('@cloudflare/puppeteer'))
-      const browser = await timed('connect', () => puppeteer.connect({ browserWSEndpoint }))
+      ${VIEWPORT}
+      const browser = await timed('connect', () => puppeteer.connect(connectOpts))
       ${RESOLVE_PAGE}
       ${PAGE_OF_TARGET}
       try {
@@ -380,6 +398,7 @@ const template = (code, usesPageOrOpts) => {
             page = pages[pages.length - 1]
           }
         }
+        if (isTouchDevice) reportViewport(page)
         ${extensions}
         return await (${code})(toInput({ page, response }))
       } finally {
