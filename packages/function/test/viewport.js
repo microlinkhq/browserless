@@ -657,9 +657,12 @@ for (const [name, code, latency = 0] of [
   ['captures it', 'await page.screenshot()'],
   ['captures it over a slow connection', 'await page.screenshot()', 100],
   [
-    'leaves viewport changes pending',
+    'leaves viewport changes on a timer',
     `await page.screenshot()
-     for (let width = 300; width < 400; width++) page.setViewport({ width, height: 444 }).catch(() => {})`
+     for (let delay = 0; delay < 200; delay += 5) {
+       setTimeout(() => page.setViewport({ width: 300 + delay, height: 444 }).catch(() => {}), delay)
+     }`,
+    100
   ]
 ]) {
   test(`a page is as it was when a function that ${name} disconnects late`, async t => {
