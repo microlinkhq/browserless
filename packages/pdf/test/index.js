@@ -373,7 +373,7 @@ test('a pdf does not snapshot offscreen iframes onto the document', async t => {
   let clips = 0
   const page = createPage({
     screenshot: async opts => {
-      if (opts.encoding === 'base64') clips += 1
+      if (opts.clip) clips += 1
       return red
     },
     pdf: async () => Buffer.from('%PDF-1.4')

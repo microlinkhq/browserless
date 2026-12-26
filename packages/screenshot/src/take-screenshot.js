@@ -82,14 +82,13 @@ const withTransparentBackground = async (client, fn) => {
   }
 }
 
+const noop = () => {}
+
 const lastCapture = new WeakMap()
 
 const afterLastCapture = (page, capture) => {
   const captured = Promise.resolve(lastCapture.get(page)).then(capture)
-  lastCapture.set(
-    page,
-    captured.catch(() => {})
-  )
+  lastCapture.set(page, captured.then(noop, noop))
   return captured
 }
 

@@ -1,6 +1,8 @@
 'use strict'
 
 const { setTimeout: delay } = require('node:timers/promises')
+const { setFlagsFromString } = require('node:v8')
+const { runInNewContext } = require('node:vm')
 
 const { getPage, runServer } = require('@browserless/test')
 const { createPage } = require('@browserless/test/fake')
@@ -207,4 +209,16 @@ test('a capture that waited its turn uses the client the page has by then', asyn
 
   const captures = await Promise.all([takeScreenshot(page), takeScreenshot(page)])
   t.deepEqual(captures.map(String), ['initial', 'activated'])
+})
+
+test('a page does not keep the last image it captured in memory', async t => {
+  setFlagsFromString('--expose_gc')
+  const collectGarbage = runInNewContext('gc')
+  const page = createPage()
+  const image = new WeakRef(await takeScreenshot(page))
+  await delay(0)
+  collectGarbage()
+
+  t.is(image.deref(), undefined)
+  t.truthy(await takeScreenshot(page))
 })
