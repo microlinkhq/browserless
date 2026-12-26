@@ -1,5 +1,7 @@
 'use strict'
 
+const { setTimeout: delay } = require('node:timers/promises')
+
 const { getPage, runServer } = require('@browserless/test')
 const { createPage } = require('@browserless/test/fake')
 const { default: test } = require('ava')
@@ -177,4 +179,13 @@ test('a capture that fails does not hold or fail the next capture of the page', 
 
   t.is(failed.status, 'rejected')
   t.is(next.status, 'fulfilled')
+})
+
+test('a capture that never finishes does not hold a capture of another page', async t => {
+  const stalled = createPage({ screenshot: () => new Promise(() => {}) })
+  const other = createPage({ screenshot: async () => Buffer.from('shot') })
+  takeScreenshot(stalled)
+
+  const image = await Promise.race([takeScreenshot(other), delay(1000, 'held')])
+  t.is(image.toString(), 'shot')
 })
