@@ -1,11 +1,14 @@
 'use strict'
 
+const { EventEmitter } = require('node:events')
+
 const { createGoto } = require('@browserless/test/fake')
 const { default: test } = require('ava')
 
 const sharp = require('sharp')
 
 const paintOffscreenFrames = require('../src/paint-offscreen-frames')
+const timeSpan = require('../src/time-span')
 const { placeSnapshots, scaleWithinRaster } = paintOffscreenFrames
 
 const contentBox = { x: 10, y: 800, width: 100, height: 80 }
@@ -31,6 +34,8 @@ const createElement = () => ({
   })
 })
 
+const listeningClient = { on: () => {}, off: () => {} }
+
 const createPage = ({ frames, screenshot, getProperties }) => {
   const elements = frames.map(createElement)
   const handles = elements.map(elementHandle)
@@ -52,8 +57,17 @@ const createPage = ({ frames, screenshot, getProperties }) => {
   }
   const scrolls = []
   const bypass = []
+  const backgrounds = []
   const page = {
     screenshot,
+    _client: () => listeningClient,
+    createCDPSession: async () => ({
+      send: async (method, params) => {
+        if (method === 'Page.captureScreenshot') return { data: await screenshot(params) }
+        backgrounds.push(params.color)
+      },
+      detach: async () => {}
+    }),
     setBypassCSP: async value => {
       bypass.push(value)
     },
@@ -66,12 +80,12 @@ const createPage = ({ frames, screenshot, getProperties }) => {
       })
     })
   }
-  return { page, list, handles, length, scrolls, bypass }
+  return { page, list, handles, length, scrolls, bypass, backgrounds }
 }
 
 test('a paint disposes every handle, restores scroll, and copies the clip', async t => {
   const shots = []
-  const { page, list, handles, length, scrolls, bypass } = createPage({
+  const { page, list, handles, length, scrolls, bypass, backgrounds } = createPage({
     frames: [0, 1, 2],
     screenshot: async opts => {
       shots.push(opts)
@@ -91,12 +105,12 @@ test('a paint disposes every handle, restores scroll, and copies the clip', asyn
     ]
   )
   t.is(shots.length, 3)
-  t.true(shots.every(opts => opts.omitBackground === true))
+  t.deepEqual(backgrounds, Array(3).fill({ r: 0, g: 0, b: 0, a: 0 }))
   t.true(shots.every(opts => opts.captureBeyondViewport === true))
-  t.true(shots.every(opts => opts.encoding === 'base64' && opts.type === 'png'))
+  t.true(shots.every(opts => opts.format === 'png'))
   t.deepEqual(
     shots.map(opts => opts.clip),
-    [contentBox, contentBox, contentBox]
+    Array(3).fill({ ...contentBox, scale: 1 })
   )
   t.deepEqual(scrolls, ['scrollToTop', 'nextPaint'])
   t.deepEqual(bypass, [])
@@ -174,8 +188,30 @@ test('a frame that crosses the page edge is stamped on the visible part', async 
     await paintOffscreenFrames(page, { goto: createGoto(), timeout: 5000, omitBackground: false }),
     clips.map(clip => ({ image: 'aW1n', clip }))
   )
-  t.deepEqual(shots, clips)
+  t.deepEqual(
+    shots,
+    clips.map(clip => ({ ...clip, scale: 1 }))
+  )
   t.deepEqual(scrolled, [0, 1, 2, 5, 6, 7, 8, 9])
+})
+
+test('a frame capture lost to a navigation does not spend the paint budget', async t => {
+  const { page } = createPage({ frames: [0] })
+  const client = new EventEmitter()
+  page._client = () => client
+  page.createCDPSession = async () => ({
+    send: () => {
+      client.emit('Page.frameNavigated', { frame: { id: 'main' } })
+      return new Promise(() => {})
+    },
+    detach: async () => {}
+  })
+  const elapsed = timeSpan()
+  t.deepEqual(
+    await paintOffscreenFrames(page, { goto: createGoto(), timeout: 5000, omitBackground: false }),
+    []
+  )
+  t.true(elapsed() < 1000)
 })
 
 test('a huge iframe is captured below the raster budget', async t => {
@@ -795,6 +831,7 @@ test('a clip capture waits until the background override is cleared', async t =>
     }
   })
   page._client = () => ({
+    ...listeningClient,
     send: () => gate
   })
   page.createCDPSession = async () => ({
@@ -825,7 +862,7 @@ test('a clip capture ignores a browser client that cannot send', async t => {
       t.fail('screenshot')
     }
   })
-  page._client = () => ({})
+  page._client = () => ({ ...listeningClient })
   page.createCDPSession = async () => ({
     send: async method => {
       if (method === 'Page.captureScreenshot') return { data: 'aW1n' }
@@ -848,6 +885,7 @@ test('a clip capture uses its own session and detaches it', async t => {
     }
   })
   page._client = () => ({
+    ...listeningClient,
     send: async method => {
       commands.push(`primary:${method}`)
     }
@@ -883,6 +921,7 @@ test('a timed out clip capture is detached before the painter returns', async t 
     }
   })
   page._client = () => ({
+    ...listeningClient,
     send: async method => {
       cleared.push(method)
     }
@@ -921,6 +960,7 @@ test('a clip capture without a transparent background still returns the image', 
     }
   })
   page._client = () => ({
+    ...listeningClient,
     send: async method => {
       cleared.push(method)
     }
@@ -993,7 +1033,7 @@ test('a transparent clip that finishes after the slice does not capture', async 
       t.fail('screenshot')
     }
   })
-  page._client = () => ({ send: async () => {} })
+  page._client = () => ({ ...listeningClient, send: async () => {} })
   page.createCDPSession = async () => ({
     send: method => {
       if (method === 'Emulation.setDefaultBackgroundColorOverride') return color
@@ -1031,6 +1071,7 @@ test('a timed out clip without a transparent background does not clear it', asyn
     }
   })
   page._client = () => ({
+    ...listeningClient,
     send: async method => {
       cleared.push(method)
     }
@@ -1090,6 +1131,7 @@ test('a clip background reset that never finishes does not hold the painter', as
     }
   })
   page._client = () => ({
+    ...listeningClient,
     send: () => new Promise(() => {})
   })
   page.createCDPSession = async () => ({

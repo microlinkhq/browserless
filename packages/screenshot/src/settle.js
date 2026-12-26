@@ -6,6 +6,7 @@ const debug = require('debug-logfmt')('browserless:screenshot:settle')
 const { setTimeout: delay } = require('node:timers/promises')
 const sharp = require('sharp')
 
+const captureUnlessNavigated = require('./capture-unless-navigated')
 const { evaluateIsolated } = require('./evaluate-isolated')
 const { withImageRules } = require('./viewport-images')
 const timeSpan = require('./time-span')
@@ -436,13 +437,13 @@ const SYMPTOMS = [
 
 const symptomsOf = state => SYMPTOMS.filter(([, test]) => test(state)).map(([name]) => name)
 
-const readCanvas = async (cdp, clip) => {
-  const result = await cdp.send('Page.captureScreenshot', {
+const readCanvas = async (page, cdp, clip) => {
+  const data = await captureUnlessNavigated(page, cdp, {
     format: 'png',
     clip: { ...clip, scale: CANVAS_PROBE_SCALE },
     captureBeyondViewport: false
   })
-  const { channels } = await sharp(Buffer.from(result.data, 'base64')).removeAlpha().stats()
+  const { channels } = await sharp(Buffer.from(data, 'base64')).removeAlpha().stats()
   return channels.map(({ mean, stdev }) => ({ mean, stdev }))
 }
 
@@ -471,7 +472,7 @@ const createCanvasTracker = page => {
         }
         cdp = session
       }
-      const current = await readCanvas(cdp, clip)
+      const current = await readCanvas(page, cdp, clip)
       if (dropped) return false
       const isBlank = current.every(
         channel => channel.stdev < BLANK_CANVAS_STDEV && channel.mean < BLANK_CANVAS_MEAN

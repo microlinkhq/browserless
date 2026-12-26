@@ -35,3 +35,17 @@ test('a fake goto answers every step budget it exposes with the configured actio
   t.is(timeouts.postNavigationStep(), 1234)
   t.is(timeouts.goto(), 1234)
 })
+
+test('a fake page answers a capture on its client with the screenshot it was given', async t => {
+  const seen = []
+  const page = createPage({
+    screenshot: async params => {
+      seen.push(params)
+      return Buffer.from('shot')
+    }
+  })
+  const { data } = await page._client().send('Page.captureScreenshot', { format: 'png' })
+  t.is(Buffer.from(data, 'base64').toString(), 'shot')
+  t.deepEqual(seen, [{ format: 'png' }])
+  t.deepEqual(page.sent, [{ method: 'Page.captureScreenshot', params: { format: 'png' } }])
+})

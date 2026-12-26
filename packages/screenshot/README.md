@@ -292,6 +292,22 @@ When `waitUntil: 'auto'` (the default), the package:
 
 This ensures JavaScript-rendered content is fully loaded.
 
+### Capturing a page that navigates
+
+Chrome never answers a `Page.captureScreenshot` that is pending when the page's main frame navigates, and puppeteer's `page.screenshot` holds a browser-wide lock until that answer comes, so every other `page.screenshot` in the same browser waits too. The package never calls `page.screenshot`. It exports the two pieces it captures with instead:
+
+```js
+const { takeScreenshot, captureUnlessNavigated } = require('@browserless/screenshot')
+
+const buffer = await takeScreenshot(page, { type: 'jpeg', quality: 80 })
+const base64 = await captureUnlessNavigated(page, cdpSession, { format: 'png' })
+```
+
+- `takeScreenshot(page, options)` takes the options of `page.screenshot` (except `path` and `encoding`), refuses the same invalid ones with the same messages, and returns a `Buffer`. Captures of the same page run one at a time, and captures of different pages never wait for each other.
+- `captureUnlessNavigated(page, session, params)` sends `Page.captureScreenshot` with `params` on `session` and resolves its base64 `data`.
+
+Both reject with an `Execution context was destroyed` error when the main frame navigates while the capture is pending. `isContextDestroyed` from `@browserless/errors` matches it, and the screenshot pipeline takes the shot again. A capture lost this way stays pending on its CDP session until the session detaches or its page closes.
+
 ### Examples
 
 #### Social media card
@@ -334,6 +350,8 @@ const buffer = await browserless.screenshot('https://example.com', {
 │   ├── settle.js           → Waits for the viewport to stop changing
 │   ├── viewport-images.js  → In-page rules for on-screen images that are still loading
 │   ├── prepare-full-document.js → Full-page scroll, overflow expansion and consent wait
+│   ├── take-screenshot.js  → `page.screenshot` without the browser-wide lock
+│   ├── capture-unless-navigated.js → Rejects a capture the main frame navigates away from
 │   ├── is-transient-context-loss.js → Tells a navigation apart from a closed page
 │   ├── evaluate-isolated.js → Runs page functions in the isolated world
 │   ├── is-white-screenshot.js → Blank screenshot detection using sharp

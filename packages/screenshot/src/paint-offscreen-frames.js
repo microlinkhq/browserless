@@ -3,6 +3,7 @@
 const debug = require('debug-logfmt')('browserless:screenshot')
 const sharp = require('sharp')
 
+const captureUnlessNavigated = require('./capture-unless-navigated')
 const { evaluateIsolated } = require('./evaluate-isolated')
 const timeSpan = require('./time-span')
 
@@ -241,16 +242,6 @@ const releaseClipSession = async (page, slot, budget = MAX_FRAME_PAINT_MS) => {
 
 const captureClip = async (page, clip, omitBackground, slot, cleanupBudget) => {
   const scale = scaleWithinRaster(clip.width, clip.height, deviceScaleFactor(page))
-  const shot = scale === 1 ? clip : { ...clip, scale }
-  if (typeof page.createCDPSession !== 'function') {
-    return page.screenshot({
-      captureBeyondViewport: true,
-      clip: shot,
-      encoding: 'base64',
-      omitBackground,
-      type: 'png'
-    })
-  }
   const session = await page.createCDPSession()
   slot.session = session
   if (slot.cancelled) return releaseClipSession(page, slot, cleanupBudget())
@@ -259,14 +250,13 @@ const captureClip = async (page, clip, omitBackground, slot, cleanupBudget) => {
     await session.send('Emulation.setDefaultBackgroundColorOverride', { color: CLIP_BACKGROUND })
     if (slot.cancelled) return releaseClipSession(page, slot, cleanupBudget())
   }
-  const { data } = await session.send('Page.captureScreenshot', {
+  return captureUnlessNavigated(page, session, {
     format: 'png',
     optimizeForSpeed: false,
     fromSurface: true,
     captureBeyondViewport: true,
     clip: { x: clip.x, y: clip.y, width: clip.width, height: clip.height, scale }
   })
-  return data
 }
 
 const paintFrame = async (page, element, { bounded, omitBackground, cleanupBudget }) => {

@@ -85,7 +85,19 @@ test('the readiness probe is a cheap viewport jpeg that writes no file, even for
     path: filepath
   })
 
-  t.deepEqual(probes, [{ optimizeForSpeed: true, type: 'jpeg', quality: 30 }])
+  t.deepEqual(probes, [
+    {
+      format: 'jpeg',
+      optimizeForSpeed: true,
+      fromSurface: true,
+      quality: 30,
+      captureBeyondViewport: false
+    }
+  ])
+  t.deepEqual(
+    page.sent.map(({ method }) => method),
+    ['Page.captureScreenshot']
+  )
   t.is(printed[0].omitBackground, true)
   t.is(printed[0].path, undefined)
   t.is(await readFile(filepath, 'utf8'), 'pdf')
@@ -361,7 +373,7 @@ test('a pdf does not snapshot offscreen iframes onto the document', async t => {
   let clips = 0
   const page = createPage({
     screenshot: async opts => {
-      if (opts.encoding === 'base64') clips += 1
+      if (opts.clip) clips += 1
       return red
     },
     pdf: async () => Buffer.from('%PDF-1.4')

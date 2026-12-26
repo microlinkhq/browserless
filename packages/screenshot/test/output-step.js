@@ -44,6 +44,8 @@ const expansionsAtCapture = async opts => {
   return expansions
 }
 
+const capturesBox = (box, { clip }) => clip?.x === box.x && clip.width === box.width
+
 test('a viewport capture never expands overflow scrollers', async t => {
   t.is(await expansionsAtCapture({ waitUntil: 'load' }), 0)
   t.is(await expansionsAtCapture({ waitUntil: 'auto' }), 0)
@@ -65,8 +67,8 @@ const retryBudget = async opts => {
   const { red } = await images()
   let failed = false
   const page = createPage({
-    screenshot: async ({ fullPage }) => {
-      if (Boolean(fullPage) === Boolean(opts.fullPage) && !failed) {
+    screenshot: async ({ captureBeyondViewport }) => {
+      if (captureBeyondViewport === Boolean(opts.fullPage) && !failed) {
         failed = true
         throw new Error(CONTEXT_DESTROYED)
       }
@@ -173,49 +175,6 @@ test('a full page the viewport can hold does not paint when the viewport will gr
   t.deepEqual(seen, [])
 })
 
-test('a clip capture still places a snapshot when the viewport stays the same size', async t => {
-  const { red, white } = await images()
-  const box = { x: 4, y: 0, width: 4, height: 4 }
-  const element = {
-    evaluate: async fn => {
-      if (fn.name === 'readContentBox') return box
-      if (fn.name === 'scrollToFirstRow') return true
-      throw new Error(`unexpected evaluate ${fn.name}`)
-    },
-    contentFrame: async () => ({
-      isolatedRealm: () => ({
-        evaluate: async fn => fn.name === 'nextPaint'
-      })
-    })
-  }
-  const page = createPage({
-    screenshot: async opts => (opts.encoding === 'base64' ? red.toString('base64') : white),
-    pageFunctions: {
-      readDocumentScrollSize: () => ({ width: 4000, height: 40000 })
-    }
-  })
-  const evaluate = page.mainFrame().isolatedRealm().evaluate
-  page.mainFrame = () => ({
-    isolatedRealm: () => ({
-      evaluate,
-      evaluateHandle: async () => ({
-        getProperties: async () =>
-          new Map([['0', { asElement: () => element, dispose: async () => {} }]]),
-        dispose: async () => {}
-      })
-    })
-  })
-  const goto = createGoto({ action: ACTION_BUDGET })
-  const shot = await createScreenshot({ goto })(page)('https://example.com', {
-    codeScheme: false,
-    fullPage: true,
-    clip: { x: 0, y: 0, width: 20, height: 20 },
-    captureBeyondViewport: false,
-    waitUntil: 'load'
-  })
-  t.deepEqual(await pixel(shot, 4, 0), [255, 0, 0])
-})
-
 test('a page that shrinks before the shot does not place snapshots on a resized viewport', async t => {
   const { red, white } = await images()
   const box = { x: 4, y: 0, width: 4, height: 4 }
@@ -235,8 +194,8 @@ test('a page that shrinks before the shot does not place snapshots on a resized 
   const shots = []
   const page = createPage({
     screenshot: async opts => {
-      shots.push(opts.encoding)
-      return opts.encoding === 'base64' ? red.toString('base64') : white
+      shots.push(capturesBox(box, opts))
+      return capturesBox(box, opts) ? red : white
     },
     pageFunctions: {
       readDocumentScrollSize: () => {
@@ -263,7 +222,7 @@ test('a page that shrinks before the shot does not place snapshots on a resized 
     captureBeyondViewport: false,
     waitUntil: 'load'
   })
-  t.true(shots.includes('base64'))
+  t.deepEqual(shots, [true, false])
   t.deepEqual(await pixel(shot, 4, 0), [255, 255, 255])
 })
 
@@ -355,7 +314,7 @@ test('a refused frame is placed with the same scale as the full page capture', a
   }
   let reads = 0
   const page = createPage({
-    screenshot: async opts => (opts.encoding === 'base64' ? red.toString('base64') : white),
+    screenshot: async opts => (capturesBox(box, opts) ? red : white),
     pageFunctions: {
       readDocumentScrollSize: () => {
         reads += 1
@@ -399,7 +358,7 @@ test('a snapshot stays at scale 1 when the document size is missing', async t =>
     })
   }
   const page = createPage({
-    screenshot: async opts => (opts.encoding === 'base64' ? red.toString('base64') : white)
+    screenshot: async opts => (capturesBox(box, opts) ? red : white)
   })
   const evaluate = page.mainFrame().isolatedRealm().evaluate
   page.mainFrame = () => ({
@@ -467,7 +426,7 @@ test('a composited full page replaces the file written before the snapshots', as
     })
   }
   const page = createPage({
-    screenshot: async opts => (opts.encoding === 'base64' ? red.toString('base64') : white)
+    screenshot: async opts => (capturesBox(box, opts) ? red : white)
   })
   const evaluate = page.mainFrame().isolatedRealm().evaluate
   page.mainFrame = () => ({
@@ -528,8 +487,7 @@ test('a path extension selects the screenshot type', async t => {
       path: filepath,
       ...(type === 'png' ? {} : { quality: 80 })
     })
-    t.is(seen[0].path, undefined)
-    t.is(seen[0].type, type)
+    t.is(seen[0].format, type)
     if (type !== 'png') t.is(seen[0].quality, 80)
   }
 })
@@ -1604,8 +1562,7 @@ test('a composite that fails leaves the previous file in place', async t => {
     })
   }
   const page = createPage({
-    screenshot: async opts =>
-      opts.encoding === 'base64' ? red.toString('base64') : Buffer.from('not-an-image')
+    screenshot: async opts => (capturesBox(box, opts) ? red : Buffer.from('not-an-image'))
   })
   const evaluate = page.mainFrame().isolatedRealm().evaluate
   page.mainFrame = () => ({

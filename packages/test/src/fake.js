@@ -96,11 +96,27 @@ const createPage = ({
 
   const frame = { isolatedRealm: () => ({ evaluate }) }
 
+  const shoot = screenshot || (async () => (await images()).notWhite)
+  const sent = []
+  const client = {
+    on: () => {},
+    off: () => {},
+    send: async (method, params) => {
+      sent.push({ method, params })
+      if (method !== 'Page.captureScreenshot') return {}
+      return { data: Buffer.from(await shoot(params)).toString('base64') }
+    }
+  }
+
   let currentUrl = 'https://example.com'
 
   return {
     evaluated,
     listeners,
+    sent,
+    _client: () => client,
+    createCDPSession: async () => ({ send: client.send, detach: async () => {} }),
+    setViewport: async () => {},
     on: (event, fn) => listeners.set(event, fn),
     off: (event, fn) => listeners.get(event) === fn && listeners.delete(event),
     isClosed: () => false,
@@ -114,7 +130,7 @@ const createPage = ({
     evaluate,
     waitForNetworkIdle: async () => {},
     setContent: async () => {},
-    screenshot: screenshot || (async () => (await images()).notWhite),
+    screenshot: shoot,
     pdf,
     ...methods
   }
