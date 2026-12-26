@@ -16,6 +16,22 @@ test('font family names drop builder hashes, aliases and quotes', t => {
   ])
 })
 
+for (const [stack, names] of [
+  ['"Foo, Inter", serif', ['Foo, Inter', 'serif']],
+  ["'Foo, Inter', serif", ['Foo, Inter', 'serif']],
+  ['"Foo\\", Inter", serif', ['Foo\\", Inter', 'serif']],
+  ["'Foo\\', Inter', serif", ["Foo\\', Inter", 'serif']],
+  ['"Foo\\\\, Inter", serif', ['Foo\\\\, Inter', 'serif']],
+  ["'Foo\\\\, Inter', serif", ['Foo\\\\, Inter', 'serif']],
+  ['Inter, "Foo, serif', ['Inter', 'Foo, serif']],
+  ["Inter, 'Foo, serif", ['Inter', 'Foo, serif']],
+  ['Inter,, serif', ['Inter', 'serif']]
+]) {
+  test(`the stack ${stack} has ${names.length} names`, t => {
+    t.deepEqual(deriveTypography.splitStack(stack), names)
+  })
+}
+
 test('a system stack reports system-ui', t => {
   const { scale } = deriveTypography(
     raw({
@@ -931,6 +947,13 @@ for (const [name, stacks, fonts, expected] of [
     18
   ],
   ['the system font and a loaded one', ['system-ui, Inter', 'Inter, serif'], { Inter: true }, 14],
+  [
+    'a font with a comma in its name and a loaded one',
+    ['"Foo, Inter", sans-serif', 'Inter, sans-serif'],
+    { Inter: true },
+    14
+  ],
+  ['a generic font and a loaded one of its name', ['"serif"', 'serif'], { serif: true }, 14],
   [
     'a generic font and a loaded one',
     ['ui-sans-serif, sans-serif, Inter', 'Inter, sans-serif'],

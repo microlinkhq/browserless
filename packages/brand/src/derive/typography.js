@@ -53,6 +53,7 @@ const unhash = family => {
 const cleanFamily = name => unhash(unquote(name).replace(BUILDER_PREFIX, ''))
 
 const MAX_STACK_NAMES = 16
+const STACK_NAME = /(?:"(?:\\.?|[^"\\])*"?|'(?:\\.?|[^'\\])*'?|[^,"'])+/gs
 
 const squash = family => family.toLowerCase().replace(/[\s_-]/g, '')
 
@@ -69,7 +70,14 @@ const isSameFace = (a, b, declared) => {
   )
 }
 
-const namesOf = stack => stack.split(',', MAX_STACK_NAMES).map(name => name.trim())
+const namesOf = stack => {
+  const names = []
+  for (const [name] of stack.matchAll(STACK_NAME)) {
+    names.push(name.trim())
+    if (names.length === MAX_STACK_NAMES) break
+  }
+  return names
+}
 
 const toFamilies = names =>
   names
@@ -110,8 +118,11 @@ const isSystemStack = (stack, fontSet) => {
   return !loadedMatch(stack, fontSet) && endsInSystemFont(stack)
 }
 
-const paintedFace = (stack, fontSet) =>
-  isSystemStack(stack, fontSet) ? 'system-ui' : loadedMatch(stack, fontSet)?.face ?? stack
+const paintedFace = (stack, fontSet) => {
+  if (isSystemStack(stack, fontSet)) return 'system-ui'
+  const match = loadedMatch(stack, fontSet)
+  return match ? `loaded:${match.face}` : stack
+}
 
 const headingStacks = ({ headings, headline }) =>
   [headline, ...Object.values(headings ?? {})].filter(Boolean).map(({ family }) => family)
