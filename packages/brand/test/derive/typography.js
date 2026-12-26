@@ -1023,3 +1023,29 @@ test('a paragraph font the scale does not use is not listed when the tally left 
   })
   t.false(fonts.some(({ family }) => family === 'Aside'))
 })
+
+for (const [stack, role] of [
+  ['serif, Inter', 'serif'],
+  ['Inter, Serif', 'serif'],
+  ['Inter, serif, "Apple Color Emoji"', 'serif'],
+  ['Inter, sans-serif, serif', 'sans'],
+  ['Inter, system-ui, serif', 'sans'],
+  ['Inter, monospace', 'mono'],
+  ['Inter, ui-monospace, serif', 'mono'],
+  ['Inter, sans-serif, monospace', 'sans'],
+  ['Inter', 'sans']
+]) {
+  test(`the body font of the stack ${stack} is ${role}`, t => {
+    const { fonts } = deriveTypography(
+      raw({
+        textStyles: [[style({ family: stack }), 900]],
+        families: [[stack, 900]],
+        fonts: [fontNamed('Inter', true)]
+      })
+    )
+    t.deepEqual(
+      fonts.map(font => font.role),
+      [role]
+    )
+  })
+}

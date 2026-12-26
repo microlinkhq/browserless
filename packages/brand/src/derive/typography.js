@@ -75,8 +75,10 @@ const splitStack = stack =>
     .filter(name => name && !FALLBACK_ALIAS.test(name))
     .map(cleanFamily)
 
+const isPaintedGeneric = family => GENERIC_FAMILIES_CHROME_PAINTS.has(family.toLowerCase())
+
 const beforeGeneric = families => {
-  const end = families.findIndex(family => GENERIC_FAMILIES_CHROME_PAINTS.has(family.toLowerCase()))
+  const end = families.findIndex(isPaintedGeneric)
   return end === -1 ? families : families.slice(0, end)
 }
 
@@ -204,14 +206,11 @@ const toScale = ({ textStyles, paragraphStyles, headings, headline, code }, font
 
 const fontRole = (stack, isCode, isBodyFamily) => {
   const families = stack.split(',', MAX_STACK_NAMES).map(unquote)
-  if (
-    (isCode && !isBodyFamily) ||
-    families.includes('monospace') ||
-    families.includes('ui-monospace')
-  ) {
+  const generic = families.find(isPaintedGeneric)?.toLowerCase()
+  if ((isCode && !isBodyFamily) || generic === 'monospace' || families.includes('ui-monospace')) {
     return 'mono'
   }
-  if (families.at(-1) === 'serif') return 'serif'
+  if (generic === 'serif') return 'serif'
   return isBodyFamily ? 'sans' : 'display'
 }
 
