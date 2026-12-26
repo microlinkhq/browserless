@@ -180,3 +180,10 @@ test('paragraph colors of revealed text are added to the page ones', t => {
     ['#64748D', 60]
   ])
 })
+
+test('the paragraphs of a revealed section add to those of the page', t => {
+  const page = { paragraphStyles: [[BODY, 100]] }
+  const revealed = { paragraphStyles: [[BODY, 50]] }
+
+  t.deepEqual(mergeRevealed(page, revealed).paragraphStyles, [[BODY, 150]])
+})

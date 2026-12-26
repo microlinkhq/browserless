@@ -967,6 +967,75 @@ test('a block is a paragraph from 40 characters', async t => {
   t.deepEqual(raw.paragraphTexts, [['#64748D', 40]])
 })
 
+test('paragraph styles leave out links, menus and short blocks', async t => {
+  const raw = await rawOf(
+    t,
+    `<nav style="font-size:13px">${PARAGRAPH}</nav>
+    <p style="font-size:18px">${'a'.repeat(
+      40
+    )}<a href="#" style="font-size:14px">${PARAGRAPH}</a></p>
+    <div style="font-size:15px">${'a'.repeat(39)}</div>`
+  )
+  t.deepEqual(
+    raw.paragraphStyles.map(([{ size }, characters]) => [size, characters]),
+    [[18, 40]]
+  )
+})
+
+const paintedStack = async (t, stack) => {
+  const { page, brand } = await openPage(t)
+  const face =
+    '@font-face{font-family:Loaded;size-adjust:200%;src:local("Arial"),local("Liberation Sans")}'
+  const { typography } = await brand(page)(
+    await servePage(
+      t,
+      `<!doctype html><style>${face}p{font-size:18px}</style>
+      <p style="font-family:${stack}">${LOREM.repeat(3)}</p>
+      <p><span id="painted" style="font-family:${stack}">illlliWWW</span>
+      <span id="loaded" style="font-family:Loaded">illlliWWW</span></p>`
+    )
+  )
+  const [painted, loaded] = await page.evaluate(() =>
+    ['painted', 'loaded'].map(id => document.getElementById(id).offsetWidth)
+  )
+  return { painted, loaded, font: typography.scale.body.font }
+}
+
+for (const [stack, expected] of [
+  ['ui-sans-serif, Loaded', 'Loaded'],
+  ['-apple-system, Loaded', 'Loaded'],
+  ['ui-serif, Loaded', 'Loaded'],
+  ['system-ui, Loaded', 'system-ui'],
+  ['serif, Loaded', 'serif'],
+  ['sans-serif, Loaded', 'sans-serif'],
+  ['monospace, Loaded', 'monospace'],
+  ["'system-ui', Loaded", 'system-ui']
+]) {
+  test(`${stack} is reported as the font Chrome paints`, async t => {
+    const { painted, loaded, font } = await paintedStack(t, stack)
+    t.is(painted === loaded, expected === 'Loaded')
+    t.is(font, expected)
+  })
+}
+
+test('BlinkMacSystemFont is reported as the font Chrome paints on this platform', async t => {
+  const { painted, loaded, font } = await paintedStack(t, 'BlinkMacSystemFont, Loaded')
+  t.is(font, painted === loaded ? 'Loaded' : 'system-ui')
+})
+
+test('text styles leave out headings and code', async t => {
+  const raw = await rawOf(
+    t,
+    `<h2 style="font-size:30px">${PARAGRAPH}</h2>
+    <pre style="font-size:13px">${PARAGRAPH}</pre>
+    <div style="font-size:18px">${PARAGRAPH}</div>`
+  )
+  t.deepEqual(
+    raw.textStyles.map(([{ size }]) => size),
+    [18]
+  )
+})
+
 test('a paragraph split into inline-block words is measured whole', async t => {
   const words = LOREM.split(' ').map(word => `<span style="display:inline-block">${word}</span>`)
   const raw = await rawOf(t, `<p style="color:#64748D">${words.join(' ')}</p>`)
@@ -985,6 +1054,17 @@ test('text of a display: contents element counts in its paragraph', async t => {
   t.deepEqual(
     raw.paragraphTexts.map(([hex]) => hex),
     ['#111111', '#64748D']
+  )
+})
+
+test('text of a display: contents element counts in the style of its paragraph', async t => {
+  const raw = await rawOf(
+    t,
+    `<div style="font-size:18px"><span style="display:contents">${PARAGRAPH}</span></div>`
+  )
+  t.deepEqual(
+    raw.paragraphStyles.map(([{ size }]) => size),
+    [18]
   )
 })
 

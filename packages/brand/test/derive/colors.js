@@ -864,3 +864,77 @@ test('palette usage is a share of all the paint, whatever it sums to', t => {
     { hex: '#000000', usage: 0.5 }
   ])
 })
+
+for (const [grey, reads] of [
+  ['#777777', true],
+  ['#949494', true],
+  ['#959595', false]
+]) {
+  test(`a ${grey} paragraph on white ${reads ? 'is' : 'is not'} the text color`, t => {
+    const { text } = deriveColors(
+      raw({
+        paint: [['#FFFFFF', 1]],
+        paragraphTexts: [[grey, 778]],
+        texts: [
+          [grey, 778],
+          ['#4B4B4B', 53]
+        ]
+      })
+    )
+    t.is(text, reads ? grey : '#4B4B4B')
+  })
+}
+
+test('a mid grey that reads against the background can be the muted text', t => {
+  const { textMuted } = deriveColors(
+    raw({
+      paint: [['#FFFFFF', 1]],
+      texts: [
+        ['#222222', 500],
+        ['#838383', 400]
+      ]
+    })
+  )
+  t.is(textMuted, '#838383')
+})
+
+test('a translucent paragraph color is judged as it is seen', t => {
+  const { text } = deriveColors(
+    raw({
+      paint: [['#FFFFFF', 1]],
+      paragraphTexts: [
+        ['#00000040', 900],
+        ['#64748D', 100]
+      ]
+    })
+  )
+  t.is(text, '#64748D')
+})
+
+test('a grey that does not read against the background is not the muted text', t => {
+  const { textMuted } = deriveColors(
+    raw({
+      paint: [['#FFFFFF', 1]],
+      texts: [
+        ['#222222', 500],
+        ['#BBBBBB', 400],
+        ['#838383', 300]
+      ]
+    })
+  )
+  t.is(textMuted, '#838383')
+})
+
+test('on a mid grey, text with more contrast than the main one is not muted', t => {
+  const { text, textMuted } = deriveColors(
+    raw({
+      paint: [['#949494', 1]],
+      texts: [
+        ['#FFFFFF', 500],
+        ['#000000', 400]
+      ]
+    })
+  )
+  t.is(text, '#FFFFFF')
+  t.is(textMuted, null)
+})

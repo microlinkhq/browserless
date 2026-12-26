@@ -46,6 +46,11 @@ const luminance = hex => {
 
 const isLight = hex => luminance(hex) > LIGHT_LUMINANCE
 
+const contrastRatio = (a, b) => {
+  const [darker, lighter] = [luminance(a), luminance(b)].sort((x, y) => x - y)
+  return (lighter + 0.05) / (darker + 0.05)
+}
+
 const isGrey = hex => chroma(hex) < GREY_CHROMA
 
 const saturation = hex => {
@@ -83,6 +88,7 @@ module.exports = {
   channelDistance,
   chroma,
   composite,
+  contrastRatio,
   hue,
   hueDistance,
   isGrey,

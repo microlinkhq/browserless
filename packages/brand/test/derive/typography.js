@@ -16,6 +16,22 @@ test('font family names drop builder hashes, aliases and quotes', t => {
   ])
 })
 
+for (const [stack, names] of [
+  ['"Foo, Inter", serif', ['Foo, Inter', 'serif']],
+  ["'Foo, Inter', serif", ['Foo, Inter', 'serif']],
+  ['"Foo\\", Inter", serif', ['Foo\\", Inter', 'serif']],
+  ["'Foo\\', Inter', serif", ["Foo\\', Inter", 'serif']],
+  ['"Foo\\\\, Inter", serif', ['Foo\\\\, Inter', 'serif']],
+  ["'Foo\\\\, Inter', serif", ['Foo\\\\, Inter', 'serif']],
+  ['Inter, "Foo, serif', ['Inter', 'Foo, serif']],
+  ["Inter, 'Foo, serif", ['Inter', 'Foo, serif']],
+  ['Inter,, serif', ['Inter', 'serif']]
+]) {
+  test(`the stack ${stack} has ${names.length} names`, t => {
+    t.deepEqual(deriveTypography.splitStack(stack), names)
+  })
+}
+
 test('a system stack reports system-ui', t => {
   const { scale } = deriveTypography(
     raw({
@@ -799,4 +815,396 @@ test('a tallied spelling of a face wins over an untallied heading spelling', t =
     })
   )
   t.is(scale.h1.font, 'Brand Sans')
+})
+
+const paragraphsBody = (paragraphStyles, dominant = style({ size: 14 })) => {
+  const { body } = deriveTypography(
+    raw({ textStyles: [[dominant, 4000, 4000]], paragraphStyles })
+  ).scale
+  return body
+}
+
+test('the paragraphs set the body, not a longer list of links', t => {
+  t.is(paragraphsBody([[style({ size: 18 }), 500]]).size, 18)
+})
+
+for (const [trait, mostUsed, other] of [
+  ['lineHeight', 24, 28],
+  ['weight', 400, 700],
+  ['letterSpacing', 0, 0.5]
+]) {
+  test(`paragraphs of one font and size add up across every ${trait}`, t => {
+    const body = paragraphsBody([
+      [style({ size: 20 }), 300],
+      [style({ size: 16, [trait]: mostUsed }), 250],
+      [style({ size: 16, [trait]: other }), 200]
+    ])
+
+    t.is(body.size, 16)
+    t.is(body[trait], mostUsed)
+  })
+}
+
+test('paragraphs of one size in two fonts do not add up', t => {
+  const body = paragraphsBody([
+    [style({ size: 18, family: 'Brand' }), 400],
+    [style({ size: 12, family: 'Brand' }), 250],
+    [style({ size: 12, family: 'Mono' }), 250]
+  ])
+
+  t.is(body.size, 18)
+})
+
+for (const [size, expected] of [
+  [24, 24],
+  [25, 14]
+]) {
+  test(`paragraphs of ${size}px ${size === expected ? 'can' : 'cannot'} be the body`, t => {
+    t.is(paragraphsBody([[style({ size }), 500]]).size, expected)
+  })
+}
+
+for (const [characters, expected] of [
+  [200, 18],
+  [199, 14]
+]) {
+  test(`${characters} characters of paragraphs ${
+    expected === 18 ? 'are' : 'are not'
+  } enough to set the body`, t => {
+    t.is(paragraphsBody([[style({ size: 18 }), characters]]).size, expected)
+  })
+}
+
+const proseUnderLinks = overrides => {
+  const linked = style({ family: 'Menu, sans-serif' })
+  const prose = style({ family: 'Prose, sans-serif', size: 18 })
+  return raw({
+    textStyles: [
+      [linked, 20000, 20000],
+      [prose, 300, 0]
+    ],
+    paragraphStyles: [[prose, 300]],
+    families: [
+      [linked.family, 20000],
+      [prose.family, 300]
+    ],
+    ...overrides
+  })
+}
+
+test('the body font is listed however little of the text it covers', t => {
+  const { fonts, scale } = deriveTypography(proseUnderLinks())
+  t.is(scale.body.font, 'Prose')
+  t.deepEqual(
+    fonts.map(({ family }) => family),
+    ['Menu', 'Prose']
+  )
+})
+
+test('a body font known only from its paragraphs is not a display font', t => {
+  const { textStyles } = proseUnderLinks()
+  const { fonts } = deriveTypography(proseUnderLinks({ textStyles: textStyles.slice(0, 1) }))
+  t.is(fonts.find(({ family }) => family === 'Prose')?.role, 'sans')
+})
+
+test('a paragraph family past the length cap is cut', t => {
+  const body = paragraphsBody([[style({ family: 'A'.repeat(MAX_FAMILY_LENGTH + 1) }), 500]])
+  t.is(body.font.length, MAX_FAMILY_LENGTH)
+})
+
+test('a page with no body leaves out a font that covers too little text', t => {
+  const { fonts, scale } = deriveTypography(
+    raw({
+      families: [
+        ['Inter, sans-serif', 9900],
+        ['Rare, sans-serif', 100]
+      ],
+      headings: { H2: style({ size: 48 }) }
+    })
+  )
+  t.is(scale.body, null)
+  t.deepEqual(
+    fonts.map(({ family }) => family),
+    ['Inter']
+  )
+})
+
+const fontNamed = (family, loaded) => ({
+  family,
+  weight: '400',
+  style: 'normal',
+  unicodeRange: '',
+  loaded
+})
+
+for (const [name, stacks, fonts, expected] of [
+  ['one loaded font', ['Inter, sans-serif', '"Inter", serif'], { Inter: true }, 18],
+  ['the system font', ['system-ui, Inter', '-apple-system, sans-serif'], { Inter: true }, 18],
+  [
+    'the system font as Chrome spells it',
+    ['-apple-system, "system-ui"', 'system-ui, sans-serif'],
+    { Inter: true },
+    18
+  ],
+  ['the system font and a loaded one', ['system-ui, Inter', 'Inter, serif'], { Inter: true }, 14],
+  [
+    'a font with a comma in its name and a loaded one',
+    ['"Foo, Inter", sans-serif', 'Inter, sans-serif'],
+    { Inter: true },
+    14
+  ],
+  ['a generic font and a loaded one of its name', ['"serif"', 'serif'], { serif: true }, 14],
+  [
+    'a generic font and a loaded one',
+    ['ui-sans-serif, sans-serif, Inter', 'Inter, sans-serif'],
+    { Inter: true },
+    14
+  ],
+  [
+    'two fonts that did not load',
+    ['Inter, sans-serif', 'Geist, sans-serif'],
+    { Inter: false, Geist: false },
+    14
+  ]
+]) {
+  test(`paragraphs of two stacks painting ${name} ${
+    expected === 18 ? 'add up' : 'do not add up'
+  }`, t => {
+    const { body } = deriveTypography(
+      raw({
+        textStyles: [[style({ size: 14 }), 4000, 4000]],
+        paragraphStyles: stacks.map(family => [style({ size: 18, family }), 150]),
+        fonts: Object.entries(fonts).map(([family, loaded]) => fontNamed(family, loaded))
+      })
+    ).scale
+    t.is(body.size, expected)
+  })
+}
+
+for (const [stack, loaded, expected] of [
+  ['ui-sans-serif, Inter', true, 'Inter'],
+  ['-apple-system, Inter', true, 'Inter'],
+  ['ui-sans-serif, system-ui, Inter', true, 'system-ui'],
+  ['BlinkMacSystemFont, Inter', true, 'Inter'],
+  ['-apple-system, BlinkMacSystemFont, Inter', true, 'Inter'],
+  ['-apple-system, BlinkMacSystemFont, Inter', false, 'system-ui'],
+  ['-apple-system, System-UI, Inter', true, 'system-ui'],
+  ['Segoe UI, Inter', true, 'system-ui'],
+  ['ui-sans-serif, Inter', false, 'system-ui'],
+  ['ui-sans-serif, sans-serif', true, 'system-ui'],
+  ['ui-sans-serif, sans-serif, Inter', true, 'system-ui'],
+  ['-apple-system, ui-sans-serif, Inter', true, 'Inter'],
+  ['ui-serif, Inter', true, 'Inter'],
+  ...['serif', 'sans-serif', 'monospace', 'cursive', 'fantasy', 'math'].map(generic => [
+    `${generic}, Inter`,
+    true,
+    generic
+  ]),
+  ['Missing, system-ui, Inter', true, 'Missing'],
+  ['Missing, BlinkMacSystemFont, Inter', true, 'Inter'],
+  ['Inter, sans-serif', true, 'Inter'],
+  ['"serif", Inter', true, 'Inter'],
+  ['"system-ui", Inter', true, 'system-ui'],
+  ['Missing, "system-ui", Inter', true, 'Missing'],
+  ['ui-sans-serif, serif', true, 'serif'],
+  ['-apple-system, monospace', true, 'monospace'],
+  ['-apple-system, ui-sans-serif, Georgia, serif', true, 'Georgia'],
+  ['ui-sans-serif', true, 'system-ui'],
+  ['-apple-system, "system-ui", Inter', true, 'system-ui'],
+  ['__Inter_Fallback_a1b2c3', true, null]
+]) {
+  test(`${stack} with Inter ${loaded ? 'loaded' : 'not loaded'} paints ${expected}`, t => {
+    const { scale } = deriveTypography(
+      raw({
+        textStyles: [[style({ family: stack }), 900]],
+        fonts: [fontNamed('Inter', loaded)]
+      })
+    )
+    t.is(scale.body.font, expected)
+  })
+}
+
+for (const [trait, mostUsed, other] of [
+  ['lineHeight', 24, 28],
+  ['weight', 400, 700],
+  ['letterSpacing', 0, 0.5]
+]) {
+  test(`paragraphs take the ${trait} most used by the font they paint`, t => {
+    const { body } = deriveTypography(
+      raw({
+        paragraphStyles: [
+          [style({ family: 'Inter, sans-serif', [trait]: other }), 300],
+          [style({ family: 'Inter, serif', [trait]: mostUsed }), 250],
+          [style({ family: 'Inter, system-ui', [trait]: mostUsed }), 200]
+        ],
+        fonts: [fontNamed('Inter', true)]
+      })
+    ).scale
+    t.is(body[trait], mostUsed)
+  })
+}
+
+test('the body font is listed when the font tally was capped before it', t => {
+  const { families, ...rest } = proseUnderLinks()
+  const { fonts } = deriveTypography({ ...rest, families: families.slice(0, 1) })
+  t.deepEqual(
+    fonts.map(({ family, role }) => [family, role]),
+    [
+      ['Menu', 'sans'],
+      ['Prose', 'sans']
+    ]
+  )
+})
+
+test('a paragraph font the scale does not use is not listed when the tally left it out', t => {
+  const { paragraphStyles, ...rest } = proseUnderLinks()
+  const { fonts } = deriveTypography({
+    ...rest,
+    paragraphStyles: [...paragraphStyles, [style({ family: 'Aside, serif', size: 15 }), 60]]
+  })
+  t.false(fonts.some(({ family }) => family === 'Aside'))
+})
+
+for (const [stack, role] of [
+  ['serif, Inter', 'serif'],
+  ['Inter, Serif', 'serif'],
+  ['Inter, serif, "Apple Color Emoji"', 'serif'],
+  ['Inter, sans-serif, serif', 'sans'],
+  ['Inter, system-ui, serif', 'sans'],
+  ['Inter, monospace', 'mono'],
+  ['Inter, ui-monospace, serif', 'mono'],
+  ['Inter, sans-serif, monospace', 'sans'],
+  ['Inter, sans-serif, ui-monospace', 'sans'],
+  ['Inter, "serif", sans-serif', 'sans'],
+  ['Inter', 'sans']
+]) {
+  test(`the body font of the stack ${stack} is ${role}`, t => {
+    const { fonts } = deriveTypography(
+      raw({
+        textStyles: [[style({ family: stack }), 900]],
+        families: [[stack, 900]],
+        fonts: [fontNamed('Inter', true)]
+      })
+    )
+    t.deepEqual(
+      fonts.map(font => font.role),
+      [role]
+    )
+  })
+}
+
+test('a loaded face named after a generic is that face when the stack quotes it', t => {
+  const { scale } = deriveTypography(
+    raw({
+      textStyles: [[style({ family: '"serif", sans-serif' }), 900]],
+      fonts: [fontNamed('serif', true)]
+    })
+  )
+  t.is(scale.body.font, 'serif')
+})
+
+for (const [stack, loaded, expected] of [
+  ['serif', true, 'serif'],
+  ['serif, Georgia', false, 'serif'],
+  ['"serif", Georgia', false, 'Georgia'],
+  ['"serif"', false, null]
+]) {
+  test(`${stack} paints ${expected} when a face named serif is ${
+    loaded ? 'loaded' : 'declared'
+  }`, t => {
+    const { scale } = deriveTypography(
+      raw({
+        paragraphStyles: [[style({ family: stack }), 300]],
+        fonts: [fontNamed('serif', loaded)]
+      })
+    )
+    t.is(scale.body.font, expected)
+  })
+}
+
+test('a stack that paints the system font does not spell a loaded one', t => {
+  const { scale } = deriveTypography(
+    raw({
+      textStyles: [[style({ family: 'Inter, sans-serif' }), 900]],
+      families: [
+        ['Segoe UI, inter', 2000],
+        ['Inter, sans-serif', 900]
+      ],
+      fonts: [fontNamed('Inter', true)]
+    })
+  )
+  t.is(scale.body.font, 'Inter')
+})
+
+const serifFile = {
+  family: 'serif',
+  url: 'https://example.com/serif.woff2',
+  format: 'woff2',
+  weight: '400',
+  style: 'normal'
+}
+
+for (const [name, stacks, loaded, files, source] of [
+  ['the generic serif', ['serif'], false, 0, 'system'],
+  ['the generic serif beside a loaded face of its name', ['serif'], true, 0, 'system'],
+  ['a loaded face named serif', ['"serif"'], true, 1, 'self-hosted'],
+  [
+    'the generic serif more than a loaded face of its name',
+    ['serif', '"serif"'],
+    true,
+    1,
+    'self-hosted'
+  ],
+  [
+    'the generic serif less than a loaded face of its name',
+    ['"serif"', 'serif'],
+    true,
+    1,
+    'self-hosted'
+  ]
+]) {
+  test(`a page painting ${name} lists ${files} of its files`, t => {
+    const { fonts } = deriveTypography(
+      raw({
+        textStyles: stacks.map(family => [style({ family }), 300]),
+        families: stacks.map((family, index) => [family, 900 - index]),
+        fonts: [fontNamed('serif', loaded)]
+      }),
+      { fontFaces: [serifFile] }
+    )
+    t.deepEqual(
+      fonts.map(font => [font.family, font.files.length, font.source]),
+      [['serif', files, source]]
+    )
+  })
+}
+
+for (const stack of ['system-ui', '-apple-system', 'Segoe UI']) {
+  test(`${stack} takes no files from a declared face named system-ui`, t => {
+    const { fonts } = deriveTypography(
+      raw({
+        textStyles: [[style({ family: stack }), 300]],
+        families: [[stack, 300]]
+      }),
+      { fontFaces: [{ ...serifFile, family: 'system-ui' }] }
+    )
+    t.deepEqual(
+      fonts.map(({ family, files }) => [family, files]),
+      [['system-ui', []]]
+    )
+  })
+}
+
+test('a font known only from the stylesheets lists its files', t => {
+  const { fonts } = deriveTypography(
+    raw({
+      textStyles: [[style({ family: 'Brand, serif' }), 300]],
+      families: [['Brand, serif', 300]]
+    }),
+    { fontFaces: [{ ...serifFile, family: 'Brand' }] }
+  )
+  t.deepEqual(
+    fonts.map(({ family, files }) => [family, files.length]),
+    [['Brand', 1]]
+  )
 })

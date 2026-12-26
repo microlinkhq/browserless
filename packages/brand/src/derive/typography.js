@@ -4,6 +4,7 @@ const { MAX_FAMILY_LENGTH, MAX_FONT_FACES, MAX_STYLESHEET_FACES } = require('../
 
 const MIN_STYLE_CHARACTERS = 200
 const MIN_BODY_SIZE = 12
+const MAX_PARAGRAPH_SIZE = 24
 const MIN_FAMILY_SHARE = 0.02
 const DISPLAY_MIN_CHARACTERS = 20
 const WEIGHT_KEYWORDS = { normal: 400, bold: 700 }
@@ -15,6 +16,21 @@ const SYSTEM_FAMILIES = new Set([
   'system-ui',
   'ui-sans-serif',
   'segoe ui'
+])
+const SYSTEM_FAMILIES_CHROME_SKIPS = new Set([
+  '-apple-system',
+  'blinkmacsystemfont',
+  'ui-sans-serif'
+])
+const GENERIC_FAMILIES_CHROME_PAINTS = new Set([
+  'serif',
+  'sans-serif',
+  'monospace',
+  'cursive',
+  'fantasy',
+  'math',
+  'system-ui',
+  '"system-ui"'
 ])
 const BUILDER_HASH_MIN_LENGTH = 5
 const HEX_DIGITS = /^[0-9a-f]+$/i
@@ -40,6 +56,7 @@ const unhash = family => {
 const cleanFamily = name => unhash(unquote(name).replace(BUILDER_PREFIX, ''))
 
 const MAX_STACK_NAMES = 16
+const STACK_NAME = /(?:"(?:\\.?|[^"\\])*"?|'(?:\\.?|[^'\\])*'?|[^,"'])+/gs
 
 const squash = family => family.toLowerCase().replace(/[\s_-]/g, '')
 
@@ -56,23 +73,56 @@ const isSameFace = (a, b, declared) => {
   )
 }
 
-const splitStack = stack =>
-  stack
-    .split(',', MAX_STACK_NAMES)
+const namesOf = stack => {
+  const names = []
+  for (const [name] of stack.matchAll(STACK_NAME)) {
+    names.push(name.trim())
+    if (names.length === MAX_STACK_NAMES) break
+  }
+  return names
+}
+
+const toFamilies = names =>
+  names
     .map(unquote)
     .filter(name => name && !FALLBACK_ALIAS.test(name))
     .map(cleanFamily)
 
-const isSystemStack = families => SYSTEM_FAMILIES.has((families[0] || '').toLowerCase())
+const splitStack = stack => toFamilies(namesOf(stack))
 
-const loadedMatch = (families, { loaded, declared }) => {
-  const face = families.find(family => loaded.has(family.toLowerCase()))
+const isPaintedGeneric = name => GENERIC_FAMILIES_CHROME_PAINTS.has(name.toLowerCase())
+
+const beforeGeneric = names => {
+  const end = names.findIndex(isPaintedGeneric)
+  return end === -1 ? names : names.slice(0, end)
+}
+
+const loadedMatch = (stack, { loaded, declared }) => {
+  const names = namesOf(stack)
+  const face = toFamilies(beforeGeneric(names)).find(family => loaded.has(family.toLowerCase()))
   return (
     face && {
       face: face.toLowerCase(),
-      spelling: families.find(family => isSameFace(family, face, declared))
+      spelling: toFamilies(names).find(family => isSameFace(family, face, declared))
     }
   )
+}
+
+const endsInSystemFont = stack => {
+  const generic = namesOf(stack).find(isPaintedGeneric)
+  return !generic || ['sans-serif', 'system-ui'].includes(unquote(generic).toLowerCase())
+}
+
+const isSystemStack = (stack, fontSet) => {
+  const first = (splitStack(stack)[0] || '').toLowerCase()
+  if (!SYSTEM_FAMILIES_CHROME_SKIPS.has(first)) return SYSTEM_FAMILIES.has(first)
+  return !loadedMatch(stack, fontSet) && endsInSystemFont(stack)
+}
+
+const paintedFace = (stack, fontSet) => {
+  if (isSystemStack(stack, fontSet)) return 'system-ui'
+  const match = loadedMatch(stack, fontSet)
+  return match ? `loaded:${match.face}` : stack
 }
 
 const headingStacks = ({ headings, headline }) =>
@@ -81,21 +131,29 @@ const headingStacks = ({ headings, headline }) =>
 const spellingsByFace = (stacks, fontSet) => {
   const spellings = new Map()
   for (const stack of stacks) {
-    const families = splitStack(stack)
-    const match = !isSystemStack(families) && loadedMatch(families, fontSet)
+    const match = !isSystemStack(stack, fontSet) && loadedMatch(stack, fontSet)
     if (match && !spellings.has(match.face)) spellings.set(match.face, match.spelling)
   }
   return spellings
 }
 
-const renderedFamily = (stack, fontSet) => {
-  const { declared, spellings } = fontSet
-  const families = splitStack(stack)
-  if (isSystemStack(families)) return 'system-ui'
-  const match = loadedMatch(families, fontSet)
-  if (match) return spellings.get(match.face) ?? match.spelling
-  return families.find(family => !declared.has(family.toLowerCase())) ?? null
+const unloadedName = (stack, { declared }) => {
+  const isAvailable = family =>
+    !declared.has(family.toLowerCase()) && !SYSTEM_FAMILIES_CHROME_SKIPS.has(family.toLowerCase())
+  return namesOf(stack).find(name => isPaintedGeneric(name) || toFamilies([name]).some(isAvailable))
 }
+
+const renderedFamily = (stack, fontSet) => {
+  if (isSystemStack(stack, fontSet)) return 'system-ui'
+  const match = loadedMatch(stack, fontSet)
+  if (match) return fontSet.spellings.get(match.face) ?? match.spelling
+  const name = unloadedName(stack, fontSet)
+  return name ? toFamilies([name])[0] : null
+}
+
+const paintsNamedFont = (stack, fontSet) =>
+  !isSystemStack(stack, fontSet) &&
+  (Boolean(loadedMatch(stack, fontSet)) || !isPaintedGeneric(unloadedName(stack, fontSet)))
 
 const toScaleEntry = (style, fontSet) =>
   style && {
@@ -111,7 +169,35 @@ const mostUsed = (textStyles, predicate) =>
     ([style, characters]) => characters >= MIN_STYLE_CHARACTERS && predicate(style)
   )?.[0] ?? null
 
-const pickBody = textStyles => {
+const addUp = (paragraphs, keyOf) => {
+  const sums = new Map()
+  for (const paragraph of paragraphs) {
+    const key = keyOf(paragraph)
+    const sum = sums.get(key) ?? { ...paragraph, characters: 0 }
+    sum.characters += paragraph.characters
+    sums.set(key, sum)
+  }
+  return [...sums.values()].sort((a, b) => b.characters - a.characters)
+}
+
+const paragraphStyle = (paragraphStyles, fontSet) => {
+  const paragraphs = paragraphStyles
+    .filter(([{ size }]) => size <= MAX_PARAGRAPH_SIZE)
+    .map(([style, characters]) => ({
+      style,
+      characters,
+      face: `${style.size} ${paintedFace(style.family, fontSet)}`
+    }))
+  const styles = addUp(paragraphs, ({ face, style: { weight, lineHeight, letterSpacing } }) =>
+    [weight, lineHeight, letterSpacing, face].join(' ')
+  )
+  const [top] = addUp(styles, ({ face }) => face)
+  return top && top.characters >= MIN_STYLE_CHARACTERS ? top.style : null
+}
+
+const pickBody = ({ textStyles, paragraphStyles }, fontSet) => {
+  const paragraph = paragraphStyle(paragraphStyles, fontSet)
+  if (paragraph) return paragraph
   const dominant = textStyles[0]?.[0] ?? null
   if (!dominant || dominant.size >= MIN_BODY_SIZE) return dominant
   const prose = textStyles
@@ -120,8 +206,8 @@ const pickBody = textStyles => {
   return mostUsed(prose, () => true) ?? dominant
 }
 
-const toScale = ({ textStyles, headings, headline, code }, fontSet) => {
-  const body = pickBody(textStyles)
+const toScale = ({ textStyles, paragraphStyles, headings, headline, code }, fontSet) => {
+  const body = pickBody({ textStyles, paragraphStyles }, fontSet)
   const { H2: h2, H3: h3, H4: h4 } = headings
   const h1 = headings.H1 ?? (body && headline?.size > body.size ? headline : null)
   const leadCeiling = (h3 ?? h2 ?? h1)?.size ?? Infinity
@@ -148,15 +234,13 @@ const toScale = ({ textStyles, headings, headline, code }, fontSet) => {
 }
 
 const fontRole = (stack, isCode, isBodyFamily) => {
-  const families = stack.split(',', MAX_STACK_NAMES).map(unquote)
-  if (
-    (isCode && !isBodyFamily) ||
-    families.includes('monospace') ||
-    families.includes('ui-monospace')
-  ) {
+  const generic = namesOf(stack)
+    .map(name => name.toLowerCase())
+    .find(name => isPaintedGeneric(name) || name === 'ui-monospace')
+  if ((isCode && !isBodyFamily) || generic === 'monospace' || generic === 'ui-monospace') {
     return 'mono'
   }
-  if (families.at(-1) === 'serif') return 'serif'
+  if (generic === 'serif') return 'serif'
   return isBodyFamily ? 'sans' : 'display'
 }
 
@@ -199,17 +283,17 @@ const pickFiles = faces => {
 
 const familyUsage = (raw, fontSet) => {
   const usage = new Map()
-  for (const [stack, characters] of raw.families) {
+  const record = (stack, characters) => {
     const family = renderedFamily(stack, fontSet)
-    if (!family) continue
-    const entry = usage.get(family) ?? { stack, characters: 0 }
+    if (!family) return
+    const entry = usage.get(family) ?? { stack, characters: 0, isNamed: false }
     entry.characters += characters
+    entry.isNamed ||= paintsNamedFont(stack, fontSet)
     usage.set(family, entry)
   }
-  for (const stack of headingStacks(raw)) {
-    const family = renderedFamily(stack, fontSet)
-    if (family && !usage.has(family)) usage.set(family, { stack, characters: 0 })
-  }
+  for (const [stack, characters] of raw.families) record(stack, characters)
+  for (const stack of headingStacks(raw)) record(stack, 0)
+  for (const [{ family }] of raw.paragraphStyles) record(family, 0)
   return usage
 }
 
@@ -229,7 +313,9 @@ const toFonts = (raw, scale, fontSet, fontFaces) => {
   const stylesheetFaces = facesByFamily(fontFaces)
   const total = [...usage.values()].reduce((sum, { characters }) => sum + characters, 0)
   const bodyFamilies = new Set(
-    raw.textStyles.map(([style]) => renderedFamily(style.family, fontSet))
+    [...raw.textStyles, ...raw.paragraphStyles].map(([style]) =>
+      renderedFamily(style.family, fontSet)
+    )
   )
   const usedWeights = family =>
     Object.values(scale)
@@ -241,15 +327,17 @@ const toFonts = (raw, scale, fontSet, fontFaces) => {
       ([family, { characters }]) =>
         characters / total >= MIN_FAMILY_SHARE ||
         family === scale.h1?.font ||
+        family === scale.body?.font ||
         family === scale.code?.font ||
         (characters === 0 && usedWeights(family).length > 0)
     )
     .sort((a, b) => b[1].characters - a[1].characters)
-    .map(([family, { stack }]) => {
+    .map(([family, { stack, isNamed }]) => {
       const isFamily = name => isSameFace(name, family, fontSet.declared)
-      const faces = raw.fonts.filter(face => face.loaded && isFamily(cleanFamily(face.family)))
+      const isOwnFace = name => isNamed && isFamily(name)
+      const faces = raw.fonts.filter(face => face.loaded && isOwnFace(cleanFamily(face.family)))
       const files = pickFiles(
-        [...stylesheetFaces].filter(([name]) => isFamily(name)).flatMap(([, grouped]) => grouped)
+        [...stylesheetFaces].filter(([name]) => isOwnFace(name)).flatMap(([, grouped]) => grouped)
       )
       return {
         family,
@@ -280,6 +368,7 @@ const withCappedFamilies = raw => ({
   ...raw,
   families: mergeCapped(raw.families.map(([family, weight]) => [capFamily(family), weight])),
   textStyles: raw.textStyles.map(([style, ...weights]) => [capStyle(style), ...weights]),
+  paragraphStyles: raw.paragraphStyles.map(([style, characters]) => [capStyle(style), characters]),
   headline: capStyle(raw.headline),
   headings: Object.fromEntries(
     Object.entries(raw.headings).map(([tag, style]) => [tag, capStyle(style)])

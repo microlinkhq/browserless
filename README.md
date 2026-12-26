@@ -976,8 +976,8 @@ The page loads like a screenshot does, with its stylesheets and fonts. Every val
 
 - `colors.primary` is the saturated color with the most evidence of use (call-to-action fills, links, painted area, a declared `--brand` / `--primary` variable), and the browser's default link blue never counts. A page with no saturated brand color gets its logo's color when `logoColors` is given, then a repeated control fill that stands out from the background (black on notion.so), otherwise null.
 - `colors.background`, `surface`, `inverse` and the `palette` come from sampling what is painted across the page, translucent layers composited, and are checked against screenshots of it: what the DOM declares but the screen never shows does not count.
-- `colors.text` is the text paint covering the most characters, never the computed color of `<body>`.
-- `typography.scale.body` is the style covering the most characters, not the first `<p>`.
+- `colors.text` is the color of the paragraphs, when it reads against the background, never the computed color of `<body>`. A page with no paragraphs takes a declared text variable it paints, then the text paint covering the most characters.
+- `typography.scale.body` is the font and size covering the most characters of the paragraphs, so a long menu or a list of links does not win. A page with little prose takes the style covering the most characters.
 - `layout.breakpoints` and `layout.motion` are read from the stylesheet text through the DevTools protocol, so cross-origin stylesheets count.
 - Hover and focus states are forced with `CSS.forcePseudoState`, without moving a mouse.
 
