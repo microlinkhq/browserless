@@ -1,5 +1,7 @@
 'use strict'
 
+const { EventEmitter } = require('node:events')
+
 const { default: test } = require('ava')
 const sharp = require('sharp')
 
@@ -188,6 +190,26 @@ test('a moving canvas is unfinished even when it has a real size', async t => {
     }
   )
   t.false(result.settled)
+})
+
+test('a canvas capture lost to a navigation does not hold settle', async t => {
+  const client = new EventEmitter()
+  const result = await settleOver(
+    { ...READY, canvasClip: CANVAS_CLIP },
+    {
+      page: {
+        _client: () => client,
+        createCDPSession: async () => ({
+          send: () => {
+            client.emit('Page.frameNavigated', { frame: { id: 'main' } })
+            return new Promise(() => {})
+          },
+          detach: async () => {}
+        })
+      }
+    }
+  )
+  t.true(result.settled)
 })
 
 test('stopping settle detaches a canvas session it already opened', async t => {

@@ -1,6 +1,7 @@
 'use strict'
 
 const { getPage, runServer } = require('@browserless/test')
+const { createPage } = require('@browserless/test/fake')
 const { default: test } = require('ava')
 const sharp = require('sharp')
 
@@ -29,8 +30,11 @@ const largestChannelDifference = (a, b) => {
 const PARITY_CASES = [
   [1, {}],
   [2, { type: 'jpeg', quality: 70 }],
+  [1, { type: 'jpeg', quality: 0 }],
+  [1, { type: 'jpeg', quality: 100 }],
   [1, { fullPage: true }],
   [2, { fullPage: true, captureBeyondViewport: false }],
+  [1, { fullPage: true, captureBeyondViewport: null }],
   [1, { clip: { x: 10.4, y: 20.6, width: 300.3, height: 200.2 } }],
   [
     1,
@@ -70,9 +74,13 @@ test('a capture refuses the options page.screenshot refuses, with the same messa
     { type: 'jpeg', quality: 101 },
     { type: 'jpeg', quality: -1 },
     { quality: 80 },
+    { quality: null },
     { type: 'png', quality: 80 },
     { clip: { x: 0, y: 0, width: 0, height: 10 } },
+    { clip: { x: 0, y: 0, width: 10, height: 0 } },
     { clip: { x: 0, y: 0, width: 10, height: -1 } },
+    { clip: { x: 5000, y: 0, width: 10, height: 10 }, captureBeyondViewport: false },
+    { clip: { x: 0, y: 5000, width: 10, height: 10 }, captureBeyondViewport: false },
     { clip: { x: 0, y: 0, width: 10, height: 10 }, fullPage: true }
   ]) {
     const expected = await t.throwsAsync(page.screenshot(opts))
@@ -81,20 +89,51 @@ test('a capture refuses the options page.screenshot refuses, with the same messa
   }
 })
 
-test('a transparent capture leaves the next capture on the background it had before', async t => {
-  const page = await getPage(t)
-  await page.setContent('<html style="background:transparent"><body></body></html>')
-  const firstPixel = async opts => [
-    ...(await decode(await takeScreenshot(page, opts))).data.subarray(0, 4)
-  ]
+for (const type of ['png', 'webp']) {
+  test(`a transparent ${type} leaves the next capture on the background it had before`, async t => {
+    const page = await getPage(t)
+    await page.setContent('<html style="background:transparent"><body></body></html>')
+    const firstPixel = async opts => [
+      ...(await decode(await takeScreenshot(page, { type, ...opts }))).data.subarray(0, 4)
+    ]
 
-  const before = await firstPixel()
-  const transparent = await firstPixel({ omitBackground: true })
-  const after = await firstPixel()
+    const before = await firstPixel()
+    const transparent = await firstPixel({ omitBackground: true })
+    const after = await firstPixel()
 
-  t.is(before[3], 255)
-  t.is(transparent[3], 0)
-  t.deepEqual(after, before)
+    t.is(before[3], 255)
+    t.is(transparent[3], 0)
+    t.deepEqual(after, before)
+  })
+}
+
+test('a capture is returned even when the viewport and the background cannot be restored', async t => {
+  let resizes = 0
+  const page = createPage({
+    screenshot: async () => Buffer.from('shot'),
+    pageFunctions: { readDocumentScrollSize: () => ({ width: 800, height: 2000 }) },
+    setViewport: async () => {
+      resizes += 1
+      if (resizes > 1) throw new Error('the viewport cannot be restored')
+    }
+  })
+  const client = page._client()
+  const { send } = client
+  client.send = async (method, params) => {
+    if (method === 'Emulation.setDefaultBackgroundColorOverride' && !params.color) {
+      throw new Error('the background cannot be restored')
+    }
+    return send(method, params)
+  }
+
+  const image = await takeScreenshot(page, {
+    fullPage: true,
+    captureBeyondViewport: false,
+    omitBackground: true
+  })
+
+  t.is(image.toString(), 'shot')
+  t.is(resizes, 2)
 })
 
 test('overlapping captures of a page each keep their own background and size', async t => {

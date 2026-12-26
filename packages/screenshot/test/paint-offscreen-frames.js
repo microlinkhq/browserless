@@ -1,11 +1,14 @@
 'use strict'
 
+const { EventEmitter } = require('node:events')
+
 const { createGoto } = require('@browserless/test/fake')
 const { default: test } = require('ava')
 
 const sharp = require('sharp')
 
 const paintOffscreenFrames = require('../src/paint-offscreen-frames')
+const timeSpan = require('../src/time-span')
 const { placeSnapshots, scaleWithinRaster } = paintOffscreenFrames
 
 const contentBox = { x: 10, y: 800, width: 100, height: 80 }
@@ -190,6 +193,25 @@ test('a frame that crosses the page edge is stamped on the visible part', async 
     clips.map(clip => ({ ...clip, scale: 1 }))
   )
   t.deepEqual(scrolled, [0, 1, 2, 5, 6, 7, 8, 9])
+})
+
+test('a frame capture lost to a navigation does not spend the paint budget', async t => {
+  const { page } = createPage({ frames: [0] })
+  const client = new EventEmitter()
+  page._client = () => client
+  page.createCDPSession = async () => ({
+    send: () => {
+      client.emit('Page.frameNavigated', { frame: { id: 'main' } })
+      return new Promise(() => {})
+    },
+    detach: async () => {}
+  })
+  const elapsed = timeSpan()
+  t.deepEqual(
+    await paintOffscreenFrames(page, { goto: createGoto(), timeout: 5000, omitBackground: false }),
+    []
+  )
+  t.true(elapsed() < 1000)
 })
 
 test('a huge iframe is captured below the raster budget', async t => {
