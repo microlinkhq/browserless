@@ -2,6 +2,7 @@
 
 const { getBrowser, runServer } = require('@browserless/test')
 const { default: test } = require('ava')
+const net = require('node:net')
 
 const browserlessFunction = require('..')()
 
@@ -372,4 +373,142 @@ test('a viewport changed by its owner after the call is not applied', async t =>
     }`
   )
   t.deepEqual(value, [333, { width: 333, height: 444 }])
+})
+
+const DESKTOP_VIEWPORT = { width: 500, height: 700, deviceScaleFactor: 2 }
+
+const PAGE_HEIGHT = 3000
+
+const serveTallPage = async t => {
+  let documents = 0
+  const url = await runServer(t, ({ req, res }) => {
+    if (req.url === '/') documents++
+    res.setHeader('content-type', 'text/html')
+    res.end(
+      `${HTML}<style>body{margin:0;height:${PAGE_HEIGHT}px}h1{margin:0;width:50px;height:40px}</style><h1></h1>`
+    )
+  })
+  return { url, documentsServed: () => documents }
+}
+
+const READ_WINDOW = `({
+  width: innerWidth,
+  height: innerHeight,
+  scale: devicePixelRatio,
+  touch: navigator.maxTouchPoints > 0,
+  screen: [screen.width, screen.height]
+})`
+
+const withOpenedPage = async (t, viewport, run) => {
+  const context = await browserless.createContext()
+  t.teardown(() => context.destroyContext())
+  const { url, documentsServed } = await serveTallPage(t)
+  await context.withPage((page, goto) => async () => {
+    const { device } = await goto(page, { url, viewport })
+    const before = await page.evaluate(READ_WINDOW)
+    const documents = documentsServed()
+    await run({ url, page, device, before })
+    t.deepEqual(await page.evaluate(READ_WINDOW), before)
+    t.is(documentsServed(), documents)
+  })()
+}
+
+for (const [name, viewport] of [
+  ['desktop', DESKTOP_VIEWPORT],
+  ['mobile', MOBILE_VIEWPORT]
+]) {
+  test(`a function captures at the scale of a ${name} page, which stays as it was`, async t => {
+    await withOpenedPage(t, viewport, async ({ url, page, device, before }) => {
+      const { value } = await runWithPage(
+        url,
+        `async ({ page }) => {
+          const size = png => [Buffer.from(png).readUInt32BE(16), Buffer.from(png).readUInt32BE(20)]
+          return {
+            view: size(await page.screenshot()),
+            withinViewport: size(await page.screenshot({ captureBeyondViewport: false })),
+            fullPage: size(await page.screenshot({ fullPage: true })),
+            clip: size(await page.screenshot({ clip: { x: 0, y: 0, width: 100, height: 60 } })),
+            element: size(await (await page.$('h1')).screenshot()),
+            window: await page.evaluate('${READ_WINDOW.replace(/\n\s*/g, ' ')}')
+          }
+        }`,
+        { page, device }
+      )
+      const scaled = (...size) => size.map(length => length * viewport.deviceScaleFactor)
+      t.deepEqual(value, {
+        view: scaled(viewport.width, viewport.height),
+        withinViewport: scaled(viewport.width, viewport.height),
+        fullPage: scaled(viewport.width, PAGE_HEIGHT),
+        clip: scaled(100, 60),
+        element: scaled(50, 40),
+        window: before
+      })
+    })
+  })
+
+  test(`a ${name} page is as it was after a function changes its viewport`, async t => {
+    await withOpenedPage(t, viewport, async ({ url, page, device }) => {
+      const { value } = await runWithPage(
+        url,
+        `async ({ page }) => {
+          await page.setViewport({ ...page.viewport(), width: 333, height: 444, deviceScaleFactor: 1 })
+          const png = Buffer.from(await page.screenshot())
+          return [png.readUInt32BE(16), png.readUInt32BE(20)]
+        }`,
+        { page, device }
+      )
+      t.deepEqual(value, [333, 444])
+    })
+  })
+}
+
+test('a page is as it was after a function that captures it fails', async t => {
+  await withOpenedPage(t, DESKTOP_VIEWPORT, async ({ url, page, device }) => {
+    const { isFulfilled } = await runWithPage(
+      url,
+      `async ({ page }) => {
+        await page.screenshot({ fullPage: true })
+        throw new Error('failed after the capture')
+      }`,
+      { page, device }
+    )
+    t.false(isFulfilled)
+  })
+})
+
+const CLOSE_DELAY = 500
+
+const WEBSOCKET_CLOSE_FRAME = 0x88
+
+const relayThatClosesLate = async (t, endpoint) => {
+  const { hostname, port, pathname } = new URL(endpoint)
+  const relay = net.createServer(client => {
+    const browser = net.connect(Number(port), hostname)
+    client.on('error', () => {})
+    browser.on('error', () => {})
+    client.on('data', chunk => {
+      if (chunk[0] !== WEBSOCKET_CLOSE_FRAME) return browser.write(chunk)
+      client.end(Buffer.from([WEBSOCKET_CLOSE_FRAME, 0]))
+    })
+    browser.pipe(client)
+    client.once('close', () => setTimeout(() => browser.destroy(), CLOSE_DELAY))
+  })
+  await new Promise(resolve => relay.listen(0, '127.0.0.1', resolve))
+  t.teardown(() => relay.close())
+  return `ws://127.0.0.1:${relay.address().port}${pathname}`
+}
+
+test('a page is as it was when the connection of the function closes late', async t => {
+  await withOpenedPage(t, DESKTOP_VIEWPORT, async ({ url, page, device, before }) => {
+    const endpoint = await relayThatClosesLate(t, page.browser().wsEndpoint())
+    page.browser = () => ({ wsEndpoint: () => endpoint })
+    const { isFulfilled } = await runWithPage(
+      url,
+      'async ({ page }) => { await page.screenshot() }',
+      { page, device }
+    )
+    t.true(isFulfilled)
+    await new Promise(resolve => setTimeout(resolve, CLOSE_DELAY * 2))
+    t.deepEqual(await page.evaluate(READ_WINDOW), before)
+  })
 })
