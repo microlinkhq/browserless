@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [17.5.0](https://github.com/microlinkhq/browserless/compare/v17.4.1...v17.5.0) (2026-12-26)
+
+### Features
+
+* **screenshot:** take got options for the overlay background ([#1182](https://github.com/microlinkhq/browserless/issues/1182)) ([cfdfcec](https://github.com/microlinkhq/browserless/commit/cfdfcece975643f840816c9f74a1d9c53fb49445))
+
 ## [17.4.1](https://github.com/microlinkhq/browserless/compare/v17.4.0...v17.4.1) (2026-12-25)
 
 ### Bug Fixes
