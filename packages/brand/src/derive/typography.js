@@ -26,6 +26,7 @@ const GENERIC_FAMILIES_CHROME_PAINTS = new Set([
   'fantasy',
   'math',
   'system-ui',
+  '"system-ui"',
   'blinkmacsystemfont'
 ])
 const BUILDER_HASH_MIN_LENGTH = 5
@@ -68,41 +69,49 @@ const isSameFace = (a, b, declared) => {
   )
 }
 
-const splitStack = stack =>
-  stack
-    .split(',', MAX_STACK_NAMES)
+const namesOf = stack => stack.split(',', MAX_STACK_NAMES).map(name => name.trim())
+
+const toFamilies = names =>
+  names
     .map(unquote)
     .filter(name => name && !FALLBACK_ALIAS.test(name))
     .map(cleanFamily)
 
-const isPaintedGeneric = family => GENERIC_FAMILIES_CHROME_PAINTS.has(family.toLowerCase())
+const splitStack = stack => toFamilies(namesOf(stack))
 
-const beforeGeneric = families => {
-  const end = families.findIndex(isPaintedGeneric)
-  return end === -1 ? families : families.slice(0, end)
+const isPaintedGeneric = name => GENERIC_FAMILIES_CHROME_PAINTS.has(name.toLowerCase())
+
+const beforeGeneric = names => {
+  const end = names.findIndex(isPaintedGeneric)
+  return end === -1 ? names : names.slice(0, end)
 }
 
-const loadedMatch = (families, { loaded, declared }) => {
-  const face = beforeGeneric(families).find(family => loaded.has(family.toLowerCase()))
+const loadedMatch = (stack, { loaded, declared }) => {
+  const names = namesOf(stack)
+  const face = toFamilies(beforeGeneric(names)).find(family => loaded.has(family.toLowerCase()))
   return (
     face && {
       face: face.toLowerCase(),
-      spelling: families.find(family => isSameFace(family, face, declared))
+      spelling: toFamilies(names).find(family => isSameFace(family, face, declared))
     }
   )
 }
 
-const isSystemStack = (families, fontSet) => {
-  const first = (families[0] || '').toLowerCase()
-  if (SYSTEM_FAMILIES_CHROME_SKIPS.has(first)) return !loadedMatch(families, fontSet)
-  return SYSTEM_FAMILIES.has(first)
+const endsInSystemFont = stack => {
+  const generic = namesOf(stack).find(isPaintedGeneric)
+  if (!generic) return true
+  const family = unquote(generic).toLowerCase()
+  return family === 'sans-serif' || SYSTEM_FAMILIES.has(family)
 }
 
-const paintedFace = (stack, fontSet) => {
-  const families = splitStack(stack)
-  if (isSystemStack(families, fontSet)) return 'system-ui'
-  return loadedMatch(families, fontSet)?.face ?? stack
+const isSystemStack = (stack, fontSet) => {
+  const first = (splitStack(stack)[0] || '').toLowerCase()
+  if (!SYSTEM_FAMILIES_CHROME_SKIPS.has(first)) return SYSTEM_FAMILIES.has(first)
+  return !loadedMatch(stack, fontSet) && endsInSystemFont(stack)
 }
+
+const paintedFace = (stack, fontSet) =>
+  isSystemStack(stack, fontSet) ? 'system-ui' : loadedMatch(stack, fontSet)?.face ?? stack
 
 const headingStacks = ({ headings, headline }) =>
   [headline, ...Object.values(headings ?? {})].filter(Boolean).map(({ family }) => family)
@@ -110,8 +119,7 @@ const headingStacks = ({ headings, headline }) =>
 const spellingsByFace = (stacks, fontSet) => {
   const spellings = new Map()
   for (const stack of stacks) {
-    const families = splitStack(stack)
-    const match = !isSystemStack(families, fontSet) && loadedMatch(families, fontSet)
+    const match = !isSystemStack(stack, fontSet) && loadedMatch(stack, fontSet)
     if (match && !spellings.has(match.face)) spellings.set(match.face, match.spelling)
   }
   return spellings
@@ -119,11 +127,12 @@ const spellingsByFace = (stacks, fontSet) => {
 
 const renderedFamily = (stack, fontSet) => {
   const { declared, spellings } = fontSet
-  const families = splitStack(stack)
-  if (isSystemStack(families, fontSet)) return 'system-ui'
-  const match = loadedMatch(families, fontSet)
+  if (isSystemStack(stack, fontSet)) return 'system-ui'
+  const match = loadedMatch(stack, fontSet)
   if (match) return spellings.get(match.face) ?? match.spelling
-  return families.find(family => !declared.has(family.toLowerCase())) ?? null
+  const canPaint = family =>
+    !declared.has(family.toLowerCase()) && !SYSTEM_FAMILIES_CHROME_SKIPS.has(family.toLowerCase())
+  return splitStack(stack).find(canPaint) ?? null
 }
 
 const toScaleEntry = (style, fontSet) =>
@@ -205,9 +214,10 @@ const toScale = ({ textStyles, paragraphStyles, headings, headline, code }, font
 }
 
 const fontRole = (stack, isCode, isBodyFamily) => {
-  const families = stack.split(',', MAX_STACK_NAMES).map(unquote)
-  const generic = families.find(isPaintedGeneric)?.toLowerCase()
-  if ((isCode && !isBodyFamily) || generic === 'monospace' || families.includes('ui-monospace')) {
+  const generic = namesOf(stack)
+    .map(name => name.toLowerCase())
+    .find(name => isPaintedGeneric(name) || name === 'ui-monospace')
+  if ((isCode && !isBodyFamily) || generic === 'monospace' || generic === 'ui-monospace') {
     return 'mono'
   }
   if (generic === 'serif') return 'serif'

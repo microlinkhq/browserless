@@ -970,7 +970,14 @@ for (const [stack, loaded, expected] of [
   ]),
   ['Missing, system-ui, Inter', true, 'Missing'],
   ['Missing, BlinkMacSystemFont, Inter', true, 'Missing'],
-  ['Inter, sans-serif', true, 'Inter']
+  ['Inter, sans-serif', true, 'Inter'],
+  ['"serif", Inter', true, 'Inter'],
+  ['"system-ui", Inter', true, 'system-ui'],
+  ['Missing, "system-ui", Inter', true, 'Missing'],
+  ['ui-sans-serif, serif', true, 'serif'],
+  ['-apple-system, monospace', true, 'monospace'],
+  ['-apple-system, ui-sans-serif, Georgia, serif', true, 'Georgia'],
+  ['ui-sans-serif', true, 'system-ui']
 ]) {
   test(`${stack} with Inter ${loaded ? 'loaded' : 'not loaded'} paints ${expected}`, t => {
     const { scale } = deriveTypography(
@@ -1033,6 +1040,8 @@ for (const [stack, role] of [
   ['Inter, monospace', 'mono'],
   ['Inter, ui-monospace, serif', 'mono'],
   ['Inter, sans-serif, monospace', 'sans'],
+  ['Inter, sans-serif, ui-monospace', 'sans'],
+  ['Inter, "serif", sans-serif', 'sans'],
   ['Inter', 'sans']
 ]) {
   test(`the body font of the stack ${stack} is ${role}`, t => {
@@ -1049,3 +1058,13 @@ for (const [stack, role] of [
     )
   })
 }
+
+test('a loaded face named after a generic is that face when the stack quotes it', t => {
+  const { scale } = deriveTypography(
+    raw({
+      textStyles: [[style({ family: '"serif", sans-serif' }), 900]],
+      fonts: [fontNamed('serif', true)]
+    })
+  )
+  t.is(scale.body.font, 'serif')
+})

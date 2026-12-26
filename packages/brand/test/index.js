@@ -990,7 +990,9 @@ for (const [stack, font] of [
   ['BlinkMacSystemFont, Loaded', 'system-ui'],
   ['serif, Loaded', 'serif'],
   ['sans-serif, Loaded', 'sans-serif'],
-  ['monospace, Loaded', 'monospace']
+  ['monospace, Loaded', 'monospace'],
+  ["'serif', Loaded", 'Loaded'],
+  ["'system-ui', Loaded", 'system-ui']
 ]) {
   test(`${stack} is reported as the font Chrome paints`, async t => {
     const { page, brand } = await openPage(t)
