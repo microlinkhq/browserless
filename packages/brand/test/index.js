@@ -982,6 +982,19 @@ test('paragraph styles leave out links, menus and short blocks', async t => {
   )
 })
 
+test('text styles leave out headings and code', async t => {
+  const raw = await rawOf(
+    t,
+    `<h2 style="font-size:30px">${PARAGRAPH}</h2>
+    <pre style="font-size:13px">${PARAGRAPH}</pre>
+    <div style="font-size:18px">${PARAGRAPH}</div>`
+  )
+  t.deepEqual(
+    raw.textStyles.map(([{ size }]) => size),
+    [18]
+  )
+})
+
 test('a paragraph split into inline-block words is measured whole', async t => {
   const words = LOREM.split(' ').map(word => `<span style="display:inline-block">${word}</span>`)
   const raw = await rawOf(t, `<p style="color:#64748D">${words.join(' ')}</p>`)

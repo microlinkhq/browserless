@@ -812,16 +812,22 @@ test('the paragraphs set the body, not a longer list of links', t => {
   t.is(paragraphsBody([[style({ size: 18 }), 500]]).size, 18)
 })
 
-test('paragraphs of one font and size add up across line heights', t => {
-  const body = paragraphsBody([
-    [style({ size: 20 }), 300],
-    [style({ size: 16, lineHeight: 24 }), 250],
-    [style({ size: 16, lineHeight: 28 }), 200]
-  ])
+for (const [trait, mostUsed, other] of [
+  ['lineHeight', 24, 28],
+  ['weight', 400, 700],
+  ['letterSpacing', 0, 0.5]
+]) {
+  test(`paragraphs of one font and size add up across every ${trait}`, t => {
+    const body = paragraphsBody([
+      [style({ size: 20 }), 300],
+      [style({ size: 16, [trait]: mostUsed }), 250],
+      [style({ size: 16, [trait]: other }), 200]
+    ])
 
-  t.is(body.size, 16)
-  t.is(body.lineHeight, 24)
-})
+    t.is(body.size, 16)
+    t.is(body[trait], mostUsed)
+  })
+}
 
 test('paragraphs of one size in two fonts do not add up', t => {
   const body = paragraphsBody([
@@ -888,4 +894,21 @@ test('a body font known only from its paragraphs is not a display font', t => {
 test('a paragraph family past the length cap is cut', t => {
   const body = paragraphsBody([[style({ family: 'A'.repeat(MAX_FAMILY_LENGTH + 1) }), 500]])
   t.is(body.font.length, MAX_FAMILY_LENGTH)
+})
+
+test('a page with no body leaves out a font that covers too little text', t => {
+  const { fonts, scale } = deriveTypography(
+    raw({
+      families: [
+        ['Inter, sans-serif', 9900],
+        ['Rare, sans-serif', 100]
+      ],
+      headings: { H2: style({ size: 48 }) }
+    })
+  )
+  t.is(scale.body, null)
+  t.deepEqual(
+    fonts.map(({ family }) => family),
+    ['Inter']
+  )
 })

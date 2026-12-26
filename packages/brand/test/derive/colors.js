@@ -897,3 +897,30 @@ test('a mid grey that reads against the background can be the muted text', t => 
   )
   t.is(textMuted, '#838383')
 })
+
+test('a translucent paragraph color is judged as it is seen', t => {
+  const { text } = deriveColors(
+    raw({
+      paint: [['#FFFFFF', 1]],
+      paragraphTexts: [
+        ['#00000040', 900],
+        ['#64748D', 100]
+      ]
+    })
+  )
+  t.is(text, '#64748D')
+})
+
+test('a grey that does not read against the background is not the muted text', t => {
+  const { textMuted } = deriveColors(
+    raw({
+      paint: [['#FFFFFF', 1]],
+      texts: [
+        ['#222222', 500],
+        ['#BBBBBB', 400],
+        ['#838383', 300]
+      ]
+    })
+  )
+  t.is(textMuted, '#838383')
+})
