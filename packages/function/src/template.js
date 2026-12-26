@@ -338,9 +338,10 @@ const RESOLVE_PAGE = `
  * a desktop one, which leaves the reload, if any, before the clear.
  *
  * Chrome captures at the scale the capturing session emulates, or at 1 when it
- * emulates none. So the first screenshot takes the metrics over, `screen`
- * included. They are cleared before disconnecting, and the `release` span
- * tells the host to emulate its page again.
+ * emulates none. So the first screenshot takes over the metrics Puppeteer
+ * recorded, `screen` included. They are cleared before disconnecting, with
+ * nothing sent after that, and the `release` span tells the host to emulate its
+ * page again.
  */
 const KEEP_EMULATION = `
       const { CdpPage } = require('@cloudflare/puppeteer/internal/cdp/Page.js')
@@ -355,34 +356,32 @@ const KEEP_EMULATION = `
       let releaseMetrics
       const recordViewport = page => {
         const client = page._client()
-        const clearMetrics = () => client.send('Emulation.clearDeviceMetricsOverride').catch(() => {})
+        let metricsToTake
+        const release = () => {
+          const cleared = client.send('Emulation.clearDeviceMetricsOverride').catch(() => {})
+          client.send = () => new Promise(() => {})
+          return cleared
+        }
+        const metricsReplaced = () => { metricsToTake = undefined }
         const takeMetricsOver = () => {
-          if (releaseMetrics) return
-          const { width, height, deviceScaleFactor = 1, isMobile = false, isLandscape = false } = _viewport
-          const [type, angle] = isLandscape ? ['landscapePrimary', 90] : ['portraitPrimary', 0]
+          if (!metricsToTake) return
           return page
             .mainFrame()
             .isolatedRealm()
             .evaluate(() => ({ screenWidth: window.screen.width, screenHeight: window.screen.height }))
             .catch(() => ({}))
             .then(screen => {
-              releaseMetrics = clearMetrics
-              return client.send('Emulation.setDeviceMetricsOverride', {
-                width,
-                height,
-                deviceScaleFactor,
-                mobile: isMobile,
-                screenOrientation: { angle, type },
-                ...screen
-              })
+              releaseMetrics = release
+              return client.send('Emulation.setDeviceMetricsOverride', { ...metricsToTake, ...screen })
             })
+            .then(metricsReplaced)
         }
         const changeViewport = async viewport => {
-          releaseMetrics = clearMetrics
+          releaseMetrics = release
           const current = page.viewport()
           const isClearing = !viewport && current
           if (isClearing) await setViewport.call(page, { ...current, isMobile: false, hasTouch: false })
-          return setViewport.call(page, viewport)
+          return setViewport.call(page, viewport).then(metricsReplaced)
         }
         let lastChange = Promise.resolve()
         const inOrder = change => {
@@ -397,7 +396,9 @@ const KEEP_EMULATION = `
         const { screenshot } = page
         page.screenshot = options =>
           inOrder(takeMetricsOver).then(() => screenshot.call(page, options))
-        client.send = async () => {}
+        client.send = async (method, params) => {
+          if (method === 'Emulation.setDeviceMetricsOverride') metricsToTake = params
+        }
         page.reload = async () => {}
         return setViewport.call(page, _viewport).finally(() => {
           delete client.send

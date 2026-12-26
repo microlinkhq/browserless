@@ -61,7 +61,7 @@ const readDevice = async page => {
   return userAgent && viewport ? { userAgent, viewport } : undefined
 }
 
-const hasReleasedMetrics = ({ profiling }) => profiling?.phases?.release !== undefined
+const hasReleasedMetrics = ({ profiling }) => profiling?.phases.release !== undefined
 
 /**
  * Chrome skips an override equal to the one the session already has, although
@@ -201,7 +201,10 @@ module.exports = ({ tmpdir } = {}) => {
     }
 
     const runOnPage = async (page, runOpts) => {
-      const result = await runFunction(runOpts)
+      const result = await runFunction(runOpts).catch(error => {
+        emulateAgain(page)
+        throw error
+      })
       if (hasReleasedMetrics(result)) emulateAgain(page)
       return result
     }

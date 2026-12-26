@@ -396,8 +396,11 @@ const READ_WINDOW = `({
   height: innerHeight,
   scale: devicePixelRatio,
   touch: navigator.maxTouchPoints > 0,
-  screen: [screen.width, screen.height]
+  screen: [screen.width, screen.height],
+  orientation: [screen.orientation.type, screen.orientation.angle]
 })`
+
+const READ_SIZE = 'png => [Buffer.from(png).readUInt32BE(16), Buffer.from(png).readUInt32BE(20)]'
 
 const withOpenedPage = async (t, viewport, run) => {
   const context = await browserless.createContext()
@@ -415,14 +418,15 @@ const withOpenedPage = async (t, viewport, run) => {
 
 for (const [name, viewport] of [
   ['desktop', DESKTOP_VIEWPORT],
-  ['mobile', MOBILE_VIEWPORT]
+  ['mobile', MOBILE_VIEWPORT],
+  ['landscape', { ...MOBILE_VIEWPORT, width: 844, height: 390, isLandscape: true }]
 ]) {
   test(`a function captures at the scale of a ${name} page, which stays as it was`, async t => {
     await withOpenedPage(t, viewport, async ({ url, page, device, before }) => {
       const { value } = await runWithPage(
         url,
         `async ({ page }) => {
-          const size = png => [Buffer.from(png).readUInt32BE(16), Buffer.from(png).readUInt32BE(20)]
+          const size = ${READ_SIZE}
           return {
             view: size(await page.screenshot()),
             withinViewport: size(await page.screenshot({ captureBeyondViewport: false })),
@@ -452,8 +456,7 @@ for (const [name, viewport] of [
         url,
         `async ({ page }) => {
           await page.setViewport({ ...page.viewport(), width: 333, height: 444, deviceScaleFactor: 1 })
-          const png = Buffer.from(await page.screenshot())
-          return [png.readUInt32BE(16), png.readUInt32BE(20)]
+          return (${READ_SIZE})(await page.screenshot())
         }`,
         { page, device }
       )
@@ -474,6 +477,132 @@ test('a page is as it was after a function that captures it fails', async t => {
     )
     t.false(isFulfilled)
   })
+})
+
+for (const [name, code] of [
+  [
+    'a viewport change that fails',
+    "await page.setViewport({ width: 'wide', height: 1 }).catch(() => {})"
+  ],
+  [
+    'its screen cannot be read',
+    "page.mainFrame().isolatedRealm().evaluate = async () => { throw new Error('no context') }"
+  ]
+]) {
+  test(`a function captures at the scale of the page after ${name}`, async t => {
+    await withOpenedPage(t, DESKTOP_VIEWPORT, async ({ url, page, device }) => {
+      const { value } = await runWithPage(
+        url,
+        `async ({ page }) => { ${code}; return (${READ_SIZE})(await page.screenshot()) }`,
+        { page, device }
+      )
+      t.deepEqual(value, [1000, 1400])
+    })
+  })
+}
+
+test('a function takes the metrics of the page over once', async t => {
+  await withOpenedPage(t, DESKTOP_VIEWPORT, async ({ url, page, device }) => {
+    const { value } = await runWithPage(
+      url,
+      `async ({ page }) => {
+        const client = page._client()
+        const { send } = client
+        let overrides = 0
+        client.send = (method, ...args) => {
+          if (method === 'Emulation.setDeviceMetricsOverride') overrides++
+          return send.call(client, method, ...args)
+        }
+        const captures = await Promise.all([page.screenshot(), page.screenshot()])
+        return { overrides, sizes: captures.map(${READ_SIZE}) }
+      }`,
+      { page, device }
+    )
+    t.deepEqual(value, {
+      overrides: 1,
+      sizes: [
+        [1000, 1400],
+        [1000, 1400]
+      ]
+    })
+  })
+})
+
+test('a capture waits for the viewport change before it', async t => {
+  await withOpenedPage(t, DESKTOP_VIEWPORT, async ({ url, page, device }) => {
+    const { value } = await runWithPage(
+      url,
+      `async ({ page }) => {
+        const [, png] = await Promise.all([
+          page.setViewport({ width: 333, height: 444 }),
+          page.screenshot()
+        ])
+        return (${READ_SIZE})(png)
+      }`,
+      { page, device }
+    )
+    t.deepEqual(value, [333, 444])
+  })
+})
+
+test('a function that captures nothing has no metrics to release', async t => {
+  await withOpenedPage(t, DESKTOP_VIEWPORT, async ({ url, page, device }) => {
+    const { isFulfilled, profiling } = await runWithPage(url, '({ page }) => page.title()', {
+      page,
+      device
+    })
+    t.true(isFulfilled)
+    t.false('release' in profiling.phases)
+  })
+})
+
+test('a function captures a page whose viewport has null fields', async t => {
+  const { url } = await serve(t)
+  const viewport = {
+    width: 500,
+    height: 700,
+    deviceScaleFactor: null,
+    isMobile: null,
+    isLandscape: null
+  }
+  const page = await openPage(t, url, viewport)
+  const { value } = await runWithPage(
+    url,
+    `async ({ page }) => (${READ_SIZE})(await page.screenshot())`,
+    { page }
+  )
+  t.deepEqual(value, [500, 700])
+})
+
+test('a function can close the page it captured', async t => {
+  const { url } = await serve(t)
+  const page = await openPage(t, url, DESKTOP_VIEWPORT)
+  const { isFulfilled } = await runWithPage(
+    url,
+    'async ({ page }) => { await page.screenshot(); await page.close() }',
+    { page }
+  )
+  t.true(isFulfilled)
+})
+
+const CAPTURE_AND_EXIT = 'async ({ page }) => { await page.screenshot(); process.exit(1) }'
+
+test('a page is as it was after the process of a function that captures it dies', async t => {
+  await withOpenedPage(t, DESKTOP_VIEWPORT, async ({ url, page, device }) => {
+    await t.throwsAsync(runWithPage(url, CAPTURE_AND_EXIT, { page, device }), {
+      message: /exited with/
+    })
+  })
+})
+
+test('a page that cannot tell its viewport keeps it when the process of a function dies', async t => {
+  const { url } = await serve(t)
+  const page = await openPage(t, url, DESKTOP_VIEWPORT)
+  page.viewport = undefined
+  await t.throwsAsync(runWithPage(url, 'async ({ page }) => process.exit(1)', { page }), {
+    message: /exited with/
+  })
+  t.is(await page.evaluate('innerWidth'), DESKTOP_VIEWPORT.width)
 })
 
 const CLOSE_DELAY = 500
@@ -498,17 +627,25 @@ const relayThatClosesLate = async (t, endpoint) => {
   return `ws://127.0.0.1:${relay.address().port}${pathname}`
 }
 
-test('a page is as it was when the connection of the function closes late', async t => {
-  await withOpenedPage(t, DESKTOP_VIEWPORT, async ({ url, page, device, before }) => {
-    const endpoint = await relayThatClosesLate(t, page.browser().wsEndpoint())
-    page.browser = () => ({ wsEndpoint: () => endpoint })
-    const { isFulfilled } = await runWithPage(
-      url,
-      'async ({ page }) => { await page.screenshot() }',
-      { page, device }
-    )
-    t.true(isFulfilled)
-    await new Promise(resolve => setTimeout(resolve, CLOSE_DELAY * 2))
-    t.deepEqual(await page.evaluate(READ_WINDOW), before)
+for (const [name, code] of [
+  ['captures it', 'await page.screenshot()'],
+  [
+    'leaves viewport changes pending',
+    `await page.screenshot()
+     for (let width = 300; width < 400; width++) page.setViewport({ width, height: 444 }).catch(() => {})`
+  ]
+]) {
+  test(`a page is as it was when a function that ${name} disconnects late`, async t => {
+    await withOpenedPage(t, DESKTOP_VIEWPORT, async ({ url, page, device, before }) => {
+      const endpoint = await relayThatClosesLate(t, page.browser().wsEndpoint())
+      page.browser = () => ({ wsEndpoint: () => endpoint })
+      const { isFulfilled } = await runWithPage(url, `async ({ page }) => { ${code} }`, {
+        page,
+        device
+      })
+      t.true(isFulfilled)
+      await new Promise(resolve => setTimeout(resolve, CLOSE_DELAY * 2))
+      t.deepEqual(await page.evaluate(READ_WINDOW), before)
+    })
   })
-})
+}
