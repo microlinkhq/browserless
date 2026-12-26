@@ -17,7 +17,11 @@ const SYSTEM_FAMILIES = new Set([
   'ui-sans-serif',
   'segoe ui'
 ])
-const SYSTEM_FAMILIES_CHROME_SKIPS = new Set(['-apple-system', 'ui-sans-serif'])
+const SYSTEM_FAMILIES_CHROME_SKIPS = new Set([
+  '-apple-system',
+  'blinkmacsystemfont',
+  'ui-sans-serif'
+])
 const GENERIC_FAMILIES_CHROME_PAINTS = new Set([
   'serif',
   'sans-serif',
@@ -26,8 +30,7 @@ const GENERIC_FAMILIES_CHROME_PAINTS = new Set([
   'fantasy',
   'math',
   'system-ui',
-  '"system-ui"',
-  'blinkmacsystemfont'
+  '"system-ui"'
 ])
 const BUILDER_HASH_MIN_LENGTH = 5
 const HEX_DIGITS = /^[0-9a-f]+$/i
@@ -107,9 +110,7 @@ const loadedMatch = (stack, { loaded, declared }) => {
 
 const endsInSystemFont = stack => {
   const generic = namesOf(stack).find(isPaintedGeneric)
-  if (!generic) return true
-  const family = unquote(generic).toLowerCase()
-  return family === 'sans-serif' || SYSTEM_FAMILIES.has(family)
+  return !generic || ['sans-serif', 'system-ui'].includes(unquote(generic).toLowerCase())
 }
 
 const isSystemStack = (stack, fontSet) => {

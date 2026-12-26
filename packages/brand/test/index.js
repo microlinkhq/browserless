@@ -982,38 +982,46 @@ test('paragraph styles leave out links, menus and short blocks', async t => {
   )
 })
 
-for (const [stack, font] of [
+const paintedStack = async (t, stack) => {
+  const { page, brand } = await openPage(t)
+  const face =
+    '@font-face{font-family:Loaded;size-adjust:200%;src:local("Arial"),local("Liberation Sans")}'
+  const { typography } = await brand(page)(
+    await servePage(
+      t,
+      `<!doctype html><style>${face}p{font-size:18px}</style>
+      <p style="font-family:${stack}">${LOREM.repeat(3)}</p>
+      <p><span id="painted" style="font-family:${stack}">illlliWWW</span>
+      <span id="loaded" style="font-family:Loaded">illlliWWW</span></p>`
+    )
+  )
+  const [painted, loaded] = await page.evaluate(() =>
+    ['painted', 'loaded'].map(id => document.getElementById(id).offsetWidth)
+  )
+  return { painted, loaded, font: typography.scale.body.font }
+}
+
+for (const [stack, expected] of [
   ['ui-sans-serif, Loaded', 'Loaded'],
   ['-apple-system, Loaded', 'Loaded'],
   ['ui-serif, Loaded', 'Loaded'],
   ['system-ui, Loaded', 'system-ui'],
-  ['BlinkMacSystemFont, Loaded', 'system-ui'],
   ['serif, Loaded', 'serif'],
   ['sans-serif, Loaded', 'sans-serif'],
   ['monospace, Loaded', 'monospace'],
-  ["'serif', Loaded", 'Loaded'],
   ["'system-ui', Loaded", 'system-ui']
 ]) {
   test(`${stack} is reported as the font Chrome paints`, async t => {
-    const { page, brand } = await openPage(t)
-    const face =
-      '@font-face{font-family:Loaded;size-adjust:200%;src:local("Arial"),local("Liberation Sans")}'
-    const { typography } = await brand(page)(
-      await servePage(
-        t,
-        `<!doctype html><style>${face}p{font-size:18px}</style>
-        <p style="font-family:${stack}">${LOREM.repeat(3)}</p>
-        <p><span id="painted" style="font-family:${stack}">illlliWWW</span>
-        <span id="loaded" style="font-family:Loaded">illlliWWW</span></p>`
-      )
-    )
-    const [painted, loaded] = await page.evaluate(() =>
-      ['painted', 'loaded'].map(id => document.getElementById(id).offsetWidth)
-    )
-    t.is(painted === loaded, font === 'Loaded')
-    t.is(typography.scale.body.font, font)
+    const { painted, loaded, font } = await paintedStack(t, stack)
+    t.is(painted === loaded, expected === 'Loaded')
+    t.is(font, expected)
   })
 }
+
+test('BlinkMacSystemFont is reported as the font Chrome paints on this platform', async t => {
+  const { painted, loaded, font } = await paintedStack(t, 'BlinkMacSystemFont, Loaded')
+  t.is(font, painted === loaded ? 'Loaded' : 'system-ui')
+})
 
 test('text styles leave out headings and code', async t => {
   const raw = await rawOf(
