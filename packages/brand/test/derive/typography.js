@@ -852,3 +852,40 @@ for (const [characters, expected] of [
     t.is(paragraphsBody([[style({ size: 18 }), characters]]).size, expected)
   })
 }
+
+const proseUnderLinks = overrides => {
+  const linked = style({ family: 'Menu, sans-serif' })
+  const prose = style({ family: 'Prose, sans-serif', size: 18 })
+  return raw({
+    textStyles: [
+      [linked, 20000, 20000],
+      [prose, 300, 0]
+    ],
+    paragraphStyles: [[prose, 300]],
+    families: [
+      [linked.family, 20000],
+      [prose.family, 300]
+    ],
+    ...overrides
+  })
+}
+
+test('the body font is listed however little of the text it covers', t => {
+  const { fonts, scale } = deriveTypography(proseUnderLinks())
+  t.is(scale.body.font, 'Prose')
+  t.deepEqual(
+    fonts.map(({ family }) => family),
+    ['Menu', 'Prose']
+  )
+})
+
+test('a body font known only from its paragraphs is not a display font', t => {
+  const { textStyles } = proseUnderLinks()
+  const { fonts } = deriveTypography(proseUnderLinks({ textStyles: textStyles.slice(0, 1) }))
+  t.is(fonts.find(({ family }) => family === 'Prose')?.role, 'sans')
+})
+
+test('a paragraph family past the length cap is cut', t => {
+  const body = paragraphsBody([[style({ family: 'A'.repeat(MAX_FAMILY_LENGTH + 1) }), 500]])
+  t.is(body.font.length, MAX_FAMILY_LENGTH)
+})

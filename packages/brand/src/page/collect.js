@@ -682,15 +682,17 @@ module.exports = (
 
   const styleKeyOf = (element, textual) => JSON.stringify(textStyle(element, textual))
 
-  const addBlockText = (element, textual, characters) => {
+  const addBlockText = (element, glyphs, styleKey, characters) => {
     const textParent = slotOfOwnText(element) ?? element
     const block = blockOf(textParent)
-    if (!blockTexts.has(block)) { blockTexts.set(block, { length: 0, colors: tally(), styles: tally() }) }
+    if (!blockTexts.has(block)) {
+      blockTexts.set(block, { length: 0, colors: tally(), styles: tally() })
+    }
     const text = blockTexts.get(block)
     text.length += characters
     if (!isBodyCopy(textParent)) return
-    add(text.colors, textPaint(textual), characters)
-    add(text.styles, styleKeyOf(element, textual), characters)
+    add(text.colors, glyphs, characters)
+    add(text.styles, styleKey, characters)
   }
 
   const paragraphsBy = trait => {
@@ -881,7 +883,7 @@ module.exports = (
     if (textReadAlready.has(element)) return
     const characters = paintedTextLength(element)
     if (!characters) return
-    addBlockText(element, textual, characters)
+    addBlockText(element, textPaint(textual), styleKeyOf(element, textual), characters)
     add(families, capFamily(textual.fontFamily), characters)
     textReadFirst.push(element)
   }
@@ -1122,11 +1124,11 @@ module.exports = (
     if (characters > 0 && !textReadAlready.has(element)) {
       const heading = /^H[1-6]$/.test(tag)
       const linked = closestAcrossRoots(element, node => node.matches('a')) !== null
+      const styleKey = styleKeyOf(element, textual)
       add(linked ? linkTexts : texts, glyphs, characters)
-      addBlockText(element, textual, characters)
+      addBlockText(element, glyphs, styleKey, characters)
       add(families, capFamily(textual.fontFamily), characters)
       if (!heading && !element.closest(CODE_SELECTOR)) {
-        const styleKey = styleKeyOf(element, textual)
         add(textStyles, styleKey, characters)
         if (linked) add(linkStyles, styleKey, characters)
       }

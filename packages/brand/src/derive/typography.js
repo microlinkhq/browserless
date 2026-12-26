@@ -245,7 +245,9 @@ const toFonts = (raw, scale, fontSet, fontFaces) => {
   const stylesheetFaces = facesByFamily(fontFaces)
   const total = [...usage.values()].reduce((sum, { characters }) => sum + characters, 0)
   const bodyFamilies = new Set(
-    raw.textStyles.map(([style]) => renderedFamily(style.family, fontSet))
+    [...raw.textStyles, ...raw.paragraphStyles].map(([style]) =>
+      renderedFamily(style.family, fontSet)
+    )
   )
   const usedWeights = family =>
     Object.values(scale)
@@ -257,6 +259,7 @@ const toFonts = (raw, scale, fontSet, fontFaces) => {
       ([family, { characters }]) =>
         characters / total >= MIN_FAMILY_SHARE ||
         family === scale.h1?.font ||
+        family === scale.body?.font ||
         family === scale.code?.font ||
         (characters === 0 && usedWeights(family).length > 0)
     )
@@ -296,10 +299,7 @@ const withCappedFamilies = raw => ({
   ...raw,
   families: mergeCapped(raw.families.map(([family, weight]) => [capFamily(family), weight])),
   textStyles: raw.textStyles.map(([style, ...weights]) => [capStyle(style), ...weights]),
-  paragraphStyles: (raw.paragraphStyles ?? []).map(([style, characters]) => [
-    capStyle(style),
-    characters
-  ]),
+  paragraphStyles: raw.paragraphStyles.map(([style, characters]) => [capStyle(style), characters]),
   headline: capStyle(raw.headline),
   headings: Object.fromEntries(
     Object.entries(raw.headings).map(([tag, style]) => [tag, capStyle(style)])
