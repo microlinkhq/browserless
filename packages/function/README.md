@@ -90,7 +90,7 @@ The sandboxed function receives these properties:
 | Property | Description |
 |----------|-------------|
 | `url` | Target URL passed to the function (no browser required) |
-| `page` | Puppeteer [Page](https://pptr.dev/api/puppeteer.page) object (if referenced in code), in the viewport it was opened with. Screenshots take its `deviceScaleFactor`. Its owner can resize it during the call, but not switch it between desktop and mobile |
+| `page` | Puppeteer [Page](https://pptr.dev/api/puppeteer.page) object (if referenced in code), in the viewport it was opened with. Screenshots take its `deviceScaleFactor`. The first one reads the viewport of the page, so do not change it from outside while the function runs |
 | `device` | Device descriptor with `userAgent` and `viewport` |
 | `...opts` | Any custom options passed at runtime |
 
