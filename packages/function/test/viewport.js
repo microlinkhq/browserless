@@ -574,16 +574,42 @@ test('a function captures a page whose viewport has null fields', async t => {
   t.deepEqual(value, [500, 700])
 })
 
-test('a function can close the page it captured', async t => {
-  const { url } = await serve(t)
-  const page = await openPage(t, url, DESKTOP_VIEWPORT)
-  const { isFulfilled } = await runWithPage(
-    url,
-    'async ({ page }) => { await page.screenshot(); await page.close() }',
-    { page }
-  )
-  t.true(isFulfilled)
-})
+for (const [name, code] of [
+  ['close the page', 'page.close()'],
+  ['disconnect the browser', 'page.browser().disconnect()']
+]) {
+  test(`a function can ${name} it captured`, async t => {
+    const { url } = await serve(t)
+    const page = await openPage(t, url, DESKTOP_VIEWPORT)
+    const { isFulfilled } = await runWithPage(
+      url,
+      `async ({ page }) => { await page.screenshot(); await ${code} }`,
+      { page }
+    )
+    t.true(isFulfilled)
+  })
+}
+
+for (const [name, block] of [
+  ['shows a dialog', 'alert(1)'],
+  ['is busy', 'const end = Date.now() + 10000; while (Date.now() < end);']
+]) {
+  test(`a function that captured a page returns while the page ${name}`, async t => {
+    const { url } = await serve(t)
+    const page = await openPage(t, url, DESKTOP_VIEWPORT)
+    const { value } = await browserlessFunction(
+      `async ({ page }) => {
+        await page.screenshot()
+        const blocked = new Promise(resolve => page.once('console', resolve))
+        page.evaluate(() => { console.log('blocked'); ${block} }).catch(() => {})
+        await blocked
+        return 'returned'
+      }`,
+      { getPage: async () => ({ page }), timeout: 8000 }
+    )(url)
+    t.is(value, 'returned')
+  })
+}
 
 const CAPTURE_AND_EXIT = 'async ({ page }) => { await page.screenshot(); process.exit(1) }'
 
@@ -609,14 +635,14 @@ const CLOSE_DELAY = 500
 
 const WEBSOCKET_CLOSE_FRAME = 0x88
 
-const relayThatClosesLate = async (t, endpoint) => {
+const relayThatClosesLate = async (t, endpoint, { latency }) => {
   const { hostname, port, pathname } = new URL(endpoint)
   const relay = net.createServer(client => {
     const browser = net.connect(Number(port), hostname)
     client.on('error', () => {})
     browser.on('error', () => {})
     client.on('data', chunk => {
-      if (chunk[0] !== WEBSOCKET_CLOSE_FRAME) return browser.write(chunk)
+      if (chunk[0] !== WEBSOCKET_CLOSE_FRAME) return setTimeout(() => browser.write(chunk), latency)
       client.end(Buffer.from([WEBSOCKET_CLOSE_FRAME, 0]))
     })
     browser.pipe(client)
@@ -627,8 +653,9 @@ const relayThatClosesLate = async (t, endpoint) => {
   return `ws://127.0.0.1:${relay.address().port}${pathname}`
 }
 
-for (const [name, code] of [
+for (const [name, code, latency = 0] of [
   ['captures it', 'await page.screenshot()'],
+  ['captures it over a slow connection', 'await page.screenshot()', 100],
   [
     'leaves viewport changes pending',
     `await page.screenshot()
@@ -637,7 +664,7 @@ for (const [name, code] of [
 ]) {
   test(`a page is as it was when a function that ${name} disconnects late`, async t => {
     await withOpenedPage(t, DESKTOP_VIEWPORT, async ({ url, page, device, before }) => {
-      const endpoint = await relayThatClosesLate(t, page.browser().wsEndpoint())
+      const endpoint = await relayThatClosesLate(t, page.browser().wsEndpoint(), { latency })
       page.browser = () => ({ wsEndpoint: () => endpoint })
       const { isFulfilled } = await runWithPage(url, `async ({ page }) => { ${code} }`, {
         page,

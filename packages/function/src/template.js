@@ -341,7 +341,9 @@ const RESOLVE_PAGE = `
  * emulates none. So the first screenshot takes over the metrics Puppeteer
  * recorded, `screen` included. They are cleared before disconnecting, with
  * nothing sent after that, and the `release` span tells the host to emulate its
- * page again.
+ * page again. The reply to the clear waits for the page, which can be busy or
+ * show a dialog. Chrome runs the commands of a connection in order, so the
+ * reply of the browser to a later one is enough.
  */
 const KEEP_EMULATION = `
       const { CdpPage } = require('@cloudflare/puppeteer/internal/cdp/Page.js')
@@ -356,11 +358,12 @@ const KEEP_EMULATION = `
       let releaseMetrics
       const recordViewport = page => {
         const client = page._client()
+        const connection = client.connection()
         let metricsToTake
         const release = () => {
-          const cleared = client.send('Emulation.clearDeviceMetricsOverride').catch(() => {})
+          client.send('Emulation.clearDeviceMetricsOverride').catch(() => {})
           client.send = () => new Promise(() => {})
-          return cleared
+          return connection.send('Browser.getVersion').catch(() => {})
         }
         const metricsReplaced = () => { metricsToTake = undefined }
         const takeMetricsOver = () => {
