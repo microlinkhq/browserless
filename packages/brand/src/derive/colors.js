@@ -152,7 +152,6 @@ const isMutedText = (hex, text, background) => {
   const seen = composite(hex, background)
   const seenText = composite(text, background)
   return (
-    seen !== seenText &&
     chroma(seen) < MUTED_MAX_CHROMA &&
     contrastRatio(seen, background) < contrastRatio(seenText, background) &&
     isReadable(hex, background)
