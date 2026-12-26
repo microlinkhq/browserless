@@ -328,9 +328,10 @@ const RESOLVE_PAGE = `
 
 /**
  * Puppeteer emulates `defaultViewport` on every page it attaches to, and reloads
- * the page when that turns touch or mobile emulation on. The supplied page is
- * already emulated by the session that opened it, `screen` included, so while
- * attaching to it puppeteer only records the viewport.
+ * the page when that turns touch or mobile emulation on. A page that was open
+ * before connecting is already emulated by the session that opened it, `screen`
+ * included, so only the pages opened later take it. Of the open ones, the page
+ * the function runs in records its viewport, with nothing sent to the browser.
  *
  * A session clears only an override of its own, and a reload brings back the one
  * of the other session. So `setViewport(null)` first takes the override over as
@@ -338,27 +339,33 @@ const RESOLVE_PAGE = `
  */
 const KEEP_EMULATION = `
       const { CdpPage } = require('@cloudflare/puppeteer/internal/cdp/Page.js')
-      const keepEmulation = attach => {
-        const { setViewport } = CdpPage.prototype
-        CdpPage.prototype.setViewport = function (viewport) {
-          const client = this._client()
-          client.send = async () => {}
-          this.reload = async () => {}
-          let lastCall
-          this.setViewport = async next => {
-            const call = (lastCall = {})
-            const current = this.viewport()
-            const isClearing = !next && current
-            if (isClearing) await setViewport.call(this, { ...current, isMobile: false, hasTouch: false })
-            if (lastCall === call) return setViewport.call(this, next)
-          }
-          return setViewport.call(this, viewport).finally(() => {
-            delete client.send
-            delete this.reload
-          })
+      const { setViewport } = CdpPage.prototype
+      const keepOpenPages = browser => {
+        const openTargets = new Set(browser.targets())
+        CdpPage.prototype.setViewport = async function (viewport) {
+          const isAttaching = openTargets.delete(this.target())
+          if (!isAttaching) return setViewport.call(this, viewport)
         }
-        return attach().finally(() => {
-          CdpPage.prototype.setViewport = setViewport
+      }
+      const recordViewport = page => {
+        const changeViewport = async viewport => {
+          const current = page.viewport()
+          const isClearing = !viewport && current
+          if (isClearing) await setViewport.call(page, { ...current, isMobile: false, hasTouch: false })
+          return setViewport.call(page, viewport)
+        }
+        let lastChange = Promise.resolve()
+        page.setViewport = viewport => {
+          const change = lastChange.then(() => changeViewport(viewport))
+          lastChange = change.catch(() => {})
+          return change
+        }
+        const client = page._client()
+        client.send = async () => {}
+        page.reload = async () => {}
+        return setViewport.call(page, _viewport).finally(() => {
+          delete client.send
+          delete page.reload
         })
       }`
 
@@ -402,15 +409,16 @@ const template = (code, usesPageOrOpts) => {
       const browser = await timed('connect', () =>
         puppeteer.connect({ browserWSEndpoint, defaultViewport: _viewport })
       )
+      if (_viewport) keepOpenPages(browser)
       ${RESOLVE_PAGE}
       ${PAGE_OF_TARGET}
       try {
         const { targetId, strictTarget } = opts
         let page = targetId
-          ? await timed('target', () => keepEmulation(() => pageOfTarget(browser, targetId)))
+          ? await timed('target', () => pageOfTarget(browser, targetId))
           : undefined
         if (!page) {
-          const pages = await timed('pages', () => keepEmulation(() => browser.pages()))
+          const pages = await timed('pages', () => browser.pages())
           if (targetId && (strictTarget || pages.length > 1)) {
             page = await timed('resolve', () => resolvePage(pages, targetId))
           }
@@ -419,6 +427,7 @@ const template = (code, usesPageOrOpts) => {
             page = pages[pages.length - 1]
           }
         }
+        if (_viewport) await recordViewport(page)
         ${extensions}
         return await (${code})(toInput({ page, response }))
       } finally {

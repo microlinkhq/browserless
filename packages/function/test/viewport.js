@@ -49,6 +49,20 @@ const run = (url, code, gotoOpts) =>
     gotoOpts
   })(url)
 
+const withoutTargetId = {
+  createContext: async opts => {
+    const context = await browserless.createContext(opts)
+    const withPage = fn =>
+      context.withPage((page, goto) => {
+        page.createCDPSession = async () => {
+          throw new Error('target id unavailable')
+        }
+        return fn(page, goto)
+      })
+    return { ...context, withPage }
+  }
+}
+
 const READ_PAGE = `async ({ page, device }) => {
   const window = await page.evaluate(() => ({
     width: innerWidth,
@@ -164,16 +178,15 @@ for (const [name, viewport] of [
     const { value } = await run(
       url,
       `async ({ page }) => {
-        const readWidth = () => page.evaluate('innerWidth')
-        const before = await readWidth()
+        const before = await page.evaluate('innerWidth')
         await page.setViewport(null)
-        const cleared = await readWidth()
+        await page.waitForFunction(width => innerWidth !== width, { timeout: 5000 }, before)
         await page.setViewport(null)
-        return { before, isCleared: cleared !== before, viewport: page.viewport() }
+        return { before, viewport: page.viewport() }
       }`,
       { viewport }
     )
-    t.deepEqual(value, { before: viewport.width, isCleared: true, viewport: null })
+    t.deepEqual(value, { before: viewport.width, viewport: null })
   })
 }
 
@@ -246,19 +259,8 @@ test('a page that cannot tell its viewport keeps its emulation', async t => {
 
 test('a page found by scanning the browser keeps its emulation', async t => {
   const { url, documentsServed } = await serve(t)
-  const withoutTargetId = {
-    createContext: async opts => {
-      const context = await browserless.createContext(opts)
-      const withPage = fn =>
-        context.withPage((page, goto) => {
-          page.createCDPSession = async () => {
-            throw new Error('target id unavailable')
-          }
-          return fn(page, goto)
-        })
-      return { ...context, withPage }
-    }
-  }
+  const browser = await browserless.browser()
+  t.is((await browser.pages()).length, 0)
   const { value } = await browserlessFunction(READ_PAGE, {
     getBrowserless: () => withoutTargetId,
     timeout: 120000,
@@ -286,13 +288,56 @@ for (const device of ['Macbook Pro 13', 'iPhone 13']) {
         await Promise.all([page.setViewport(null), page.setViewport(next)])
         const resized = await read()
         await Promise.all([page.setViewport(next), page.setViewport(null)])
-        const cleared = await read()
-        return { resized, cleared }
+        await page.waitForFunction('innerWidth !== 333', { timeout: 5000 })
+        const cleared = page.viewport()
+        const mobile = { width: 390, height: 844, isMobile: true, hasTouch: true }
+        await Promise.all([mobile, null, next, mobile, next].map(viewport => page.setViewport(viewport)))
+        return { resized, cleared, last: await read() }
       }`,
       { device }
     )
     t.deepEqual(value.resized, [333, { width: 333, height: 444 }])
-    t.not(value.cleared[0], 333)
-    t.is(value.cleared[1], null)
+    t.is(value.cleared, null)
+    t.deepEqual(value.last, [333, { width: 333, height: 444 }])
   })
 }
+
+test('a viewport change that fails does not stop the next one', async t => {
+  const { url } = await serve(t)
+  const { value } = await run(
+    url,
+    `async ({ page }) => {
+      const failed = await page.setViewport({ width: 'wide', height: 1 }).then(() => false, () => true)
+      await page.setViewport({ width: 333, height: 444 })
+      return { failed, width: await page.evaluate('innerWidth') }
+    }`
+  )
+  t.deepEqual(value, { failed: true, width: 333 })
+})
+
+test('another open page is left as it is', async t => {
+  const { url } = await serve(t)
+  const { url: otherUrl, documentsServed } = await serve(t)
+  const other = await openPage(t, otherUrl, { width: 700, height: 500 })
+  const { value } = await browserlessFunction(
+    `async ({ page, otherUrl }) => {
+      const pages = await page.browser().pages()
+      const other = pages.find(candidate => candidate.url() === otherUrl)
+      const read = async () => [await other.evaluate('innerWidth'), other.viewport()]
+      const before = await read()
+      await other.setViewport({ width: 333, height: 444 })
+      return { before, after: await read(), own: page.viewport().width }
+    }`,
+    {
+      getBrowserless: () => browserless,
+      timeout: 120000,
+      gotoOpts: { device: 'iPhone 13' }
+    }
+  )(url, { otherUrl: other.url() })
+  t.deepEqual(value, {
+    before: [700, null],
+    after: [333, { width: 333, height: 444 }],
+    own: 390
+  })
+  t.is(documentsServed(), 1)
+})
