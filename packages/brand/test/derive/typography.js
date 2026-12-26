@@ -912,3 +912,36 @@ test('a page with no body leaves out a font that covers too little text', t => {
     ['Inter']
   )
 })
+
+const fontNamed = (family, loaded) => ({
+  family,
+  weight: '400',
+  style: 'normal',
+  unicodeRange: '',
+  loaded
+})
+
+for (const [name, stacks, fonts, expected] of [
+  ['one loaded font', ['Inter, sans-serif', '"Inter", serif'], { Inter: true }, 18],
+  ['the system font', ['system-ui, Inter', '-apple-system, sans-serif'], { Inter: true }, 18],
+  ['the system font and a loaded one', ['system-ui, Inter', 'Inter, serif'], { Inter: true }, 14],
+  [
+    'two fonts that did not load',
+    ['Inter, sans-serif', 'Geist, sans-serif'],
+    { Inter: false, Geist: false },
+    14
+  ]
+]) {
+  test(`paragraphs of two stacks painting ${name} ${
+    expected === 18 ? 'add up' : 'do not add up'
+  }`, t => {
+    const { body } = deriveTypography(
+      raw({
+        textStyles: [[style({ size: 14 }), 4000, 4000]],
+        paragraphStyles: stacks.map(family => [style({ size: 18, family }), 150]),
+        fonts: Object.entries(fonts).map(([family, loaded]) => fontNamed(family, loaded))
+      })
+    ).scale
+    t.is(body.size, expected)
+  })
+}

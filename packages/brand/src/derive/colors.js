@@ -148,15 +148,13 @@ const pickText = ({ paragraphs, texts, links }, background, declared) =>
   links.find(contrastsWith(background))?.[0] ??
   null
 
-const contrastDistance = (a, b) => Math.abs(luminance(a) - luminance(b))
-
 const isMutedText = (hex, text, background) => {
   const seen = composite(hex, background)
   const seenText = composite(text, background)
   return (
     seen !== seenText &&
     chroma(seen) < MUTED_MAX_CHROMA &&
-    contrastDistance(seen, background) < contrastDistance(seenText, background) &&
+    contrastRatio(seen, background) < contrastRatio(seenText, background) &&
     isReadable(hex, background)
   )
 }

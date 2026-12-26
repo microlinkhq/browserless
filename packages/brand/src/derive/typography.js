@@ -76,6 +76,12 @@ const loadedMatch = (families, { loaded, declared }) => {
   )
 }
 
+const paintedFace = (stack, fontSet) => {
+  const families = splitStack(stack)
+  if (isSystemStack(families)) return 'system-ui'
+  return loadedMatch(families, fontSet)?.face ?? stack
+}
+
 const headingStacks = ({ headings, headline }) =>
   [headline, ...Object.values(headings ?? {})].filter(Boolean).map(({ family }) => family)
 
@@ -112,11 +118,11 @@ const mostUsed = (textStyles, predicate) =>
     ([style, characters]) => characters >= MIN_STYLE_CHARACTERS && predicate(style)
   )?.[0] ?? null
 
-const paragraphStyle = paragraphStyles => {
+const paragraphStyle = (paragraphStyles, fontSet) => {
   const faces = new Map()
   for (const [style, characters] of paragraphStyles) {
     if (style.size > MAX_PARAGRAPH_SIZE) continue
-    const face = `${style.size} ${style.family}`
+    const face = `${style.size} ${paintedFace(style.family, fontSet)}`
     const entry = faces.get(face) ?? { style, characters: 0 }
     entry.characters += characters
     faces.set(face, entry)
@@ -125,8 +131,8 @@ const paragraphStyle = paragraphStyles => {
   return top && top.characters >= MIN_STYLE_CHARACTERS ? top.style : null
 }
 
-const pickBody = ({ textStyles, paragraphStyles }) => {
-  const paragraph = paragraphStyle(paragraphStyles)
+const pickBody = ({ textStyles, paragraphStyles }, fontSet) => {
+  const paragraph = paragraphStyle(paragraphStyles, fontSet)
   if (paragraph) return paragraph
   const dominant = textStyles[0]?.[0] ?? null
   if (!dominant || dominant.size >= MIN_BODY_SIZE) return dominant
@@ -137,7 +143,7 @@ const pickBody = ({ textStyles, paragraphStyles }) => {
 }
 
 const toScale = ({ textStyles, paragraphStyles, headings, headline, code }, fontSet) => {
-  const body = pickBody({ textStyles, paragraphStyles })
+  const body = pickBody({ textStyles, paragraphStyles }, fontSet)
   const { H2: h2, H3: h3, H4: h4 } = headings
   const h1 = headings.H1 ?? (body && headline?.size > body.size ? headline : null)
   const leadCeiling = (h3 ?? h2 ?? h1)?.size ?? Infinity

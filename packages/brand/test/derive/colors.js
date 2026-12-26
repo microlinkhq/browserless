@@ -924,3 +924,17 @@ test('a grey that does not read against the background is not the muted text', t
   )
   t.is(textMuted, '#838383')
 })
+
+test('on a mid grey, text with more contrast than the main one is not muted', t => {
+  const { text, textMuted } = deriveColors(
+    raw({
+      paint: [['#949494', 1]],
+      texts: [
+        ['#FFFFFF', 500],
+        ['#000000', 400]
+      ]
+    })
+  )
+  t.is(text, '#FFFFFF')
+  t.is(textMuted, null)
+})
