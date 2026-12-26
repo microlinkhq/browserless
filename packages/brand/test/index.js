@@ -982,15 +982,20 @@ test('paragraph styles leave out links, menus and short blocks', async t => {
   )
 })
 
-for (const [stack, paintsLoaded] of [
-  ['ui-sans-serif, Loaded', true],
-  ['-apple-system, Loaded', true],
-  ['system-ui, Loaded', false],
-  ['BlinkMacSystemFont, Loaded', false]
+for (const [stack, font] of [
+  ['ui-sans-serif, Loaded', 'Loaded'],
+  ['-apple-system, Loaded', 'Loaded'],
+  ['ui-serif, Loaded', 'Loaded'],
+  ['system-ui, Loaded', 'system-ui'],
+  ['BlinkMacSystemFont, Loaded', 'system-ui'],
+  ['serif, Loaded', 'serif'],
+  ['sans-serif, Loaded', 'sans-serif'],
+  ['monospace, Loaded', 'monospace']
 ]) {
   test(`${stack} is reported as the font Chrome paints`, async t => {
     const { page, brand } = await openPage(t)
-    const face = '@font-face{font-family:Loaded;src:local("Courier New"),local("Liberation Mono")}'
+    const face =
+      '@font-face{font-family:Loaded;size-adjust:200%;src:local("Arial"),local("Liberation Sans")}'
     const { typography } = await brand(page)(
       await servePage(
         t,
@@ -1003,8 +1008,8 @@ for (const [stack, paintsLoaded] of [
     const [painted, loaded] = await page.evaluate(() =>
       ['painted', 'loaded'].map(id => document.getElementById(id).offsetWidth)
     )
-    t.is(painted === loaded, paintsLoaded)
-    t.is(typography.scale.body.font, paintsLoaded ? 'Loaded' : 'system-ui')
+    t.is(painted === loaded, font === 'Loaded')
+    t.is(typography.scale.body.font, font)
   })
 }
 

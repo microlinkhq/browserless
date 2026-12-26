@@ -18,6 +18,16 @@ const SYSTEM_FAMILIES = new Set([
   'segoe ui'
 ])
 const SYSTEM_FAMILIES_CHROME_SKIPS = new Set(['-apple-system', 'ui-sans-serif'])
+const GENERIC_FAMILIES_CHROME_PAINTS = new Set([
+  'serif',
+  'sans-serif',
+  'monospace',
+  'cursive',
+  'fantasy',
+  'math',
+  'system-ui',
+  'blinkmacsystemfont'
+])
 const BUILDER_HASH_MIN_LENGTH = 5
 const HEX_DIGITS = /^[0-9a-f]+$/i
 const FALLBACK_ALIAS = /(?:^__.+_Fallback_[0-9a-f]+$|\sFallback$)/i
@@ -65,24 +75,25 @@ const splitStack = stack =>
     .filter(name => name && !FALLBACK_ALIAS.test(name))
     .map(cleanFamily)
 
-const isSystemStack = (families, { loaded }) => {
-  const names = families.map(family => family.toLowerCase())
-  if (!SYSTEM_FAMILIES.has(names[0])) return false
-  const painted = names.find(
-    name =>
-      loaded.has(name) || (SYSTEM_FAMILIES.has(name) && !SYSTEM_FAMILIES_CHROME_SKIPS.has(name))
-  )
-  return !painted || SYSTEM_FAMILIES.has(painted)
+const beforeGeneric = families => {
+  const end = families.findIndex(family => GENERIC_FAMILIES_CHROME_PAINTS.has(family.toLowerCase()))
+  return end === -1 ? families : families.slice(0, end)
 }
 
 const loadedMatch = (families, { loaded, declared }) => {
-  const face = families.find(family => loaded.has(family.toLowerCase()))
+  const face = beforeGeneric(families).find(family => loaded.has(family.toLowerCase()))
   return (
     face && {
       face: face.toLowerCase(),
       spelling: families.find(family => isSameFace(family, face, declared))
     }
   )
+}
+
+const isSystemStack = (families, fontSet) => {
+  const first = (families[0] || '').toLowerCase()
+  if (SYSTEM_FAMILIES_CHROME_SKIPS.has(first)) return !loadedMatch(families, fontSet)
+  return SYSTEM_FAMILIES.has(first)
 }
 
 const paintedFace = (stack, fontSet) => {

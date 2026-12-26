@@ -926,6 +926,12 @@ for (const [name, stacks, fonts, expected] of [
   ['the system font', ['system-ui, Inter', '-apple-system, sans-serif'], { Inter: true }, 18],
   ['the system font and a loaded one', ['system-ui, Inter', 'Inter, serif'], { Inter: true }, 14],
   [
+    'a generic font and a loaded one',
+    ['ui-sans-serif, sans-serif, Inter', 'Inter, sans-serif'],
+    { Inter: true },
+    14
+  ],
+  [
     'two fonts that did not load',
     ['Inter, sans-serif', 'Geist, sans-serif'],
     { Inter: false, Geist: false },
@@ -953,7 +959,18 @@ for (const [stack, loaded, expected] of [
   ['-apple-system, BlinkMacSystemFont, Inter', true, 'system-ui'],
   ['Segoe UI, Inter', true, 'system-ui'],
   ['ui-sans-serif, Inter', false, 'system-ui'],
-  ['ui-sans-serif, sans-serif', true, 'system-ui']
+  ['ui-sans-serif, sans-serif', true, 'system-ui'],
+  ['ui-sans-serif, sans-serif, Inter', true, 'system-ui'],
+  ['-apple-system, ui-sans-serif, Inter', true, 'Inter'],
+  ['ui-serif, Inter', true, 'Inter'],
+  ...['serif', 'sans-serif', 'monospace', 'cursive', 'fantasy', 'math'].map(generic => [
+    `${generic}, Inter`,
+    true,
+    generic
+  ]),
+  ['Missing, system-ui, Inter', true, 'Missing'],
+  ['Missing, BlinkMacSystemFont, Inter', true, 'Missing'],
+  ['Inter, sans-serif', true, 'Inter']
 ]) {
   test(`${stack} with Inter ${loaded ? 'loaded' : 'not loaded'} paints ${expected}`, t => {
     const { scale } = deriveTypography(
