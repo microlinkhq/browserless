@@ -49,7 +49,11 @@ You can optionally pass a `tmpdir` for the sandbox working directory:
 const createFunction = require('@browserless/function')({ tmpdir: '/tmp/functions' })
 ```
 
-Pass `installSsrf` to decide which addresses the installation of the packages a function requires can connect to. It is called with each address and port before the connection opens, only `true` allows it, and it has to be synchronous:
+Pass `installSsrf` to decide which addresses the installation of the packages a function requires can connect to. It is called with each address and port before the connection opens, only `true` allows it, and it has to be synchronous. The example below uses [`ipaddr.js`](https://github.com/whitequark/ipaddr.js), which you install yourself:
+
+```sh
+npm install ipaddr.js --save
+```
 
 ```js
 const ipaddr = require('ipaddr.js')
