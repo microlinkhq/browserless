@@ -161,6 +161,11 @@ module.exports = function createPaint () {
     return { fill: seen.size > 1 ? GRADIENT : [...seen][0] ?? null, isOpaque }
   }
 
+  const isCoveredByGradient = style => gradientPaint(style).isOpaque
+
+  const shownBackgroundColor = style =>
+    isCoveredByGradient(style) ? null : toHex(style.backgroundColor)
+
   const backgroundPaint = style => {
     const gradient = gradientPaint(style)
     if (gradient.isOpaque) return gradient
@@ -910,6 +915,8 @@ module.exports = function createPaint () {
     ownTextLength,
     controlFill,
     backgroundFill,
+    isCoveredByGradient,
+    shownBackgroundColor,
     isGradientFill,
     solid,
     labelColor,

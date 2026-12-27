@@ -3353,6 +3353,61 @@ test('a solid button keeps its fill as the background and the primary', async t 
   t.is(colors.primary, '#8B3DFF')
 })
 
+const TINT = '#117AF3'
+
+const tintedCallsToAction = buttonCss =>
+  html(`<style>
+    a { color: ${LINK} }
+    button { padding: 20px 64px; border: 0; color: #FFFFFF; background-color: ${TINT}; ${buttonCss} }
+    a.pill { display: inline-block; padding: 10px 20px; background: rgba(17, 122, 243, .1) }
+  </style>${'<button>Try it free</button><p>Text with <a href="/a">a link</a>.</p>'.repeat(6)}
+  <a class="pill" href="/c">Learn more</a>`)
+
+const usageOf = (colors, hex) => colors.palette.find(entry => entry.hex === hex)?.usage ?? 0
+
+test('a color covered by a gradient counts no area, so the tints of it do not make it the primary', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(t, tintedCallsToAction('background-image: linear-gradient(#0067DE, #146DC7)'))
+  )
+  const { colors } = await createBrand.extract(page)
+  t.is(usageOf(colors, TINT), 0, JSON.stringify(colors.palette))
+  t.is(colors.primary, LINK)
+})
+
+test('a color under a box its gradient covers counts no area', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      html(`<div style="background:#16A34A">
+        <div style="height:400px;background:linear-gradient(#0067DE, #146DC7) #117AF3"></div>
+      </div>`)
+    )
+  )
+  const { colors } = await createBrand.extract(page)
+  t.is(usageOf(colors, '#16A34A'), 0, JSON.stringify(colors.palette))
+  t.is(usageOf(colors, TINT), 0, JSON.stringify(colors.palette))
+})
+
+const UNCOVERING_GRADIENTS = {
+  'no background image': 'background-image: none',
+  'a gradient of transparent stops': 'background-image: linear-gradient(transparent, transparent)',
+  'a translucent gradient': 'background-image: linear-gradient(#0067DE33, #146DC733)',
+  'a gradient sized to a corner':
+    'background-image: linear-gradient(#0067DE, #146DC7); background-size: 8px 8px; background-repeat: no-repeat'
+}
+
+for (const [name, css] of Object.entries(UNCOVERING_GRADIENTS)) {
+  test(`a background color under ${name} counts its area`, async t => {
+    const { page } = await openPage(t)
+    await page.goto(await servePage(t, tintedCallsToAction(css)))
+    const { colors } = await createBrand.extract(page)
+    t.true(usageOf(colors, TINT) > 0)
+    t.is(colors.primary, TINT)
+  })
+}
+
 const FLAT_AT_THE_PROBES = 'linear-gradient(#00C4CC, #8B3DFF)'
 
 test('a solid button that turns into a gradient on hover reports a hover with no background', async t => {
@@ -3820,6 +3875,27 @@ test('every section revealed down a long page counts the same, whatever its clas
     palettes.push(colors.palette.filter(({ hex }) => LONG_REVEAL_COLORS.includes(hex)))
   }
   t.deepEqual(palettes[1], palettes[0])
+})
+
+test('a section revealed on scroll whose color is covered by a gradient counts no area for that color', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      `<!doctype html><body style="margin:0;background:#FFFFFF">
+      <style>.reveal { height: 100vh; opacity: 0; transition: opacity 600ms } .reveal.in { opacity: 1 }</style>
+      <div style="height:100vh"></div>
+      <section class="reveal" style="background:#16A34A"></section>
+      <section class="reveal" style="background:linear-gradient(#0067DE, #146DC7) #117AF3"></section>
+      <script>
+        const observer = new IntersectionObserver(entries => entries.forEach(entry => entry.isIntersecting && entry.target.classList.add('in')))
+        document.querySelectorAll('.reveal').forEach(section => observer.observe(section))
+      </script></body>`
+    )
+  )
+  const { colors } = await createBrand.extract(page)
+  t.true(usageOf(colors, '#16A34A') > 0.08, JSON.stringify(colors.palette))
+  t.is(usageOf(colors, TINT), 0, JSON.stringify(colors.palette))
 })
 
 const revealedButtonPage = ({
