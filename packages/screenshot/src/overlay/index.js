@@ -6,7 +6,7 @@ const sharp = require('sharp')
 const { extname } = require('path')
 const got = require('got').default
 
-const { assertWebpSide } = require('../webp-side')
+const { assertSide, SHARP_LIMITS } = require('../side-limit')
 const browserFrame = require('./browser-frame')
 
 const DEFAULT_MARGIN = 0.2
@@ -126,7 +126,7 @@ module.exports = async (
   })
 
   const format = outputFormat({ type, path })
-  if (format === 'webp') assertWebpSide(canvas)
+  assertSide(SHARP_LIMITS[format], canvas)
 
   const image = await compose({
     background,

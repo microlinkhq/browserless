@@ -19,7 +19,7 @@ const overlay = require('./overlay')
 const addressBarText = require('./overlay/address-bar-text')
 const paintOffscreenFrames = require('./paint-offscreen-frames')
 const { fullPageScale, placeSnapshots } = paintOffscreenFrames
-const { assertWebpSide } = require('./webp-side')
+const { assertSide, CAPTURE_LIMITS } = require('./side-limit')
 const {
   intersectClip,
   readDocumentScrollSize,
@@ -162,8 +162,13 @@ const isLossy = ({ type, path }) =>
     ? LOSSY_TYPES.has(type)
     : LOSSY_EXTENSIONS.has(extname(path ?? '').toLowerCase())
 
-const isWebp = ({ type, path }) =>
-  type !== undefined ? type === 'webp' : extname(path ?? '').toLowerCase() === '.webp'
+const captureSideLimit = ({ type, path }) =>
+  CAPTURE_LIMITS[
+    type ??
+      extname(path ?? '')
+        .slice(1)
+        .toLowerCase()
+  ]
 
 const deviceScaleFactor = page => page.viewport()?.deviceScaleFactor || 1
 
@@ -189,10 +194,11 @@ const captureArea = async (page, { clip, captureBeyondViewport, fullPage }) => {
 }
 
 const assertCaptureSide = async (page, screenshotOpts) => {
-  if (!isWebp(screenshotOpts)) return
+  const side = captureSideLimit(screenshotOpts)
+  if (side === undefined) return
   const area = await captureArea(page, screenshotOpts)
   if (area === null) return
-  assertWebpSide(imageDimensions(area, (area.scale ?? 1) * deviceScaleFactor(page)))
+  assertSide(side, imageDimensions(area, (area.scale ?? 1) * deviceScaleFactor(page)))
 }
 
 const captureScale = (page, captureOpts) =>
@@ -609,7 +615,7 @@ const fullPageScreenshotOpts = async (page, screenshotOpts) => {
   const { width, height } = size
   const dpr = deviceScaleFactor(page)
   const scale = fullPageScale(width, height, dpr)
-  if (isWebp(screenshotOpts)) assertWebpSide(imageDimensions(size, dpr * scale))
+  assertSide(captureSideLimit(screenshotOpts), imageDimensions(size, dpr * scale))
   if (scale === 1) return screenshotOpts
   return {
     ...screenshotOpts,
