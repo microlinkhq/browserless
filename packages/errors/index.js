@@ -165,6 +165,7 @@ const isRetryable = error => RETRYABLE_CODES.has(error?.code)
 
 module.exports = browserlessError
 module.exports.isBrowserlessError = isBrowserlessError
+module.exports.markAsProcessed = markAsProcessed
 module.exports.isRetryable = isRetryable
 module.exports.isPageGone = isPageGone
 module.exports.isContextDestroyed = isContextDestroyed

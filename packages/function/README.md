@@ -135,6 +135,8 @@ The function returns a structured result:
 
 An error the function throws is a failed result, unless `@browserless/errors` classifies it as a `BrowserlessError` (a lost page is `EBRWSRCONTEXTCONNRESET`, a protocol error `EPROTOCOL`, both retried when the function needs a browser). Then the call rejects with that error, which keeps the failed result as `error.result`, with the original error, `profiling` and `logging`. A `Protocol error` message counts only on an error named `ProtocolError`, `TargetCloseError` or `ConnectionClosedError`, the names Puppeteer gives its own: a function that throws `new Error('Protocol error: …')` gets a failed result and is not retried. The check goes by the name, so a function that sets one of them itself is classified too. A `hostPage` method that rejects with one of the three keeps its name inside the function.
 
+An error the function does not await, such as a throw in a timer or a rejected promise nobody handles, is a failed result too when it happens before the function answers. After the answer, the call rejects with a `ChildProcessError` whose message ends with the error's stack. It is not retried, whatever that stack says, because the function already ran to its end.
+
 #### Profiling
 
 The `profiling` object contains phased timing and resource data:

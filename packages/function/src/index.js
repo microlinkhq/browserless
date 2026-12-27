@@ -4,7 +4,8 @@ const {
   isBrowserlessError,
   ensureError,
   browserTimeout,
-  isRetryable
+  isRetryable,
+  markAsProcessed
 } = require('@browserless/errors')
 const createIsolatedFunction = require('isolated-function')
 const requireOneOf = require('require-one-of')
@@ -203,7 +204,7 @@ module.exports = ({ tmpdir, installSsrf } = {}) => {
     const runOnPage = async (page, runOpts) => {
       const result = await runFunction(runOpts).catch(error => {
         emulateAgain(page)
-        throw error
+        throw markAsProcessed(error)
       })
       if (hasReleasedMetrics(result)) emulateAgain(page)
       return result

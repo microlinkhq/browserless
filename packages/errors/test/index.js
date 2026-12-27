@@ -10,6 +10,12 @@ test('avoid parse ensureError twice', t => {
   t.true(error.__parsed)
 })
 
+test('ensureError returns an error marked as processed as it is', t => {
+  const error = new Error('Session closed. Most likely the page has been closed.')
+  t.is(errors.markAsProcessed(error), error)
+  t.is(errors.ensureError(error), error)
+})
+
 test('protocolError', t => {
   const parsedError = errors.ensureError({
     message: 'Protocol error (Page.printToPDF): Printing failed'
