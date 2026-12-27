@@ -106,23 +106,24 @@ module.exports = function createPaint () {
     'repeat-y': ['no-repeat', 'repeat']
   }
 
-  const coversAxis = (length, position, repeat) =>
+  const coversAxis = (length, position, repeat, origin) =>
     TILED.test(repeat)
       ? !COLLAPSED_LENGTH.test(length)
-      : FULL_LENGTH.test(length) && UNSHIFTED.test(position)
+      : FULL_LENGTH.test(length) && UNSHIFTED.test(position) && origin !== 'content-box'
 
-  const coversBox = ({ size, position, repeat }) => {
+  const coversBox = ({ size, left, top, repeat, origin }) => {
     const [width, height = 'auto'] = axesOf(size)
-    const [left, top] = axesOf(position)
     const [across, down = across] = AXES_OF_REPEAT[repeat] ?? axesOf(repeat)
-    return coversAxis(width, left, across) && coversAxis(height, top, down)
+    return coversAxis(width, left, across, origin) && coversAxis(height, top, down, origin)
   }
 
   const coveringGradients = style => {
-    const [sizes, positions, repeats, clips] = [
+    const [sizes, lefts, tops, repeats, origins, clips] = [
       style.backgroundSize,
-      style.backgroundPosition,
+      style.backgroundPositionX,
+      style.backgroundPositionY,
       style.backgroundRepeat,
+      style.backgroundOrigin,
       style.backgroundClip
     ].map(layersOf)
     return layersOf(style.backgroundImage.replace(QUOTED, '')).flatMap((layer, index) => {
@@ -133,7 +134,13 @@ module.exports = function createPaint () {
       const size = valueFor(sizes)
       const covers =
         (isOpaque || COVERING_SIZE.test(size)) &&
-        coversBox({ size, position: valueFor(positions), repeat: valueFor(repeats) })
+        coversBox({
+          size,
+          left: valueFor(lefts),
+          top: valueFor(tops),
+          repeat: valueFor(repeats),
+          origin: valueFor(origins)
+        })
       return covers ? [{ stops, isOpaque }] : []
     })
   }
@@ -446,6 +453,10 @@ module.exports = function createPaint () {
     'backgroundColor',
     'backgroundImage',
     'backgroundClip',
+    'backgroundSize',
+    'backgroundPositionX',
+    'backgroundPositionY',
+    'backgroundRepeat',
     'clip',
     'contentVisibility',
     'color',

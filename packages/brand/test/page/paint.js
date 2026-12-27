@@ -1314,6 +1314,16 @@ const PLACED_GRADIENTS = {
   'tiled across and moved down': ['repeat-x 0 20px/200% 100%', FILL],
   'tiled down and moved aside': ['repeat-y 20px 0/100% 200%', FILL],
   'spaced at full size': ['space 0 0/100% 100%', null],
+  'drawn once inside the padding': [
+    'no-repeat 0 0/100% 100% content-box border-box',
+    FILL,
+    'padding:10px;'
+  ],
+  'drawn once from the border': [
+    'no-repeat 0 0/100% 100% border-box',
+    null,
+    'border:2px solid #000;'
+  ],
   'tiled in one row': ['repeat-x 0 0/20px 2px', FILL],
   'tiled in one column': ['repeat-y 0 0/2px 20px', FILL],
   'tiled with gaps': ['space 0 0/70px 20px', FILL],
@@ -1362,6 +1372,38 @@ for (const [name, css] of Object.entries(UNFILLED)) {
     t.deepEqual(await run(readControlFill), { filled: false, background: null })
   })
 }
+
+const ARRIVALS = {
+  'moves in from the left': ['background-position:300px 0', 'background-position:0 0'],
+  'moves in from below': ['background-position:0 50px', 'background-position:0 0'],
+  'grows to the full width': ['background-size:0% 100%', 'background-size:100% 100%']
+}
+
+for (const [name, [from, to]] of Object.entries(ARRIVALS)) {
+  for (const state of ['running', 'paused']) {
+    test(`a ${state} gradient that ${name} fills the control as it ends`, async t => {
+      const { run } = await openDocument(
+        t,
+        controlHtml(
+          `background:${RAMP} no-repeat ${FILL};animation:arrive 100s linear ${state}`,
+          `@keyframes arrive{from{${from}}to{${to}}}`
+        )
+      )
+      t.deepEqual(await run(readControlFill), { filled: true, background: null })
+    })
+  }
+}
+
+test('a gradient that stops repeating at the end of an animation keeps the color', async t => {
+  const { run } = await openDocument(
+    t,
+    controlHtml(
+      `background:${RAMP} 0 0/20px 2px ${FILL};animation:arrive 100s linear`,
+      '@keyframes arrive{from{background-repeat:repeat}to{background-repeat:no-repeat}}'
+    )
+  )
+  t.deepEqual(await run(readControlFill), { filled: true, background: FILL })
+})
 
 const COVERING_PSEUDO = 'content:"";position:absolute;inset:0'
 
