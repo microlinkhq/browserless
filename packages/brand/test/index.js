@@ -3408,6 +3408,23 @@ for (const [name, css] of Object.entries(UNCOVERING_GRADIENTS)) {
   })
 }
 
+const GRADIENT_OVER_TINT = 'background: linear-gradient(#0067DE, #146DC7) #117AF3'
+
+const GRADIENT_CANVASES = {
+  'the body': `<body style="margin:0;min-height:100vh;${GRADIENT_OVER_TINT}">`,
+  'the root': `<html style="min-height:100%;${GRADIENT_OVER_TINT}"><body style="margin:0">`,
+  'the body of a root with its own color': `<html style="background:#FFFFFF"><body style="margin:0;min-height:100vh;${GRADIENT_OVER_TINT}">`
+}
+
+for (const [name, canvas] of Object.entries(GRADIENT_CANVASES)) {
+  test(`the color under a gradient that covers ${name} still stands for the page background`, async t => {
+    const { page } = await openPage(t)
+    await page.goto(await servePage(t, `<!doctype html>${canvas}<p>${LOREM.repeat(4)}</p>`))
+    const { colors } = await createBrand.extract(page)
+    t.is(colors.background, TINT, JSON.stringify(colors.palette))
+  })
+}
+
 const FLAT_AT_THE_PROBES = 'linear-gradient(#00C4CC, #8B3DFF)'
 
 test('a solid button that turns into a gradient on hover reports a hover with no background', async t => {
@@ -3895,6 +3912,28 @@ test('a section revealed on scroll whose color is covered by a gradient counts n
   )
   const { colors } = await createBrand.extract(page)
   t.true(usageOf(colors, '#16A34A') > 0.08, JSON.stringify(colors.palette))
+  t.is(usageOf(colors, TINT), 0, JSON.stringify(colors.palette))
+})
+
+test('a color behind a box its gradient covers counts no area in a section revealed on scroll', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      `<!doctype html><body style="margin:0;background:#FFFFFF">
+      <style>.reveal { height: 100vh; opacity: 0; transition: opacity 600ms } .reveal.in { opacity: 1 }</style>
+      <div style="height:100vh"></div>
+      <section class="reveal" style="background:#16A34A">
+        <div style="height:100%;background:linear-gradient(#0067DE, #146DC7) #117AF3"></div>
+      </section>
+      <script>
+        const observer = new IntersectionObserver(entries => entries.forEach(entry => entry.isIntersecting && entry.target.classList.add('in')))
+        document.querySelectorAll('.reveal').forEach(section => observer.observe(section))
+      </script></body>`
+    )
+  )
+  const { colors } = await createBrand.extract(page)
+  t.is(usageOf(colors, '#16A34A'), 0, JSON.stringify(colors.palette))
   t.is(usageOf(colors, TINT), 0, JSON.stringify(colors.palette))
 })
 
@@ -5725,6 +5764,26 @@ test('a band wiped in by a clip path on scroll counts', async t => {
     colors.palette.some(({ hex }) => hex === MOVED_FILL),
     JSON.stringify(colors.palette)
   )
+})
+
+test('a color behind a box its gradient covers counts no area in a band wiped in by a clip path', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      `<!doctype html><body style="margin:0;background:#FFFFFF;font:16px Helvetica,sans-serif;color:#111111">
+      <p>${LOREM.repeat(3)}</p><div style="height:100vh"></div>
+      <section class="reveal"><div class="wipe" style="clip-path:inset(0 100% 0 0);transition:clip-path 1s 300ms"><div style="height:40vh;background:#16A34A"><div style="height:100%;background:linear-gradient(#0067DE, #146DC7) #117AF3"></div></div></div></section>
+      ${onScrolledInto(
+        '.reveal',
+        "section => { section.querySelector('.wipe').style.clipPath = 'inset(0)' }"
+      )}
+      </body>`
+    )
+  )
+  const { colors } = await createBrand.extract(page)
+  t.is(usageOf(colors, '#16A34A'), 0, JSON.stringify(colors.palette))
+  t.is(usageOf(colors, TINT), 0, JSON.stringify(colors.palette))
 })
 
 const growingClipPage =

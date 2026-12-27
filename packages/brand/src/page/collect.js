@@ -779,9 +779,14 @@ module.exports = (
     return intersect(paintBoxOf(style, rect), clipAround(element, style))
   }
 
-  const addLayer = (rect, hex, element, { veil = false, root = false, masked = null } = {}) => {
+  const addLayer = (
+    rect,
+    hex,
+    element,
+    { veil = false, root = false, masked = null, covering = false } = {}
+  ) => {
     const shown = shownOpacity(element)
-    const dormant = masked !== null || ((hex !== null || root) && shown < MIN_OPACITY)
+    const dormant = masked !== null || ((hex !== null || root || covering) && shown < MIN_OPACITY)
     const painted = dormant ? rect : paintedBoxOf(element, rect)
     if (visibleArea(painted) === 0) return
     const layer = {
@@ -825,10 +830,12 @@ module.exports = (
   let fadedRoots = 0
   const recordFaded = (element, rect) => {
     if (!isFadedOut(element, rect)) return
-    const background = shownBackgroundColor(settledStyle(element))
+    const style = settledStyle(element)
+    const background = shownBackgroundColor(style)
     const root = fadedRoots < MAX_FADED_ROOTS && isFadedByItself(element)
     if (root) fadedRoots++
     if (background || root) addLayer(rect, background, element, { root })
+    if (isCoveredByGradient(style)) addLayer(rect, null, element, { covering: true })
   }
 
   const maskedShares = new Map()
@@ -847,10 +854,12 @@ module.exports = (
 
   const recordMasked = (element, rect, place) => {
     maskedShares.set(element, place.share)
-    const background = shownBackgroundColor(settledStyle(element))
+    const style = settledStyle(element)
+    const background = shownBackgroundColor(style)
     const root = isRootInMasked(element) && fadedRoots < MAX_FADED_ROOTS
     if (root) fadedRoots++
     if (background || root) addLayer(rect, background, element, { root, masked: place })
+    if (isCoveredByGradient(style)) addLayer(rect, null, element, { masked: place })
   }
 
   const recordCollapsed = (clipper, { wiped = false } = {}) => {
