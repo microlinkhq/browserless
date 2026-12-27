@@ -157,6 +157,90 @@ test('a user style that never loads holds the themed page for one step only', as
   t.deepEqual((await readCorner(image)).corner, DRACULA_BACKGROUND)
 })
 
+const SLOW_FONT_MS = 1000
+
+const serveSlowFont = async t => {
+  const font = { isServed: false }
+  font.url = await serve(t, async (req, res) => {
+    await delay(SLOW_FONT_MS)
+    res.setHeader('access-control-allow-origin', '*')
+    res.setHeader('content-type', 'font/woff2')
+    res.end('font')
+    font.isServed = true
+  })
+  return font
+}
+
+for (const waitUntil of ['auto', 'load']) {
+  test(`the themed page waits for its web font with waitUntil ${waitUntil}`, async t => {
+    const url = await serveJson(t)
+    const font = await serveSlowFont(t)
+    const styles = [
+      `@font-face{font-family:late;src:url(${font.url})} code *{font-family:late!important}`
+    ]
+
+    await shoot(t, url, { styles, waitUntil, readText: holdPastStep })
+
+    t.true(font.isServed)
+  })
+}
+
+test('the themed page is written before anything on it is measured', async t => {
+  const goto = createGoto({
+    response: {
+      headers: () => ({ 'content-type': 'application/json' }),
+      text: async () => '{"hello":"world"}',
+      url: () => 'https://example.com'
+    }
+  })
+  const page = createPage()
+
+  await createScreenshot({ goto })(page)('https://example.com', {
+    animations: true,
+    waitUntil: 'load'
+  })
+
+  t.deepEqual(page.evaluated.slice(0, 3), [
+    'writePrettyHtml',
+    'document.fonts.ready',
+    'scanViewportImages'
+  ])
+})
+
+test('a theme whose time ran out leaves the page alone', async t => {
+  let isRead = false
+  const goto = createGoto({
+    action: 50,
+    response: {
+      headers: () => ({
+        'content-type': 'application/json',
+        'content-security-policy': "default-src 'none'"
+      }),
+      text: async () => {
+        await delay(200)
+        isRead = true
+        return '{"hello":"world"}'
+      },
+      url: () => 'https://example.com'
+    }
+  })
+  goto.timeouts.base = () => 0
+  const touched = []
+  const page = createPage({
+    goto: async url => touched.push(url),
+    pageFunctions: { writePrettyHtml: () => touched.push('write') }
+  })
+
+  await createScreenshot({ goto })(page)('https://example.com', {
+    animations: true,
+    waitUntil: 'load'
+  })
+  await delay(300)
+
+  t.true(isRead)
+  t.deepEqual(touched, [])
+})
+
 test('a navigation that spent the whole budget still leaves the theme one step', async t => {
   const goto = createGoto({
     action: 1000,

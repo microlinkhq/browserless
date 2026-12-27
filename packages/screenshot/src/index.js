@@ -681,15 +681,18 @@ const READY_BUDGETS = {
 const createPrepare = goto => {
   const applyTheme = async (page, response, opts, { stepTimeout, themeTimeout }) => {
     if (!opts.codeScheme || !response) return
+    let isExpired = false
     await goto.run({
       fn: waitForPrism(page, response, {
         ...opts,
         timeout: stepTimeout,
-        stylesheetTimeout: (stepTimeout || goto.timeouts.postNavigationStep()) / 2
+        stylesheetTimeout: (stepTimeout || goto.timeouts.postNavigationStep()) / 2,
+        isExpired: () => isExpired
       }),
       timeout: themeTimeout,
       debug: 'beforeScreenshot:waitForPrism'
     })
+    isExpired = true
   }
 
   const beforeCapture = async (page, response, opts, { stepTimeout, themeTimeout }) => {
@@ -697,17 +700,15 @@ const createPrepare = goto => {
     const captureOpts = {}
     const run = task => goto.run({ ...task, timeout: stepTimeout })
 
-    const waitForThemedElement = async () => {
-      await applyTheme(page, response, opts, { stepTimeout, themeTimeout })
-      if (!element || fullPage) return
-      return run({
-        fn: waitForElement(page, element, captureOpts),
-        debug: 'beforeScreenshot:waitForElement'
-      })
-    }
+    await applyTheme(page, response, opts, { stepTimeout, themeTimeout })
 
     const [elementWait] = await Promise.all([
-      waitForThemedElement(),
+      element && !fullPage
+        ? run({
+          fn: waitForElement(page, element, captureOpts),
+          debug: 'beforeScreenshot:waitForElement'
+        })
+        : undefined,
       run({
         fn: evaluateIsolated(page, 'document.fonts.ready'),
         debug: 'beforeScreenshot:fontsReady'
