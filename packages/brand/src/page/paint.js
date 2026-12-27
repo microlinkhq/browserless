@@ -69,7 +69,6 @@ module.exports = function createPaint () {
 
   const QUOTED = /"(?:[^"\\]|\\.)*"/g
   const PARENTHESIS_OR_COMMA = /[(),]/g
-  const GRADIENT_LAYER = /^[\w-]*gradient\(/
 
   const layersOf = value => {
     const layers = []
@@ -99,7 +98,7 @@ module.exports = function createPaint () {
     length === 'auto' || pixelsIn(length, reference) >= reference
 
   const reachesBox = (size, box) => {
-    const [width, height = 'auto'] = lengthTokens(size)
+    const [width, height] = lengthTokens(size)
     return reaches(width, box.width) && reaches(height, box.height)
   }
 
@@ -107,7 +106,7 @@ module.exports = function createPaint () {
     const sizes = layersOf(backgroundSize)
     const clips = layersOf(backgroundClip)
     return layersOf(backgroundImage.replace(QUOTED, '')).flatMap((layer, index) => {
-      if (!GRADIENT_LAYER.test(layer) || clips[index % clips.length] === 'text') return []
+      if (clips[index % clips.length] === 'text') return []
       const stops = (layer.match(COLOR_FUNCTION) ?? []).map(toHex)
       if (!stops.some(Boolean)) return []
       const isOpaque = stops.every(isOpaqueHex)

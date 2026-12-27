@@ -1144,6 +1144,7 @@ const ICON =
 
 const REPORTED_FILLS = {
   'an opaque gradient': [`background:${RAMP}`, null],
+  'a gradient with one see-through stop': [`background:linear-gradient(${FROM},transparent)`, null],
   'an opaque gradient over a color': [`background:${RAMP} ${FILL}`, null],
   'an opaque gradient of one color over a color': [
     `background:linear-gradient(${OVERLAY},${OVERLAY}) ${FILL}`,
@@ -1302,6 +1303,16 @@ const LAYERED_FILLS = {
   'a gradient ::before of a control with no fill': [
     '',
     `#control::before{${COVERING_PSEUDO};background:${RAMP}}`,
+    null
+  ],
+  'an opaque gradient ::before sized as the box': [
+    `background:${FILL}`,
+    `#control::before{${COVERING_PSEUDO};background:${RAMP} 0 0/200px 50px}`,
+    null
+  ],
+  'a gradient child sized as the box over its own color': [
+    '',
+    `#control>span{display:block;height:50px;background:${RAMP} 0 0/200px 50px ${FILL}}`,
     null
   ],
   'an opaque gradient ::before larger than the box': [
