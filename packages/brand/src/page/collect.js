@@ -1123,10 +1123,11 @@ module.exports = (
     const readable = isReadable(rect)
 
     const background = toHex(style.backgroundColor)
-    if (background) {
+    const coveredByGradient = isCoveredByGradient(style)
+    if (background && !coveredByGradient) {
       addLayer(rect, background, element, { veil: isOverlay(style, rect, background) })
     }
-    if (isCoveredByGradient(style) || isMedia(element)) addLayer(rect, null, element)
+    if (coveredByGradient || isMedia(element)) addLayer(rect, null, element)
     const clippedOut = isClippedOut(element, style, rect)
 
     const textual = textStyleOf(element, style)

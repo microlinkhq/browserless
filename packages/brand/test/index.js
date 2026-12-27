@@ -3391,6 +3391,31 @@ test('a color under a box its gradient covers counts no area', async t => {
   t.is(usageOf(colors, TINT), 0, JSON.stringify(colors.palette))
 })
 
+test('a color covered by the gradient of a translucent box counts no area', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(t, html(`<div style="height:400px;opacity:.5;${GRADIENT_OVER_TINT}"></div>`))
+  )
+  const { colors } = await createBrand.extract(page)
+  t.is(usageOf(colors, TINT), 0, JSON.stringify(colors.palette))
+})
+
+test('a box filled by a gradient over a color behind an invisible native button is a control', async t => {
+  const button =
+    label => `<span style="display:inline-block;position:relative;${GRADIENT_OVER_TINT};border-radius:20px;margin:8px">
+    <span style="display:block;position:relative">
+      <input type="submit" value="${label}" style="position:absolute;inset:0;width:100%;height:100%;opacity:0.01">
+      <span style="display:block;padding:8px 16px;color:#FFFFFF">${label}</span>
+    </span></span>`
+  const url = await servePage(
+    t,
+    html(['Add to Cart', 'Buy Now', 'Add to Cart'].map(button).join(''))
+  )
+  const { colors, components } = await extract(t, url)
+  t.like(components.button.primary, { background: null, color: '#FFFFFF', padding: [8, 16, 8, 16] })
+  t.is(usageOf(colors, TINT), 0, JSON.stringify(colors.palette))
+})
+
 const UNCOVERING_GRADIENTS = {
   'no background image': 'background-image: none',
   'a gradient of transparent stops': 'background-image: linear-gradient(transparent, transparent)',
