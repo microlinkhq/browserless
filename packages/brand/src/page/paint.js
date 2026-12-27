@@ -94,13 +94,25 @@ module.exports = function createPaint () {
 
   const solid = fill => (isGradientFill(fill) ? null : fill)
 
-  const TILED = /^(?:repeat|round)(?: (?:repeat|round))?$/
-  const COLLAPSED_SIZE = /(?:^| )0(?:px|%)/
-  const UNSHIFTED = /^(?:0px|-?[\d.]+%) (?:0px|-?[\d.]+%)$/
+  const TILED = /^(?:repeat|round)$/
+  const COLLAPSED_LENGTH = /^0(?:px|%)$/
+  const FULL_LENGTH = /^(?:auto|cover|contain|100%)$/
+  const UNSHIFTED = /^(?:0px|-?[\d.]+%)$/
+  const AXES_OF_REPEAT = {
+    'repeat-x': ['repeat', 'no-repeat'],
+    'repeat-y': ['no-repeat', 'repeat']
+  }
 
-  const coversBox = ({ size, position, repeat, isOpaque }) => {
-    const isTiled = TILED.test(repeat) && !COLLAPSED_SIZE.test(size)
-    return COVERING_SIZE.test(size) ? isTiled || UNSHIFTED.test(position) : isOpaque && isTiled
+  const coversAxis = (length, position, repeat) =>
+    TILED.test(repeat)
+      ? !COLLAPSED_LENGTH.test(length)
+      : FULL_LENGTH.test(length) && UNSHIFTED.test(position)
+
+  const coversBox = ({ size, position, repeat }) => {
+    const [width, height = width] = lengthTokens(size)
+    const [left, top] = lengthTokens(position)
+    const [across, down = across] = AXES_OF_REPEAT[repeat] ?? repeat.split(' ')
+    return coversAxis(width, left, across) && coversAxis(height, top, down)
   }
 
   const coveringGradients = style => {
@@ -115,12 +127,10 @@ module.exports = function createPaint () {
       const stops = (layer.match(COLOR_FUNCTION) ?? []).map(toHex)
       if (valueFor(clips) === 'text' || !stops.some(Boolean)) return []
       const isOpaque = stops.every(isOpaqueHex)
-      const covers = coversBox({
-        size: valueFor(sizes),
-        position: valueFor(positions),
-        repeat: valueFor(repeats),
-        isOpaque
-      })
+      const size = valueFor(sizes)
+      const covers =
+        (isOpaque || COVERING_SIZE.test(size)) &&
+        coversBox({ size, position: valueFor(positions), repeat: valueFor(repeats) })
       return covers ? [{ stops, isOpaque }] : []
     })
   }
