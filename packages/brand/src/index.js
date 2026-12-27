@@ -39,7 +39,6 @@ const FILLS_DEADLINE_SHARE = 0.85
 const FINISH_DEADLINE_SHARE = 0.9
 const LOADED_DEADLINE_SHARE = 0.5
 const LOAD_GRACE_MS = 1000
-const SWAP_TIMEOUT_MS = 1000
 const SWAP_POLL_MS = 10
 const LATE_REVEAL_MS = 600
 const PAUSE_STEP_MS = 50
@@ -97,18 +96,6 @@ const nextCandidatesKey = () => `${CANDIDATES_KEY}${++extractions}`
 
 const realm = page => page.mainFrame().isolatedRealm()
 const isDetached = page => page._client().detached
-const survivesDetach = async page => {
-  const giveUpAt = Date.now() + SWAP_TIMEOUT_MS
-  while (
-    isDetached(page) &&
-    !page.isClosed() &&
-    page.browser().connected &&
-    Date.now() < giveUpAt
-  ) {
-    await new Promise(resolve => setTimeout(resolve, SWAP_POLL_MS))
-  }
-  return !isDetached(page)
-}
 
 const candidateBackendIds = async (page, candidatesKey) => {
   const handle = await realm(page).evaluateHandle(listCandidates, candidatesKey)
@@ -129,6 +116,7 @@ const candidateBackendIds = async (page, candidatesKey) => {
 }
 
 const noop = () => {}
+const delay = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds))
 
 const needsStylesheets = groups => groups.layout !== false || groups.typography !== false
 
@@ -334,9 +322,7 @@ const run = async (
   const pause = async milliseconds => {
     const until = Date.now() + milliseconds
     while (Date.now() < until && !pastShare(FILLS_DEADLINE_SHARE)) {
-      await step(
-        new Promise(resolve => setTimeout(resolve, Math.min(PAUSE_STEP_MS, until - Date.now())))
-      )
+      await step(delay(Math.min(PAUSE_STEP_MS, until - Date.now())))
     }
   }
   const finish = async ({ screens, ...parts }) => {
@@ -485,6 +471,8 @@ const extract = async (page, { groups = {}, logoColors, timeout = DEFAULT_TIMEOU
       sessionReady.then(opened => opened?.detach(), noop),
       pTimeout(runCleanups(cleanups.splice(0)), { milliseconds: TEARDOWN_TIMEOUT }).catch(noop)
     ])
+  const isSwapping = () =>
+    !abandoned && isDetached(page) && !page.isClosed() && page.browser().connected
   const readNewestDocument = async () => {
     while (true) {
       const swap = onceSwapped(page)
@@ -497,7 +485,8 @@ const extract = async (page, { groups = {}, logoColors, timeout = DEFAULT_TIMEOU
       } catch (error) {
         if (!swap.happened() && !isContextLost(error)) throw error
         await finishWithin(teardown())
-        if (abandoned || !(await survivesDetach(page))) throw error
+        while (isSwapping()) await delay(SWAP_POLL_MS)
+        if (abandoned || isDetached(page)) throw error
       } finally {
         swap.stop()
       }

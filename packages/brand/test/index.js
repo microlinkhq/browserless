@@ -2642,6 +2642,54 @@ test('a page that activates a prerendered document during an extraction is read 
   t.false(partial)
 })
 
+test('a loaded document is read without waiting for the grace of one that is still loading', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, html(OTHER_BUTTON)))
+  const isolated = page.mainFrame().isolatedRealm()
+  const evaluate = isolated.evaluate
+  const durations = []
+  isolated.evaluate = async function (...args) {
+    const startedAt = Date.now()
+    const value = await evaluate.apply(this, args)
+    durations.push(Date.now() - startedAt)
+    return value
+  }
+  t.teardown(() => {
+    isolated.evaluate = evaluate
+  })
+  await createBrand.extract(page)
+  t.true(durations[0] < 500, `${durations[0]}ms`)
+})
+
+test('a document that takes over a second to parse is read once it is parsed', async t => {
+  const { page } = await openPage(t)
+  const { url, release } = await serveHeldBody(t, html(OTHER_BUTTON))
+  await openUnloaded(page, url)
+  setTimeout(release, 1500)
+  const { components, partial } = await createBrand.extract(page)
+  t.is(components.button.primary.background, '#E11D48')
+  t.false(partial)
+})
+
+test('a page that detaches and never reports it closed ends at the deadline and is not polled after it', async t => {
+  const { page } = await openPage(t)
+  const { url } = await serveHeldBody(t, html(OTHER_BUTTON))
+  await openUnloaded(page, url)
+  const extracting = createBrand.extract(page, { timeout: 800 })
+  let checks = 0
+  await page.close()
+  page.isClosed = () => {
+    checks++
+    return false
+  }
+  await t.throwsAsync(extracting, { code: 'EBRWSRTIMEOUT' })
+  const checksAtDeadline = checks
+  await new Promise(resolve => setTimeout(resolve, 200))
+  t.true(checksAtDeadline > 0)
+  t.true(checks - checksAtDeadline <= 1)
+  delete page.isClosed
+})
+
 test('a page that closes while it loads fails the extraction at once', async t => {
   const { page } = await openPage(t)
   const { url } = await serveHeldBody(t, html(OTHER_BUTTON))
