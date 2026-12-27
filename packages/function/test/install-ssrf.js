@@ -11,7 +11,7 @@ const createFactory = require('..')
 
 const LOOPBACK = '127.0.0.1'
 
-test('installSsrf decides which addresses a package installs from into tmpdir', async t => {
+test('a package installs into tmpdir only from the addresses installSsrf allows', async t => {
   const requests = []
   const server = createServer((req, res) => {
     requests.push(req.url)
