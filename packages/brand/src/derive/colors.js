@@ -199,7 +199,9 @@ const brandCandidates = ({
     entry.saturation = Math.max(entry.saturation, saturation(seen))
     return entry
   }
-  for (const { background, count } of controls) candidate(background).controls += count
+  for (const { background, count } of controls) {
+    if (background) candidate(background).controls += count
+  }
   for (const [hex, count] of links) candidate(hex).links += count
   for (const [hex, area] of areas) candidate(hex).areaShare += area / total
   for (const [name, hex] of variables) {
@@ -253,6 +255,7 @@ const monochromePrimary = (controls, pageBackground) => {
   const fills = new Map()
   for (const { background, count } of controls) {
     if (
+      !background ||
       alphaOf(background) < BACKGROUND_MIN_ALPHA ||
       isLight(opaque(background)) === isLight(pageBackground)
     ) {

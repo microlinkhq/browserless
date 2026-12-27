@@ -32,16 +32,19 @@ const byUsage = (a, b) => b.count - a.count || a.top - b.top
 
 const prefer = predicate => (a, b) => Number(predicate(b)) - Number(predicate(a))
 
+const isGradient = control => control.background === null
+
 const standsOut = (control, background) =>
+  isGradient(control) ||
   !background ||
   channelDistance(composite(control.background, background), background) > BLENDED_CHANNEL_DISTANCE
 
 const rankPrimary = (controls, primary, background) =>
   [...controls].sort(
     (a, b) =>
-      prefer(control => opaque(control.background) === primary)(a, b) ||
+      prefer(control => !isGradient(control) && opaque(control.background) === primary)(a, b) ||
       prefer(control => standsOut(control, background))(a, b) ||
-      prefer(control => !isGrey(control.background))(a, b) ||
+      prefer(control => isGradient(control) || !isGrey(control.background))(a, b) ||
       byUsage(a, b)
   )
 

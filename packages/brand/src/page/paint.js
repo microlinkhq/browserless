@@ -57,7 +57,6 @@ module.exports = function createPaint () {
       ? null
       : value.replace(COLOR_FUNCTION, color => toHex(color) || 'transparent')
 
-  const SINGLE_COLOR_FUNCTION = new RegExp(COLOR_FUNCTION_SOURCE)
   const CHILD_COVERAGE = 0.8
 
   const ownTextNodes = element =>
@@ -68,22 +67,110 @@ module.exports = function createPaint () {
 
   const COVERING_SIZE = /^(?:auto|cover|contain|100%)(?: (?:auto|100%))?$/
 
-  const gradientCoversBox = style => COVERING_SIZE.test(style.backgroundSize.split(',')[0].trim())
+  const QUOTED = /"(?:[^"\\]|\\.)*"/g
+  const PARENTHESIS_OR_SEPARATOR = /[(), ]/g
 
-  const gradientFill = style => {
-    if (
-      style.backgroundImage === 'none' ||
-      style.backgroundClip === 'text' ||
-      !gradientCoversBox(style)
-    ) {
-      return null
+  const splitOutsideParentheses = (value, separator) => {
+    const parts = []
+    let depth = 0
+    let start = 0
+    for (const { 0: character, index } of value.matchAll(PARENTHESIS_OR_SEPARATOR)) {
+      if (character === '(') depth++
+      else if (character === ')') depth--
+      else if (depth === 0 && character === separator) {
+        parts.push(value.slice(start, index).trim())
+        start = index + 1
+      }
     }
-    const stop = style.backgroundImage.match(SINGLE_COLOR_FUNCTION)
-    return stop ? toHex(stop[0]) : null
+    return [...parts, value.slice(start).trim()]
   }
 
-  const MIN_PSEUDO_OPACITY = 0.1
+  const layersOf = value => splitOutsideParentheses(value, ',')
+  const axesOf = value => splitOutsideParentheses(value, ' ')
+
   const OPAQUE_HEX_LENGTH = 7
+  const isOpaqueHex = hex => hex?.length === OPAQUE_HEX_LENGTH
+
+  const GRADIENT = 'gradient'
+
+  const isGradientFill = fill => fill === GRADIENT
+
+  const solid = fill => (isGradientFill(fill) ? null : fill)
+
+  const TILED = /^(?:repeat|round)$/
+  const COLLAPSED_LENGTH = /^0(?:px|%)$/
+  const FULL_LENGTH = /^(?:auto|cover|contain|100%)$/
+  const UNSHIFTED = /^(?:0px|-?[\d.]+%)$/
+  const AXES_OF_REPEAT = {
+    'repeat-x': ['repeat', 'no-repeat'],
+    'repeat-y': ['no-repeat', 'repeat']
+  }
+
+  const coversAxis = (length, position, repeat, isInset) =>
+    TILED.test(repeat)
+      ? !COLLAPSED_LENGTH.test(length)
+      : FULL_LENGTH.test(length) && UNSHIFTED.test(position) && !isInset
+
+  const coversBox = ({ size, left, top, repeat, origin }, style) => {
+    const isInset = (...paddings) => origin === 'content-box' && paddings.some(parseFloat)
+    const [width, height = 'auto'] = axesOf(size)
+    const [across, down = across] = AXES_OF_REPEAT[repeat] ?? axesOf(repeat)
+    return (
+      coversAxis(width, left, across, isInset(style.paddingLeft, style.paddingRight)) &&
+      coversAxis(height, top, down, isInset(style.paddingTop, style.paddingBottom))
+    )
+  }
+
+  const coveringGradients = style => {
+    const [sizes, lefts, tops, repeats, origins, clips] = [
+      style.backgroundSize,
+      style.backgroundPositionX,
+      style.backgroundPositionY,
+      style.backgroundRepeat,
+      style.backgroundOrigin,
+      style.backgroundClip
+    ].map(layersOf)
+    return layersOf(style.backgroundImage.replace(QUOTED, '')).flatMap((layer, index) => {
+      const valueFor = values => values[index % values.length]
+      const stops = (layer.match(COLOR_FUNCTION) ?? []).map(toHex)
+      if (valueFor(clips) === 'text' || !stops.some(Boolean)) return []
+      const isOpaque = stops.every(isOpaqueHex)
+      const size = valueFor(sizes)
+      const covers =
+        (isOpaque || COVERING_SIZE.test(size)) &&
+        coversBox(
+          {
+            size,
+            left: valueFor(lefts),
+            top: valueFor(tops),
+            repeat: valueFor(repeats),
+            origin: valueFor(origins)
+          },
+          style
+        )
+      return covers ? [{ stops, isOpaque }] : []
+    })
+  }
+
+  const gradientPaint = style => {
+    const layers = coveringGradients(style)
+    const opaqueLayer = layers.findIndex(({ isOpaque }) => isOpaque)
+    const isOpaque = opaqueLayer !== -1
+    const visible = isOpaque ? layers.slice(0, opaqueLayer + 1) : layers
+    const seen = new Set(visible.flatMap(({ stops }) => stops))
+    return { fill: seen.size > 1 ? GRADIENT : [...seen][0] ?? null, isOpaque }
+  }
+
+  const backgroundPaint = style => {
+    const gradient = gradientPaint(style)
+    if (gradient.isOpaque) return gradient
+    const color = toHex(style.backgroundColor)
+    return color ? { fill: color, isOpaque: isOpaqueHex(color) } : gradient
+  }
+
+  const backgroundFill = style => backgroundPaint(style).fill
+
+  const MIN_PSEUDO_OPACITY = 0.1
 
   const matrixValues = transform =>
     transform
@@ -241,11 +328,10 @@ module.exports = function createPaint () {
     PSEUDO_ELEMENTS.flatMap(pseudo => {
       const style = settledStyle(element, pseudo)
       if (style.content === 'none' || !coversElement(style, rect)) return []
-      const fill = toHex(style.backgroundColor) || gradientFill(style)
-      return fill ? [{ fill, style }] : []
+      const { fill, isOpaque } = backgroundPaint(style)
+      return fill ? [{ fill, isOpaque, style }] : []
     })
 
-  const isOpaqueHex = hex => hex.length === OPAQUE_HEX_LENGTH
   const FLEX_OR_GRID = /flex|grid/
   const ALWAYS_STACKED_POSITIONS = new Set(['fixed', 'sticky'])
   const STACKED_UNLESS_NONE = [
@@ -321,8 +407,8 @@ module.exports = function createPaint () {
 
   const overlayFill = (element, style, rect) =>
     coveringPseudoFills(element, rect).find(
-      ({ fill, style: pseudoStyle }) =>
-        isOpaqueHex(fill) &&
+      ({ isOpaque, style: pseudoStyle }) =>
+        isOpaque &&
         Number(pseudoStyle.opacity) === 1 &&
         paintsAboveBackground(pseudoStyle, element, style)
     )?.fill ?? null
@@ -343,13 +429,12 @@ module.exports = function createPaint () {
     if (!child) return null
     const style = settledStyle(child)
     if (!isPainted(style)) return null
-    return toHex(style.backgroundColor) || gradientFill(style)
+    return backgroundFill(style)
   }
 
   const controlFill = (element, style, rect) =>
     overlayFill(element, style, rect) ||
-    toHex(style.backgroundColor) ||
-    gradientFill(style) ||
+    backgroundFill(style) ||
     pseudoFill(element, rect) ||
     childFill(element, rect)
 
@@ -375,6 +460,11 @@ module.exports = function createPaint () {
     'backgroundColor',
     'backgroundImage',
     'backgroundClip',
+    'backgroundSize',
+    'backgroundPositionX',
+    'backgroundPositionY',
+    'backgroundRepeat',
+    'backgroundOrigin',
     'clip',
     'contentVisibility',
     'color',
@@ -819,6 +909,9 @@ module.exports = function createPaint () {
     ownTextNodes,
     ownTextLength,
     controlFill,
+    backgroundFill,
+    isGradientFill,
+    solid,
     labelColor,
     settledStyle,
     coveringChild,

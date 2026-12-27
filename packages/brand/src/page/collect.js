@@ -84,6 +84,8 @@ module.exports = (
     shadow,
     ownTextNodes,
     controlFill,
+    backgroundFill,
+    solid,
     labelColor,
     settledStyle,
     textPaint,
@@ -1192,7 +1194,7 @@ module.exports = (
       const fill = controlFill(element, style, rect)
       if (fill && hasLabel(element)) {
         const control = {
-          background: fill,
+          background: solid(fill),
           color: labelColor(element, style),
           radius: radiusOf(style, rect),
           padding: controlPadding ?? box(style),
@@ -1221,10 +1223,10 @@ module.exports = (
       !input &&
       readable &&
       element.matches(TEXT_INPUTS) &&
-      (toHex(style.backgroundColor) || border(style) || style.boxShadow !== 'none')
+      (backgroundFill(style) || border(style) || style.boxShadow !== 'none')
     ) {
       input = {
-        background: toHex(style.backgroundColor),
+        background: solid(backgroundFill(style)),
         color: toHex(style.color),
         radius: radiusOf(style, rect),
         padding: box(style),
@@ -1242,7 +1244,7 @@ module.exports = (
     ) {
       nav = {
         height: px(rect.height),
-        background: toHex(style.backgroundColor),
+        background: solid(backgroundFill(style)),
         sticky: style.position === 'sticky' || style.position === 'fixed'
       }
     }
@@ -1258,7 +1260,7 @@ module.exports = (
       rect.height >= CARD_MIN_HEIGHT
     ) {
       const card = {
-        background: background || null,
+        background: solid(backgroundFill(style)),
         radius: radiusOf(style, rect),
         padding,
         border: cardBorder,
