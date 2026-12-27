@@ -4,7 +4,8 @@ const {
   isBrowserlessError,
   ensureError,
   browserTimeout,
-  isRetryable
+  isRetryable,
+  markAsProcessed
 } = require('@browserless/errors')
 const createIsolatedFunction = require('isolated-function')
 const requireOneOf = require('require-one-of')
@@ -62,6 +63,9 @@ const readDevice = async page => {
 }
 
 const hasReleasedMetrics = ({ profiling }) => profiling?.phases.release !== undefined
+
+const hasAbandonedPage = ({ profiling }) =>
+  profiling?.phases.viewport !== undefined && profiling.phases.disconnect === undefined
 
 /**
  * Chrome skips an override equal to the one the session already has, although
@@ -203,9 +207,9 @@ module.exports = ({ tmpdir, installSsrf } = {}) => {
     const runOnPage = async (page, runOpts) => {
       const result = await runFunction(runOpts).catch(error => {
         emulateAgain(page)
-        throw error
+        throw markAsProcessed(error)
       })
-      if (hasReleasedMetrics(result)) emulateAgain(page)
+      if (hasReleasedMetrics(result) || hasAbandonedPage(result)) emulateAgain(page)
       return result
     }
 

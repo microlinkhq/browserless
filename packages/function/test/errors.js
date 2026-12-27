@@ -37,6 +37,65 @@ test('a user error that looks like a protocol error is the function result', asy
   t.is(result.value.message, 'Protocol error: my own message')
 })
 
+test('a throw in a timer of the function is the function result', async t => {
+  const result = await browserlessFunction(
+    "() => new Promise(() => setTimeout(() => { throw new Error('boom later') }, 10))",
+    { getBrowserless: () => browserless }
+  )(fileUrl)
+
+  t.false(result.isFulfilled)
+  t.is(result.value.name, 'Error')
+  t.is(result.value.message, 'boom later')
+})
+
+test('a rejection the function does not handle is the function result', async t => {
+  const result = await browserlessFunction(
+    "() => new Promise(() => { Promise.reject(new Error('boom unhandled')) })",
+    { getBrowserless: () => browserless }
+  )(fileUrl)
+
+  t.false(result.isFulfilled)
+  t.is(result.value.name, 'Error')
+  t.is(result.value.message, 'boom unhandled')
+})
+
+test('a lost page the function does not await is classified like one it awaits', async t => {
+  const error = await t.throwsAsync(
+    browserlessFunction(
+      'async ({ page }) => { await page.close(); page.title(); await new Promise(() => {}) }',
+      { getBrowserless: () => browserless, retry: 0, timeout: 120000 }
+    )(fileUrl)
+  )
+
+  t.is(error.code, 'EBRWSRCONTEXTCONNRESET')
+  t.false(error.result.isFulfilled)
+  t.is(error.result.value.message, 'Execution context was destroyed')
+})
+
+test('a crash after the answer keeps its stack and is not retried as a lost page', async t => {
+  let runs = 0
+
+  const error = await t.throwsAsync(
+    browserlessFunction(
+      `async ({ page }) => {
+        await page.countRun()
+        await page.title()
+        process.once('beforeExit', () => { throw new Error('Session closed. My own message') })
+      }`,
+      {
+        getBrowserless: () => browserless,
+        hostPage: { countRun: () => ++runs },
+        retry: 1,
+        timeout: 120000
+      }
+    )(fileUrl)
+  )
+
+  t.is(error.name, 'ChildProcessError')
+  t.regex(error.message, /Error: Session closed\. My own message\n {4}at /)
+  t.is(runs, 1)
+})
+
 test('a user error that looks like a protocol error is not retried', async t => {
   const { attempts, getPage } = await handOver(t)
 

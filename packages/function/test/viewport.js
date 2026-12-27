@@ -719,6 +719,45 @@ test('a page is as it was after the process of a function that captures it dies'
   })
 })
 
+for (const [name, crash] of [
+  ['throws in a timer', "setTimeout(() => { throw new Error('crashed') })"],
+  ['leaves a rejection unhandled', "Promise.reject(new Error('crashed'))"]
+]) {
+  test(`a page is as it was after a function that captures it ${name}`, async t => {
+    await withOpenedPage(t, DESKTOP_VIEWPORT, async ({ url, page, device }) => {
+      const { value } = await runWithPage(
+        url,
+        `async ({ page }) => {
+          await page.setViewport({ width: 333, height: 444 })
+          await page.screenshot()
+          await new Promise(() => { ${crash} })
+        }`,
+        { page, device }
+      )
+      t.is(value.message, 'crashed')
+    })
+  })
+}
+
+for (const [name, code, isFulfilled] of [
+  ['answers', '({ page }) => page.title()', true],
+  ['fails', "async ({ page }) => { await page.title(); throw new Error('failed') }", false],
+  ['answers without using the page', '() => 1', true],
+  ['fails without using the page', "() => { throw new Error('failed') }", false]
+]) {
+  test(`a page is not emulated again after a function that ${name}`, async t => {
+    const { url } = await serve(t)
+    const page = await openPage(t, url, DESKTOP_VIEWPORT)
+    page.setViewport = async () => t.fail()
+    const result = await browserlessFunction(code, {
+      getPage: async () => ({ page }),
+      needsBrowser: true,
+      timeout: 120000
+    })(url)
+    t.is(result.isFulfilled, isFulfilled)
+  })
+}
+
 test('a page that cannot tell its viewport keeps it when the process of a function dies', async t => {
   const { url } = await serve(t)
   const page = await openPage(t, url, DESKTOP_VIEWPORT)
