@@ -34,4 +34,5 @@ coverage
 .envrc
 .envrc
 packages/goto/src/engine.bin
+packages/goto/src/engine-source.json.gz
 packages/ai/model

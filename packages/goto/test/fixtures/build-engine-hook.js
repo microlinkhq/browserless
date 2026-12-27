@@ -2,6 +2,7 @@
 
 const Module = require('module')
 const fs = require('fs')
+const path = require('path')
 
 const realRequire = Module.prototype.require
 const resources = JSON.stringify({
@@ -45,12 +46,8 @@ Module.prototype.require = function (id) {
         }
         return (file, data, options, done) => {
           const callback = typeof options === 'function' ? options : done
-          if (String(file).endsWith('engine.bin')) {
-            fs.writeFileSync(process.env.ENGINE_OUT, data)
-            callback(null)
-            return
-          }
-          return target.writeFile(file, data, options, callback)
+          fs.writeFileSync(path.join(process.env.ENGINE_DIR, path.basename(file)), data)
+          callback(null)
         }
       }
     })

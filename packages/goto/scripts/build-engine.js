@@ -1,14 +1,12 @@
 'use strict'
 
-const {
-  PuppeteerBlocker,
-  fetchLists,
-  fetchResources,
-  fullLists
-} = require('@ghostery/adblocker-puppeteer')
+const { fetchLists, fetchResources, fullLists } = require('@ghostery/adblocker-puppeteer')
+const { gzip } = require('zlib')
 const { promisify } = require('util')
 const got = require('got').default
 const fs = require('fs')
+
+const { ENGINE_PATH, ENGINE_SOURCE_PATH, parseEngine } = require('../src/engine')
 
 const HAGEZI_MULTI_PRO_URL =
   'https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/pro.txt'
@@ -24,7 +22,7 @@ const toThirdPartyRules = list =>
 
 const writeFile = promisify(fs.writeFile)
 
-const OUTPUT_FILENAME = 'src/engine.bin'
+const compress = promisify(gzip)
 
 const DOWNLOAD_TIMEOUT = 60000
 
@@ -45,22 +43,24 @@ const fetch = url =>
     json: () => download(url).json()
   })
 
-const buildEngine = async fetchImpl => {
+const fetchEngineSource = async fetchImpl => {
   const [lists, hageziList, resources] = await Promise.all([
     fetchLists(fetchImpl, fullLists),
     fetchImpl(HAGEZI_MULTI_PRO_URL).then(response => response.text()),
     fetchResources(fetchImpl)
   ])
-  const engine = PuppeteerBlocker.parse([...lists, ...toThirdPartyRules(hageziList)].join('\n'))
-  engine.updateResources(resources, String(resources.length))
-  return engine
+  return { filters: [...lists, ...toThirdPartyRules(hageziList)].join('\n'), resources }
 }
 
 const main = async () => {
-  await writeFile(OUTPUT_FILENAME, (await buildEngine(fetch)).serialize())
+  const source = await fetchEngineSource(fetch)
+  await Promise.all([
+    writeFile(ENGINE_PATH, parseEngine(source).serialize()),
+    compress(JSON.stringify(source)).then(data => writeFile(ENGINE_SOURCE_PATH, data))
+  ])
 }
 
-module.exports = { buildEngine, fetch, toThirdPartyRules, HAGEZI_MULTI_PRO_URL }
+module.exports = { fetchEngineSource, fetch, toThirdPartyRules, HAGEZI_MULTI_PRO_URL }
 
 if (require.main === module) {
   main().catch(error => console.error(error) || process.exit(1))

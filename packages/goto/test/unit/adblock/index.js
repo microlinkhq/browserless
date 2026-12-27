@@ -81,7 +81,7 @@ test('adblock assets are not read until blocking is enabled', t => {
     const fs = require('fs')
     const fsp = require('fs/promises')
     const path = require('path')
-    const targetFiles = new Set(['engine.bin', 'autoconsent.playwright.js', 'compact-rules.json'])
+    const targetFiles = new Set(['engine.bin', 'engine-source.json.gz', 'autoconsent.playwright.js', 'compact-rules.json'])
     let targetedReads = 0
     const count = (target, method) => {
       const original = target[method]

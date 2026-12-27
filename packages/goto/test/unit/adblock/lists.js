@@ -1,6 +1,7 @@
 'use strict'
 
 const { spawnSync } = require('child_process')
+const { gunzipSync } = require('zlib')
 const { default: test } = require('ava')
 const { PuppeteerBlocker, Request, fullLists } = require('@ghostery/adblocker-puppeteer')
 const fs = require('fs')
@@ -10,10 +11,11 @@ const path = require('path')
 
 const {
   HAGEZI_MULTI_PRO_URL,
-  buildEngine,
   fetch,
+  fetchEngineSource,
   toThirdPartyRules
 } = require('../../../scripts/build-engine')
+const { parseEngine } = require('../../../src/engine')
 
 const HAGEZI_LIST = [
   '[Adblock Plus]',
@@ -65,7 +67,7 @@ test('builds the engine from every ghostery list, its resources, and third-party
     return Promise.resolve({ text: () => Promise.resolve(body) })
   }
 
-  const engine = await buildEngine(fetchImpl)
+  const engine = parseEngine(await fetchEngineSource(fetchImpl))
   const match = (url, sourceUrl, type) =>
     engine.match(Request.fromRawDetails({ url, sourceUrl, type })).match
   const resourcesUrl = urls.find(url => url.endsWith('/ublock-origin/resources.json'))
@@ -148,9 +150,8 @@ test('fetch supplies every response method the adblocker declares', t => {
   t.is(result.stdout.trim(), 'text:string,arrayBuffer:object,json:object')
 })
 
-test('running the build writes that engine', t => {
+test('running the build writes that engine and the source it came from', t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'adblock-engine-'))
-  const out = path.join(dir, 'engine.bin')
   try {
     const result = spawnSync(
       process.execPath,
@@ -161,18 +162,24 @@ test('running the build writes that engine', t => {
       ],
       {
         cwd: path.join(__dirname, '../../..'),
-        env: { ...process.env, ENGINE_OUT: out },
+        env: { ...process.env, ENGINE_DIR: dir },
         encoding: 'utf8'
       }
     )
     t.is(result.status, 0, result.stderr)
-    const built = PuppeteerBlocker.deserialize(new Uint8Array(fs.readFileSync(out)))
-    const match = (url, sourceUrl, type) =>
-      built.match(Request.fromRawDetails({ url, sourceUrl, type })).match
-    t.true(match('https://tracker.example/t.js', 'https://news.example.org/', 'script'))
-    t.false(match('https://tracker.example/app.js', 'https://tracker.example/', 'script'))
-    t.true(match('https://ads.example/a.js', 'https://news.example.org/', 'script'))
-    t.false(match('https://ads.example/a.png', 'https://news.example.org/', 'image'))
+    const read = file => fs.readFileSync(path.join(dir, file))
+    const engines = {
+      prebuilt: PuppeteerBlocker.deserialize(new Uint8Array(read('engine.bin'))),
+      parsed: parseEngine(JSON.parse(gunzipSync(read('engine-source.json.gz'))))
+    }
+    for (const [name, built] of Object.entries(engines)) {
+      const match = (url, sourceUrl, type) =>
+        built.match(Request.fromRawDetails({ url, sourceUrl, type })).match
+      t.true(match('https://tracker.example/t.js', 'https://news.example.org/', 'script'), name)
+      t.false(match('https://tracker.example/app.js', 'https://tracker.example/', 'script'), name)
+      t.true(match('https://ads.example/a.js', 'https://news.example.org/', 'script'), name)
+      t.false(match('https://ads.example/a.png', 'https://news.example.org/', 'image'), name)
+    }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }
