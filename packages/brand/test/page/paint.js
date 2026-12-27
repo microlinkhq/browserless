@@ -1183,6 +1183,22 @@ const REPORTED_FILLS = {
     `background:${RAMP} no-repeat 0 0/100% 2px ${FILL}`,
     FILL
   ],
+  'a gradient of one color under a fully transparent one': [
+    `background:linear-gradient(transparent,transparent),linear-gradient(${OVERLAY},${OVERLAY}) ${FILL}`,
+    OVERLAY
+  ],
+  'a color under a translucent gradient larger than the box': [
+    `background:linear-gradient(90deg,transparent 50%,${OVERLAY} 50%) 0 0/200% 100% ${FILL}`,
+    FILL
+  ],
+  'a color under a gradient narrower than the box': [
+    `background:${RAMP} no-repeat 0 0/199px 50px ${FILL}`,
+    FILL
+  ],
+  'a color under a gradient shorter than the box': [
+    `background:${RAMP} no-repeat 0 0/200px 49px ${FILL}`,
+    FILL
+  ],
   'a gradient under another one clipped to the text': [
     `background:${RAMP} text,linear-gradient(${OVERLAY},${OVERLAY})`,
     OVERLAY
@@ -1205,7 +1221,20 @@ const REPORTED_FILLS = {
   ]
 }
 
-for (const size of ['auto', 'cover', 'contain', '100%', '100% 100%', '100% auto']) {
+for (const size of [
+  'auto',
+  'cover',
+  'contain',
+  '100%',
+  '100% 100%',
+  '100% auto',
+  '200px 50px',
+  '200px',
+  'auto 50px',
+  '200% auto',
+  '300% 300%',
+  'calc(100% + 10px) 100%'
+]) {
   REPORTED_FILLS[`an opaque gradient sized ${size} over a color`] = [
     `background:${RAMP} 0 0/${size} ${FILL}`,
     null
@@ -1233,6 +1262,7 @@ for (const [name, [css, expected]] of Object.entries(REPORTED_FILLS)) {
 }
 
 const UNFILLED = {
+  'a translucent gradient larger than the box': `background:linear-gradient(90deg,transparent 50%,${OVERLAY} 50%) 0 0/200% 100%`,
   'a pair of gradients that share a text clip': `background-image:${SHEEN},${RAMP};background-clip:text`,
   'a gradient clipped to the text': `background:${RAMP} text`,
   'a gradient that does not cover it': `background:${RAMP} no-repeat 0 0/100% 2px`,
@@ -1272,6 +1302,16 @@ const LAYERED_FILLS = {
   'a gradient ::before of a control with no fill': [
     '',
     `#control::before{${COVERING_PSEUDO};background:${RAMP}}`,
+    null
+  ],
+  'an opaque gradient ::before larger than the box': [
+    `background:${FILL}`,
+    `#control::before{${COVERING_PSEUDO};background:${RAMP} 0 0/200% 100%}`,
+    null
+  ],
+  'a gradient child larger than the box over its own color': [
+    '',
+    `#control>span{display:block;height:50px;background:${RAMP} 0 0/200% 100% ${FILL}}`,
     null
   ],
   'a gradient child over its own color': [

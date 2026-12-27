@@ -2983,7 +2983,7 @@ test('a gradient button that turns solid on hover reports the solid hover', asyn
 
 test('an input, a nav and a card filled by a gradient over a color have no background', async t => {
   const { page } = await openPage(t)
-  const covered = `background: ${FLAT_AT_THE_PROBES} #117AF3`
+  const covered = `background: ${FLAT_AT_THE_PROBES} 0 0 / 200% auto #117AF3`
   await page.goto(
     await servePage(
       t,
