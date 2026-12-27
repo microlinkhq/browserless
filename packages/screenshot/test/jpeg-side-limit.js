@@ -140,12 +140,14 @@ const wide = width => ({ ...ONE_X, width })
 
 const shootWithProbes = async (t, opts, beforeShot) => {
   const probes = []
+  const viewports = []
   const data = await shoot(
     t,
     page({}),
     {
-      isPageReady: ({ screenshot }) => {
+      isPageReady: ({ page: browserPage, screenshot }) => {
         probes.push(screenshot)
+        viewports.push(browserPage.viewport())
         return true
       },
       waitUntil: 'auto',
@@ -153,7 +155,7 @@ const shootWithProbes = async (t, opts, beforeShot) => {
     },
     beforeShot
   )
-  return { data, probes }
+  return { data, probes, viewports }
 }
 
 const sharpLimitMessage = (width, height) => sideLimitMessage(width, height, SHARP_JPEG_MAX_SIDE)
@@ -233,9 +235,12 @@ test('a custom jpeg probe sharp cannot decode fails with EIMAGESIZE', async t =>
 })
 
 test('a full page with no emulated viewport is probed as jpeg', async t => {
-  const { probes } = await shootWithProbes(t, { fullPage: true, type: 'png' }, browserPage =>
-    browserPage.setViewport(null)
+  const { probes, viewports } = await shootWithProbes(
+    t,
+    { fullPage: true, type: 'png', viewport: undefined },
+    browserPage => browserPage.setViewport(null)
   )
+  t.deepEqual(viewports, [null])
   t.is(probes.length, 1)
   t.true(startsWith(probes[0], JPEG_SIGNATURE))
 })
