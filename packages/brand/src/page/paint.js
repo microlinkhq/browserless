@@ -100,21 +100,25 @@ module.exports = function createPaint () {
   const TILED = /^(?:repeat|round)$/
   const COLLAPSED_LENGTH = /^0(?:px|%)$/
   const FULL_LENGTH = /^(?:auto|cover|contain|100%)$/
-  const UNSHIFTED = /^(?:0px|-?[\d.]+%)$/
+  const UNSHIFTED = /^(?:0px|-?[\d.]+%|left|right|top|bottom|center)$/
   const AXES_OF_REPEAT = {
     'repeat-x': ['repeat', 'no-repeat'],
     'repeat-y': ['no-repeat', 'repeat']
   }
 
-  const coversAxis = (length, position, repeat, origin) =>
+  const coversAxis = (length, position, repeat, isInset) =>
     TILED.test(repeat)
       ? !COLLAPSED_LENGTH.test(length)
-      : FULL_LENGTH.test(length) && UNSHIFTED.test(position) && origin !== 'content-box'
+      : FULL_LENGTH.test(length) && UNSHIFTED.test(position) && !isInset
 
-  const coversBox = ({ size, left, top, repeat, origin }) => {
+  const coversBox = ({ size, left, top, repeat, origin }, style) => {
+    const isInset = (...paddings) => origin === 'content-box' && paddings.some(parseFloat)
     const [width, height = 'auto'] = axesOf(size)
     const [across, down = across] = AXES_OF_REPEAT[repeat] ?? axesOf(repeat)
-    return coversAxis(width, left, across, origin) && coversAxis(height, top, down, origin)
+    return (
+      coversAxis(width, left, across, isInset(style.paddingLeft, style.paddingRight)) &&
+      coversAxis(height, top, down, isInset(style.paddingTop, style.paddingBottom))
+    )
   }
 
   const coveringGradients = style => {
@@ -134,13 +138,16 @@ module.exports = function createPaint () {
       const size = valueFor(sizes)
       const covers =
         (isOpaque || COVERING_SIZE.test(size)) &&
-        coversBox({
-          size,
-          left: valueFor(lefts),
-          top: valueFor(tops),
-          repeat: valueFor(repeats),
-          origin: valueFor(origins)
-        })
+        coversBox(
+          {
+            size,
+            left: valueFor(lefts),
+            top: valueFor(tops),
+            repeat: valueFor(repeats),
+            origin: valueFor(origins)
+          },
+          style
+        )
       return covers ? [{ stops, isOpaque }] : []
     })
   }
@@ -457,6 +464,7 @@ module.exports = function createPaint () {
     'backgroundPositionX',
     'backgroundPositionY',
     'backgroundRepeat',
+    'backgroundOrigin',
     'clip',
     'contentVisibility',
     'color',

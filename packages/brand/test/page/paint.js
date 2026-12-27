@@ -1319,6 +1319,26 @@ const PLACED_GRADIENTS = {
     FILL,
     'padding:10px;'
   ],
+  'drawn once inside padding on the sides': [
+    'no-repeat 0 0/100% 100% content-box border-box',
+    FILL,
+    'padding:0 10px;'
+  ],
+  'drawn once inside padding on the end': [
+    'no-repeat 0 0/100% 100% content-box border-box',
+    FILL,
+    'padding:0 0 10px;'
+  ],
+  'drawn once from a content box with no padding': [
+    'no-repeat 0 0/100% 100% content-box border-box',
+    null,
+    'padding:0;'
+  ],
+  'tiled down from a content box padded above': [
+    'repeat-y 0 0/100% 20px content-box border-box',
+    null,
+    'padding:10px 0;'
+  ],
   'drawn once from the border': [
     'no-repeat 0 0/100% 100% border-box',
     null,
@@ -1374,6 +1394,19 @@ for (const [name, css] of Object.entries(UNFILLED)) {
 }
 
 const ARRIVALS = {
+  'moves to the top left by name': [
+    'background-position:300px 50px',
+    'background-position:left top'
+  ],
+  'moves to the bottom right by name': [
+    'background-position:300px 50px',
+    'background-position:right bottom'
+  ],
+  'moves to the center by name': ['background-position:300px 50px', 'background-position:center'],
+  'leaves the padding uncovered no more': [
+    'background-origin:content-box;padding:10px',
+    'background-origin:border-box;padding:10px'
+  ],
   'moves in from the left': ['background-position:300px 0', 'background-position:0 0'],
   'moves in from below': ['background-position:0 50px', 'background-position:0 0'],
   'grows to the full width': ['background-size:0% 100%', 'background-size:100% 100%']
