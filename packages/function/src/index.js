@@ -64,6 +64,9 @@ const readDevice = async page => {
 
 const hasReleasedMetrics = ({ profiling }) => profiling?.phases.release !== undefined
 
+const hasCrashed = ({ isFulfilled, profiling }) =>
+  !isFulfilled && profiling?.phases.disconnect === undefined
+
 /**
  * Chrome skips an override equal to the one the session already has, although
  * another session replaced it meanwhile. So it is cleared first. Commands of a
@@ -206,7 +209,7 @@ module.exports = ({ tmpdir, installSsrf } = {}) => {
         emulateAgain(page)
         throw markAsProcessed(error)
       })
-      if (hasReleasedMetrics(result)) emulateAgain(page)
+      if (hasReleasedMetrics(result) || hasCrashed(result)) emulateAgain(page)
       return result
     }
 
