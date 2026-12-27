@@ -1134,3 +1134,382 @@ test('a font animation on an ancestor pseudo element leaves the live style', asy
     )
   )
 })
+
+const FROM = '#0067DE'
+const TO = '#8B3DFF'
+const SHEEN = 'linear-gradient(#FFFFFF26, #FFFFFF00)'
+const RAMP = `linear-gradient(${FROM}, ${TO})`
+const ICON =
+  "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3Cpath fill='rgb(1,2,3)' stroke='rgb(4,5,6)'/%3E%3C/svg%3E\")"
+
+const REPORTED_FILLS = {
+  'an opaque gradient': [`background:${RAMP}`, null],
+  'a gradient with one see-through stop': [`background:linear-gradient(${FROM},transparent)`, null],
+  'an opaque gradient over a color': [`background:${RAMP} ${FILL}`, null],
+  'an opaque gradient of one color over a color': [
+    `background:linear-gradient(${OVERLAY},${OVERLAY}) ${FILL}`,
+    OVERLAY
+  ],
+  'a color under a translucent gradient': [`background:${SHEEN} ${FILL}`, FILL],
+  'a color under a gradient with one see-through stop': [
+    `background:linear-gradient(${FROM},transparent) ${FILL}`,
+    FILL
+  ],
+  'a color under a translucent gradient of one color': [
+    `background:linear-gradient(#0000001A,#0000001A) ${FILL}`,
+    FILL
+  ],
+  'a color under a fully transparent gradient': [
+    `background:linear-gradient(transparent,transparent) ${FILL}`,
+    FILL
+  ],
+  'a translucent gradient over an opaque gradient over a color': [
+    `background:${SHEEN},${RAMP} ${FILL}`,
+    null
+  ],
+  'a padding box fill over a gradient border': [
+    `border:2px solid transparent;background:linear-gradient(${OVERLAY},${OVERLAY}) padding-box,${RAMP} border-box`,
+    OVERLAY
+  ],
+  'an opaque gradient of modern colors over a color': [
+    `background:linear-gradient(oklch(0.6 0.2 250),color-mix(in srgb,currentcolor,${OVERLAY})) ${FILL}`,
+    null
+  ],
+  'a color under an icon with its own colors': [`background:${ICON} ${FILL}`, FILL],
+  'an opaque gradient under a sized icon': [
+    `background:${ICON} no-repeat 0 0/16px 16px,${RAMP} ${FILL}`,
+    null
+  ],
+  'a color under a gradient that does not cover it': [
+    `background:${RAMP} no-repeat 0 0/100% 2px ${FILL}`,
+    FILL
+  ],
+  'a gradient of one color under a fully transparent one': [
+    `background:linear-gradient(transparent,transparent),linear-gradient(${OVERLAY},${OVERLAY}) ${FILL}`,
+    OVERLAY
+  ],
+  'a color under a translucent gradient larger than the box': [
+    `background:linear-gradient(90deg,transparent 50%,${OVERLAY} 50%) 0 0/200% 100% ${FILL}`,
+    FILL
+  ],
+  'a color under a gradient narrower than the box': [
+    `background:${RAMP} no-repeat 0 0/199px 50px ${FILL}`,
+    FILL
+  ],
+  'a color under a gradient shorter than the box': [
+    `background:${RAMP} no-repeat 0 0/200px 49px ${FILL}`,
+    FILL
+  ],
+  'a gradient under another one clipped to the text': [
+    `background:${RAMP} text,linear-gradient(${OVERLAY},${OVERLAY})`,
+    OVERLAY
+  ],
+  'an opaque gradient under an icon with a parenthesis in its address': [
+    `background:url("data:image/svg+xml,(\\"") no-repeat 0 0/16px 16px,${RAMP} ${FILL}`,
+    null
+  ],
+  'an opaque gradient under a sheen that share one size and one clip': [
+    `background-image:${SHEEN},${RAMP};background-size:auto;background-clip:border-box;background-color:${FILL}`,
+    null
+  ],
+  'an opaque gradient under one that does not cover it': [
+    `background:${SHEEN} no-repeat 0 0/100% 2px,${RAMP} ${FILL}`,
+    null
+  ],
+  'an opaque gradient with nested math in its stops': [
+    `background:linear-gradient(${FROM} calc(10% + min(5px, max(1px, (2px + 1%)))),${TO}) ${FILL}`,
+    null
+  ]
+}
+
+for (const size of [
+  'auto',
+  'cover',
+  'contain',
+  '100%',
+  '100% 100%',
+  '100% auto',
+  '200px 50px',
+  '200px',
+  'auto 50px',
+  '200% auto',
+  '300% 300%',
+  'calc(100% + 10px) 100%'
+]) {
+  REPORTED_FILLS[`an opaque gradient sized ${size} over a color`] = [
+    `background:${RAMP} 0 0/${size} ${FILL}`,
+    null
+  ]
+}
+
+for (const size of ['auto', 'cover', 'contain', '100% auto', '100% 100%', 'auto 100%']) {
+  REPORTED_FILLS[`a translucent gradient sized ${size}`] = [`background:${SHEEN} 0 0/${size}`, null]
+}
+
+const SIZED = `linear-gradient(${FROM},${TO}) 0 0/200px 50px ${FILL}`
+
+const OWN_BOXES = {
+  'with a border': `border:2px solid #000;background:${SIZED}`,
+  'with a border inside its size': `box-sizing:border-box;width:204px;height:54px;border:2px solid #000;background:${SIZED}`,
+  'with padding inside its size': `box-sizing:border-box;padding:8px;background:${SIZED}`,
+  'with padding around its size': `width:180px;height:40px;padding:5px 10px;background:${SIZED}`,
+  'scaled up': `transform:scale(1.5);background:${SIZED}`,
+  rotated: `transform:rotate(30deg);background:${SIZED}`,
+  'drawn inline': `display:inline;width:auto;height:auto;padding:8px;background:${RAMP} 0 0/200% 100% ${FILL}`
+}
+
+for (const [name, css] of Object.entries(OWN_BOXES)) {
+  REPORTED_FILLS[`a gradient sized as the box of a control ${name}`] = [css, null]
+}
+
+Object.assign(REPORTED_FILLS, {
+  'a color under a gradient sized without the padding': [
+    `width:180px;height:40px;padding:5px 10px;background:${RAMP} no-repeat 0 0/180px 40px ${FILL}`,
+    FILL
+  ],
+  'a color under a gradient half as wide as an inline control': [
+    `display:inline;width:auto;height:auto;padding:8px;background:${RAMP} no-repeat 0 0/50% 100% ${FILL}`,
+    FILL
+  ],
+  'a color under a gradient narrower than an inline control': [
+    `display:inline;width:auto;height:auto;padding:8px 200px;background:${RAMP} no-repeat 0 0/200px 100% ${FILL}`,
+    FILL
+  ],
+  'a color under a gradient line of an inline control': [
+    `display:inline;width:auto;height:auto;padding:8px;background:${RAMP} no-repeat 0 100%/200px 2px ${FILL}`,
+    FILL
+  ]
+})
+
+const PLACED_GRADIENTS = {
+  'tiled from its content box': ['repeat 0 0/200% 100% content-box border-box', null],
+  'tiled in rounded steps': ['round 0 0/70px 20px', null],
+  'tiled both ways by name': ['repeat round 0 0/70px 20px', null],
+  'tiled at full size from a shifted start': ['repeat 300px 0/100% 100%', null],
+  'tiled from a shifted start': ['repeat 300px 10px/200px 50px', null],
+  'tiled and wider than an inline control': [
+    'repeat 0 0/900px 900px',
+    null,
+    'display:inline;width:auto;height:auto;padding:8px;'
+  ],
+  'drawn once at its own size': ['no-repeat 0 0/auto', null],
+  'drawn once to cover': ['no-repeat 0 0/cover', null],
+  'drawn once to fit': ['no-repeat 0 0/contain', null],
+  'drawn once at the center': ['no-repeat 50% 50%/100% 100%', null],
+  'drawn once at a negative share of no room': ['no-repeat -10% -10%/100% 100%', null],
+  'drawn once at the corner': ['no-repeat 0px 0px/100% 100%', null],
+  'drawn once outside the box': ['no-repeat 300px 0/100% 100%', FILL],
+  'drawn once above the box': ['no-repeat 0 -50px/100% 100%', FILL],
+  'drawn once outside the box in px': ['no-repeat 300px 0/200px 50px', FILL],
+  'tiled across and full height': ['repeat-x 0 0/200% 100%', null],
+  'tiled across with an automatic height': ['repeat-x 0 0/20px', null],
+  'tiled across at a computed width': ['repeat-x 0 0/max(20px, 10%) 100%', null],
+  'tiled across from a computed offset': ['repeat-x max(20px, 10%) 0%/20px 100%', null],
+  'tiled across at a computed width and part of the height': [
+    'repeat-x 0 0/max(20px, 10%) 50%',
+    FILL
+  ],
+  'tiled down and full width': ['repeat-y 0 0/100% 20px', null],
+  'tiled across by name and full height': ['repeat no-repeat 300px 0/20px 100%', null],
+  'tiled across and moved down': ['repeat-x 0 20px/200% 100%', FILL],
+  'tiled down and moved aside': ['repeat-y 20px 0/100% 200%', FILL],
+  'spaced at full size': ['space 0 0/100% 100%', null],
+  'drawn once inside the padding': [
+    'no-repeat 0 0/100% 100% content-box border-box',
+    FILL,
+    'padding:10px;'
+  ],
+  'drawn once inside padding on the sides': [
+    'no-repeat 0 0/100% 100% content-box border-box',
+    FILL,
+    'padding:0 10px;'
+  ],
+  'drawn once inside padding on the end': [
+    'no-repeat 0 0/100% 100% content-box border-box',
+    FILL,
+    'padding:0 0 10px;'
+  ],
+  'drawn once from a content box with no padding': [
+    'no-repeat 0 0/100% 100% content-box border-box',
+    null,
+    'padding:0;'
+  ],
+  'tiled down from a content box padded above': [
+    'repeat-y 0 0/100% 20px content-box border-box',
+    null,
+    'padding:10px 0;'
+  ],
+  'drawn once from the border': [
+    'no-repeat 0 0/100% 100% border-box',
+    null,
+    'border:2px solid #000;'
+  ],
+  'tiled in one row': ['repeat-x 0 0/20px 2px', FILL],
+  'tiled in one column': ['repeat-y 0 0/2px 20px', FILL],
+  'tiled with gaps': ['space 0 0/70px 20px', FILL],
+  'tiled with no width': ['repeat 0 0/0% 100%', FILL],
+  'tiled with no height': ['repeat 0 0/100% 0px', FILL]
+}
+
+for (const [name, [placement, expected, css = '']] of Object.entries(PLACED_GRADIENTS)) {
+  REPORTED_FILLS[`a color with an opaque gradient ${name}`] = [
+    `${css}background:${RAMP} ${placement} ${FILL}`,
+    expected
+  ]
+}
+
+const readControlFill = (_, { createPaint }) => {
+  const { controlFill, settledStyle, solid } = createPaint()
+  const element = document.getElementById('control')
+  const fill = controlFill(element, settledStyle(element), element.getBoundingClientRect())
+  return { filled: Boolean(fill), background: solid(fill) }
+}
+
+const controlHtml = (css, rules = '', label = 'Start') =>
+  `<style>#control{display:block;position:relative;width:200px;height:50px}${rules}</style><a id="control" style='${css.replaceAll(
+    "'",
+    '&#39;'
+  )}'>${label}</a>`
+
+for (const [name, [css, expected]] of Object.entries(REPORTED_FILLS)) {
+  test(`${name} fills the control with ${expected ?? 'no single color'}`, async t => {
+    const { run } = await openDocument(t, controlHtml(css))
+    t.deepEqual(await run(readControlFill), { filled: true, background: expected })
+  })
+}
+
+const UNFILLED = {
+  'a translucent gradient larger than the box': `background:linear-gradient(90deg,transparent 50%,${OVERLAY} 50%) 0 0/200% 100%`,
+  'a pair of gradients that share a text clip': `background-image:${SHEEN},${RAMP};background-clip:text`,
+  'a gradient clipped to the text': `background:${RAMP} text`,
+  'a gradient that does not cover it': `background:${RAMP} no-repeat 0 0/100% 2px`,
+  'an icon with its own colors': `background:${ICON}`
+}
+
+for (const [name, css] of Object.entries(UNFILLED)) {
+  test(`${name} does not fill the control`, async t => {
+    const { run } = await openDocument(t, controlHtml(css))
+    t.deepEqual(await run(readControlFill), { filled: false, background: null })
+  })
+}
+
+const ARRIVALS = {
+  'moves to the top left by name': [
+    'background-position:300px 50px',
+    'background-position:left top'
+  ],
+  'moves to the bottom right by name': [
+    'background-position:300px 50px',
+    'background-position:right bottom'
+  ],
+  'moves to the right on its own axis by name': [
+    'background-position-x:300px',
+    'background-position-x:right'
+  ],
+  'moves to the center by name': ['background-position:300px 50px', 'background-position:center'],
+  'leaves the padding uncovered no more': [
+    'background-origin:content-box;padding:10px',
+    'background-origin:border-box;padding:10px'
+  ],
+  'moves in from the left': ['background-position:300px 0', 'background-position:0 0'],
+  'moves in from below': ['background-position:0 50px', 'background-position:0 0'],
+  'grows to the full width': ['background-size:0% 100%', 'background-size:100% 100%']
+}
+
+for (const [name, [from, to]] of Object.entries(ARRIVALS)) {
+  for (const state of ['running', 'paused']) {
+    test(`a ${state} gradient that ${name} fills the control as it ends`, async t => {
+      const { run } = await openDocument(
+        t,
+        controlHtml(
+          `background:${RAMP} no-repeat ${FILL};animation:arrive 100s linear ${state}`,
+          `@keyframes arrive{from{${from}}to{${to}}}`
+        )
+      )
+      t.deepEqual(await run(readControlFill), { filled: true, background: null })
+    })
+  }
+}
+
+test('a gradient that stops repeating at the end of an animation keeps the color', async t => {
+  const { run } = await openDocument(
+    t,
+    controlHtml(
+      `background:${RAMP} 0 0/20px 2px ${FILL};animation:arrive 100s linear`,
+      '@keyframes arrive{from{background-repeat:repeat}to{background-repeat:no-repeat}}'
+    )
+  )
+  t.deepEqual(await run(readControlFill), { filled: true, background: FILL })
+})
+
+const COVERING_PSEUDO = 'content:"";position:absolute;inset:0'
+
+const LAYERED_FILLS = {
+  'an opaque ::before over a color': [
+    `background:${FILL}`,
+    `#control::before{${COVERING_PSEUDO};background:${OVERLAY}}`,
+    OVERLAY
+  ],
+  'a color under a translucent ::before': [
+    `background:${FILL}`,
+    `#control::before{${COVERING_PSEUDO};background:#00000014}`,
+    FILL
+  ],
+  'an opaque gradient ::before over a color': [
+    `background:${FILL}`,
+    `#control::before{${COVERING_PSEUDO};background:${RAMP}}`,
+    null
+  ],
+  'a color under a translucent gradient ::before': [
+    `background:${FILL}`,
+    `#control::before{${COVERING_PSEUDO};background:${SHEEN}}`,
+    FILL
+  ],
+  'a gradient ::before of a control with no fill': [
+    '',
+    `#control::before{${COVERING_PSEUDO};background:${RAMP}}`,
+    null
+  ],
+  'an opaque gradient ::before sized as the box': [
+    `background:${FILL}`,
+    `#control::before{${COVERING_PSEUDO};background:${RAMP} 0 0/200px 50px}`,
+    null
+  ],
+  'a gradient child sized as the box over its own color': [
+    '',
+    `#control>span{display:block;height:50px;background:${RAMP} 0 0/200px 50px ${FILL}}`,
+    null
+  ],
+  'an opaque gradient ::before sized as its own box': [
+    `background:${FILL}`,
+    `#control::before{content:"";position:absolute;inset:2px;background:${RAMP} 0 0/196px 46px}`,
+    null
+  ],
+  'a gradient child sized as its own box': [
+    '',
+    `#control>span{display:block;width:190px;height:46px;background:${RAMP} 0 0/190px 46px ${FILL}}`,
+    null
+  ],
+  'an opaque gradient ::before larger than the box': [
+    `background:${FILL}`,
+    `#control::before{${COVERING_PSEUDO};background:${RAMP} 0 0/200% 100%}`,
+    null
+  ],
+  'a gradient child larger than the box over its own color': [
+    '',
+    `#control>span{display:block;height:50px;background:${RAMP} 0 0/200% 100% ${FILL}}`,
+    null
+  ],
+  'a gradient child over its own color': [
+    '',
+    `#control>span{display:block;height:50px;background:${RAMP} ${FILL}}`,
+    null
+  ]
+}
+
+for (const [name, [css, rules, expected]] of Object.entries(LAYERED_FILLS)) {
+  test(`${name} fills the control with ${expected ?? 'no single color'}`, async t => {
+    const { run } = await openDocument(t, controlHtml(css, rules, '<span>Start</span>'))
+    t.deepEqual(await run(readControlFill), { filled: true, background: expected })
+  })
+}

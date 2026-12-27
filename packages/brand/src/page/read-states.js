@@ -1,7 +1,7 @@
 'use strict'
 
 module.exports = ({ candidatesKey }, { createPaint }) => {
-  const { toHex, shadow, controlFill, labelColor, settledStyle } = createPaint()
+  const { toHex, shadow, controlFill, solid, labelColor, settledStyle } = createPaint()
 
   const outline = style => {
     if (style.outlineStyle === 'none' || style.outlineStyle === 'auto') return null
@@ -14,7 +14,7 @@ module.exports = ({ candidatesKey }, { createPaint }) => {
   const read = element => {
     const style = settledStyle(element)
     return {
-      background: controlFill(element, style, element.getBoundingClientRect()),
+      background: solid(controlFill(element, style, element.getBoundingClientRect())),
       color: labelColor(element, style),
       borderColor: hasBorder(style) ? toHex(style.borderTopColor) : null,
       decoration: style.textDecorationLine,
