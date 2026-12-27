@@ -3444,6 +3444,8 @@ const COLOR_RINGS = {
     'padding: 40px; border: 4px solid #111111; background-clip: content-box, padding-box',
   'the gaps of a dashed border':
     'border: 40px dashed #FFFFFF; background-clip: padding-box, border-box',
+  'the gap of a double border':
+    'border: 40px double #FFFFFF; background-clip: padding-box, border-box',
   'a transparent border':
     'border: 40px solid transparent; background-clip: padding-box, border-box',
   'a transparent border its unrepeated gradient stops at':
@@ -3474,7 +3476,11 @@ const NO_COLOR_RINGS = {
   'no border and a translucent text color':
     'color: #11111180; background-clip: padding-box, border-box',
   'a solid border over it': 'border: 40px solid #111111; background-clip: padding-box, border-box',
+  'a double border too thin for a gap over it':
+    'border: 2px double #111111; background-clip: padding-box, border-box',
   'a transparent border its repeated gradient tiles under': 'border: 40px solid transparent',
+  'a transparent border its unrepeated gradient fixed to the viewport paints under':
+    'border: 40px solid transparent; background-repeat: no-repeat; background-attachment: fixed',
   'a transparent border its unrepeated gradient starts from':
     'border: 40px solid transparent; background-repeat: no-repeat; background-origin: border-box',
   'the same clip as its gradient': 'padding: 40px; background-clip: content-box',

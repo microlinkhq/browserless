@@ -113,8 +113,10 @@ module.exports = function createPaint () {
       ? !COLLAPSED_LENGTH.test(length)
       : FULL_LENGTH.test(length) && UNSHIFTED.test(position) && !isInset
 
+  const hasLength = (...lengths) => lengths.some(parseFloat)
+
   const coversBox = ({ size, left, top, repeat, origin }, style) => {
-    const isInset = (...paddings) => origin === 'content-box' && paddings.some(parseFloat)
+    const isInset = (...paddings) => origin === 'content-box' && hasLength(...paddings)
     const [width, height = 'auto'] = axesOf(size)
     const [across, down = across] = repeatAxesOf(repeat)
     return (
@@ -123,16 +125,19 @@ module.exports = function createPaint () {
     )
   }
 
-  const hasLength = (...lengths) => lengths.some(parseFloat)
-
   const BORDER_SIDES = ['Top', 'Right', 'Bottom', 'Left']
-  const BORDER_WITH_GAPS = /^(?:dashed|dotted|double)$/
+  const BROKEN_BORDER = /^(?:dashed|dotted)$/
+  const MIN_DOUBLE_BORDER_WITH_GAP = 3
+
+  const hasGaps = (borderStyle, width) =>
+    BROKEN_BORDER.test(borderStyle) ||
+    (borderStyle === 'double' && parseFloat(width) >= MIN_DOUBLE_BORDER_WITH_GAP)
 
   const showsThroughBorder = style =>
     BORDER_SIDES.some(
       side =>
         hasLength(style[`border${side}Width`]) &&
-        (BORDER_WITH_GAPS.test(style[`border${side}Style`]) ||
+        (hasGaps(style[`border${side}Style`], style[`border${side}Width`]) ||
           !isOpaqueHex(toHex(style[`border${side}Color`])))
     )
 
@@ -144,22 +149,23 @@ module.exports = function createPaint () {
     return Number(reachesPadding) + Number(reachesBorder)
   }
 
-  const paintReachOf = ({ clip, origin, repeat }, style) =>
-    repeatAxesOf(repeat).every(axis => TILED.test(axis))
+  const paintReachOf = ({ clip, origin, repeat, attachment }, style) =>
+    attachment === 'fixed' || repeatAxesOf(repeat).every(axis => TILED.test(axis))
       ? boxReachOf(clip, style)
       : Math.min(boxReachOf(clip, style), boxReachOf(origin, style))
 
   const NORMAL_BLEND = 'normal'
 
   const coveringGradients = style => {
-    const [sizes, lefts, tops, repeats, origins, clips, blends] = [
+    const [sizes, lefts, tops, repeats, origins, clips, blends, attachments] = [
       style.backgroundSize,
       style.backgroundPositionX,
       style.backgroundPositionY,
       style.backgroundRepeat,
       style.backgroundOrigin,
       style.backgroundClip,
-      style.backgroundBlendMode
+      style.backgroundBlendMode,
+      style.backgroundAttachment
     ].map(layersOf)
     const images = layersOf(style.backgroundImage.replace(QUOTED, ''))
     const colorReach = boxReachOf(clips[(images.length - 1) % clips.length], style)
@@ -174,7 +180,8 @@ module.exports = function createPaint () {
         top: valueFor(tops),
         repeat: valueFor(repeats),
         origin: valueFor(origins),
-        clip: valueFor(clips)
+        clip: valueFor(clips),
+        attachment: valueFor(attachments)
       }
       const covers = (isOpaque || COVERING_SIZE.test(placement.size)) && coversBox(placement, style)
       const hidesColor =
