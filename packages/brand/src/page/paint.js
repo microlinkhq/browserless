@@ -121,6 +121,23 @@ module.exports = function createPaint () {
     )
   }
 
+  const hasLength = (...lengths) => lengths.some(parseFloat)
+
+  const clipReachOf = (clip, style) => {
+    const reachesPadding =
+      clip !== 'content-box' ||
+      !hasLength(style.paddingTop, style.paddingRight, style.paddingBottom, style.paddingLeft)
+    const reachesBorder =
+      clip === 'border-box' ||
+      !hasLength(
+        style.borderTopWidth,
+        style.borderRightWidth,
+        style.borderBottomWidth,
+        style.borderLeftWidth
+      )
+    return Number(reachesPadding) + Number(reachesBorder)
+  }
+
   const coveringGradients = style => {
     const [sizes, lefts, tops, repeats, origins, clips] = [
       style.backgroundSize,
@@ -130,7 +147,9 @@ module.exports = function createPaint () {
       style.backgroundOrigin,
       style.backgroundClip
     ].map(layersOf)
-    return layersOf(style.backgroundImage.replace(QUOTED, '')).flatMap((layer, index) => {
+    const images = layersOf(style.backgroundImage.replace(QUOTED, ''))
+    const colorReach = clipReachOf(clips[(images.length - 1) % clips.length], style)
+    return images.flatMap((layer, index) => {
       const valueFor = values => values[index % values.length]
       const stops = (layer.match(COLOR_FUNCTION) ?? []).map(toHex)
       if (valueFor(clips) === 'text' || !stops.some(Boolean)) return []
@@ -148,7 +167,8 @@ module.exports = function createPaint () {
           },
           style
         )
-      return covers ? [{ stops, isOpaque }] : []
+      const reachesColor = clipReachOf(valueFor(clips), style) >= colorReach
+      return covers ? [{ stops, isOpaque, reachesColor }] : []
     })
   }
 
@@ -161,7 +181,8 @@ module.exports = function createPaint () {
     return { fill: seen.size > 1 ? GRADIENT : [...seen][0] ?? null, isOpaque }
   }
 
-  const isCoveredByGradient = style => gradientPaint(style).isOpaque
+  const isCoveredByGradient = style =>
+    coveringGradients(style).some(({ isOpaque, reachesColor }) => isOpaque && reachesColor)
 
   const backgroundPaint = style => {
     const gradient = gradientPaint(style)

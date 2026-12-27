@@ -3434,6 +3434,50 @@ for (const [name, css] of Object.entries(UNCOVERING_GRADIENTS)) {
   })
 }
 
+const GRADIENT_CLIPPED_INSIDE_ITS_COLOR = `background-color: ${TINT}; background-image: linear-gradient(#0067DE, #146DC7), none`
+
+const COLOR_RINGS = {
+  'the padding': 'padding: 40px; background-clip: content-box, border-box',
+  'the padding of a bordered box':
+    'padding: 40px; border: 4px solid #111111; background-clip: content-box, padding-box',
+  'the border': 'border: 40px dashed #FFFFFF; background-clip: padding-box, border-box'
+}
+
+for (const [name, ring] of Object.entries(COLOR_RINGS)) {
+  test(`a color that shows in ${name} around its gradient counts its area`, async t => {
+    const { page } = await openPage(t)
+    await page.goto(
+      await servePage(
+        t,
+        html(`<div style="height:400px;${GRADIENT_CLIPPED_INSIDE_ITS_COLOR};${ring}"></div>`)
+      )
+    )
+    const { colors } = await createBrand.extract(page)
+    t.true(usageOf(colors, TINT) > 0, JSON.stringify(colors.palette))
+  })
+}
+
+const NO_COLOR_RINGS = {
+  'no padding to show in': 'background-clip: content-box, border-box',
+  'no border to show in': 'padding: 40px; background-clip: padding-box, border-box',
+  'the same clip as its gradient': 'padding: 40px; background-clip: content-box',
+  'a narrower clip than its gradient': 'padding: 40px; background-clip: border-box, content-box'
+}
+
+for (const [name, ring] of Object.entries(NO_COLOR_RINGS)) {
+  test(`a color with ${name} around the gradient that covers it counts no area`, async t => {
+    const { page } = await openPage(t)
+    await page.goto(
+      await servePage(
+        t,
+        html(`<div style="height:400px;${GRADIENT_CLIPPED_INSIDE_ITS_COLOR};${ring}"></div>`)
+      )
+    )
+    const { colors } = await createBrand.extract(page)
+    t.is(usageOf(colors, TINT), 0, JSON.stringify(colors.palette))
+  })
+}
+
 const GRADIENT_CANVASES = {
   'the body': `<body style="margin:0;min-height:100vh;${GRADIENT_OVER_TINT}">`,
   'the root': `<html style="min-height:100%;${GRADIENT_OVER_TINT}"><body style="margin:0">`,
