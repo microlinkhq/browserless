@@ -60,7 +60,7 @@ const rejects = (t, html, opts) => t.throwsAsync(shoot(t, html, opts), { code: '
 test('a full page webp over the side limit fails at once with EIMAGESIZE', async t => {
   const webpCaptures = []
   let attempts = 0
-  const started = Date.now()
+  let started
   const error = await t.throwsAsync(
     shoot(
       t,
@@ -68,6 +68,7 @@ test('a full page webp over the side limit fails at once with EIMAGESIZE', async
       { fullPage: true, type: 'webp', viewport: RETINA },
       browserPage => {
         attempts += 1
+        started = Date.now()
         const client = browserPage._client()
         const send = client.send.bind(client)
         client.send = (method, params, ...args) => {
