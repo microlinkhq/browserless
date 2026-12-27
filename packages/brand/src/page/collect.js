@@ -85,6 +85,7 @@ module.exports = (
     ownTextNodes,
     controlFill,
     backgroundFill,
+    isCoveredByGradient,
     solid,
     labelColor,
     settledStyle,
@@ -777,9 +778,14 @@ module.exports = (
     return intersect(paintBoxOf(style, rect), clipAround(element, style))
   }
 
-  const addLayer = (rect, hex, element, { veil = false, root = false, masked = null } = {}) => {
+  const addLayer = (
+    rect,
+    hex,
+    element,
+    { veil = false, root = false, masked = null, covering = false } = {}
+  ) => {
     const shown = shownOpacity(element)
-    const dormant = masked !== null || ((hex !== null || root) && shown < MIN_OPACITY)
+    const dormant = masked !== null || ((hex !== null || root || covering) && shown < MIN_OPACITY)
     const painted = dormant ? rect : paintedBoxOf(element, rect)
     if (visibleArea(painted) === 0) return
     const layer = {
@@ -823,10 +829,12 @@ module.exports = (
   let fadedRoots = 0
   const recordFaded = (element, rect) => {
     if (!isFadedOut(element, rect)) return
-    const background = toHex(settledStyle(element).backgroundColor)
+    const style = settledStyle(element)
+    const background = toHex(style.backgroundColor)
     const root = fadedRoots < MAX_FADED_ROOTS && isFadedByItself(element)
     if (root) fadedRoots++
     if (background || root) addLayer(rect, background, element, { root })
+    if (isCoveredByGradient(style)) addLayer(rect, null, element, { covering: true })
   }
 
   const maskedShares = new Map()
@@ -845,10 +853,12 @@ module.exports = (
 
   const recordMasked = (element, rect, place) => {
     maskedShares.set(element, place.share)
-    const background = toHex(settledStyle(element).backgroundColor)
+    const style = settledStyle(element)
+    const background = toHex(style.backgroundColor)
     const root = isRootInMasked(element) && fadedRoots < MAX_FADED_ROOTS
     if (root) fadedRoots++
     if (background || root) addLayer(rect, background, element, { root, masked: place })
+    if (isCoveredByGradient(style)) addLayer(rect, null, element, { masked: place })
   }
 
   const recordCollapsed = (clipper, { wiped = false } = {}) => {
@@ -1113,10 +1123,11 @@ module.exports = (
     const readable = isReadable(rect)
 
     const background = toHex(style.backgroundColor)
-    if (background) {
+    const coveredByGradient = isCoveredByGradient(style)
+    if (background && !coveredByGradient) {
       addLayer(rect, background, element, { veil: isOverlay(style, rect, background) })
     }
-    if (isMedia(element)) addLayer(rect, null, element)
+    if (coveredByGradient || isMedia(element)) addLayer(rect, null, element)
     const clippedOut = isClippedOut(element, style, rect)
 
     const textual = textStyleOf(element, style)

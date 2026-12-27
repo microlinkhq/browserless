@@ -3353,6 +3353,169 @@ test('a solid button keeps its fill as the background and the primary', async t 
   t.is(colors.primary, '#8B3DFF')
 })
 
+const TINT = '#117AF3'
+const GRADIENT_OVER_TINT = `background: linear-gradient(#0067DE, #146DC7) ${TINT}`
+
+const tintedCallsToAction = buttonCss =>
+  html(`<style>
+    a { color: ${LINK} }
+    button { padding: 20px 64px; border: 0; color: #FFFFFF; background-color: ${TINT}; ${buttonCss} }
+    a.pill { display: inline-block; padding: 10px 20px; background: rgba(17, 122, 243, .1) }
+  </style>${'<button>Try it free</button><p>Text with <a href="/a">a link</a>.</p>'.repeat(6)}
+  <a class="pill" href="/c">Learn more</a>`)
+
+const usageOf = (colors, hex) => colors.palette.find(entry => entry.hex === hex)?.usage ?? 0
+
+test('a color covered by a gradient counts no area, so the tints of it do not make it the primary', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(t, tintedCallsToAction('background-image: linear-gradient(#0067DE, #146DC7)'))
+  )
+  const { colors } = await createBrand.extract(page)
+  t.is(usageOf(colors, TINT), 0, JSON.stringify(colors.palette))
+  t.is(colors.primary, LINK)
+})
+
+test('a color under a box its gradient covers counts no area', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      html(`<div style="background:#16A34A">
+        <div style="height:400px;${GRADIENT_OVER_TINT}"></div>
+      </div>`)
+    )
+  )
+  const { colors } = await createBrand.extract(page)
+  t.is(usageOf(colors, '#16A34A'), 0, JSON.stringify(colors.palette))
+  t.is(usageOf(colors, TINT), 0, JSON.stringify(colors.palette))
+})
+
+test('a color covered by the gradient of a translucent box counts no area', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(t, html(`<div style="height:400px;opacity:.5;${GRADIENT_OVER_TINT}"></div>`))
+  )
+  const { colors } = await createBrand.extract(page)
+  t.is(usageOf(colors, TINT), 0, JSON.stringify(colors.palette))
+})
+
+test('a box filled by a gradient over a color behind an invisible native button is a control', async t => {
+  const button =
+    label => `<span style="display:inline-block;position:relative;${GRADIENT_OVER_TINT};border-radius:20px;margin:8px">
+    <span style="display:block;position:relative">
+      <input type="submit" value="${label}" style="position:absolute;inset:0;width:100%;height:100%;opacity:0.01">
+      <span style="display:block;padding:8px 16px;color:#FFFFFF">${label}</span>
+    </span></span>`
+  const url = await servePage(
+    t,
+    html(['Add to Cart', 'Buy Now', 'Add to Cart'].map(button).join(''))
+  )
+  const { colors, components } = await extract(t, url)
+  t.like(components.button.primary, { background: null, color: '#FFFFFF', padding: [8, 16, 8, 16] })
+  t.is(usageOf(colors, TINT), 0, JSON.stringify(colors.palette))
+})
+
+const UNCOVERING_GRADIENTS = {
+  'no background image': 'background-image: none',
+  'a gradient of transparent stops': 'background-image: linear-gradient(transparent, transparent)',
+  'a translucent gradient': 'background-image: linear-gradient(#0067DE33, #146DC733)',
+  'a gradient blended into it':
+    'background-image: linear-gradient(#FFFFFF, #FFFFFF); background-blend-mode: multiply',
+  'a gradient sized to a corner':
+    'background-image: linear-gradient(#0067DE, #146DC7); background-size: 8px 8px; background-repeat: no-repeat'
+}
+
+for (const [name, css] of Object.entries(UNCOVERING_GRADIENTS)) {
+  test(`a background color under ${name} counts its area`, async t => {
+    const { page } = await openPage(t)
+    await page.goto(await servePage(t, tintedCallsToAction(css)))
+    const { colors } = await createBrand.extract(page)
+    t.true(usageOf(colors, TINT) > 0)
+    t.is(colors.primary, TINT)
+  })
+}
+
+const GRADIENT_CLIPPED_INSIDE_ITS_COLOR = `background-color: ${TINT}; background-image: linear-gradient(#0067DE, #146DC7), none`
+
+const COLOR_RINGS = {
+  'the padding': 'padding: 40px; background-clip: content-box, border-box',
+  'the padding of a bordered box':
+    'padding: 40px; border: 4px solid #111111; background-clip: content-box, padding-box',
+  'the gaps of a dashed border':
+    'border: 40px dashed #FFFFFF; background-clip: padding-box, border-box',
+  'the gap of a double border':
+    'border: 40px double #FFFFFF; background-clip: padding-box, border-box',
+  'a transparent border':
+    'border: 40px solid transparent; background-clip: padding-box, border-box',
+  'a transparent border its unrepeated gradient stops at':
+    'border: 40px solid transparent; background-repeat: no-repeat',
+  'the padding inside the border box its unrepeated gradient starts from':
+    'padding: 40px; background-repeat: no-repeat; background-origin: border-box; background-clip: content-box, border-box',
+  'a transparent border its gradient repeated along one axis stops at':
+    'border: 40px solid transparent; background-repeat: repeat-x'
+}
+
+for (const [name, ring] of Object.entries(COLOR_RINGS)) {
+  test(`a color that shows in ${name} around its gradient counts its area`, async t => {
+    const { page } = await openPage(t)
+    await page.goto(
+      await servePage(
+        t,
+        html(`<div style="height:400px;${GRADIENT_CLIPPED_INSIDE_ITS_COLOR};${ring}"></div>`)
+      )
+    )
+    const { colors } = await createBrand.extract(page)
+    t.true(usageOf(colors, TINT) > 0, JSON.stringify(colors.palette))
+  })
+}
+
+const NO_COLOR_RINGS = {
+  'no padding to show in': 'background-clip: content-box, border-box',
+  'no border to show in': 'padding: 40px; background-clip: padding-box, border-box',
+  'no border and a translucent text color':
+    'color: #11111180; background-clip: padding-box, border-box',
+  'a solid border over it': 'border: 40px solid #111111; background-clip: padding-box, border-box',
+  'a double border too thin for a gap over it':
+    'border: 2px double #111111; background-clip: padding-box, border-box',
+  'a transparent border its repeated gradient tiles under': 'border: 40px solid transparent',
+  'a transparent border its unrepeated gradient fixed to the viewport paints under':
+    'border: 40px solid transparent; background-repeat: no-repeat; background-attachment: fixed',
+  'a transparent border its unrepeated gradient starts from':
+    'border: 40px solid transparent; background-repeat: no-repeat; background-origin: border-box',
+  'the same clip as its gradient': 'padding: 40px; background-clip: content-box',
+  'a narrower clip than its gradient': 'padding: 40px; background-clip: border-box, content-box'
+}
+
+for (const [name, ring] of Object.entries(NO_COLOR_RINGS)) {
+  test(`a color with ${name} around the gradient that covers it counts no area`, async t => {
+    const { page } = await openPage(t)
+    await page.goto(
+      await servePage(
+        t,
+        html(`<div style="height:400px;${GRADIENT_CLIPPED_INSIDE_ITS_COLOR};${ring}"></div>`)
+      )
+    )
+    const { colors } = await createBrand.extract(page)
+    t.is(usageOf(colors, TINT), 0, JSON.stringify(colors.palette))
+  })
+}
+
+const GRADIENT_CANVASES = {
+  'the body': `<body style="margin:0;min-height:100vh;${GRADIENT_OVER_TINT}">`,
+  'the root': `<html style="min-height:100%;${GRADIENT_OVER_TINT}"><body style="margin:0">`,
+  'the body of a root with its own color': `<html style="background:#FFFFFF"><body style="margin:0;min-height:100vh;${GRADIENT_OVER_TINT}">`
+}
+
+for (const [name, canvas] of Object.entries(GRADIENT_CANVASES)) {
+  test(`the color under a gradient that covers ${name} still stands for the page background`, async t => {
+    const { page } = await openPage(t)
+    await page.goto(await servePage(t, `<!doctype html>${canvas}<p>${LOREM.repeat(4)}</p>`))
+    const { colors } = await createBrand.extract(page)
+    t.is(colors.background, TINT, JSON.stringify(colors.palette))
+  })
+}
+
 const FLAT_AT_THE_PROBES = 'linear-gradient(#00C4CC, #8B3DFF)'
 
 test('a solid button that turns into a gradient on hover reports a hover with no background', async t => {
@@ -3820,6 +3983,60 @@ test('every section revealed down a long page counts the same, whatever its clas
     palettes.push(colors.palette.filter(({ hex }) => LONG_REVEAL_COLORS.includes(hex)))
   }
   t.deepEqual(palettes[1], palettes[0])
+})
+
+const sectionsRevealedOnScroll =
+  sections => `<!doctype html><body style="margin:0;background:#FFFFFF">
+  <style>.reveal { height: 100vh; opacity: 0; transition: opacity 600ms } .reveal.in { opacity: 1 }</style>
+  <div style="height:100vh"></div>
+  ${sections}
+  <script>
+    const observer = new IntersectionObserver(entries => entries.forEach(entry => entry.isIntersecting && entry.target.classList.add('in')))
+    document.querySelectorAll('.reveal').forEach(section => observer.observe(section))
+  </script></body>`
+
+test('a section revealed on scroll whose color is covered by a gradient counts no area for that color', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      sectionsRevealedOnScroll(`<section class="reveal" style="background:#16A34A"></section>
+      <section class="reveal" style="${GRADIENT_OVER_TINT}"></section>`)
+    )
+  )
+  const { colors } = await createBrand.extract(page)
+  t.true(usageOf(colors, '#16A34A') > 0.08, JSON.stringify(colors.palette))
+  t.is(usageOf(colors, TINT), 0, JSON.stringify(colors.palette))
+})
+
+test('a color behind a box its gradient covers counts no area in a section revealed on scroll', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      sectionsRevealedOnScroll(`<section class="reveal" style="background:#16A34A">
+        <div style="height:100%;${GRADIENT_OVER_TINT}"></div>
+      </section>`)
+    )
+  )
+  const { colors } = await createBrand.extract(page)
+  t.is(usageOf(colors, '#16A34A'), 0, JSON.stringify(colors.palette))
+  t.is(usageOf(colors, TINT), 0, JSON.stringify(colors.palette))
+})
+
+test('a color behind a faded box its gradient covers keeps its area while that box never shows', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      html(`<div style="position:relative;height:400px;background:#16A34A">
+        <div style="position:absolute;inset:0;opacity:0;${GRADIENT_OVER_TINT}"></div>
+      </div>`)
+    )
+  )
+  const { colors } = await createBrand.extract(page)
+  t.true(usageOf(colors, '#16A34A') > 0.2, JSON.stringify(colors.palette))
+  t.is(usageOf(colors, TINT), 0, JSON.stringify(colors.palette))
 })
 
 const revealedButtonPage = ({
@@ -5649,6 +5866,26 @@ test('a band wiped in by a clip path on scroll counts', async t => {
     colors.palette.some(({ hex }) => hex === MOVED_FILL),
     JSON.stringify(colors.palette)
   )
+})
+
+test('a color behind a box its gradient covers counts no area in a band wiped in by a clip path', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      `<!doctype html><body style="margin:0;background:#FFFFFF;font:16px Helvetica,sans-serif;color:#111111">
+      <p>${LOREM.repeat(3)}</p><div style="height:100vh"></div>
+      <section class="reveal"><div class="wipe" style="clip-path:inset(0 100% 0 0);transition:clip-path 1s 300ms"><div style="height:40vh;background:#16A34A"><div style="height:100%;${GRADIENT_OVER_TINT}"></div></div></div></section>
+      ${onScrolledInto(
+        '.reveal',
+        "section => { section.querySelector('.wipe').style.clipPath = 'inset(0)' }"
+      )}
+      </body>`
+    )
+  )
+  const { colors } = await createBrand.extract(page)
+  t.is(usageOf(colors, '#16A34A'), 0, JSON.stringify(colors.palette))
+  t.is(usageOf(colors, TINT), 0, JSON.stringify(colors.palette))
 })
 
 const growingClipPage =
