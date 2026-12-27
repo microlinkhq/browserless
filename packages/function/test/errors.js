@@ -66,6 +66,7 @@ test('a crash after the answer keeps its stack and is not retried as a lost page
     browserlessFunction(
       `async ({ page }) => {
         await page.countRun()
+        await page.title()
         process.once('beforeExit', () => { throw new Error('Session closed. My own message') })
       }`,
       {
