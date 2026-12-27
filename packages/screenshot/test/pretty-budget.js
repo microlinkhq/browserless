@@ -136,15 +136,23 @@ test('a body Chrome no longer holds answers the raw page', async t => {
   t.deepEqual(corner, RAW_BACKGROUND)
 })
 
-test('a theme that never arrives answers the raw page before the timeout, navigation included', async t => {
-  const url = await serveJson(t, { delayMs: STEP_MS * 5 })
-  const started = performance.now()
+for (const waitUntil of ['auto', 'load']) {
+  for (const fullPage of [false, true]) {
+    test(`a theme that never arrives answers the raw page before the timeout, navigation included, with waitUntil ${waitUntil} and fullPage ${fullPage}`, async t => {
+      const url = await serveJson(t, { delayMs: STEP_MS * 5 })
+      const started = performance.now()
 
-  const image = await shoot(t, url, { readText: () => new Promise(() => {}) })
+      const image = await shoot(t, url, {
+        waitUntil,
+        fullPage,
+        readText: () => new Promise(() => {})
+      })
 
-  t.true(performance.now() - started < TIMEOUT_MS)
-  t.deepEqual((await readCorner(image)).corner, RAW_BACKGROUND)
-})
+      t.true(performance.now() - started < TIMEOUT_MS)
+      t.deepEqual((await readCorner(image)).corner, RAW_BACKGROUND)
+    })
+  }
+}
 
 test('a user style that never loads holds the themed page for one step only', async t => {
   const styleUrl = await serve(t, () => {})
@@ -207,14 +215,15 @@ test('the themed page is written before anything on it is measured', async t => 
   ])
 })
 
-test('a theme whose time ran out leaves the page alone', async t => {
+test('a theme whose time ran out neither holds the capture nor touches the page', async t => {
   let isRead = false
+  let isReadOnCapture
   const goto = createGoto({
-    action: 50,
+    action: 200,
     response: jsonResponse({
       headers: { 'content-security-policy': "default-src 'none'" },
       text: async () => {
-        await delay(200)
+        await delay(300)
         isRead = true
         return '{"hello":"world"}'
       }
@@ -224,14 +233,60 @@ test('a theme whose time ran out leaves the page alone', async t => {
   const touched = []
   const page = createPage({
     goto: async url => touched.push(url),
-    pageFunctions: { writePrettyHtml: () => touched.push('write') }
+    pageFunctions: { writePrettyHtml: () => touched.push('write') },
+    screenshot: async () => {
+      isReadOnCapture = isRead
+      return Buffer.from('shot')
+    }
   })
 
   await shootFake(goto, page)
   await delay(300)
 
+  t.false(isReadOnCapture)
   t.true(isRead)
   t.deepEqual(touched, [])
+})
+
+const captureDuringWrite = async ({ write, headers, navigate = async () => {} }) => {
+  const goto = createGoto({ action: 200, response: jsonResponse({ headers }) })
+  goto.timeouts.base = () => 0
+  let isWritten = false
+  let isWrittenOnCapture
+  const page = createPage({
+    goto: navigate,
+    pageFunctions: {
+      writePrettyHtml: async () => {
+        await write()
+        isWritten = true
+      }
+    },
+    screenshot: async () => {
+      isWrittenOnCapture = isWritten
+      return Buffer.from('shot')
+    }
+  })
+
+  await shootFake(goto, page)
+  return isWrittenOnCapture
+}
+
+test('a write in flight when the time runs out lands before the capture', async t => {
+  t.true(await captureDuringWrite({ write: () => delay(300) }))
+})
+
+test('a CSP navigation in flight when the time runs out still ends written', async t => {
+  t.true(
+    await captureDuringWrite({
+      headers: { 'content-security-policy': "default-src 'none'" },
+      navigate: () => delay(300),
+      write: async () => {}
+    })
+  )
+})
+
+test('a write that never ends does not hold the capture', async t => {
+  t.false(await captureDuringWrite({ write: () => new Promise(() => {}) }))
 })
 
 test('a navigation that spent the whole budget still leaves the theme one step', async t => {

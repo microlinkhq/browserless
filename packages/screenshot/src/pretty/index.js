@@ -75,7 +75,7 @@ module.exports = async (
     styles,
     scripts,
     modules,
-    isExpired = () => false
+    startWriting = () => true
   }
 ) => {
   let [theme, content] = await Promise.all([getTheme(codeScheme), response.text()])
@@ -94,7 +94,7 @@ module.exports = async (
   if (!PRETTY_CONTENT_TYPES.includes(contentType)) return
   const timePretty = timeSpan()
   const html = await getHtml(content, { contentType, theme })
-  if (isExpired()) return
+  if (!startWriting()) return
   if (refusesPrettyMarkup(response.headers())) await page.goto('about:blank')
   await evaluateIsolated(
     page,

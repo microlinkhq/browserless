@@ -682,17 +682,17 @@ const createPrepare = goto => {
   const applyTheme = async (page, response, opts, { stepTimeout, themeTimeout }) => {
     if (!opts.codeScheme || !response) return
     let isExpired = false
-    await goto.run({
-      fn: waitForPrism(page, response, {
-        ...opts,
-        timeout: stepTimeout,
-        stylesheetTimeout: (stepTimeout || goto.timeouts.postNavigationStep()) / 2,
-        isExpired: () => isExpired
-      }),
-      timeout: themeTimeout,
-      debug: 'beforeScreenshot:waitForPrism'
+    let isWriting = false
+    const theme = waitForPrism(page, response, {
+      ...opts,
+      timeout: stepTimeout,
+      stylesheetTimeout: (stepTimeout || goto.timeouts.postNavigationStep()) / 2,
+      startWriting: () => (isWriting = !isExpired)
     })
+    await goto.run({ fn: theme, timeout: themeTimeout, debug: 'beforeScreenshot:waitForPrism' })
     isExpired = true
+    if (!isWriting) return
+    await goto.run({ fn: theme, timeout: stepTimeout, debug: 'beforeScreenshot:waitForPrismWrite' })
   }
 
   const beforeCapture = async (page, response, opts, { stepTimeout, themeTimeout }) => {
