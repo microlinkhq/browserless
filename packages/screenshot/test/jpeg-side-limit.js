@@ -316,3 +316,11 @@ test('a jpeg that resizes the viewport is not repainted, so sharp does not limit
   })
   t.deepEqual(jpegSize(data), { width: 500, height: BETWEEN_LIMITS })
 })
+
+test('a scaled jpeg is repainted, so sharp limits it even when the viewport may not grow', async t => {
+  const error = await rejects(t, framedPage(OVER_RASTER_BUDGET), {
+    ...FRAMED_PAGE_OPTS,
+    captureBeyondViewport: false
+  })
+  t.is(error.message, sharpLimitMessage(471, 84853))
+})
