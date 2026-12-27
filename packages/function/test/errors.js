@@ -59,6 +59,19 @@ test('a rejection the function does not handle is the function result', async t 
   t.is(result.value.message, 'boom unhandled')
 })
 
+test('a lost page the function does not await is classified like one it awaits', async t => {
+  const error = await t.throwsAsync(
+    browserlessFunction(
+      'async ({ page }) => { await page.close(); page.title(); await new Promise(() => {}) }',
+      { getBrowserless: () => browserless, retry: 0, timeout: 120000 }
+    )(fileUrl)
+  )
+
+  t.is(error.code, 'EBRWSRCONTEXTCONNRESET')
+  t.false(error.result.isFulfilled)
+  t.is(error.result.value.message, 'Execution context was destroyed')
+})
+
 test('a crash after the answer keeps its stack and is not retried as a lost page', async t => {
   let runs = 0
 
