@@ -185,20 +185,20 @@ for (const waitUntil of ['auto', 'load']) {
   })
 }
 
+const jsonResponse = ({ headers, text = async () => '{"hello":"world"}' } = {}) => ({
+  headers: () => ({ 'content-type': 'application/json', ...headers }),
+  text,
+  url: () => 'https://example.com'
+})
+
+const shootFake = (goto, page) =>
+  createScreenshot({ goto })(page)('https://example.com', { animations: true, waitUntil: 'load' })
+
 test('the themed page is written before anything on it is measured', async t => {
-  const goto = createGoto({
-    response: {
-      headers: () => ({ 'content-type': 'application/json' }),
-      text: async () => '{"hello":"world"}',
-      url: () => 'https://example.com'
-    }
-  })
+  const goto = createGoto({ response: jsonResponse() })
   const page = createPage()
 
-  await createScreenshot({ goto })(page)('https://example.com', {
-    animations: true,
-    waitUntil: 'load'
-  })
+  await shootFake(goto, page)
 
   t.deepEqual(page.evaluated.slice(0, 3), [
     'writePrettyHtml',
@@ -211,18 +211,14 @@ test('a theme whose time ran out leaves the page alone', async t => {
   let isRead = false
   const goto = createGoto({
     action: 50,
-    response: {
-      headers: () => ({
-        'content-type': 'application/json',
-        'content-security-policy': "default-src 'none'"
-      }),
+    response: jsonResponse({
+      headers: { 'content-security-policy': "default-src 'none'" },
       text: async () => {
         await delay(200)
         isRead = true
         return '{"hello":"world"}'
-      },
-      url: () => 'https://example.com'
-    }
+      }
+    })
   })
   goto.timeouts.base = () => 0
   const touched = []
@@ -231,10 +227,7 @@ test('a theme whose time ran out leaves the page alone', async t => {
     pageFunctions: { writePrettyHtml: () => touched.push('write') }
   })
 
-  await createScreenshot({ goto })(page)('https://example.com', {
-    animations: true,
-    waitUntil: 'load'
-  })
+  await shootFake(goto, page)
   await delay(300)
 
   t.true(isRead)
@@ -244,14 +237,12 @@ test('a theme whose time ran out leaves the page alone', async t => {
 test('a navigation that spent the whole budget still leaves the theme one step', async t => {
   const goto = createGoto({
     action: 1000,
-    response: {
-      headers: () => ({ 'content-type': 'application/json' }),
+    response: jsonResponse({
       text: async () => {
         await delay(100)
         return '{"hello":"world"}'
-      },
-      url: () => 'https://example.com'
-    }
+      }
+    })
   })
   goto.timeouts.base = () => 0
   let isThemed = false
@@ -268,10 +259,7 @@ test('a navigation that spent the whole budget still leaves the theme one step',
     }
   })
 
-  await createScreenshot({ goto })(page)('https://example.com', {
-    animations: true,
-    waitUntil: 'load'
-  })
+  await shootFake(goto, page)
 
   t.true(isThemedOnCapture)
 })
