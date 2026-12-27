@@ -2,6 +2,7 @@
 
 const Module = require('module')
 const fs = require('fs')
+const path = require('path')
 
 const realRequire = Module.prototype.require
 const resources = JSON.stringify({
@@ -10,6 +11,12 @@ const resources = JSON.stringify({
   ],
   scriptlets: []
 })
+
+const lists = {
+  ghostery: '||ads.example^$script',
+  hagezi: '||tracker.example^'
+}
+if (process.env.EMPTY_LIST) lists[process.env.EMPTY_LIST] = ''
 
 const reply = body => {
   const promise = Promise.resolve(body)
@@ -23,10 +30,10 @@ Module.prototype.require = function (id) {
   if (id === 'got') {
     const got = url => {
       if (url === 'https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/pro.txt') {
-        return reply('||tracker.example^\n')
+        return reply(lists.hagezi)
       }
       if (url.endsWith('/ublock-origin/resources.json')) return reply(resources)
-      return reply('||ads.example^$script')
+      return reply(lists.ghostery)
     }
     got.defaults = realRequire.apply(this, arguments).default.defaults
     got.extend = options => {
@@ -45,12 +52,8 @@ Module.prototype.require = function (id) {
         }
         return (file, data, options, done) => {
           const callback = typeof options === 'function' ? options : done
-          if (String(file).endsWith('engine.bin')) {
-            fs.writeFileSync(process.env.ENGINE_OUT, data)
-            callback(null)
-            return
-          }
-          return target.writeFile(file, data, options, callback)
+          fs.writeFileSync(path.join(process.env.ENGINE_DIR, path.basename(file)), data)
+          callback(null)
         }
       }
     })

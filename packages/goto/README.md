@@ -30,7 +30,7 @@ This package provides **advanced page navigation** with built-in ad blocking, sm
 The `@browserless/goto` package allows you to:
 
 - **Navigate to pages** with optimized loading and smart waiting strategies
-- **Block ads and trackers** using a [Ghostery ad-blocker](https://github.com/ghostery/adblocker) engine built at install time
+- **Block ads and trackers** using a [Ghostery ad-blocker](https://github.com/ghostery/adblocker) engine built at publish time and shipped in the package
 - **Inject scripts, modules, and styles** into pages
 - **Emulate devices** with viewport, user agent, and media features
 - **Intercept and abort requests** by resource type
@@ -107,7 +107,7 @@ Pass `waitUntilAuto` to replace that last step. `goto` calls it as `waitUntilAut
 
 ### Built-in Ad Blocker
 
-The package builds a [Ghostery ad-blocker](https://github.com/ghostery/adblocker) engine at install time that blocks ads and trackers automatically. It combines Ghostery's full filter set (EasyList, EasyPrivacy, uBlock Origin filters, privacy and annoyance lists) with [HaGeZi Multi PRO](https://github.com/hagezi/dns-blocklists). HaGeZi rules apply to third-party requests only, so a listed company's own site keeps loading its resources:
+The package builds a [Ghostery ad-blocker](https://github.com/ghostery/adblocker) engine at publish time, shipped in the package, that blocks ads and trackers automatically. It combines Ghostery's full filter set (EasyList, EasyPrivacy, uBlock Origin filters, privacy and annoyance lists) with [HaGeZi Multi PRO](https://github.com/hagezi/dns-blocklists). HaGeZi rules apply to third-party requests only, so a listed company's own site keeps loading its resources:
 
 ```js
 // Enabled by default
@@ -119,6 +119,8 @@ await goto(page, { url: 'https://example.com', adblock: false })
 // The adblocker can be disabled mid-session
 page.disableAdblock()
 ```
+
+The package also ships the filters the engine was built from. When your install resolves an adblocker version that cannot read the prebuilt engine, the first navigation parses those filters instead. That takes about a second, once per process, and downloads nothing.
 
 Cookie consent handling (opt-out) is included as part of `adblock: true` and powered by [duckduckgo/autoconsent](https://github.com/duckduckgo/autoconsent).
 
@@ -263,7 +265,6 @@ This is the **core navigation engine** used by the entire browserless ecosystem:
 | `@browserless/devices` | Device descriptor lookups and emulation |
 | `@ghostery/adblocker-puppeteer` | Ad and tracker blocking |
 | `debug-logfmt` | Structured debug logging |
-| `got` | HTTP client for postinstall script |
 | `is-url-http` | Detect if value is URL for injection |
 | `p-reflect` / `p-timeout` | Promise utilities for timeouts |
 | `shallow-equal` | Viewport comparison optimization |

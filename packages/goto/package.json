@@ -35,7 +35,6 @@
     "@duckduckgo/autoconsent": "~18.18.0",
     "@ghostery/adblocker-puppeteer": "~2.20.1",
     "debug-logfmt": "~1.4.15",
-    "got": "~16.3.2",
     "is-url-http": "~2.3.13",
     "p-reflect": "~3.1.0",
     "p-timeout": "~8.1.0",
@@ -47,20 +46,20 @@
     "@browserless/test": "workspace:*",
     "ava": "8",
     "browserless": "workspace:*",
-    "debug": "~4.4.3"
+    "debug": "~4.4.3",
+    "got": "~16.3.2"
   },
   "engines": {
     "node": ">= 24"
   },
   "files": [
-    "scripts",
     "src"
   ],
   "publishConfig": {
     "access": "public"
   },
   "scripts": {
-    "postinstall": "node scripts/postinstall",
+    "prepack": "node scripts/build-engine",
     "test": "ava"
   },
   "license": "MIT",
