@@ -3420,6 +3420,8 @@ const UNCOVERING_GRADIENTS = {
   'no background image': 'background-image: none',
   'a gradient of transparent stops': 'background-image: linear-gradient(transparent, transparent)',
   'a translucent gradient': 'background-image: linear-gradient(#0067DE33, #146DC733)',
+  'a gradient blended into it':
+    'background-image: linear-gradient(#FFFFFF, #FFFFFF); background-blend-mode: multiply',
   'a gradient sized to a corner':
     'background-image: linear-gradient(#0067DE, #146DC7); background-size: 8px 8px; background-repeat: no-repeat'
 }
@@ -3442,7 +3444,14 @@ const COLOR_RINGS = {
     'padding: 40px; border: 4px solid #111111; background-clip: content-box, padding-box',
   'the gaps of a dashed border':
     'border: 40px dashed #FFFFFF; background-clip: padding-box, border-box',
-  'a transparent border': 'border: 40px solid transparent; background-clip: padding-box, border-box'
+  'a transparent border':
+    'border: 40px solid transparent; background-clip: padding-box, border-box',
+  'a transparent border its unrepeated gradient stops at':
+    'border: 40px solid transparent; background-repeat: no-repeat',
+  'the padding inside the border box its unrepeated gradient starts from':
+    'padding: 40px; background-repeat: no-repeat; background-origin: border-box; background-clip: content-box, border-box',
+  'a transparent border its gradient repeated along one axis stops at':
+    'border: 40px solid transparent; background-repeat: repeat-x'
 }
 
 for (const [name, ring] of Object.entries(COLOR_RINGS)) {
@@ -3465,6 +3474,9 @@ const NO_COLOR_RINGS = {
   'no border and a translucent text color':
     'color: #11111180; background-clip: padding-box, border-box',
   'a solid border over it': 'border: 40px solid #111111; background-clip: padding-box, border-box',
+  'a transparent border its repeated gradient tiles under': 'border: 40px solid transparent',
+  'a transparent border its unrepeated gradient starts from':
+    'border: 40px solid transparent; background-repeat: no-repeat; background-origin: border-box',
   'the same clip as its gradient': 'padding: 40px; background-clip: content-box',
   'a narrower clip than its gradient': 'padding: 40px; background-clip: border-box, content-box'
 }

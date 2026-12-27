@@ -106,6 +106,8 @@ module.exports = function createPaint () {
     'repeat-y': ['no-repeat', 'repeat']
   }
 
+  const repeatAxesOf = repeat => AXES_OF_REPEAT[repeat] ?? axesOf(repeat)
+
   const coversAxis = (length, position, repeat, isInset) =>
     TILED.test(repeat)
       ? !COLLAPSED_LENGTH.test(length)
@@ -114,7 +116,7 @@ module.exports = function createPaint () {
   const coversBox = ({ size, left, top, repeat, origin }, style) => {
     const isInset = (...paddings) => origin === 'content-box' && paddings.some(parseFloat)
     const [width, height = 'auto'] = axesOf(size)
-    const [across, down = across] = AXES_OF_REPEAT[repeat] ?? axesOf(repeat)
+    const [across, down = across] = repeatAxesOf(repeat)
     return (
       coversAxis(width, left, across, isInset(style.paddingLeft, style.paddingRight)) &&
       coversAxis(height, top, down, isInset(style.paddingTop, style.paddingBottom))
@@ -134,45 +136,52 @@ module.exports = function createPaint () {
           !isOpaqueHex(toHex(style[`border${side}Color`])))
     )
 
-  const clipReachOf = (clip, style) => {
+  const boxReachOf = (box, style) => {
     const reachesPadding =
-      clip !== 'content-box' ||
+      box !== 'content-box' ||
       !hasLength(style.paddingTop, style.paddingRight, style.paddingBottom, style.paddingLeft)
-    const reachesBorder = clip === 'border-box' || !showsThroughBorder(style)
+    const reachesBorder = box === 'border-box' || !showsThroughBorder(style)
     return Number(reachesPadding) + Number(reachesBorder)
   }
 
+  const paintReachOf = ({ clip, origin, repeat }, style) =>
+    repeatAxesOf(repeat).every(axis => TILED.test(axis))
+      ? boxReachOf(clip, style)
+      : Math.min(boxReachOf(clip, style), boxReachOf(origin, style))
+
+  const NORMAL_BLEND = 'normal'
+
   const coveringGradients = style => {
-    const [sizes, lefts, tops, repeats, origins, clips] = [
+    const [sizes, lefts, tops, repeats, origins, clips, blends] = [
       style.backgroundSize,
       style.backgroundPositionX,
       style.backgroundPositionY,
       style.backgroundRepeat,
       style.backgroundOrigin,
-      style.backgroundClip
+      style.backgroundClip,
+      style.backgroundBlendMode
     ].map(layersOf)
     const images = layersOf(style.backgroundImage.replace(QUOTED, ''))
-    const colorReach = clipReachOf(clips[(images.length - 1) % clips.length], style)
+    const colorReach = boxReachOf(clips[(images.length - 1) % clips.length], style)
     return images.flatMap((layer, index) => {
       const valueFor = values => values[index % values.length]
       const stops = (layer.match(COLOR_FUNCTION) ?? []).map(toHex)
       if (valueFor(clips) === 'text' || !stops.some(Boolean)) return []
       const isOpaque = stops.every(isOpaqueHex)
-      const size = valueFor(sizes)
-      const covers =
-        (isOpaque || COVERING_SIZE.test(size)) &&
-        coversBox(
-          {
-            size,
-            left: valueFor(lefts),
-            top: valueFor(tops),
-            repeat: valueFor(repeats),
-            origin: valueFor(origins)
-          },
-          style
-        )
-      const reachesColor = clipReachOf(valueFor(clips), style) >= colorReach
-      return covers ? [{ stops, isOpaque, reachesColor }] : []
+      const placement = {
+        size: valueFor(sizes),
+        left: valueFor(lefts),
+        top: valueFor(tops),
+        repeat: valueFor(repeats),
+        origin: valueFor(origins),
+        clip: valueFor(clips)
+      }
+      const covers = (isOpaque || COVERING_SIZE.test(placement.size)) && coversBox(placement, style)
+      const hidesColor =
+        isOpaque &&
+        valueFor(blends) === NORMAL_BLEND &&
+        paintReachOf(placement, style) >= colorReach
+      return covers ? [{ stops, isOpaque, hidesColor }] : []
     })
   }
 
@@ -185,8 +194,7 @@ module.exports = function createPaint () {
     return { fill: seen.size > 1 ? GRADIENT : [...seen][0] ?? null, isOpaque }
   }
 
-  const isCoveredByGradient = style =>
-    coveringGradients(style).some(({ isOpaque, reachesColor }) => isOpaque && reachesColor)
+  const isCoveredByGradient = style => coveringGradients(style).some(({ hidesColor }) => hidesColor)
 
   const backgroundPaint = style => {
     const gradient = gradientPaint(style)
