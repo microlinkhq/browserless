@@ -4,7 +4,7 @@ const fs = require('fs')
 const path = require('path')
 const { createRequire } = require('module')
 
-const { fetch } = require('../../scripts/postinstall')
+const { fetch } = require('../../scripts/build-engine')
 
 const req = createRequire(require.resolve('@ghostery/adblocker-puppeteer'))
 const dts = path.join(path.dirname(req.resolve('@ghostery/adblocker')), 'fetch.d.ts')

@@ -13,7 +13,7 @@ const {
   buildEngine,
   fetch,
   toThirdPartyRules
-} = require('../../../scripts/postinstall')
+} = require('../../../scripts/build-engine')
 
 const HAGEZI_LIST = [
   '[Adblock Plus]',
@@ -105,12 +105,37 @@ for (const [failure, fail] of Object.entries(FIRST_ATTEMPT_FAILURES)) {
   })
 }
 
+const serveUnavailable = async (t, outages) => {
+  let requests = 0
+  const server = http.createServer((req, res) => {
+    if (++requests > outages) return res.end('||ads.example^')
+    res.writeHead(503, { 'retry-after': '0' })
+    res.end()
+  })
+  await new Promise(resolve => server.listen(0, resolve))
+  t.teardown(() => server.close())
+  return { url: `http://127.0.0.1:${server.address().port}`, requests: () => requests }
+}
+
+test('a download survives a 503 on every retry', async t => {
+  const server = await serveUnavailable(t, 6)
+  t.is(await (await fetch(server.url)).text(), '||ads.example^')
+  t.is(server.requests(), 7)
+})
+
+test('a download fails once the 503 outlasts every retry', async t => {
+  const server = await serveUnavailable(t, 7)
+  const error = await t.throwsAsync((await fetch(server.url)).text())
+  t.is(error.response.statusCode, 503)
+  t.is(server.requests(), 7)
+})
+
 test('fetch supplies every response method the adblocker declares', t => {
   const result = spawnSync(
     process.execPath,
     [
       '-r',
-      path.join(__dirname, '../../fixtures/postinstall-hook.js'),
+      path.join(__dirname, '../../fixtures/build-engine-hook.js'),
       path.join(__dirname, '../../fixtures/fetch-methods.js')
     ],
     {
@@ -123,7 +148,7 @@ test('fetch supplies every response method the adblocker declares', t => {
   t.is(result.stdout.trim(), 'text:string,arrayBuffer:object,json:object')
 })
 
-test('running postinstall writes that engine', t => {
+test('running the build writes that engine', t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'adblock-engine-'))
   const out = path.join(dir, 'engine.bin')
   try {
@@ -131,8 +156,8 @@ test('running postinstall writes that engine', t => {
       process.execPath,
       [
         '-r',
-        path.join(__dirname, '../../fixtures/postinstall-hook.js'),
-        path.join(__dirname, '../../../scripts/postinstall.js')
+        path.join(__dirname, '../../fixtures/build-engine-hook.js'),
+        path.join(__dirname, '../../../scripts/build-engine.js')
       ],
       {
         cwd: path.join(__dirname, '../../..'),

@@ -28,9 +28,12 @@ const OUTPUT_FILENAME = 'src/engine.bin'
 
 const DOWNLOAD_TIMEOUT = 60000
 
+const DOWNLOAD_RETRIES = 6
+
 const download = got.extend({
   timeout: { request: DOWNLOAD_TIMEOUT },
   retry: {
+    limit: DOWNLOAD_RETRIES,
     errorCodes: [...got.defaults.options.retry.errorCodes, 'ERR_HTTP_CONTENT_LENGTH_MISMATCH']
   }
 })
