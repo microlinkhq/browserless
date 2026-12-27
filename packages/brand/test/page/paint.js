@@ -1285,6 +1285,7 @@ const PLACED_GRADIENTS = {
   'tiled from its content box': ['repeat 0 0/200% 100% content-box border-box', null],
   'tiled in rounded steps': ['round 0 0/70px 20px', null],
   'tiled both ways by name': ['repeat round 0 0/70px 20px', null],
+  'tiled at full size from a shifted start': ['repeat 300px 0/100% 100%', null],
   'tiled from a shifted start': ['repeat 300px 10px/200px 50px', null],
   'tiled and wider than an inline control': [
     'repeat 0 0/900px 900px',
