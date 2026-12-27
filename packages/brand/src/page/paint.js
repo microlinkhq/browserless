@@ -97,12 +97,14 @@ module.exports = function createPaint () {
   const reaches = (length, reference) =>
     length === 'auto' || pixelsIn(length, reference) >= reference
 
+  const UNMEASURED_LENGTH = 1e6
+
   const paddingLength = (style, length, [start, end]) => {
     const edge = side =>
       style.boxSizing === 'border-box'
         ? -parseFloat(style[`border${side}Width`])
         : parseFloat(style[`padding${side}`])
-    return parseFloat(style[length]) + edge(start) + edge(end) || Infinity
+    return parseFloat(style[length]) + edge(start) + edge(end) || UNMEASURED_LENGTH
   }
 
   const reachesPaddingBox = (size, style) => {

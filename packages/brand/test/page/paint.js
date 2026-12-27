@@ -1267,6 +1267,10 @@ Object.assign(REPORTED_FILLS, {
     `width:180px;height:40px;padding:5px 10px;background:${RAMP} no-repeat 0 0/180px 40px ${FILL}`,
     FILL
   ],
+  'a color under a gradient half as wide as an inline control': [
+    `display:inline;width:auto;height:auto;padding:8px;background:${RAMP} no-repeat 0 0/50% 100% ${FILL}`,
+    FILL
+  ],
   'a color under a gradient line of an inline control': [
     `display:inline;width:auto;height:auto;padding:8px;background:${RAMP} no-repeat 0 100%/200px 2px ${FILL}`,
     FILL
