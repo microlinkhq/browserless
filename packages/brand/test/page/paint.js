@@ -1304,7 +1304,7 @@ const PLACED_GRADIENTS = {
   'tiled across and full height': ['repeat-x 0 0/200% 100%', null],
   'tiled across with an automatic height': ['repeat-x 0 0/20px', null],
   'tiled across at a computed width': ['repeat-x 0 0/max(20px, 10%) 100%', null],
-  'tiled down from a computed offset': ['repeat-y 0% max(20px, 10%)/100% 20px', null],
+  'tiled across from a computed offset': ['repeat-x max(20px, 10%) 0%/20px 100%', null],
   'tiled across at a computed width and part of the height': [
     'repeat-x 0 0/max(20px, 10%) 50%',
     FILL
