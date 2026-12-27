@@ -2899,6 +2899,56 @@ for (const [name, [css, label]] of Object.entries(VISIBLE_FILLS)) {
   })
 }
 
+const LINK = '#146DC7'
+
+const callsToAction = css =>
+  html(`<style>
+    a.link { color: ${LINK} }
+    .cta { display: inline-block; padding: 14px 28px; border-radius: 8px; color: #FFFFFF; text-decoration: none; font-weight: 600 }
+    ${css}
+  </style><header><a class="link" href="/">Home</a></header>
+  <a class="cta" href="/signup">Start now</a> <a class="cta" href="/try">Try now</a>
+  <p><a class="link" href="/docs">Read the docs</a> and <a class="link" href="/pricing">see pricing</a></p>`)
+
+const GRADIENT_BUTTONS = {
+  'a gradient': '.cta { background-image: linear-gradient(90deg, #00C4CC, #8B3DFF) }',
+  'a gradient over a background color':
+    '.cta { background-color: #117AF3; background-image: linear-gradient(#0067DE, #146DC7) }'
+}
+
+for (const [name, css] of Object.entries(GRADIENT_BUTTONS)) {
+  test(`a button filled by ${name} has no background, and the link color is the primary`, async t => {
+    const { page } = await openPage(t)
+    await page.goto(await servePage(t, callsToAction(css)))
+    const { colors, components } = await createBrand.extract(page)
+    t.like(components.button.primary, { background: null, color: '#FFFFFF' })
+    t.is(colors.primary, LINK)
+  })
+}
+
+test('a solid button keeps its fill as the background and the primary', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, callsToAction('.cta { background-color: #8B3DFF }')))
+  const { colors, components } = await createBrand.extract(page)
+  t.is(components.button.primary.background, '#8B3DFF')
+  t.is(colors.primary, '#8B3DFF')
+})
+
+test('a solid button that turns into a gradient on hover reports no hover background', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      callsToAction(
+        '.cta { background-color: #8B3DFF } .cta:hover { background-image: linear-gradient(90deg, #00C4CC, #8B3DFF) }'
+      )
+    )
+  )
+  const { components } = await createBrand.extract(page)
+  t.is(components.button.primary.background, '#8B3DFF')
+  t.is(components.button.primary.hover?.background ?? null, null)
+})
+
 test('a fill under a half-transparent wrapper counts for half of the area it covers', async t => {
   const { page } = await openPage(t)
   const covering = async css => {

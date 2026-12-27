@@ -84,6 +84,7 @@ module.exports = (
     shadow,
     ownTextNodes,
     controlFill,
+    solid,
     labelColor,
     settledStyle,
     textPaint,
@@ -1192,7 +1193,7 @@ module.exports = (
       const fill = controlFill(element, style, rect)
       if (fill && hasLabel(element)) {
         const control = {
-          background: fill,
+          background: solid(fill),
           color: labelColor(element, style),
           radius: radiusOf(style, rect),
           padding: controlPadding ?? box(style),

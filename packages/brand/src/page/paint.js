@@ -57,7 +57,6 @@ module.exports = function createPaint () {
       ? null
       : value.replace(COLOR_FUNCTION, color => toHex(color) || 'transparent')
 
-  const SINGLE_COLOR_FUNCTION = new RegExp(COLOR_FUNCTION_SOURCE)
   const CHILD_COVERAGE = 0.8
 
   const ownTextNodes = element =>
@@ -70,6 +69,10 @@ module.exports = function createPaint () {
 
   const gradientCoversBox = style => COVERING_SIZE.test(style.backgroundSize.split(',')[0].trim())
 
+  const GRADIENT = 'gradient'
+
+  const solid = fill => (fill === GRADIENT ? null : fill)
+
   const gradientFill = style => {
     if (
       style.backgroundImage === 'none' ||
@@ -78,9 +81,11 @@ module.exports = function createPaint () {
     ) {
       return null
     }
-    const stop = style.backgroundImage.match(SINGLE_COLOR_FUNCTION)
-    return stop ? toHex(stop[0]) : null
+    const stops = new Set((style.backgroundImage.match(COLOR_FUNCTION) ?? []).map(toHex))
+    return stops.size > 1 ? GRADIENT : [...stops][0] ?? null
   }
+
+  const backgroundFill = style => gradientFill(style) || toHex(style.backgroundColor)
 
   const MIN_PSEUDO_OPACITY = 0.1
   const OPAQUE_HEX_LENGTH = 7
@@ -241,7 +246,7 @@ module.exports = function createPaint () {
     PSEUDO_ELEMENTS.flatMap(pseudo => {
       const style = settledStyle(element, pseudo)
       if (style.content === 'none' || !coversElement(style, rect)) return []
-      const fill = toHex(style.backgroundColor) || gradientFill(style)
+      const fill = backgroundFill(style)
       return fill ? [{ fill, style }] : []
     })
 
@@ -322,7 +327,7 @@ module.exports = function createPaint () {
   const overlayFill = (element, style, rect) =>
     coveringPseudoFills(element, rect).find(
       ({ fill, style: pseudoStyle }) =>
-        isOpaqueHex(fill) &&
+        (fill === GRADIENT || isOpaqueHex(fill)) &&
         Number(pseudoStyle.opacity) === 1 &&
         paintsAboveBackground(pseudoStyle, element, style)
     )?.fill ?? null
@@ -343,13 +348,12 @@ module.exports = function createPaint () {
     if (!child) return null
     const style = settledStyle(child)
     if (!isPainted(style)) return null
-    return toHex(style.backgroundColor) || gradientFill(style)
+    return backgroundFill(style)
   }
 
   const controlFill = (element, style, rect) =>
     overlayFill(element, style, rect) ||
-    toHex(style.backgroundColor) ||
-    gradientFill(style) ||
+    backgroundFill(style) ||
     pseudoFill(element, rect) ||
     childFill(element, rect)
 
@@ -819,6 +823,7 @@ module.exports = function createPaint () {
     ownTextNodes,
     ownTextLength,
     controlFill,
+    solid,
     labelColor,
     settledStyle,
     coveringChild,
