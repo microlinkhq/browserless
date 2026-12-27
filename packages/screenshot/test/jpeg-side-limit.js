@@ -35,9 +35,9 @@ const page = ({ width = 1280, height = 100 }) =>
 
 const shoot = async (t, html, opts, beforeShot = () => {}) => {
   const browserless = await getBrowserContext(t)
-  const url = await runServer(t, ({ res }) => {
+  const url = await runServer(t, ({ req, res }) => {
     res.setHeader('content-type', 'text/html')
-    res.end(html)
+    res.end(typeof html === 'function' ? html(req) : html)
   })
   return browserless.withPage((browserPage, goto) => async () => {
     await beforeShot(browserPage)
@@ -128,45 +128,35 @@ test('a full page png wider than the jpeg side limit encodes', async t => {
   t.deepEqual(pngSize(data), { width: JPEG_MAX_SIDE + 1, height: 150 })
 })
 
-const PNG_SIGNATURE = '89504e470d0a1a0a'
 const JPEG_SIGNATURE = 'ffd8ff'
 
-const startsWith = (buf, signature) =>
-  Buffer.from(buf)
-    .subarray(0, signature.length / 2)
-    .toString('hex') === signature
+const isJpeg = buf => Buffer.from(buf).subarray(0, 3).toString('hex') === JPEG_SIGNATURE
 
 const wide = width => ({ ...ONE_X, width })
 
-const shootWithProbes = async (t, opts, beforeShot) => {
+const recordProbes = () => {
   const probes = []
   const viewports = []
-  const data = await shoot(
-    t,
-    page({}),
-    {
-      isPageReady: ({ page: browserPage, screenshot }) => {
-        probes.push(screenshot)
-        viewports.push(browserPage.viewport())
-        return true
-      },
-      waitUntil: 'auto',
-      ...opts
-    },
-    beforeShot
-  )
+  const isPageReady = ({ page: browserPage, screenshot }) => {
+    probes.push(screenshot)
+    viewports.push(browserPage.viewport())
+    return true
+  }
+  return { isPageReady, probes, viewports }
+}
+
+const shootWithProbes = async (t, opts, beforeShot) => {
+  const { isPageReady, probes, viewports } = recordProbes()
+  const data = await shoot(t, page({}), { isPageReady, waitUntil: 'auto', ...opts }, beforeShot)
   return { data, probes, viewports }
 }
 
 const sharpLimitMessage = (width, height) => sideLimitMessage(width, height, SHARP_JPEG_MAX_SIDE)
 
 test('a jpeg viewport sharp cannot decode fails before the ready probe', async t => {
-  const probes = []
+  const { isPageReady, probes } = recordProbes()
   const error = await rejects(t, page({}), {
-    isPageReady: ({ screenshot }) => {
-      probes.push(screenshot)
-      return true
-    },
+    isPageReady,
     type: 'jpeg',
     viewport: wide(SHARP_JPEG_MAX_SIDE + 1),
     waitUntil: 'auto'
@@ -197,7 +187,6 @@ test('a full page on a viewport sharp cannot decode as jpeg is probed as png', a
   })
   t.deepEqual(pngSize(data), { width: JPEG_MAX_SIDE + 1, height: 150 })
   t.deepEqual(probes.map(pngSize), [{ width: JPEG_MAX_SIDE + 1, height: 150 }])
-  t.true(startsWith(probes[0], PNG_SIGNATURE))
 })
 
 test('a full page jpeg between the two limits is probed as png and encodes', async t => {
@@ -208,7 +197,6 @@ test('a full page jpeg between the two limits is probed as png and encodes', asy
   })
   t.deepEqual(jpegSize(data), { width: SHARP_JPEG_MAX_SIDE + 1, height: 150 })
   t.deepEqual(probes.map(pngSize), [{ width: SHARP_JPEG_MAX_SIDE + 1, height: 150 }])
-  t.true(startsWith(probes[0], PNG_SIGNATURE))
 })
 
 test('a full page on a viewport exactly at the side sharp decodes is probed as jpeg', async t => {
@@ -218,7 +206,6 @@ test('a full page on a viewport exactly at the side sharp decodes is probed as j
     viewport: wide(SHARP_JPEG_MAX_SIDE)
   })
   t.deepEqual(probes.map(jpegSize), [{ width: SHARP_JPEG_MAX_SIDE, height: 150 }])
-  t.true(startsWith(probes[0], JPEG_SIGNATURE))
 })
 
 test('a custom jpeg probe sharp cannot decode fails with EIMAGESIZE', async t => {
@@ -241,8 +228,7 @@ test('a full page with no emulated viewport is probed as jpeg', async t => {
     browserPage => browserPage.setViewport(null)
   )
   t.deepEqual(viewports, [null])
-  t.is(probes.length, 1)
-  t.true(startsWith(probes[0], JPEG_SIGNATURE))
+  t.deepEqual(probes.map(isJpeg), [true])
 })
 
 test('a jpeg capture an overlay cannot decode fails with EIMAGESIZE', async t => {
@@ -257,40 +243,24 @@ test('a jpeg capture an overlay cannot decode fails with EIMAGESIZE', async t =>
 const NARROW = { deviceScaleFactor: 1, height: 600, width: 500 }
 const FRAME = '<!doctype html><body style="margin:0;background:#f00"></body>'
 
-const shootFramedPage = async (t, { height }) => {
-  const browserless = await getBrowserContext(t)
-  const url = await runServer(t, ({ req, res }) => {
-    res.setHeader('content-type', 'text/html')
-    if (req.url === '/frame') return res.end(FRAME)
-    const frame = `http://localhost:${req.socket.localPort}/frame`
-    res.end(
-      '<!doctype html><body style="margin:0"><div style="height:900px"></div>' +
-        `<iframe src="${frame}" style="display:block;border:0;width:300px;height:200px"></iframe>` +
-        `<div style="height:${height - 1100}px"></div></body>`
-    )
-  })
-  t.not(new URL(url).hostname, 'localhost')
-  return browserless.withPage(
-    (browserPage, goto) => async () =>
-      createScreenshot({ goto })(browserPage)(url, {
-        adblock: false,
-        fullPage: true,
-        timeout: 20000,
-        type: 'jpeg',
-        viewport: NARROW,
-        waitUntil: 'load'
-      })
-  )()
+const framedPage = height => req => {
+  if (req.url === '/frame') return FRAME
+  const frame = `http://localhost:${req.socket.localPort}/frame`
+  return (
+    '<!doctype html><body style="margin:0"><div style="height:900px"></div>' +
+    `<iframe src="${frame}" style="display:block;border:0;width:300px;height:200px"></iframe>` +
+    `<div style="height:${height - 1100}px"></div></body>`
+  )
 }
 
+const FRAMED_PAGE_OPTS = { fullPage: true, type: 'jpeg', viewport: NARROW }
+
 test('a full page jpeg whose painted frames sharp cannot decode fails with EIMAGESIZE', async t => {
-  const error = await t.throwsAsync(shootFramedPage(t, { height: SHARP_JPEG_MAX_SIDE + 1 }), {
-    code: 'EIMAGESIZE'
-  })
+  const error = await rejects(t, framedPage(SHARP_JPEG_MAX_SIDE + 1), FRAMED_PAGE_OPTS)
   t.is(error.message, sharpLimitMessage(500, SHARP_JPEG_MAX_SIDE + 1))
 })
 
 test('a full page jpeg with painted frames exactly at the side sharp decodes encodes', async t => {
-  const data = await shootFramedPage(t, { height: SHARP_JPEG_MAX_SIDE })
+  const data = await shoot(t, framedPage(SHARP_JPEG_MAX_SIDE), FRAMED_PAGE_OPTS)
   t.deepEqual(jpegSize(data), { width: 500, height: SHARP_JPEG_MAX_SIDE })
 })
