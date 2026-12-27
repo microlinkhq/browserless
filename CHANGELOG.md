@@ -3,6 +3,13 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [17.6.2](https://github.com/microlinkhq/browserless/compare/v17.6.1...v17.6.2) (2026-12-27)
+
+### Bug Fixes
+
+* **brand:** report no color for a button filled by a gradient ([#1190](https://github.com/microlinkhq/browserless/issues/1190)) ([0c9bb54](https://github.com/microlinkhq/browserless/commit/0c9bb54d5488f8b5e95ff43936a2217d6a04da41)), references [#00C4CC](https://github.com/microlinkhq/browserless/issues/00C4CC) [#117AF3](https://github.com/microlinkhq/browserless/issues/117AF3)
+* **goto:** build the adblock engine at pack time, not on install ([#1191](https://github.com/microlinkhq/browserless/issues/1191)) ([6b3eadd](https://github.com/microlinkhq/browserless/commit/6b3eadddba95400f06e05a4004a7c626b1a80ca7))
+
 ## [17.6.1](https://github.com/microlinkhq/browserless/compare/v17.6.0...v17.6.1) (2026-12-27)
 
 ### Bug Fixes
