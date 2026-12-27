@@ -65,22 +65,16 @@ const inMarkedDocument = (fn, options) =>
     options
   )} : ${JSON.stringify(DOCUMENT_REPLACED)}`
 
-const markReadableDocument = ({ documentKey, loadBudgetMs, loadGraceMs, pollMs }) =>
-  new Promise(resolve => {
-    const giveUpAt = performance.now() + loadBudgetMs
-    const parsedAt = () => performance.getEntriesByType('navigation')[0]?.domInteractive ?? 0
-    const isParsed = () => document.readyState !== 'loading'
-    const isReadable = () =>
-      document.readyState === 'complete' ||
-      performance.now() >= giveUpAt ||
-      (isParsed() && performance.now() - parsedAt() >= loadGraceMs)
-    const check = () => {
-      if (!isReadable()) return setTimeout(check, pollMs)
-      globalThis[documentKey] = document.documentElement
-      resolve(isParsed())
-    }
-    check()
-  })
+const markReadableDocument = ({ documentKey, loadGraceMs, waits }) => {
+  const isParsed = document.readyState !== 'loading'
+  const hasSettled = () => {
+    const [navigation] = performance.getEntriesByType('navigation')
+    return isParsed && performance.now() - (navigation?.domInteractive ?? 0) >= loadGraceMs
+  }
+  if (waits && document.readyState !== 'complete' && !hasSettled()) return null
+  globalThis[documentKey] = document.documentElement
+  return isParsed
+}
 const clearCandidates = ({ candidatesKey, documentKey }) => {
   delete globalThis[candidatesKey]
   delete globalThis[`${candidatesKey}:transitions`]
@@ -162,14 +156,20 @@ const run = async (
   const withStylesheets = needsStylesheets(groups)
   cleanups.push(() => evaluate(clearCandidates))
   cleanups.push(() => evaluate(stopRenderingDeferred))
-  const isParsed = await step(
-    realm(page).evaluate(markReadableDocument, {
-      ...options,
-      loadBudgetMs: deadlineAt(LOADED_DEADLINE_SHARE) - Date.now(),
-      loadGraceMs: LOAD_GRACE_MS,
-      pollMs: PAUSE_STEP_MS
-    })
-  )
+  const markOnceReadable = async () => {
+    while (true) {
+      const isParsed = await step(
+        realm(page).evaluate(markReadableDocument, {
+          ...options,
+          loadGraceMs: LOAD_GRACE_MS,
+          waits: Date.now() < deadlineAt(LOADED_DEADLINE_SHARE)
+        })
+      )
+      if (isParsed !== null) return isParsed
+      await step(delay(PAUSE_STEP_MS))
+    }
+  }
+  const isParsed = await markOnceReadable()
   await step(evaluate(renderDeferred))
   const home = await step(evaluate(() => ({ top: window.scrollY, left: window.scrollX })))
   cleanups.push(() =>
@@ -459,8 +459,11 @@ const extract = async (page, { groups = {}, logoColors, timeout = DEFAULT_TIMEOU
   let abandoned = false
   const cleanups = []
   let sessionReady = Promise.resolve(null)
-  const connect = limits => {
-    sessionReady = protocol.openSession(page, limits)
+  const sessions = []
+  const connect = ({ budget, ...limits }) => {
+    const spent = sessions.reduce((total, { receivedBytes }) => total + receivedBytes, 0)
+    sessionReady = protocol.openSession(page, { ...limits, budget: budget - spent })
+    sessionReady.then(opened => sessions.push(opened), noop)
     return sessionReady
   }
   const crash = onceCrashed(page)
@@ -476,6 +479,7 @@ const extract = async (page, { groups = {}, logoColors, timeout = DEFAULT_TIMEOU
   const readNewestDocument = async () => {
     while (true) {
       const swap = onceSwapped(page)
+      cleanups.push(swap.stop)
       try {
         return await Promise.race([
           run(
@@ -496,8 +500,6 @@ const extract = async (page, { groups = {}, logoColors, timeout = DEFAULT_TIMEOU
         await finishWithin(teardown())
         while (isSwapping()) await delay(SWAP_POLL_MS)
         if (abandoned || isDetached(page)) throw error
-      } finally {
-        swap.stop()
       }
     }
   }

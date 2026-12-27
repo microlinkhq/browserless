@@ -2417,24 +2417,9 @@ const committed = (page, url) =>
 
 test('a page still loading when the extraction starts is marked partial instead of read as a complete empty page', async t => {
   const { page } = await openPage(t)
-  const { url, release } = await serveHeldBody(t, html(OTHER_BUTTON))
-  const navigated = committed(page, url)
-  page.goto(url).catch(() => {})
-  await navigated
-  const isolated = page.mainFrame().isolatedRealm()
-  const evaluate = isolated.evaluate
-  isolated.evaluate = async function (...args) {
-    const value = await evaluate.apply(this, args)
-    if (value?.layers && value?.viewport) release()
-    return value
-  }
-  t.teardown(() => {
-    isolated.evaluate = evaluate
-  })
-  const { partial } = await createBrand.extract(page, {
-    groups: { colors: false },
-    timeout: 4000
-  })
+  const { url } = await serveHeldBody(t, html(OTHER_BUTTON))
+  await openUnloaded(page, url)
+  const { partial } = await createBrand.extract(page, { groups: { colors: false }, timeout: 4000 })
   t.true(partial)
 })
 
@@ -2508,6 +2493,7 @@ test('a stylesheet that answers shortly after the document is parsed is read', a
     </script>`),
     res =>
       setTimeout(() => {
+        if (res.writableEnded) return
         res.setHeader('content-type', 'text/css')
         res.end('.button { background: #E11D48 !important }')
       }, SUBRESOURCE_DELAY_MS)
@@ -2560,6 +2546,72 @@ test('a page that rewrites itself with document.open between marking the documen
   const { components } = await createBrand.extract(page)
   t.is(components.button.primary.background, '#E11D48')
   t.is(reads[0], 'brand:document-replaced')
+})
+
+test('a page too busy to answer until half of the deadline is not waited for past it', async t => {
+  const { page } = await openPage(t)
+  const { url } = await serveHeldBody(t, html(OTHER_BUTTON))
+  await openUnloaded(page, url)
+  const isolated = page.mainFrame().isolatedRealm()
+  const evaluate = isolated.evaluate
+  let evaluations = 0
+  isolated.evaluate = async function (...args) {
+    if (evaluations++ === 0) await new Promise(resolve => setTimeout(resolve, 1700))
+    return evaluate.apply(this, args)
+  }
+  t.teardown(() => {
+    isolated.evaluate = evaluate
+  })
+  const { partial } = await createBrand.extract(page, { groups: { colors: false }, timeout: 3000 })
+  t.true(partial)
+})
+
+test('an extraction past its deadline stops watching the page', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  const isolated = page.mainFrame().isolatedRealm()
+  const evaluate = isolated.evaluate
+  isolated.evaluate = () => new Promise(() => {})
+  const client = page._client
+  let checks = 0
+  page._client = function () {
+    checks++
+    return client.call(this)
+  }
+  t.teardown(() => {
+    isolated.evaluate = evaluate
+    page._client = client
+  })
+  await t.throwsAsync(createBrand.extract(page, { timeout: 300 }), { code: 'EBRWSRTIMEOUT' })
+  const checksAtDeadline = checks
+  await new Promise(resolve => setTimeout(resolve, 300))
+  t.true(checksAtDeadline > 1)
+  t.is(checks, checksAtDeadline)
+})
+
+test('every document read in an extraction shares one session budget', async t => {
+  const { page } = await openPage(t)
+  const other = await servePage(t, html(OTHER_BUTTON))
+  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  const { openSession } = sessionModule
+  const budgets = []
+  const sessions = []
+  sessionModule.openSession = async (target, limits) => {
+    const session = await openSession(target, limits)
+    if (target === page) {
+      budgets.push(limits.budget)
+      sessions.push(session)
+    }
+    return session
+  }
+  t.teardown(() => {
+    sessionModule.openSession = openSession
+  })
+  navigateDuringStates(page, () => navigateTo(page, other))
+  await createBrand.extract(page)
+  t.is(budgets[0], MAX_SESSION_BYTES)
+  t.true(sessions[0].receivedBytes > 0)
+  t.is(budgets[1], MAX_SESSION_BYTES - sessions[0].receivedBytes)
 })
 
 test('a loaded document that replaces the page past half of the deadline is a complete read', async t => {
@@ -2699,18 +2751,16 @@ test('a loaded document is read without waiting for the grace of one that is sti
   await page.goto(await servePage(t, html(OTHER_BUTTON)))
   const isolated = page.mainFrame().isolatedRealm()
   const evaluate = isolated.evaluate
-  const durations = []
+  let marks = 0
   isolated.evaluate = async function (...args) {
-    const startedAt = Date.now()
-    const value = await evaluate.apply(this, args)
-    durations.push(Date.now() - startedAt)
-    return value
+    if (args[1] && 'waits' in args[1]) marks++
+    return evaluate.apply(this, args)
   }
   t.teardown(() => {
     isolated.evaluate = evaluate
   })
   await createBrand.extract(page)
-  t.true(durations[0] < 500, `${durations[0]}ms`)
+  t.is(marks, 1)
 })
 
 test('a document that takes over a second to parse is read once it is parsed', async t => {
