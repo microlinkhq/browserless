@@ -10,6 +10,13 @@ test('primary is the chromatic call-to-action fill', t => {
   t.is(colors.primary, '#533AFD')
 })
 
+test('gradient buttons name no primary, and leave a repeated monochrome fill as it', t => {
+  const gradient = control({ background: null, count: 9 })
+  t.is(deriveColors(raw({ controls: [gradient] })).primary, null)
+  const monochrome = control({ background: '#111111', count: 5 })
+  t.is(deriveColors(raw({ controls: [gradient, monochrome] })).primary, '#111111')
+})
+
 test('the browser default link colors never become primary', t => {
   const colors = deriveColors(
     raw({

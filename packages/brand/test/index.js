@@ -2934,19 +2934,68 @@ test('a solid button keeps its fill as the background and the primary', async t 
   t.is(colors.primary, '#8B3DFF')
 })
 
-test('a solid button that turns into a gradient on hover reports no hover background', async t => {
+const FLAT_AT_THE_PROBES = 'linear-gradient(#00C4CC, #8B3DFF)'
+
+test('a solid button that turns into a gradient on hover reports a hover with no background', async t => {
   const { page } = await openPage(t)
   await page.goto(
     await servePage(
       t,
       callsToAction(
-        '.cta { background-color: #8B3DFF } .cta:hover { background-image: linear-gradient(90deg, #00C4CC, #8B3DFF) }'
+        `.cta { background-color: #8B3DFF } .cta:hover { background-image: ${FLAT_AT_THE_PROBES} }`
       )
     )
   )
   const { components } = await createBrand.extract(page)
   t.is(components.button.primary.background, '#8B3DFF')
-  t.is(components.button.primary.hover?.background ?? null, null)
+  t.is(components.button.primary.hover.background, null)
+})
+
+test('a gradient button that turns into another gradient on hover reports no hover', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      callsToAction(
+        `.cta { background-image: ${FLAT_AT_THE_PROBES} } .cta:hover { background-image: linear-gradient(#E6007A, #146DC7) }`
+      )
+    )
+  )
+  const { components } = await createBrand.extract(page)
+  t.is(components.button.primary.background, null)
+  t.is(components.button.primary.hover, undefined)
+})
+
+test('a gradient button that turns solid on hover reports the solid hover', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      callsToAction(
+        `.cta { background-image: ${FLAT_AT_THE_PROBES} } .cta:hover { background: #E6007A }`
+      )
+    )
+  )
+  const { components } = await createBrand.extract(page)
+  t.is(components.button.primary.background, null)
+  t.is(components.button.primary.hover.background, '#E6007A')
+})
+
+test('an input, a nav and a card filled by a gradient over a color have no background', async t => {
+  const { page } = await openPage(t)
+  const covered = `background: ${FLAT_AT_THE_PROBES} #117AF3`
+  await page.goto(
+    await servePage(
+      t,
+      html(`<header style="height: 60px; ${covered}">Brand</header>
+        <input type="text" style="width: 240px; height: 40px; ${covered}">
+        <div style="width: 300px; height: 200px; padding: 24px; border: 1px solid #222222; ${covered}">Card</div>`)
+    )
+  )
+  const { components } = await createBrand.extract(page)
+  t.is(components.input.background, null)
+  t.is(components.nav.background, null)
+  t.is(components.card.background, null)
 })
 
 test('a fill under a half-transparent wrapper counts for half of the area it covers', async t => {

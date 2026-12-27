@@ -296,7 +296,7 @@ const candidateBoxes = ({ candidatesKey }) =>
   })
 
 const probeCandidates = async ({ candidatesKey, top }, { createPaint, settleScroll }) => {
-  const { parentOf, animationsUnder } = createPaint()
+  const { parentOf, animationsUnder, controlFill, isGradientFill, settledStyle } = createPaint()
   const MIN_INSET = 4
   const AROUND_OFFSET = 3
   const MAX_TEXT_NODES = 20
@@ -364,6 +364,7 @@ const probeCandidates = async ({ candidatesKey, top }, { createPaint, settleScro
     ) {
       return null
     }
+    if (isGradientFill(controlFill(element, settledStyle(element), rect))) return null
     const content = contentBox(element)
     const left = content ? content.left - rect.left : rect.width / 4
     const right = content ? rect.right - content.right : rect.width / 4

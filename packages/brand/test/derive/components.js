@@ -27,6 +27,33 @@ test('a twin of the primary button is never the secondary', t => {
   t.is(button.secondary, null)
 })
 
+const GRADIENT = { background: null, color: '#FFFFFF', count: 1, candidate: 1 }
+
+test('a gradient button outranks a more used control that blends into the page', t => {
+  const { button } = deriveComponents(
+    raw({ controls: [control({ background: '#FAFAFA', color: '#111111', count: 9 }), GRADIENT] }),
+    { background: '#FFFFFF' }
+  )
+  t.is(button.primary.background, null)
+})
+
+test('a gradient button outranks a more used grey one', t => {
+  const { button } = deriveComponents(
+    raw({ controls: [control({ background: '#444444', count: 9 }), GRADIENT] }),
+    { background: '#FFFFFF' }
+  )
+  t.is(button.primary.background, null)
+})
+
+test('a button filled with the primary outranks a more used gradient one', t => {
+  const { button } = deriveComponents(
+    raw({ controls: [{ ...GRADIENT, count: 9 }, control({ background: '#533AFD' })] }),
+    { primary: '#533AFD', background: '#FFFFFF' }
+  )
+  t.is(button.primary.background, '#533AFD')
+  t.is(button.secondary.background, null)
+})
+
 test('buttons are null when the page has none', t => {
   t.is(deriveComponents(raw(), {}).button, null)
 })

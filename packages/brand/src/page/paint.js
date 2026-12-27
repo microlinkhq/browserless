@@ -67,28 +67,66 @@ module.exports = function createPaint () {
 
   const COVERING_SIZE = /^(?:auto|cover|contain|100%)(?: (?:auto|100%))?$/
 
-  const gradientCoversBox = style => COVERING_SIZE.test(style.backgroundSize.split(',')[0].trim())
+  const QUOTED = /"(?:[^"\\]|\\.)*"/g
+  const PARENTHESIS_OR_COMMA = /[(),]/g
+  const GRADIENT_LAYER = /^[\w-]*gradient\(/
+
+  const layersOf = value => {
+    const layers = []
+    let depth = 0
+    let start = 0
+    for (const { 0: character, index } of value.matchAll(PARENTHESIS_OR_COMMA)) {
+      if (character === '(') depth++
+      else if (character === ')') depth--
+      else if (depth === 0) {
+        layers.push(value.slice(start, index).trim())
+        start = index + 1
+      }
+    }
+    return [...layers, value.slice(start).trim()]
+  }
+
+  const coveringGradients = ({ backgroundImage, backgroundSize, backgroundClip }) => {
+    if (!backgroundImage.includes('gradient(')) return []
+    const sizes = layersOf(backgroundSize)
+    const clips = layersOf(backgroundClip)
+    return layersOf(backgroundImage.replace(QUOTED, '')).filter(
+      (layer, index) =>
+        GRADIENT_LAYER.test(layer) &&
+        COVERING_SIZE.test(sizes[index % sizes.length]) &&
+        clips[index % clips.length] !== 'text'
+    )
+  }
+
+  const OPAQUE_HEX_LENGTH = 7
+  const isOpaqueHex = hex => hex?.length === OPAQUE_HEX_LENGTH
 
   const GRADIENT = 'gradient'
 
-  const solid = fill => (fill === GRADIENT ? null : fill)
+  const isGradientFill = fill => fill === GRADIENT
 
-  const gradientFill = style => {
-    if (
-      style.backgroundImage === 'none' ||
-      style.backgroundClip === 'text' ||
-      !gradientCoversBox(style)
-    ) {
-      return null
-    }
-    const stops = new Set((style.backgroundImage.match(COLOR_FUNCTION) ?? []).map(toHex))
-    return stops.size > 1 ? GRADIENT : [...stops][0] ?? null
+  const solid = fill => (isGradientFill(fill) ? null : fill)
+
+  const gradientPaint = style => {
+    const layers = coveringGradients(style).map(layer =>
+      (layer.match(COLOR_FUNCTION) ?? []).map(toHex)
+    )
+    const opaqueLayer = layers.findIndex(stops => stops.every(isOpaqueHex))
+    const isOpaque = opaqueLayer !== -1
+    const seen = new Set((isOpaque ? layers.slice(0, opaqueLayer + 1) : layers).flat())
+    return { fill: seen.size > 1 ? GRADIENT : [...seen][0] ?? null, isOpaque }
   }
 
-  const backgroundFill = style => gradientFill(style) || toHex(style.backgroundColor)
+  const backgroundPaint = style => {
+    const gradient = gradientPaint(style)
+    if (gradient.isOpaque) return gradient
+    const color = toHex(style.backgroundColor)
+    return color ? { fill: color, isOpaque: isOpaqueHex(color) } : gradient
+  }
+
+  const backgroundFill = style => backgroundPaint(style).fill
 
   const MIN_PSEUDO_OPACITY = 0.1
-  const OPAQUE_HEX_LENGTH = 7
 
   const matrixValues = transform =>
     transform
@@ -246,11 +284,10 @@ module.exports = function createPaint () {
     PSEUDO_ELEMENTS.flatMap(pseudo => {
       const style = settledStyle(element, pseudo)
       if (style.content === 'none' || !coversElement(style, rect)) return []
-      const fill = backgroundFill(style)
-      return fill ? [{ fill, style }] : []
+      const { fill, isOpaque } = backgroundPaint(style)
+      return fill ? [{ fill, isOpaque, style }] : []
     })
 
-  const isOpaqueHex = hex => hex.length === OPAQUE_HEX_LENGTH
   const FLEX_OR_GRID = /flex|grid/
   const ALWAYS_STACKED_POSITIONS = new Set(['fixed', 'sticky'])
   const STACKED_UNLESS_NONE = [
@@ -326,8 +363,8 @@ module.exports = function createPaint () {
 
   const overlayFill = (element, style, rect) =>
     coveringPseudoFills(element, rect).find(
-      ({ fill, style: pseudoStyle }) =>
-        (fill === GRADIENT || isOpaqueHex(fill)) &&
+      ({ isOpaque, style: pseudoStyle }) =>
+        isOpaque &&
         Number(pseudoStyle.opacity) === 1 &&
         paintsAboveBackground(pseudoStyle, element, style)
     )?.fill ?? null
@@ -823,6 +860,8 @@ module.exports = function createPaint () {
     ownTextNodes,
     ownTextLength,
     controlFill,
+    backgroundFill,
+    isGradientFill,
     solid,
     labelColor,
     settledStyle,

@@ -1134,3 +1134,134 @@ test('a font animation on an ancestor pseudo element leaves the live style', asy
     )
   )
 })
+
+const FROM = '#0067DE'
+const TO = '#8B3DFF'
+const SHEEN = 'linear-gradient(#FFFFFF26, #FFFFFF00)'
+const RAMP = `linear-gradient(${FROM}, ${TO})`
+const ICON =
+  "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'%3E%3Cpath fill='rgb(1,2,3)' stroke='rgb(4,5,6)'/%3E%3C/svg%3E\")"
+
+const REPORTED_FILLS = {
+  'an opaque gradient': [`background:${RAMP}`, null],
+  'an opaque gradient over a color': [`background:${RAMP} ${FILL}`, null],
+  'an opaque gradient of one color over a color': [
+    `background:linear-gradient(${OVERLAY},${OVERLAY}) ${FILL}`,
+    OVERLAY
+  ],
+  'a color under a translucent gradient': [`background:${SHEEN} ${FILL}`, FILL],
+  'a color under a gradient with one see-through stop': [
+    `background:linear-gradient(${FROM},transparent) ${FILL}`,
+    FILL
+  ],
+  'a color under a translucent gradient of one color': [
+    `background:linear-gradient(#0000001A,#0000001A) ${FILL}`,
+    FILL
+  ],
+  'a color under a fully transparent gradient': [
+    `background:linear-gradient(transparent,transparent) ${FILL}`,
+    FILL
+  ],
+  'a translucent gradient over an opaque gradient over a color': [
+    `background:${SHEEN},${RAMP} ${FILL}`,
+    null
+  ],
+  'a padding box fill over a gradient border': [
+    `border:2px solid transparent;background:linear-gradient(${OVERLAY},${OVERLAY}) padding-box,${RAMP} border-box`,
+    OVERLAY
+  ],
+  'an opaque gradient of modern colors over a color': [
+    `background:linear-gradient(oklch(0.6 0.2 250),color-mix(in srgb,currentcolor,${OVERLAY})) ${FILL}`,
+    null
+  ],
+  'a color under an icon with its own colors': [`background:${ICON} ${FILL}`, FILL],
+  'an opaque gradient under a sized icon': [
+    `background:${ICON} no-repeat 0 0/16px 16px,${RAMP} ${FILL}`,
+    null
+  ],
+  'a color under a gradient that does not cover it': [
+    `background:${RAMP} no-repeat 0 0/100% 2px ${FILL}`,
+    FILL
+  ],
+  'a gradient under another one clipped to the text': [
+    `background:${RAMP} text,linear-gradient(${OVERLAY},${OVERLAY})`,
+    OVERLAY
+  ],
+  'an opaque gradient under an icon with a parenthesis in its address': [
+    `background:url("data:image/svg+xml,(\\"") no-repeat 0 0/16px 16px,${RAMP} ${FILL}`,
+    null
+  ],
+  'an opaque gradient under one that does not cover it': [
+    `background:${SHEEN} no-repeat 0 0/100% 2px,${RAMP} ${FILL}`,
+    null
+  ],
+  'an opaque gradient with nested math in its stops': [
+    `background:linear-gradient(${FROM} calc(10% + min(5px, max(1px, (2px + 1%)))),${TO}) ${FILL}`,
+    null
+  ]
+}
+
+const readControlFill = (_, { createPaint }) => {
+  const { controlFill, settledStyle, solid } = createPaint()
+  const element = document.getElementById('control')
+  const fill = controlFill(element, settledStyle(element), element.getBoundingClientRect())
+  return { filled: Boolean(fill), background: solid(fill) }
+}
+
+const controlHtml = (css, rules = '', label = 'Start') =>
+  `<style>#control{display:block;position:relative;width:200px;height:50px}${rules}</style><a id="control" style='${css.replaceAll(
+    "'",
+    '&#39;'
+  )}'>${label}</a>`
+
+for (const [name, [css, expected]] of Object.entries(REPORTED_FILLS)) {
+  test(`${name} fills the control with ${expected ?? 'no single color'}`, async t => {
+    const { run } = await openDocument(t, controlHtml(css))
+    t.deepEqual(await run(readControlFill), { filled: true, background: expected })
+  })
+}
+
+const UNFILLED = {
+  'a gradient clipped to the text': `background:${RAMP} text`,
+  'a gradient that does not cover it': `background:${RAMP} no-repeat 0 0/100% 2px`,
+  'an icon with its own colors': `background:${ICON}`
+}
+
+for (const [name, css] of Object.entries(UNFILLED)) {
+  test(`${name} does not fill the control`, async t => {
+    const { run } = await openDocument(t, controlHtml(css))
+    t.deepEqual(await run(readControlFill), { filled: false, background: null })
+  })
+}
+
+const COVERING_PSEUDO = 'content:"";position:absolute;inset:0'
+
+const LAYERED_FILLS = {
+  'an opaque gradient ::before over a color': [
+    `background:${FILL}`,
+    `#control::before{${COVERING_PSEUDO};background:${RAMP}}`,
+    null
+  ],
+  'a color under a translucent gradient ::before': [
+    `background:${FILL}`,
+    `#control::before{${COVERING_PSEUDO};background:${SHEEN}}`,
+    FILL
+  ],
+  'a gradient ::before of a control with no fill': [
+    '',
+    `#control::before{${COVERING_PSEUDO};background:${RAMP}}`,
+    null
+  ],
+  'a gradient child over its own color': [
+    '',
+    `#control>span{display:block;height:50px;background:${RAMP} ${FILL}}`,
+    null
+  ]
+}
+
+for (const [name, [css, rules, expected]] of Object.entries(LAYERED_FILLS)) {
+  test(`${name} fills the control with ${expected ?? 'no single color'}`, async t => {
+    const { run } = await openDocument(t, controlHtml(css, rules, '<span>Start</span>'))
+    t.deepEqual(await run(readControlFill), { filled: true, background: expected })
+  })
+}
