@@ -68,22 +68,25 @@ module.exports = function createPaint () {
   const COVERING_SIZE = /^(?:auto|cover|contain|100%)(?: (?:auto|100%))?$/
 
   const QUOTED = /"(?:[^"\\]|\\.)*"/g
-  const PARENTHESIS_OR_COMMA = /[(),]/g
+  const PARENTHESIS_OR_SEPARATOR = /[(), ]/g
 
-  const layersOf = value => {
-    const layers = []
+  const splitOutsideParentheses = (value, separator) => {
+    const parts = []
     let depth = 0
     let start = 0
-    for (const { 0: character, index } of value.matchAll(PARENTHESIS_OR_COMMA)) {
+    for (const { 0: character, index } of value.matchAll(PARENTHESIS_OR_SEPARATOR)) {
       if (character === '(') depth++
       else if (character === ')') depth--
-      else if (depth === 0) {
-        layers.push(value.slice(start, index).trim())
+      else if (depth === 0 && character === separator) {
+        parts.push(value.slice(start, index).trim())
         start = index + 1
       }
     }
-    return [...layers, value.slice(start).trim()]
+    return [...parts, value.slice(start).trim()]
   }
+
+  const layersOf = value => splitOutsideParentheses(value, ',')
+  const axesOf = value => splitOutsideParentheses(value, ' ')
 
   const OPAQUE_HEX_LENGTH = 7
   const isOpaqueHex = hex => hex?.length === OPAQUE_HEX_LENGTH
@@ -109,9 +112,9 @@ module.exports = function createPaint () {
       : FULL_LENGTH.test(length) && UNSHIFTED.test(position)
 
   const coversBox = ({ size, position, repeat }) => {
-    const [width, height = width] = lengthTokens(size)
-    const [left, top] = lengthTokens(position)
-    const [across, down = across] = AXES_OF_REPEAT[repeat] ?? repeat.split(' ')
+    const [width, height = 'auto'] = axesOf(size)
+    const [left, top] = axesOf(position)
+    const [across, down = across] = AXES_OF_REPEAT[repeat] ?? axesOf(repeat)
     return coversAxis(width, left, across) && coversAxis(height, top, down)
   }
 

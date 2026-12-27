@@ -1302,6 +1302,13 @@ const PLACED_GRADIENTS = {
   'drawn once above the box': ['no-repeat 0 -50px/100% 100%', FILL],
   'drawn once outside the box in px': ['no-repeat 300px 0/200px 50px', FILL],
   'tiled across and full height': ['repeat-x 0 0/200% 100%', null],
+  'tiled across with an automatic height': ['repeat-x 0 0/20px', null],
+  'tiled across at a computed width': ['repeat-x 0 0/max(20px, 10%) 100%', null],
+  'tiled down from a computed offset': ['repeat-y 0% max(20px, 10%)/100% 20px', null],
+  'tiled across at a computed width and part of the height': [
+    'repeat-x 0 0/max(20px, 10%) 50%',
+    FILL
+  ],
   'tiled down and full width': ['repeat-y 0 0/100% 20px', null],
   'tiled across by name and full height': ['repeat no-repeat 300px 0/20px 100%', null],
   'tiled across and moved down': ['repeat-x 0 20px/200% 100%', FILL],
