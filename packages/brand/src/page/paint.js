@@ -87,7 +87,6 @@ module.exports = function createPaint () {
   }
 
   const coveringGradients = ({ backgroundImage, backgroundSize, backgroundClip }) => {
-    if (!backgroundImage.includes('gradient(')) return []
     const sizes = layersOf(backgroundSize)
     const clips = layersOf(backgroundClip)
     return layersOf(backgroundImage.replace(QUOTED, '')).filter(

@@ -1191,12 +1191,23 @@ const REPORTED_FILLS = {
     `background:url("data:image/svg+xml,(\\"") no-repeat 0 0/16px 16px,${RAMP} ${FILL}`,
     null
   ],
+  'an opaque gradient under a sheen that share one size and one clip': [
+    `background-image:${SHEEN},${RAMP};background-size:auto;background-clip:border-box;background-color:${FILL}`,
+    null
+  ],
   'an opaque gradient under one that does not cover it': [
     `background:${SHEEN} no-repeat 0 0/100% 2px,${RAMP} ${FILL}`,
     null
   ],
   'an opaque gradient with nested math in its stops': [
     `background:linear-gradient(${FROM} calc(10% + min(5px, max(1px, (2px + 1%)))),${TO}) ${FILL}`,
+    null
+  ]
+}
+
+for (const size of ['auto', 'cover', 'contain', '100%', '100% 100%', '100% auto']) {
+  REPORTED_FILLS[`an opaque gradient sized ${size} over a color`] = [
+    `background:${RAMP} 0 0/${size} ${FILL}`,
     null
   ]
 }
@@ -1222,6 +1233,7 @@ for (const [name, [css, expected]] of Object.entries(REPORTED_FILLS)) {
 }
 
 const UNFILLED = {
+  'a pair of gradients that share a text clip': `background-image:${SHEEN},${RAMP};background-clip:text`,
   'a gradient clipped to the text': `background:${RAMP} text`,
   'a gradient that does not cover it': `background:${RAMP} no-repeat 0 0/100% 2px`,
   'an icon with its own colors': `background:${ICON}`
@@ -1237,6 +1249,16 @@ for (const [name, css] of Object.entries(UNFILLED)) {
 const COVERING_PSEUDO = 'content:"";position:absolute;inset:0'
 
 const LAYERED_FILLS = {
+  'an opaque ::before over a color': [
+    `background:${FILL}`,
+    `#control::before{${COVERING_PSEUDO};background:${OVERLAY}}`,
+    OVERLAY
+  ],
+  'a color under a translucent ::before': [
+    `background:${FILL}`,
+    `#control::before{${COVERING_PSEUDO};background:#00000014}`,
+    FILL
+  ],
   'an opaque gradient ::before over a color': [
     `background:${FILL}`,
     `#control::before{${COVERING_PSEUDO};background:${RAMP}}`,

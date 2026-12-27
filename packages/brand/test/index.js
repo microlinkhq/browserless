@@ -2998,6 +2998,20 @@ test('an input, a nav and a card filled by a gradient over a color have no backg
   t.is(components.card.background, null)
 })
 
+test('an input drawn only by a gradient is the input of the page', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      html(
+        `<input type="text" style="width: 240px; height: 40px; border: 0; background: ${FLAT_AT_THE_PROBES}">`
+      )
+    )
+  )
+  const { components } = await createBrand.extract(page)
+  t.is(components.input.background, null)
+})
+
 test('a fill under a half-transparent wrapper counts for half of the area it covers', async t => {
   const { page } = await openPage(t)
   const covering = async css => {
