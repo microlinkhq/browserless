@@ -3440,7 +3440,9 @@ const COLOR_RINGS = {
   'the padding': 'padding: 40px; background-clip: content-box, border-box',
   'the padding of a bordered box':
     'padding: 40px; border: 4px solid #111111; background-clip: content-box, padding-box',
-  'the border': 'border: 40px dashed #FFFFFF; background-clip: padding-box, border-box'
+  'the gaps of a dashed border':
+    'border: 40px dashed #FFFFFF; background-clip: padding-box, border-box',
+  'a transparent border': 'border: 40px solid transparent; background-clip: padding-box, border-box'
 }
 
 for (const [name, ring] of Object.entries(COLOR_RINGS)) {
@@ -3460,6 +3462,9 @@ for (const [name, ring] of Object.entries(COLOR_RINGS)) {
 const NO_COLOR_RINGS = {
   'no padding to show in': 'background-clip: content-box, border-box',
   'no border to show in': 'padding: 40px; background-clip: padding-box, border-box',
+  'no border and a translucent text color':
+    'color: #11111180; background-clip: padding-box, border-box',
+  'a solid border over it': 'border: 40px solid #111111; background-clip: padding-box, border-box',
   'the same clip as its gradient': 'padding: 40px; background-clip: content-box',
   'a narrower clip than its gradient': 'padding: 40px; background-clip: border-box, content-box'
 }

@@ -123,18 +123,22 @@ module.exports = function createPaint () {
 
   const hasLength = (...lengths) => lengths.some(parseFloat)
 
+  const BORDER_SIDES = ['Top', 'Right', 'Bottom', 'Left']
+  const BORDER_WITH_GAPS = /^(?:dashed|dotted|double)$/
+
+  const showsThroughBorder = style =>
+    BORDER_SIDES.some(
+      side =>
+        hasLength(style[`border${side}Width`]) &&
+        (BORDER_WITH_GAPS.test(style[`border${side}Style`]) ||
+          !isOpaqueHex(toHex(style[`border${side}Color`])))
+    )
+
   const clipReachOf = (clip, style) => {
     const reachesPadding =
       clip !== 'content-box' ||
       !hasLength(style.paddingTop, style.paddingRight, style.paddingBottom, style.paddingLeft)
-    const reachesBorder =
-      clip === 'border-box' ||
-      !hasLength(
-        style.borderTopWidth,
-        style.borderRightWidth,
-        style.borderBottomWidth,
-        style.borderLeftWidth
-      )
+    const reachesBorder = clip === 'border-box' || !showsThroughBorder(style)
     return Number(reachesPadding) + Number(reachesBorder)
   }
 
