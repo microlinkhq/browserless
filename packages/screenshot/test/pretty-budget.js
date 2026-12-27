@@ -289,8 +289,15 @@ test('a CSP navigation in flight when the time runs out ends written before the 
 })
 
 const PROTOCOL_TIMEOUT_MESSAGE = 'Runtime.callFunctionOn timed out'
+const THEME_BUDGET_MS = 1500
+const REJECTION_MS = { within: 0, after: THEME_BUDGET_MS * 2 }
 
-const shootBrokenCsp = async (t, { navigateToBlank, waitUntil }) => {
+const withThemeBudget = (goto, milliseconds) =>
+  Object.assign((...args) => goto(...args), goto, {
+    timeouts: { ...goto.timeouts, base: () => milliseconds }
+  })
+
+const shootBrokenCsp = async (t, { navigateToBlank, waitUntil, themeBudgetMs }) => {
   const url = await serve(t, (req, res) => {
     res.setHeader('content-type', 'application/json')
     res.setHeader('content-security-policy', "default-src 'none'")
@@ -310,7 +317,8 @@ const shootBrokenCsp = async (t, { navigateToBlank, waitUntil }) => {
         if (method === 'Page.captureScreenshot') sent.captures++
         return send(method, params)
       }
-      return createScreenshot({ goto })(page)(url, {
+      const budgeted = themeBudgetMs === undefined ? goto : withThemeBudget(goto, themeBudgetMs)
+      return createScreenshot({ goto: budgeted })(page)(url, {
         adblock: false,
         codeScheme: 'dracula',
         timeout: REQUEST_TIMEOUT_MS,
@@ -334,10 +342,11 @@ for (const waitUntil of ['auto', 'load']) {
     t.is(sent.captures, 0)
   })
 
-  for (const [moment, waitMs] of Object.entries({ within: 0, after: REQUEST_TIMEOUT_MS / 2 })) {
+  for (const [moment, waitMs] of Object.entries(REJECTION_MS)) {
     test(`a started theme write that fails ${moment} its budget fails the capture, with waitUntil ${waitUntil}`, async t => {
       const sent = await shootBrokenCsp(t, {
         waitUntil,
+        themeBudgetMs: moment === 'after' ? THEME_BUDGET_MS : undefined,
         navigateToBlank: async () => {
           await delay(waitMs)
           throw new Error(PROTOCOL_TIMEOUT_MESSAGE)
