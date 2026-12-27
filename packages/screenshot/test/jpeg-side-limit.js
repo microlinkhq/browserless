@@ -285,3 +285,34 @@ test('a full page jpeg with painted frames exactly at the side sharp decodes enc
   const data = await shoot(t, framedPage(SHARP_JPEG_MAX_SIDE), FRAMED_PAGE_OPTS)
   t.deepEqual(jpegSize(data), { width: 500, height: SHARP_JPEG_MAX_SIDE })
 })
+
+const BETWEEN_LIMITS = SHARP_JPEG_MAX_SIDE + 20
+const OVER_RASTER_BUDGET = 90000
+const PAINT_SIGHTING = 2
+
+const pageThatShrinksWhenItsFrameIsPainted = req => {
+  if (req.url === '/frame') return FRAME
+  const frame = `http://localhost:${req.socket.localPort}/frame`
+  return (
+    '<!doctype html><body style="margin:0"><div style="height:900px"></div>' +
+    `<iframe id="frame" src="${frame}" style="display:block;border:0;width:300px;height:200px"></iframe>` +
+    `<div id="rest" style="height:${OVER_RASTER_BUDGET - 1100}px"></div>` +
+    `<script>
+      let sightings = 0
+      new IntersectionObserver(entries => {
+        sightings += entries.filter(entry => entry.isIntersecting).length
+        if (sightings === ${PAINT_SIGHTING}) {
+          document.getElementById('rest').style.height = '${BETWEEN_LIMITS - 1100}px'
+        }
+      }).observe(document.getElementById('frame'))
+    </script></body>`
+  )
+}
+
+test('a jpeg that resizes the viewport is not repainted, so sharp does not limit it', async t => {
+  const data = await shoot(t, pageThatShrinksWhenItsFrameIsPainted, {
+    ...FRAMED_PAGE_OPTS,
+    captureBeyondViewport: false
+  })
+  t.deepEqual(jpegSize(data), { width: 500, height: BETWEEN_LIMITS })
+})

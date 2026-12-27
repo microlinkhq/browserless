@@ -601,9 +601,9 @@ const baseCaptureResizesViewport = async (page, opts) => {
   return fullPageScale(size.width, size.height, deviceScaleFactor(page)) === 1
 }
 
-const fullPageScreenshotOpts = async (page, screenshotOpts, limits) => {
+const fullPageScreenshotOpts = async (page, screenshotOpts, limitsFor) => {
   if (!screenshotOpts.fullPage || screenshotOpts.clip) {
-    await assertCaptureSide(page, screenshotOpts, limits)
+    await assertCaptureSide(page, screenshotOpts, limitsFor(screenshotOpts))
     return screenshotOpts
   }
   const size = await readDocumentSize(page)
@@ -611,20 +611,26 @@ const fullPageScreenshotOpts = async (page, screenshotOpts, limits) => {
   const { width, height } = size
   const dpr = deviceScaleFactor(page)
   const scale = fullPageScale(width, height, dpr)
-  assertSide(captureSideLimit(screenshotOpts, limits), imageDimensions(size, dpr * scale))
-  if (scale === 1) return screenshotOpts
-  return {
-    ...screenshotOpts,
-    captureBeyondViewport: true,
-    fullPage: false,
-    clip: {
-      height,
-      scale,
-      width,
-      x: 0,
-      y: 0
-    }
-  }
+  const captureOpts =
+    scale === 1
+      ? screenshotOpts
+      : {
+          ...screenshotOpts,
+          captureBeyondViewport: true,
+          fullPage: false,
+          clip: {
+            height,
+            scale,
+            width,
+            x: 0,
+            y: 0
+          }
+        }
+  assertSide(
+    captureSideLimit(captureOpts, limitsFor(captureOpts)),
+    imageDimensions(size, dpr * scale)
+  )
+  return captureOpts
 }
 
 // Captures stay binary until returned: the blank-page check and the overlay
@@ -1062,7 +1068,10 @@ const createScreenshot = ({ goto, ...gotoOpts }) => {
             const captureOpts = await fullPageScreenshotOpts(
               page,
               omitPath(screenshotOpts),
-              sideLimits({ decoded: hasOverlay || repainted })
+              captureOpts =>
+                sideLimits({
+                  decoded: hasOverlay || (repainted && !captureResizesViewport(captureOpts))
+                })
             )
             outputScale = captureScale(page, captureOpts)
             outputUrl = page.url()
