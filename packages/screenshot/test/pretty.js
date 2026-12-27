@@ -694,7 +694,7 @@ test('a payload past the highlight budget keeps every line, tokenized only at th
 
   t.true(lines[1].includes('class="token'))
   t.false(lines.slice(-1000).some(line => line.includes('class="token')))
-  t.regex(lines.slice(-10).join('\n'), /&quot;id&quot;: 39999/)
+  t.regex(lines.slice(-10).join('\n'), /"id": 39999/)
   t.is(lines.length, one + perItem * (OVERSIZED_JSON.length - 1))
   t.deepEqual(JSON.parse(plain), OVERSIZED_JSON)
 })
@@ -711,11 +711,8 @@ test('a payload past the highlight budget splits on a line boundary and escapes 
 
   t.true(lastTokenized > 0)
   t.true(lastTokenized < lines.length - 10)
-  t.true(lines[lastTokenized + 1].startsWith('<span>    &quot;'))
-  t.false(lines.slice(0, lastTokenized + 1).some(line => line.includes('&quot;')))
-  t.false(
-    lines.slice(lastTokenized + 1).some(line => line.includes('class="token') || line.includes('"'))
-  )
+  t.true(lines[lastTokenized + 1].startsWith('<span>    "'))
+  t.false(lines.slice(lastTokenized + 1).some(line => line.includes('class="token')))
   t.false(html.includes('<img src=x>'))
   t.true(lines.at(-2).includes('&lt;/code&gt;&lt;/pre&gt;&lt;img src=x&gt;&amp;'))
 })
@@ -776,7 +773,7 @@ test('a very long line is escaped without being tokenized', async t => {
 
   const code = codeOf(await getHtml({ [key]: 1 }, { contentType: 'json', theme: '' }))
 
-  t.true(code.includes(`${'`${&lt;'.repeat(16000)}&quot;: 1`))
+  t.true(code.includes(`${'`${&lt;'.repeat(16000)}": 1`))
 })
 
 test('a screenshot without a timeout still waits for the theme stylesheet', async t => {

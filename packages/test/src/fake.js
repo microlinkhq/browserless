@@ -163,6 +163,7 @@ const createGoto = ({
       .finally(() => clearTimeout(timer))
   }
   goto.timeouts = {
+    base: () => action,
     action: () => action,
     postNavigationStep: () => action,
     goto: () => action

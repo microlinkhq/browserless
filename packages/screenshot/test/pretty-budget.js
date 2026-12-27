@@ -1,0 +1,193 @@
+'use strict'
+
+const { getBrowserContext } = require('@browserless/test')
+const { setTimeout: delay } = require('timers/promises')
+const { default: test } = require('ava')
+const { once } = require('events')
+const sharp = require('sharp')
+const http = require('http')
+
+const createScreenshot = require('..')
+const { createGoto, createPage } = require('@browserless/test/fake')
+
+const DRACULA_BACKGROUND = [40, 42, 54]
+const RAW_BACKGROUND = [255, 255, 255]
+const VIEWPORT = { width: 800, height: 400, deviceScaleFactor: 1 }
+const TIMEOUT_MS = 16500
+const STEP_MS = TIMEOUT_MS / 11
+const LOAD_BUDGET_MS = (TIMEOUT_MS * 2) / 3
+const PAST_STEP_MS = STEP_MS * 4
+const ITEMS = Array.from({ length: 40 }, (_, id) => ({ id, ok: true }))
+
+const serve = async (t, handler) => {
+  const server = http.createServer(handler)
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.teardown(() => {
+    server.closeAllConnections()
+    server.close()
+  })
+  return `http://127.0.0.1:${server.address().port}/`
+}
+
+const serveJson = (t, { delayMs = 0 } = {}) =>
+  serve(t, async (req, res) => {
+    await delay(delayMs)
+    res.setHeader('content-type', 'application/json; charset=utf-8')
+    res.end(JSON.stringify(ITEMS))
+  })
+
+const withResponseText = (goto, readText) => {
+  const patch = response => {
+    const text = response.text.bind(response)
+    response.text = () => readText(text)
+    return response
+  }
+  const patched = async (page, { waitUntilAuto, ...opts }) => {
+    if (waitUntilAuto) {
+      return goto(page, {
+        ...opts,
+        waitUntilAuto: (page, { response, ...rest }) =>
+          waitUntilAuto(page, { ...rest, response: patch(response) })
+      })
+    }
+    const result = await goto(page, opts)
+    patch(result.response)
+    return result
+  }
+  return Object.assign(patched, goto)
+}
+
+const holdPastStep = async text => {
+  await delay(PAST_STEP_MS)
+  return text()
+}
+
+const shoot = async (t, url, { readText = text => text(), ...opts } = {}) => {
+  const browserless = await getBrowserContext(t, { retry: 0 })
+  return browserless.withPage(
+    (page, goto) => () =>
+      createScreenshot({ goto: withResponseText(goto, readText) })(page)(url, {
+        adblock: false,
+        codeScheme: 'dracula',
+        colorScheme: 'light',
+        timeout: TIMEOUT_MS,
+        viewport: VIEWPORT,
+        ...opts
+      })
+  )()
+}
+
+const readCorner = async image => {
+  const { data, info } = await sharp(image).raw().toBuffer({ resolveWithObject: true })
+  const offset = ((info.height - 10) * info.width + info.width - 10) * info.channels
+  return { corner: [...data.subarray(offset, offset + 3)], width: info.width, height: info.height }
+}
+
+const CLIP = { x: 100, y: 50, width: 300, height: 200 }
+
+const CAPTURES = {
+  viewport: { opts: {}, size: VIEWPORT },
+  'full page': { opts: { fullPage: true } },
+  clip: { opts: { clip: CLIP }, size: CLIP },
+  'element only the themed page has': { opts: { element: '#screenshot pre' } },
+  'element the raw page has too': { opts: { element: 'pre' } }
+}
+
+const CAPTURES_BY_WAIT = { auto: Object.keys(CAPTURES), load: ['viewport', 'full page'] }
+
+for (const [waitUntil, names] of Object.entries(CAPTURES_BY_WAIT)) {
+  for (const name of names) {
+    const { opts, size } = CAPTURES[name]
+    test(`a theme slower than one step reaches the ${name} capture with waitUntil ${waitUntil}`, async t => {
+      const url = await serveJson(t)
+
+      const image = await shoot(t, url, { ...opts, waitUntil, readText: holdPastStep })
+
+      const { corner, width, height } = await readCorner(image)
+      t.deepEqual(corner, DRACULA_BACKGROUND)
+      if (size) t.deepEqual({ width, height }, { width: size.width, height: size.height })
+      else t.true(width === VIEWPORT.width && height >= VIEWPORT.height)
+    })
+  }
+}
+
+test('an unknown theme answers the raw page', async t => {
+  const url = await serveJson(t)
+  const { corner } = await readCorner(await shoot(t, url, { codeScheme: 'missing-theme' }))
+  t.deepEqual(corner, RAW_BACKGROUND)
+})
+
+test('an unknown theme does not matter on an HTML page', async t => {
+  const url = await serve(t, (req, res) => {
+    res.setHeader('content-type', 'text/html')
+    res.end('<!doctype html><html><body style="background: rgb(1, 2, 3)">hello</body></html>')
+  })
+  const { corner } = await readCorner(await shoot(t, url, { codeScheme: 'missing-theme' }))
+  t.deepEqual(corner, [1, 2, 3])
+})
+
+test('a body Chrome no longer holds answers the raw page', async t => {
+  const url = await serveJson(t)
+  const readText = async () => {
+    throw new Error('Request content was evicted from inspector cache')
+  }
+  const { corner } = await readCorner(await shoot(t, url, { readText }))
+  t.deepEqual(corner, RAW_BACKGROUND)
+})
+
+test('a theme that never arrives answers the raw page before the timeout, navigation included', async t => {
+  const url = await serveJson(t, { delayMs: STEP_MS * 5 })
+  const started = performance.now()
+
+  const image = await shoot(t, url, { readText: () => new Promise(() => {}) })
+
+  t.true(performance.now() - started < TIMEOUT_MS)
+  t.deepEqual((await readCorner(image)).corner, RAW_BACKGROUND)
+})
+
+test('a user style that never loads holds the themed page for one step only', async t => {
+  const styleUrl = await serve(t, () => {})
+  const url = await serveJson(t)
+  const started = performance.now()
+
+  const image = await shoot(t, url, { styles: [`${styleUrl}style.css`] })
+
+  t.true(performance.now() - started < LOAD_BUDGET_MS)
+  t.deepEqual((await readCorner(image)).corner, DRACULA_BACKGROUND)
+})
+
+test('a navigation that spent the whole budget still leaves the theme one step', async t => {
+  const goto = createGoto({
+    action: 1000,
+    response: {
+      headers: () => ({ 'content-type': 'application/json' }),
+      text: async () => {
+        await delay(100)
+        return '{"hello":"world"}'
+      },
+      url: () => 'https://example.com'
+    }
+  })
+  goto.timeouts.base = () => 0
+  let isThemed = false
+  let isThemedOnCapture
+  const page = createPage({
+    pageFunctions: {
+      writePrettyHtml: () => {
+        isThemed = true
+      }
+    },
+    screenshot: async () => {
+      isThemedOnCapture = isThemed
+      return Buffer.from('shot')
+    }
+  })
+
+  await createScreenshot({ goto })(page)('https://example.com', {
+    animations: true,
+    waitUntil: 'load'
+  })
+
+  t.true(isThemedOnCapture)
+})

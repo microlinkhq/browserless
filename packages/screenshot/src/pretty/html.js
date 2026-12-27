@@ -92,11 +92,11 @@ const loadPrism = () => {
 
 const highlightLine = (line, grammar) =>
   line.length > HIGHLIGHT_MAX_LINE_LENGTH
-    ? escapeHtml(line)
+    ? escapeText(line)
     : prism.highlight(line, prism.languages[grammar], grammar)
 
 const escapeTail = (tail, grammar) =>
-  grammar === 'js' ? `\n<span>${escapeHtml(tail.slice(1))}</span>` : escapeHtml(tail)
+  grammar === 'js' ? `\n<span>${escapeText(tail.slice(1))}</span>` : escapeText(tail)
 
 const highlight = async (code, grammar) => {
   prism = prism || loadPrism()
@@ -116,8 +116,9 @@ const highlight = async (code, grammar) => {
   return lines.join('\n') + tail
 }
 
-const escapeHtml = str =>
-  str.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+const escapeText = str => str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+
+const escapeHtml = str => escapeText(str).replace(/"/g, '&quot;')
 
 module.exports = async (payload, { contentType, theme }) => {
   const css = `${resetCSS}\n${theme}`
