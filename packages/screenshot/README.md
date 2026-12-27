@@ -74,7 +74,7 @@ const buffer = await browserless.screenshot('https://example.com', {
 
 All [Puppeteer page.screenshot() options](https://pptr.dev/api/puppeteer.screenshotoptions) are supported.
 
-A WebP image cannot be wider or taller than 16383 pixels, and a JPEG cannot be wider or taller than 65535 pixels. The JPEG side drops to 65500 when the capture is decoded again before it is returned: with `overlay`, when `waitUntil: 'auto'` reads the capture itself to tell if the page is ready (any capture but a full page), and when a full page has cross-origin iframes below the viewport. A `'webp'` or `'jpeg'` capture whose output would pass that side, after `deviceScaleFactor` and any full-page scaling, fails at once with `EIMAGESIZE` instead of retrying a capture that cannot be encoded. PNG has no such guard.
+A WebP image cannot be wider or taller than 16383 pixels, and a JPEG cannot be wider or taller than 65535 pixels. The JPEG side drops to 65500 when the capture is decoded again before it is returned: with `overlay`, when `waitUntil: 'auto'`, the default, reads the capture itself to tell if the page is ready (any capture but a full page), and when a full page has cross-origin iframes below the viewport. A `'webp'` or `'jpeg'` capture whose output would pass that side, after `deviceScaleFactor` and any full-page scaling, fails at once with `EIMAGESIZE` instead of retrying a capture that cannot be encoded. PNG has no such guard.
 
 ### Browser Overlay
 
