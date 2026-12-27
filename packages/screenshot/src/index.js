@@ -19,7 +19,7 @@ const overlay = require('./overlay')
 const addressBarText = require('./overlay/address-bar-text')
 const paintOffscreenFrames = require('./paint-offscreen-frames')
 const { fullPageScale, placeSnapshots } = paintOffscreenFrames
-const { assertSide, CAPTURE_LIMITS } = require('./side-limit')
+const { assertSide, fitsSide, CAPTURE_LIMITS, SHARP_LIMITS } = require('./side-limit')
 const {
   intersectClip,
   readDocumentScrollSize,
@@ -162,8 +162,10 @@ const isLossy = ({ type, path }) =>
     ? LOSSY_TYPES.has(type)
     : LOSSY_EXTENSIONS.has(extname(path ?? '').toLowerCase())
 
-const captureSideLimit = ({ type, path }) =>
-  CAPTURE_LIMITS[
+const sideLimits = ({ decoded }) => (decoded ? SHARP_LIMITS : CAPTURE_LIMITS)
+
+const captureSideLimit = ({ type, path }, limits) =>
+  limits[
     type ??
       extname(path ?? '')
         .slice(1)
@@ -193,8 +195,8 @@ const captureArea = async (page, { clip, captureBeyondViewport, fullPage }) => {
   return intersectClip(rounded, await evaluateIsolated(page, readVisualViewport))
 }
 
-const assertCaptureSide = async (page, screenshotOpts) => {
-  const side = captureSideLimit(screenshotOpts)
+const assertCaptureSide = async (page, screenshotOpts, limits) => {
+  const side = captureSideLimit(screenshotOpts, limits)
   if (side === undefined) return
   const area = await captureArea(page, screenshotOpts)
   if (area === null) return
@@ -605,9 +607,9 @@ const baseCaptureResizesViewport = async (page, opts) => {
   return fullPageScale(size.width, size.height, deviceScaleFactor(page)) === 1
 }
 
-const fullPageScreenshotOpts = async (page, screenshotOpts) => {
+const fullPageScreenshotOpts = async (page, screenshotOpts, limits) => {
   if (!screenshotOpts.fullPage || screenshotOpts.clip) {
-    await assertCaptureSide(page, screenshotOpts)
+    await assertCaptureSide(page, screenshotOpts, limits)
     return screenshotOpts
   }
   const size = await readDocumentSize(page)
@@ -615,7 +617,7 @@ const fullPageScreenshotOpts = async (page, screenshotOpts) => {
   const { width, height } = size
   const dpr = deviceScaleFactor(page)
   const scale = fullPageScale(width, height, dpr)
-  assertSide(captureSideLimit(screenshotOpts), imageDimensions(size, dpr * scale))
+  assertSide(captureSideLimit(screenshotOpts, limits), imageDimensions(size, dpr * scale))
   if (scale === 1) return screenshotOpts
   return {
     ...screenshotOpts,
@@ -640,6 +642,17 @@ const encodeScreenshot = (image, encoding) => {
 }
 
 const PROBE_OPTS = { optimizeForSpeed: true, type: 'jpeg', quality: 30 }
+const OVERSIZED_VIEWPORT_PROBE_OPTS = { optimizeForSpeed: true, type: 'png' }
+const PROBE_LIMITS = sideLimits({ decoded: true })
+
+const viewportFitsProbe = page => {
+  const viewport = page.viewport()
+  if (viewport === null) return true
+  return fitsSide(PROBE_LIMITS[PROBE_OPTS.type], imageDimensions(viewport, deviceScaleFactor(page)))
+}
+
+const decodableProbe = (page, probeOpts) =>
+  probeOpts === PROBE_OPTS && !viewportFitsProbe(page) ? OVERSIZED_VIEWPORT_PROBE_OPTS : probeOpts
 
 const viewportCapture = ({
   captureBeyondViewport,
@@ -769,10 +782,11 @@ const createPrepare = goto => {
 
       screenshot = await captureWithNavigationRetry(
         async () => {
-          await assertCaptureSide(page, probeOpts)
-          screenshotScale = captureScale(page, probeOpts)
+          const decodableOpts = decodableProbe(page, probeOpts)
+          await assertCaptureSide(page, decodableOpts, PROBE_LIMITS)
+          screenshotScale = captureScale(page, decodableOpts)
           screenshotUrl = page.url()
-          return takeScreenshot(page, probeOpts)
+          return takeScreenshot(page, decodableOpts)
         },
         {
           page,
@@ -944,8 +958,8 @@ const createCapture = goto => {
     const run = captureWithNavigationRetry(
       async () => {
         if (expand) await pReflect(expandOverflow(page))
-        const capture = async () => {
-          const taken = await take()
+        const capture = async takeOpts => {
+          const taken = await take(takeOpts)
           return taken !== null && typeof taken === 'object' && taken.scale !== undefined
             ? taken
             : { image: taken, scale: 1 }
@@ -972,7 +986,7 @@ const createCapture = goto => {
           })
         )
         const snapshots = Array.isArray(painted.value) ? painted.value : []
-        const taken = await capture()
+        const taken = await capture({ repainted: snapshots.length > 0 })
         if (snapshots.length === 0 || taken.resizesViewport) return deliver(taken.image)
         const placed = await placeSnapshots(taken.image, snapshots, {
           dpr: deviceScaleFactor(page),
@@ -1047,16 +1061,23 @@ const createScreenshot = ({ goto, ...gotoOpts }) => {
 
       let outputScale
       let outputUrl
-      const shoot = screenshotOpts => async () => {
-        const captureOpts = await fullPageScreenshotOpts(page, screenshotOpts)
-        outputScale = captureScale(page, captureOpts)
-        outputUrl = page.url()
-        return {
-          image: await takeScreenshot(page, omitPath(captureOpts)),
-          scale: captureOpts.clip?.scale ?? 1,
-          resizesViewport: captureResizesViewport(captureOpts)
-        }
-      }
+      const hasOverlay = Object.keys(overlayOpts).length > 0
+      const shoot =
+        screenshotOpts =>
+          async ({ repainted = false } = {}) => {
+            const captureOpts = await fullPageScreenshotOpts(
+              page,
+              screenshotOpts,
+              sideLimits({ decoded: hasOverlay || repainted })
+            )
+            outputScale = captureScale(page, captureOpts)
+            outputUrl = page.url()
+            return {
+              image: await takeScreenshot(page, omitPath(captureOpts)),
+              scale: captureOpts.clip?.scale ?? 1,
+              resizesViewport: captureResizesViewport(captureOpts)
+            }
+          }
 
       const outputStep = ({ captureOpts, isReady }) => {
         if (waitUntil !== 'auto') {
@@ -1076,7 +1097,6 @@ const createScreenshot = ({ goto, ...gotoOpts }) => {
         const step = outputStep(prepared)
         const fromProbe = step === undefined
         const shot = fromProbe ? prepared.screenshot : await output(step)
-        const hasOverlay = Object.keys(overlayOpts).length > 0
         const overlayType =
           overlayOpts.type ??
           opts.type ??

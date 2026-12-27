@@ -11,10 +11,12 @@ const SHARP_JPEG = { type: 'JPEG', limit: 65500 }
 const CAPTURE_LIMITS = { webp: WEBP, jpeg: CAPTURE_JPEG, jpg: CAPTURE_JPEG }
 const SHARP_LIMITS = { webp: WEBP, jpeg: SHARP_JPEG, jpg: SHARP_JPEG, jpe: SHARP_JPEG }
 
+const fitsSide = (side, { width, height }) => Math.max(width, height) <= side.limit
+
 const assertSide = (side, { width, height }) => {
-  if (side && Math.max(width, height) > side.limit) {
+  if (side && !fitsSide(side, { width, height })) {
     throw imageSize({ width, height, ...side })
   }
 }
 
-module.exports = { assertSide, CAPTURE_LIMITS, SHARP_LIMITS }
+module.exports = { assertSide, fitsSide, CAPTURE_LIMITS, SHARP_LIMITS }
