@@ -86,7 +86,6 @@ module.exports = (
     controlFill,
     backgroundFill,
     isCoveredByGradient,
-    shownBackgroundColor,
     solid,
     labelColor,
     settledStyle,
@@ -831,7 +830,7 @@ module.exports = (
   const recordFaded = (element, rect) => {
     if (!isFadedOut(element, rect)) return
     const style = settledStyle(element)
-    const background = shownBackgroundColor(style)
+    const background = toHex(style.backgroundColor)
     const root = fadedRoots < MAX_FADED_ROOTS && isFadedByItself(element)
     if (root) fadedRoots++
     if (background || root) addLayer(rect, background, element, { root })
@@ -855,7 +854,7 @@ module.exports = (
   const recordMasked = (element, rect, place) => {
     maskedShares.set(element, place.share)
     const style = settledStyle(element)
-    const background = shownBackgroundColor(style)
+    const background = toHex(style.backgroundColor)
     const root = isRootInMasked(element) && fadedRoots < MAX_FADED_ROOTS
     if (root) fadedRoots++
     if (background || root) addLayer(rect, background, element, { root, masked: place })
@@ -1123,12 +1122,11 @@ module.exports = (
     const tag = element.tagName.toUpperCase()
     const readable = isReadable(rect)
 
-    const coveredByGradient = isCoveredByGradient(style)
-    const background = coveredByGradient ? null : toHex(style.backgroundColor)
+    const background = toHex(style.backgroundColor)
     if (background) {
       addLayer(rect, background, element, { veil: isOverlay(style, rect, background) })
     }
-    if (coveredByGradient || isMedia(element)) addLayer(rect, null, element)
+    if (isCoveredByGradient(style) || isMedia(element)) addLayer(rect, null, element)
     const clippedOut = isClippedOut(element, style, rect)
 
     const textual = textStyleOf(element, style)
