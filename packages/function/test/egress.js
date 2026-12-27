@@ -137,6 +137,7 @@ test('without a policy the isolate dials stay unrestricted', async t => {
 const reachOutside = async ({ page }) => {
   const dgram = require('dgram')
   const dns = require('dns')
+  const net = require('net')
   const attempt = run =>
     new Promise(resolve => {
       try {
@@ -145,6 +146,9 @@ const reachOutside = async ({ page }) => {
         resolve(error.code)
       }
     })
+  const connection = await attempt(done => {
+    net.connect(9, '127.0.0.1').on('connect', done).on('error', done)
+  })
   const socket = dgram.createSocket('udp4')
   const datagram = await attempt(done => socket.send('x', 9, '127.0.0.1', done))
   const multicast = await attempt(done => {
@@ -157,12 +161,12 @@ const reachOutside = async ({ page }) => {
     resolver.setServers(['127.0.0.2'])
     resolver.resolve4('example.test', done)
   })
-  return { title: await page.title(), datagram, multicast, dnsServer }
+  return { title: await page.title(), connection, datagram, multicast, dnsServer }
 }
 
 const reachOutsideWith = async vmOpts => {
   const fn = browserlessFunction(reachOutside, {
-    getBrowserless: () => getBrowser(),
+    getBrowserless: getBrowser,
     vmOpts,
     retry: 0,
     timeout: 120000
@@ -171,18 +175,20 @@ const reachOutsideWith = async vmOpts => {
   return value
 }
 
-test('a refusing policy covers datagrams and DNS servers, not the browser socket', async t => {
+test('a refusing policy covers connections, datagrams and DNS servers, not the browser socket', async t => {
   t.deepEqual(await reachOutsideWith({ ssrf: () => false }), {
     title: 'sandboxed',
+    connection: 'ERESERVEDADDRESSRANGE',
     datagram: 'ERESERVEDADDRESSRANGE',
     multicast: 'EACCES',
     dnsServer: 'ERESERVEDADDRESSRANGE'
   })
 })
 
-test('a hosts list covers datagrams and DNS servers, not the browser socket', async t => {
+test('a hosts list covers connections, datagrams and DNS servers, not the browser socket', async t => {
   t.deepEqual(await reachOutsideWith({ ssrf: () => true, hosts: [] }), {
     title: 'sandboxed',
+    connection: 'EOUTGOINGREQUEST',
     datagram: 'EOUTGOINGREQUEST',
     multicast: 'EACCES',
     dnsServer: 'EOUTGOINGREQUEST'
