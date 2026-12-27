@@ -1,11 +1,12 @@
 'use strict'
 
-const { PuppeteerBlocker } = require('@ghostery/adblocker-puppeteer')
 const pTimeout = require('p-timeout').default
 const fs = require('fs/promises')
 const path = require('path')
 
 const debug = require('debug-logfmt')('browserless:goto:adblock')
+
+const { loadEngine } = require('./engine')
 
 const lazy = fn => {
   let p
@@ -30,8 +31,7 @@ const withIsolatedEvaluate = frame =>
 let loadedEngine
 
 const getEngine = lazy(() =>
-  fs.readFile(path.resolve(__dirname, './engine.bin')).then(buffer => {
-    const engine = PuppeteerBlocker.deserialize(new Uint8Array(buffer))
+  loadEngine().then(engine => {
     const { onFrameNavigated } = engine
     engine.onFrameNavigated = frame => onFrameNavigated(withIsolatedEvaluate(frame))
     engine.on('request-blocked', ({ url }) => debug('block', url))

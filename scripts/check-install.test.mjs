@@ -135,3 +135,11 @@ test('every workflow that sets up pnpm installs through the fallback script', ()
     assert.equal(setups, installs, name)
   }
 })
+
+test('a production install can build the adblock engine', () => {
+  const readManifest = path => JSON.parse(readFileSync(join(root, path), 'utf8'))
+  const workspace = readManifest('package.json')
+  const goto = readManifest('packages/goto/package.json')
+  assert.equal(workspace.scripts.postinstall, 'pnpm --filter @browserless/goto run prepack')
+  assert.equal(workspace.dependencies.got, goto.devDependencies.got)
+})
