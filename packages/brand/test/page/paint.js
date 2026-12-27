@@ -1281,6 +1281,36 @@ Object.assign(REPORTED_FILLS, {
   ]
 })
 
+const PLACED_GRADIENTS = {
+  'tiled from its content box': ['repeat 0 0/200% 100% content-box border-box', null],
+  'tiled in rounded steps': ['round 0 0/70px 20px', null],
+  'tiled both ways by name': ['repeat round 0 0/70px 20px', null],
+  'tiled from a shifted start': ['repeat 300px 10px/200px 50px', null],
+  'tiled and wider than an inline control': [
+    'repeat 0 0/900px 900px',
+    null,
+    'display:inline;width:auto;height:auto;padding:8px;'
+  ],
+  'drawn once at the center': ['no-repeat 50% 50%/100% 100%', null],
+  'drawn once at a negative share of no room': ['no-repeat -10% -10%/100% 100%', null],
+  'drawn once at the corner': ['no-repeat 0px 0px/100% 100%', null],
+  'drawn once outside the box': ['no-repeat 300px 0/100% 100%', FILL],
+  'drawn once above the box': ['no-repeat 0 -50px/100% 100%', FILL],
+  'drawn once outside the box in px': ['no-repeat 300px 0/200px 50px', FILL],
+  'tiled in one row': ['repeat-x 0 0/20px 2px', FILL],
+  'tiled in one column': ['repeat-y 0 0/2px 20px', FILL],
+  'tiled with gaps': ['space 0 0/70px 20px', FILL],
+  'tiled with no width': ['repeat 0 0/0% 100%', FILL],
+  'tiled with no height': ['repeat 0 0/100% 0px', FILL]
+}
+
+for (const [name, [placement, expected, css = '']] of Object.entries(PLACED_GRADIENTS)) {
+  REPORTED_FILLS[`a color with an opaque gradient ${name}`] = [
+    `${css}background:${RAMP} ${placement} ${FILL}`,
+    expected
+  ]
+}
+
 const readControlFill = (_, { createPaint }) => {
   const { controlFill, settledStyle, solid } = createPaint()
   const element = document.getElementById('control')

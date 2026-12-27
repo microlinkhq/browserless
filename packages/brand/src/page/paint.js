@@ -94,39 +94,34 @@ module.exports = function createPaint () {
 
   const solid = fill => (isGradientFill(fill) ? null : fill)
 
-  const reaches = (length, reference) =>
-    length === 'auto' || pixelsIn(length, reference) >= reference
+  const TILED = /^(?:repeat|round)(?: (?:repeat|round))?$/
+  const COLLAPSED_SIZE = /(?:^| )0(?:px|%)/
+  const UNSHIFTED = /^(?:0px|-?[\d.]+%) (?:0px|-?[\d.]+%)$/
 
-  const UNMEASURED_LENGTH = 1e6
-
-  const paddingLength = (style, length, [start, end]) => {
-    const edge = side =>
-      style.boxSizing === 'border-box'
-        ? -parseFloat(style[`border${side}Width`])
-        : parseFloat(style[`padding${side}`])
-    return parseFloat(style[length]) + edge(start) + edge(end) || UNMEASURED_LENGTH
-  }
-
-  const reachesPaddingBox = (size, style) => {
-    const [width, height] = lengthTokens(size)
-    return (
-      reaches(width, paddingLength(style, 'width', ['Left', 'Right'])) &&
-      reaches(height, paddingLength(style, 'height', ['Top', 'Bottom']))
-    )
+  const coversBox = ({ size, position, repeat, isOpaque }) => {
+    const isTiled = TILED.test(repeat) && !COLLAPSED_SIZE.test(size)
+    return COVERING_SIZE.test(size) ? isTiled || UNSHIFTED.test(position) : isOpaque && isTiled
   }
 
   const coveringGradients = style => {
-    const sizes = layersOf(style.backgroundSize)
-    const clips = layersOf(style.backgroundClip)
+    const [sizes, positions, repeats, clips] = [
+      style.backgroundSize,
+      style.backgroundPosition,
+      style.backgroundRepeat,
+      style.backgroundClip
+    ].map(layersOf)
     return layersOf(style.backgroundImage.replace(QUOTED, '')).flatMap((layer, index) => {
-      if (clips[index % clips.length] === 'text') return []
+      const valueFor = values => values[index % values.length]
       const stops = (layer.match(COLOR_FUNCTION) ?? []).map(toHex)
-      if (!stops.some(Boolean)) return []
+      if (valueFor(clips) === 'text' || !stops.some(Boolean)) return []
       const isOpaque = stops.every(isOpaqueHex)
-      const size = sizes[index % sizes.length]
-      return COVERING_SIZE.test(size) || (isOpaque && reachesPaddingBox(size, style))
-        ? [{ stops, isOpaque }]
-        : []
+      const covers = coversBox({
+        size: valueFor(sizes),
+        position: valueFor(positions),
+        repeat: valueFor(repeats),
+        isOpaque
+      })
+      return covers ? [{ stops, isOpaque }] : []
     })
   }
 
