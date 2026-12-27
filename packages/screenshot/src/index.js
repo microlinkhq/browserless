@@ -692,7 +692,8 @@ const createPrepare = goto => {
     await goto.run({ fn: theme, timeout: themeTimeout(), debug: 'beforeScreenshot:waitForPrism' })
     isExpired = true
     if (!isWriting) return
-    await goto.run({ fn: theme, debug: 'beforeScreenshot:waitForPrismWrite' })
+    const written = await goto.run({ fn: theme, debug: 'beforeScreenshot:waitForPrismWrite' })
+    if (written.isRejected) throw written.reason
   }
 
   const beforeCapture = async (page, response, opts, { stepTimeout, themeTimeout }) => {
