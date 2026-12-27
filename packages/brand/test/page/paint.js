@@ -1242,6 +1242,10 @@ for (const size of [
   ]
 }
 
+for (const size of ['auto', 'cover', 'contain', '100% auto', '100% 100%', 'auto 100%']) {
+  REPORTED_FILLS[`a translucent gradient sized ${size}`] = [`background:${SHEEN} 0 0/${size}`, null]
+}
+
 const readControlFill = (_, { createPaint }) => {
   const { controlFill, settledStyle, solid } = createPaint()
   const element = document.getElementById('control')
