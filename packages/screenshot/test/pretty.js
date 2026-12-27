@@ -10,6 +10,7 @@ const vm = require('vm')
 const addressBarText = require('../src/overlay/address-bar-text')
 const createScreenshot = require('..')
 const getHtml = require('../src/pretty/html')
+const getTheme = require('../src/pretty/theme')
 const sharp = require('sharp')
 const pretty = require('../src/pretty')
 const { evaluateIsolated } = require('../src/evaluate-isolated')
@@ -766,6 +767,15 @@ test('a text payload past the highlight budget keeps every line escaped without 
   t.false(html.includes('<img src=x>'))
   t.is(code.split('\n').length, 4000)
   t.true(code.endsWith('line-3999 &lt;/code&gt;&lt;img src=x&gt;&amp;'))
+})
+
+test('a quote in a theme URL cannot leave its attribute', async t => {
+  const link = await getTheme('https://example.com/theme.css?a="><script>')
+
+  t.is(
+    link,
+    '<link rel="stylesheet" type="text/css" href="https://example.com/theme.css?a=&quot;&gt;&lt;script&gt;">'
+  )
 })
 
 test('a very long line is escaped without being tokenized', async t => {
