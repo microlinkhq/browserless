@@ -55,3 +55,10 @@ test.serial('an engine another adblocker version built is parsed from its source
   t.true(isBlocked(result))
   t.true(Buffer.from(result.serialize()).equals(prebuilt.serialize()))
 })
+
+test.serial('a missing engine is an error, not a reason to parse its source', async t => {
+  const missing = () => Promise.reject(new Error('engine.bin is missing'))
+  await t.throwsAsync(withFiles({ [ENGINE_PATH]: missing }, loadEngine), {
+    message: 'engine.bin is missing'
+  })
+})
