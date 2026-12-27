@@ -37,6 +37,17 @@ test('a user error that looks like a protocol error is the function result', asy
   t.is(result.value.message, 'Protocol error: my own message')
 })
 
+test('a throw in a timer of the function is the function result', async t => {
+  const result = await browserlessFunction(
+    "() => new Promise(() => setTimeout(() => { throw new Error('boom later') }, 10))",
+    { getBrowserless: () => browserless }
+  )(fileUrl)
+
+  t.false(result.isFulfilled)
+  t.is(result.value.name, 'Error')
+  t.is(result.value.message, 'boom later')
+})
+
 test('a user error that looks like a protocol error is not retried', async t => {
   const { attempts, getPage } = await handOver(t)
 
