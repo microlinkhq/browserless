@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [17.6.0](https://github.com/microlinkhq/browserless/compare/v17.5.5...v17.6.0) (2026-12-27)
+
+### Features
+
+* **function:** add the installSsrf option ([#1189](https://github.com/microlinkhq/browserless/issues/1189)) ([17f798b](https://github.com/microlinkhq/browserless/commit/17f798bc571580a4eac71c5ab8ba0935c4636d75))
+
 ## [17.5.5](https://github.com/microlinkhq/browserless/compare/v17.5.4...v17.5.5) (2026-12-27)
 
 **Note:** Version bump only for package browserless
