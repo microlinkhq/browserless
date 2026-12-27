@@ -1246,6 +1246,33 @@ for (const size of ['auto', 'cover', 'contain', '100% auto', '100% 100%', 'auto 
   REPORTED_FILLS[`a translucent gradient sized ${size}`] = [`background:${SHEEN} 0 0/${size}`, null]
 }
 
+const SIZED = `linear-gradient(${FROM},${TO}) 0 0/200px 50px ${FILL}`
+
+const OWN_BOXES = {
+  'with a border': `border:2px solid #000;background:${SIZED}`,
+  'with a border inside its size': `box-sizing:border-box;width:204px;height:54px;border:2px solid #000;background:${SIZED}`,
+  'with padding inside its size': `box-sizing:border-box;padding:8px;background:${SIZED}`,
+  'with padding around its size': `width:180px;height:40px;padding:5px 10px;background:${SIZED}`,
+  'scaled up': `transform:scale(1.5);background:${SIZED}`,
+  rotated: `transform:rotate(30deg);background:${SIZED}`,
+  'drawn inline': `display:inline;padding:8px;background:${RAMP} 0 0/200% 100% ${FILL}`
+}
+
+for (const [name, css] of Object.entries(OWN_BOXES)) {
+  REPORTED_FILLS[`a gradient sized as the box of a control ${name}`] = [css, null]
+}
+
+Object.assign(REPORTED_FILLS, {
+  'a color under a gradient sized without the padding': [
+    `width:180px;height:40px;padding:5px 10px;background:${RAMP} no-repeat 0 0/180px 40px ${FILL}`,
+    FILL
+  ],
+  'a color under a gradient line of an inline control': [
+    `display:inline;padding:8px;background:${RAMP} no-repeat 0 100%/200px 2px ${FILL}`,
+    FILL
+  ]
+})
+
 const readControlFill = (_, { createPaint }) => {
   const { controlFill, settledStyle, solid } = createPaint()
   const element = document.getElementById('control')
@@ -1317,6 +1344,16 @@ const LAYERED_FILLS = {
   'a gradient child sized as the box over its own color': [
     '',
     `#control>span{display:block;height:50px;background:${RAMP} 0 0/200px 50px ${FILL}}`,
+    null
+  ],
+  'an opaque gradient ::before sized as its own box': [
+    `background:${FILL}`,
+    `#control::before{content:"";position:absolute;inset:2px;background:${RAMP} 0 0/196px 46px}`,
+    null
+  ],
+  'a gradient child sized as its own box': [
+    '',
+    `#control>span{display:block;width:190px;height:46px;background:${RAMP} 0 0/190px 46px ${FILL}}`,
     null
   ],
   'an opaque gradient ::before larger than the box': [

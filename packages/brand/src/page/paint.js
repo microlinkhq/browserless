@@ -97,28 +97,39 @@ module.exports = function createPaint () {
   const reaches = (length, reference) =>
     length === 'auto' || pixelsIn(length, reference) >= reference
 
-  const reachesBox = (size, box) => {
-    const [width, height] = lengthTokens(size)
-    return reaches(width, box.width) && reaches(height, box.height)
+  const paddingLength = (style, length, [start, end]) => {
+    const edge = side =>
+      style.boxSizing === 'border-box'
+        ? -parseFloat(style[`border${side}Width`])
+        : parseFloat(style[`padding${side}`])
+    return parseFloat(style[length]) + edge(start) + edge(end) || Infinity
   }
 
-  const coveringGradients = ({ backgroundImage, backgroundSize, backgroundClip }, box) => {
-    const sizes = layersOf(backgroundSize)
-    const clips = layersOf(backgroundClip)
-    return layersOf(backgroundImage.replace(QUOTED, '')).flatMap((layer, index) => {
+  const reachesPaddingBox = (size, style) => {
+    const [width, height] = lengthTokens(size)
+    return (
+      reaches(width, paddingLength(style, 'width', ['Left', 'Right'])) &&
+      reaches(height, paddingLength(style, 'height', ['Top', 'Bottom']))
+    )
+  }
+
+  const coveringGradients = style => {
+    const sizes = layersOf(style.backgroundSize)
+    const clips = layersOf(style.backgroundClip)
+    return layersOf(style.backgroundImage.replace(QUOTED, '')).flatMap((layer, index) => {
       if (clips[index % clips.length] === 'text') return []
       const stops = (layer.match(COLOR_FUNCTION) ?? []).map(toHex)
       if (!stops.some(Boolean)) return []
       const isOpaque = stops.every(isOpaqueHex)
       const size = sizes[index % sizes.length]
-      return COVERING_SIZE.test(size) || (isOpaque && reachesBox(size, box))
+      return COVERING_SIZE.test(size) || (isOpaque && reachesPaddingBox(size, style))
         ? [{ stops, isOpaque }]
         : []
     })
   }
 
-  const gradientPaint = (style, box) => {
-    const layers = coveringGradients(style, box)
+  const gradientPaint = style => {
+    const layers = coveringGradients(style)
     const opaqueLayer = layers.findIndex(({ isOpaque }) => isOpaque)
     const isOpaque = opaqueLayer !== -1
     const visible = isOpaque ? layers.slice(0, opaqueLayer + 1) : layers
@@ -126,14 +137,14 @@ module.exports = function createPaint () {
     return { fill: seen.size > 1 ? GRADIENT : [...seen][0] ?? null, isOpaque }
   }
 
-  const backgroundPaint = (style, box) => {
-    const gradient = gradientPaint(style, box)
+  const backgroundPaint = style => {
+    const gradient = gradientPaint(style)
     if (gradient.isOpaque) return gradient
     const color = toHex(style.backgroundColor)
     return color ? { fill: color, isOpaque: isOpaqueHex(color) } : gradient
   }
 
-  const backgroundFill = (style, box) => backgroundPaint(style, box).fill
+  const backgroundFill = style => backgroundPaint(style).fill
 
   const MIN_PSEUDO_OPACITY = 0.1
 
@@ -293,7 +304,7 @@ module.exports = function createPaint () {
     PSEUDO_ELEMENTS.flatMap(pseudo => {
       const style = settledStyle(element, pseudo)
       if (style.content === 'none' || !coversElement(style, rect)) return []
-      const { fill, isOpaque } = backgroundPaint(style, rect)
+      const { fill, isOpaque } = backgroundPaint(style)
       return fill ? [{ fill, isOpaque, style }] : []
     })
 
@@ -394,12 +405,12 @@ module.exports = function createPaint () {
     if (!child) return null
     const style = settledStyle(child)
     if (!isPainted(style)) return null
-    return backgroundFill(style, rect)
+    return backgroundFill(style)
   }
 
   const controlFill = (element, style, rect) =>
     overlayFill(element, style, rect) ||
-    backgroundFill(style, rect) ||
+    backgroundFill(style) ||
     pseudoFill(element, rect) ||
     childFill(element, rect)
 

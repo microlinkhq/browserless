@@ -1223,10 +1223,10 @@ module.exports = (
       !input &&
       readable &&
       element.matches(TEXT_INPUTS) &&
-      (backgroundFill(style, rect) || border(style) || style.boxShadow !== 'none')
+      (backgroundFill(style) || border(style) || style.boxShadow !== 'none')
     ) {
       input = {
-        background: solid(backgroundFill(style, rect)),
+        background: solid(backgroundFill(style)),
         color: toHex(style.color),
         radius: radiusOf(style, rect),
         padding: box(style),
@@ -1244,7 +1244,7 @@ module.exports = (
     ) {
       nav = {
         height: px(rect.height),
-        background: solid(backgroundFill(style, rect)),
+        background: solid(backgroundFill(style)),
         sticky: style.position === 'sticky' || style.position === 'fixed'
       }
     }
@@ -1260,7 +1260,7 @@ module.exports = (
       rect.height >= CARD_MIN_HEIGHT
     ) {
       const card = {
-        background: solid(backgroundFill(style, rect)),
+        background: solid(backgroundFill(style)),
         radius: radiusOf(style, rect),
         padding,
         border: cardBorder,
