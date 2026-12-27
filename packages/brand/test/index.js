@@ -2478,6 +2478,194 @@ test('a blank page that has loaded is a complete read', async t => {
   t.false(partial)
 })
 
+const SUBRESOURCE_DELAY_MS = 300
+
+const serveWithSubresource = async (t, document, answer = () => {}) => {
+  const held = []
+  const url = await runServer(t, ({ req, res }) => {
+    if (req.url === '/') {
+      res.setHeader('content-type', 'text/html')
+      return res.end(document)
+    }
+    held.push(res)
+    answer(res)
+  })
+  t.teardown(() => held.forEach(res => res.end()))
+  return url
+}
+
+const openUnloaded = async (page, url) => {
+  const navigated = committed(page, url)
+  page.goto(url).catch(() => {})
+  await navigated
+}
+
+const navigateDuringStates = (page, navigate) => {
+  let navigated = false
+  sessionHooks.set(page, session => {
+    const send = session.send
+    session.send = async (method, params) => {
+      if (method === 'DOM.pushNodesByBackendIdsToFrontend' && !navigated) {
+        navigated = true
+        await navigate()
+      }
+      return send(method, params)
+    }
+    return session
+  })
+}
+
+const navigateTo = (page, url) =>
+  Promise.all([
+    page.waitForNavigation(),
+    page.evaluate(target => {
+      window.location.href = target
+    }, url)
+  ])
+
+test('a subresource that never answers does not make the read partial', async t => {
+  const { page } = await openPage(t)
+  await openUnloaded(
+    page,
+    await serveWithSubresource(t, html(`${OTHER_BUTTON}<img src="/pending.png">`))
+  )
+  const { components, partial } = await createBrand.extract(page, { timeout: 6000 })
+  t.is(components.button.primary.background, '#E11D48')
+  t.false(partial)
+})
+
+test('a stylesheet that answers shortly after the document is parsed is read', async t => {
+  const { page } = await openPage(t)
+  const url = await serveWithSubresource(
+    t,
+    html('<a class="button" href="/y">Other</a><link rel="stylesheet" href="/late.css">'),
+    res =>
+      setTimeout(() => {
+        res.setHeader('content-type', 'text/css')
+        res.end('.button { background: #E11D48 !important }')
+      }, SUBRESOURCE_DELAY_MS)
+  )
+  await openUnloaded(page, url)
+  const { components, partial } = await createBrand.extract(page)
+  t.is(components.button.primary.background, '#E11D48')
+  t.false(partial)
+})
+
+test('a page that rewrites itself with document.open while it loads is read from the rewritten document', async t => {
+  const { page } = await openPage(t)
+  await openUnloaded(
+    page,
+    await serveWithSubresource(t, html(`${HOVER_PAGE}<img src="/pending.png">`))
+  )
+  const extracting = createBrand.extract(page, { timeout: 6000 })
+  await new Promise(resolve => setTimeout(resolve, SUBRESOURCE_DELAY_MS))
+  await page.evaluate(markup => {
+    document.open()
+    document.write(markup)
+    document.close()
+  }, html(OTHER_BUTTON))
+  const { components, partial } = await extracting
+  t.is(components.button.primary.background, '#E11D48')
+  t.false(partial)
+})
+
+test('a page that rewrites itself with document.open between marking the document and the first read is read from the rewritten document', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  const isolated = page.mainFrame().isolatedRealm()
+  const evaluate = isolated.evaluate
+  const reads = []
+  isolated.evaluate = async function (...args) {
+    if (typeof args[0] === 'string' && !reads.length) {
+      await page.evaluate(markup => {
+        document.open()
+        document.write(markup)
+        document.close()
+      }, html(OTHER_BUTTON))
+    }
+    const value = await evaluate.apply(this, args)
+    if (typeof args[0] === 'string') reads.push(value)
+    return value
+  }
+  t.teardown(() => {
+    isolated.evaluate = evaluate
+  })
+  const { components } = await createBrand.extract(page)
+  t.is(components.button.primary.background, '#E11D48')
+  t.is(reads[0], 'brand:document-replaced')
+})
+
+test('a loaded document that replaces the page past half of the deadline is a complete read', async t => {
+  const { page } = await openPage(t)
+  const other = await servePage(t, html(OTHER_BUTTON))
+  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  navigateDuringStates(page, async () => {
+    await new Promise(resolve => setTimeout(resolve, 3000))
+    await navigateTo(page, other)
+  })
+  const { components, partial } = await createBrand.extract(page, {
+    groups: { colors: false },
+    timeout: 5500
+  })
+  t.is(components.button.primary.background, '#E11D48')
+  t.false(partial)
+})
+
+test('a page that activates a prerendered document during an extraction is read from that document', async t => {
+  const { page } = await openPage(t)
+  let onPrerendered
+  const prerendered = new Promise(resolve => {
+    onPrerendered = resolve
+  })
+  const rules = JSON.stringify({
+    prerender: [{ source: 'list', urls: ['/next'], eagerness: 'immediate' }]
+  })
+  const url = await runServer(t, ({ req, res }) => {
+    res.setHeader('content-type', 'text/html')
+    if (req.url === '/loaded') {
+      res.end()
+      return onPrerendered()
+    }
+    res.end(
+      req.url === '/next'
+        ? html(`${OTHER_BUTTON}<script>addEventListener('load', () => fetch('/loaded'))</script>`)
+        : html(`${HOVER_PAGE}<script type="speculationrules">${rules}</script>`)
+    )
+  })
+  await page.goto(url)
+  await prerendered
+  const client = page._client()
+  navigateDuringStates(page, () => navigateTo(page, '/next'))
+  const { components, partial } = await createBrand.extract(page)
+  t.not(page._client(), client)
+  t.is(components.button.primary.background, '#E11D48')
+  t.false(partial)
+})
+
+test('a page that closes while it loads fails the extraction at once', async t => {
+  const { page } = await openPage(t)
+  const { url } = await serveHeldBody(t, html(OTHER_BUTTON))
+  await openUnloaded(page, url)
+  const startedAt = Date.now()
+  const extracting = createBrand.extract(page)
+  await page.close()
+  await t.throwsAsync(extracting, { code: 'EBRWSRCONTEXTCONNRESET' })
+  t.true(Date.now() - startedAt < 3000)
+})
+
+test('a page that never stops navigating ends at the deadline', async t => {
+  const { page } = await openPage(t)
+  const url = await runServer(t, ({ res }) => {
+    res.setHeader('content-type', 'text/html')
+    res.end(html(`${OTHER_BUTTON}<script>location.replace('/' + Math.random())</script>`))
+  })
+  page.goto(url).catch(() => {})
+  await page.waitForRequest(url)
+  const startedAt = Date.now()
+  await t.throwsAsync(createBrand.extract(page, { timeout: 1500 }), { code: 'EBRWSRTIMEOUT' })
+  t.true(Date.now() - startedAt < 4000)
+})
+
 const hoverOf = async (t, page, body) => {
   await page.goto(await servePage(t, html(body)))
   const { components } = await createBrand.extract(page)
@@ -2650,7 +2838,7 @@ test('an extraction past its deadline evaluates nothing more in the page', async
   const evaluations = []
   isolated.evaluate = async function (...args) {
     evaluations.push(Date.now())
-    await new Promise(resolve => setTimeout(resolve, 600))
+    if (evaluations.length === 1) await new Promise(resolve => setTimeout(resolve, 600))
     return evaluate.apply(this, args)
   }
   t.teardown(() => {

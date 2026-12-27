@@ -38,6 +38,9 @@ const DOMAINS_DEADLINE_SHARE = 0.75
 const FILLS_DEADLINE_SHARE = 0.85
 const FINISH_DEADLINE_SHARE = 0.9
 const LOADED_DEADLINE_SHARE = 0.5
+const LOAD_GRACE_MS = 1000
+const SWAP_TIMEOUT_MS = 1000
+const SWAP_POLL_MS = 10
 const LATE_REVEAL_MS = 600
 const PAUSE_STEP_MS = 50
 const MAX_SCREENS = 20
@@ -56,16 +59,28 @@ const PAGE_LIMITS = {
 }
 
 const DOCUMENT_REPLACED = 'brand:document-replaced'
-class DocumentReplaced extends Error {}
 const inMarkedDocument = (fn, options) =>
-  `globalThis[${JSON.stringify(options.documentKey)}] ? ${pageScript(
+  `globalThis[${JSON.stringify(options.documentKey)}] === document.documentElement ? ${pageScript(
     fn,
     options
   )} : ${JSON.stringify(DOCUMENT_REPLACED)}`
 
-const markDocument = ({ documentKey }) => {
-  globalThis[documentKey] = true
-}
+const markReadableDocument = ({ documentKey, loadBudgetMs, loadGraceMs, pollMs }) =>
+  new Promise(resolve => {
+    const giveUpAt = performance.now() + loadBudgetMs
+    const parsedAt = () => performance.getEntriesByType('navigation')[0]?.domInteractive ?? 0
+    const isParsed = () => document.readyState !== 'loading'
+    const isReadable = () =>
+      document.readyState === 'complete' ||
+      performance.now() >= giveUpAt ||
+      (isParsed() && performance.now() - parsedAt() >= loadGraceMs)
+    const check = () => {
+      if (!isReadable()) return setTimeout(check, pollMs)
+      globalThis[documentKey] = document.documentElement
+      resolve(isParsed())
+    }
+    check()
+  })
 const clearCandidates = ({ candidatesKey, documentKey }) => {
   delete globalThis[candidatesKey]
   delete globalThis[`${candidatesKey}:transitions`]
@@ -82,6 +97,18 @@ const nextCandidatesKey = () => `${CANDIDATES_KEY}${++extractions}`
 
 const realm = page => page.mainFrame().isolatedRealm()
 const isDetached = page => page._client().detached
+const survivesDetach = async page => {
+  const giveUpAt = Date.now() + SWAP_TIMEOUT_MS
+  while (
+    isDetached(page) &&
+    !page.isClosed() &&
+    page.browser().connected &&
+    Date.now() < giveUpAt
+  ) {
+    await new Promise(resolve => setTimeout(resolve, SWAP_POLL_MS))
+  }
+  return !isDetached(page)
+}
 
 const candidateBackendIds = async (page, candidatesKey) => {
   const handle = await realm(page).evaluateHandle(listCandidates, candidatesKey)
@@ -117,7 +144,7 @@ const captureArea = async (session, scale, { scrollY, width, height }) => {
 
 const run = async (
   { page, connect, cleanups, isAbandoned, deadlineAt },
-  { groups, logoColors, loaded }
+  { groups, logoColors }
 ) => {
   const candidatesKey = nextCandidatesKey()
   const options = { ...PAGE_LIMITS, candidatesKey, documentKey: `${candidatesKey}:document` }
@@ -128,16 +155,16 @@ const run = async (
     const value = await evaluateMarked(fn, extra)
     if (value !== DOCUMENT_REPLACED) return value
     replaced = true
-    throw new DocumentReplaced()
+    throw contextDisconnected()
   }
   let replaced = false
   const step = async promise => {
     const value = await promise.catch(error => {
       if (isContextDestroyed(error)) replaced = true
-      throw replaced ? new DocumentReplaced() : error
+      throw replaced ? contextDisconnected() : error
     })
     if (isAbandoned()) throw new Error('Brand extraction abandoned')
-    if (replaced) throw new DocumentReplaced()
+    if (replaced) throw contextDisconnected()
     return value
   }
   const withColors = groups.colors !== false
@@ -145,7 +172,14 @@ const run = async (
   const withStylesheets = needsStylesheets(groups)
   cleanups.push(() => evaluate(clearCandidates))
   cleanups.push(() => evaluate(stopRenderingDeferred))
-  await step(evaluate(markDocument))
+  const isParsed = await step(
+    realm(page).evaluate(markReadableDocument, {
+      ...options,
+      loadBudgetMs: deadlineAt(LOADED_DEADLINE_SHARE) - Date.now(),
+      loadGraceMs: LOAD_GRACE_MS,
+      pollMs: PAUSE_STEP_MS
+    })
+  )
   await step(evaluate(renderDeferred))
   const home = await step(evaluate(() => ({ top: window.scrollY, left: window.scrollX })))
   cleanups.push(() =>
@@ -158,7 +192,7 @@ const run = async (
   await step(readDocument(findScrollingLayers))
   await step(readDocument(readyClipImages))
   const raw = (await step(readDocument(collect))) ?? EMPTY_RAW
-  let incomplete = !loaded
+  let incomplete = !isParsed
   const sampled = ({ screens = [], late = [], lateScrollY = 0 }) =>
     raw.document
       ? samplePaint({ layers: raw.layers, document: raw.document, screens, late, lateScrollY })
@@ -221,7 +255,7 @@ const run = async (
     onNavigated = frame => {
       if (frame !== page.mainFrame()) return
       replaced = true
-      reject(new DocumentReplaced())
+      reject(contextDisconnected())
     }
   })
   navigated.catch(noop)
@@ -418,22 +452,22 @@ const onceCrashed = page => {
   return { promise, happened: () => happened, stop: () => page.off('error', onError) }
 }
 
+const onceSwapped = page => {
+  const client = page._client()
+  const happened = () => page._client() !== client
+  let timer
+  const promise = new Promise((resolve, reject) => {
+    timer = setInterval(() => happened() && reject(contextDisconnected()), SWAP_POLL_MS)
+  })
+  promise.catch(noop)
+  return { promise, happened, stop: () => clearInterval(timer) }
+}
+
 const finishWithin = promise => pTimeout(promise, { milliseconds: CLEANUP_TIMEOUT }).catch(noop)
 
 const runCleanups = cleanups => Promise.allSettled(cleanups.map(async cleanup => cleanup()))
 
-const isLoaded = () =>
-  document.readyState === 'complete' ||
-  new Promise(resolve => window.addEventListener('load', () => resolve(true), { once: true }))
-
-const waitForLoad = (page, milliseconds) =>
-  milliseconds > 0
-    ? pTimeout(realm(page).evaluate(isLoaded), { milliseconds, fallback: () => false }).catch(
-      error => {
-        throw isContextDestroyed(error) ? new DocumentReplaced() : error
-      }
-    )
-    : false
+const isContextLost = error => isContextDestroyed(error) || error.code === 'EBRWSRCONTEXTCONNRESET'
 
 const extract = async (page, { groups = {}, logoColors, timeout = DEFAULT_TIMEOUT } = {}) => {
   let abandoned = false
@@ -453,16 +487,19 @@ const extract = async (page, { groups = {}, logoColors, timeout = DEFAULT_TIMEOU
     ])
   const readNewestDocument = async () => {
     while (true) {
+      const swap = onceSwapped(page)
+      const isAbandoned = () => abandoned || swap.happened()
       try {
-        const loaded = await waitForLoad(page, deadlineAt(LOADED_DEADLINE_SHARE) - Date.now())
-        return await run(
-          { page, connect, cleanups, isAbandoned: () => abandoned, deadlineAt },
-          { groups, logoColors, loaded }
-        )
+        return await Promise.race([
+          run({ page, connect, cleanups, isAbandoned, deadlineAt }, { groups, logoColors }),
+          swap.promise
+        ])
       } catch (error) {
-        if (!(error instanceof DocumentReplaced) || isDetached(page)) throw error
+        if (!swap.happened() && !isContextLost(error)) throw error
         await finishWithin(teardown())
-        if (abandoned) throw error
+        if (abandoned || !(await survivesDetach(page))) throw error
+      } finally {
+        swap.stop()
       }
     }
   }
@@ -481,9 +518,7 @@ const extract = async (page, { groups = {}, logoColors, timeout = DEFAULT_TIMEOU
     abandoned = abandoned || crash.happened()
     const done = teardown()
     if (!abandoned) await finishWithin(done)
-    throw isContextDestroyed(error) || error instanceof DocumentReplaced
-      ? contextDisconnected()
-      : ensureError(error)
+    throw isContextDestroyed(error) ? contextDisconnected() : ensureError(error)
   } finally {
     crash.stop()
   }
