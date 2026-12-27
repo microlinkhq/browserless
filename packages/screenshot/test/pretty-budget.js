@@ -272,6 +272,7 @@ const captureDuringWrite = async ({ write, headers, navigate = async () => {} })
 }
 
 const PAST_EVERY_BUDGET_MS = 600
+const REQUEST_TIMEOUT_MS = 5000
 
 test('a write in flight when the time runs out lands before the capture', async t => {
   t.true(await captureDuringWrite({ write: () => delay(PAST_EVERY_BUDGET_MS) }))
@@ -285,6 +286,39 @@ test('a CSP navigation in flight when the time runs out ends written before the 
       write: async () => {}
     })
   )
+})
+
+test('a theme write that never settles fails the request without capturing', async t => {
+  const url = await serve(t, (req, res) => {
+    res.setHeader('content-type', 'application/json')
+    res.setHeader('content-security-policy', "default-src 'none'")
+    res.end(JSON.stringify(ITEMS))
+  })
+  const browserless = await getBrowserContext(t, { retry: 0 })
+  let captures = 0
+
+  const run = browserless.withPage(
+    (page, goto) => () => {
+      const navigate = page.goto.bind(page)
+      page.goto = (target, opts) =>
+        target === 'about:blank' ? new Promise(() => {}) : navigate(target, opts)
+      const client = page._client()
+      const send = client.send.bind(client)
+      client.send = (method, params) => {
+        if (method === 'Page.captureScreenshot') captures++
+        return send(method, params)
+      }
+      return createScreenshot({ goto })(page)(url, {
+        adblock: false,
+        codeScheme: 'dracula',
+        timeout: REQUEST_TIMEOUT_MS
+      })
+    },
+    { timeout: REQUEST_TIMEOUT_MS }
+  )
+
+  await t.throwsAsync(run(), { code: 'EBRWSRTIMEOUT' })
+  t.is(captures, 0)
 })
 
 test('a capture without a theme does not read the theme budget', async t => {
