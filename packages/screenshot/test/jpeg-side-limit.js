@@ -231,6 +231,17 @@ test('a custom jpeg probe sharp cannot decode fails with EIMAGESIZE', async t =>
   t.is(error.message, sharpLimitMessage(SHARP_JPEG_MAX_SIDE + 1, 150))
 })
 
+test('a custom probe named .jpg with no type is measured as the png it is captured as', async t => {
+  const output = path.join(tmpdir(), `browserless-${process.pid}-probe.jpg`)
+  t.teardown(() => rm(output, { force: true }))
+  const { probes } = await shootWithProbes(t, {
+    path: output,
+    probe: opts => opts,
+    viewport: wide(SHARP_JPEG_MAX_SIDE + 1)
+  })
+  t.deepEqual(probes.map(pngSize), [{ width: SHARP_JPEG_MAX_SIDE + 1, height: 150 }])
+})
+
 test('a full page with no emulated viewport is probed as jpeg', async t => {
   const { probes, viewports } = await shootWithProbes(
     t,

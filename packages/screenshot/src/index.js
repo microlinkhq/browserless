@@ -164,17 +164,7 @@ const isLossy = ({ type, path }) =>
 
 const sideLimits = ({ decoded }) => (decoded ? SHARP_LIMITS : CAPTURE_LIMITS)
 
-const screenshotType = path => {
-  const extension = path.slice(path.lastIndexOf('.') + 1).toLowerCase()
-  if (extension === 'png') return 'png'
-  if (extension === 'jpg' || extension === 'jpeg') return 'jpeg'
-  if (extension === 'webp') return 'webp'
-}
-
-const captureType = ({ type, path }) =>
-  type === undefined && typeof path === 'string' ? screenshotType(path) : type
-
-const captureSideLimit = (screenshotOpts, limits) => limits[captureType(screenshotOpts)]
+const captureSideLimit = ({ type }, limits) => limits[type]
 
 const deviceScaleFactor = page => page.viewport()?.deviceScaleFactor || 1
 
@@ -673,11 +663,20 @@ const viewportCapture = ({
   ...(optimizeForSpeed !== undefined ? { optimizeForSpeed } : {})
 })
 
+const screenshotType = path => {
+  const extension = path.slice(path.lastIndexOf('.') + 1).toLowerCase()
+  if (extension === 'png') return 'png'
+  if (extension === 'jpg' || extension === 'jpeg') return 'jpeg'
+  if (extension === 'webp') return 'webp'
+}
+
 const omitPath = opts => {
   if (!Object.prototype.hasOwnProperty.call(opts, 'path')) return opts
   const shot = { ...opts }
-  const type = captureType(shot)
-  if (type !== undefined) shot.type = type
+  if (shot.type === undefined && typeof shot.path === 'string') {
+    const type = screenshotType(shot.path)
+    if (type !== undefined) shot.type = type
+  }
   delete shot.path
   return shot
 }
@@ -1043,6 +1042,7 @@ const createScreenshot = ({ goto, ...gotoOpts }) => {
         ...opts
       } = {}
     ) => {
+      const hasOverlay = Object.keys(overlayOpts).length > 0
       if (opts.quality !== undefined && !isLossy(opts)) opts.quality = undefined
       const reserved = opts.path ? reserveOutputClaim() : null
       let destination = null
@@ -1056,19 +1056,18 @@ const createScreenshot = ({ goto, ...gotoOpts }) => {
 
       let outputScale
       let outputUrl
-      const hasOverlay = Object.keys(overlayOpts).length > 0
       const shoot =
         screenshotOpts =>
           async ({ repainted = false } = {}) => {
             const captureOpts = await fullPageScreenshotOpts(
               page,
-              screenshotOpts,
+              omitPath(screenshotOpts),
               sideLimits({ decoded: hasOverlay || repainted })
             )
             outputScale = captureScale(page, captureOpts)
             outputUrl = page.url()
             return {
-              image: await takeScreenshot(page, omitPath(captureOpts)),
+              image: await takeScreenshot(page, captureOpts),
               scale: captureOpts.clip?.scale ?? 1,
               resizesViewport: captureResizesViewport(captureOpts)
             }

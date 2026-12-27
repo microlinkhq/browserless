@@ -95,6 +95,16 @@ for (const waitUntil of ['load', 'auto']) {
   })
 }
 
+test('an overlay that is not an object leaves no claim on the path', async t => {
+  const filepath = tmpFile(t, '.png')
+  const before = createScreenshot.outputPathClaimCount()
+  await t.throwsAsync(shoot(t, { path: filepath, overlay: () => null }), {
+    instanceOf: TypeError
+  })
+  t.is(createScreenshot.outputPathClaimCount(), before)
+  t.false(await exists(filepath))
+})
+
 test('a failed overlay keeps the file that was at path', async t => {
   const filepath = tmpFile(t, '.png')
   await writeFile(filepath, 'previous')
