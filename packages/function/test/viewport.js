@@ -742,7 +742,8 @@ for (const [name, crash] of [
 for (const [name, code, isFulfilled] of [
   ['answers', '({ page }) => page.title()', true],
   ['fails', "async ({ page }) => { await page.title(); throw new Error('failed') }", false],
-  ['answers without using the page', '() => 1', true]
+  ['answers without using the page', '() => 1', true],
+  ['fails without using the page', "() => { throw new Error('failed') }", false]
 ]) {
   test(`a page is not emulated again after a function that ${name}`, async t => {
     const { url } = await serve(t)
