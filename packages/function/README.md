@@ -49,6 +49,14 @@ You can optionally pass a `tmpdir` for the sandbox working directory:
 const createFunction = require('@browserless/function')({ tmpdir: '/tmp/functions' })
 ```
 
+Pass `installSsrf` to decide which addresses the installation of the packages a function requires can connect to. It is called with each address before the connection opens, and only `true` allows it:
+
+```js
+const createFunction = require('@browserless/function')({
+  installSsrf: (address, port) => isPublicAddress(address)
+})
+```
+
 Then use it to run arbitrary JavaScript:
 
 ```js

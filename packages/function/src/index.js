@@ -97,8 +97,8 @@ const assertArgs = args => {
   }
 }
 
-module.exports = ({ tmpdir } = {}) => {
-  const isolatedFunction = createIsolatedFunction({ tmpdir, nodePaths })
+module.exports = ({ tmpdir, installSsrf } = {}) => {
+  const isolatedFunction = createIsolatedFunction({ tmpdir, nodePaths, installSsrf })
   const runFunction = createRunFunction(isolatedFunction)
 
   const toPageValues = extendPage => {
