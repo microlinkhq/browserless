@@ -107,9 +107,7 @@ Pass `waitUntilAuto` to replace that last step. `goto` calls it as `waitUntilAut
 
 ### Built-in Ad Blocker
 
-The package builds a [Ghostery ad-blocker](https://github.com/ghostery/adblocker) engine at publish time, shipped in the package, that blocks ads and trackers automatically. It combines Ghostery's full filter set (EasyList, EasyPrivacy, uBlock Origin filters, privacy and annoyance lists) with [HaGeZi Multi PRO](https://github.com/hagezi/dns-blocklists). HaGeZi rules apply to third-party requests only, so a listed company's own site keeps loading its resources.
-
-The package also ships the filters the engine was built from. When your install resolves an adblocker version that cannot read the prebuilt engine, the first navigation parses those filters instead, which takes under a second and downloads nothing:
+The package builds a [Ghostery ad-blocker](https://github.com/ghostery/adblocker) engine at publish time, shipped in the package, that blocks ads and trackers automatically. It combines Ghostery's full filter set (EasyList, EasyPrivacy, uBlock Origin filters, privacy and annoyance lists) with [HaGeZi Multi PRO](https://github.com/hagezi/dns-blocklists). HaGeZi rules apply to third-party requests only, so a listed company's own site keeps loading its resources:
 
 ```js
 // Enabled by default
@@ -121,6 +119,8 @@ await goto(page, { url: 'https://example.com', adblock: false })
 // The adblocker can be disabled mid-session
 page.disableAdblock()
 ```
+
+The package also ships the filters the engine was built from. When your install resolves an adblocker version that cannot read the prebuilt engine, the first navigation parses those filters instead. That takes about a second, once per process, and downloads nothing.
 
 Cookie consent handling (opt-out) is included as part of `adblock: true` and powered by [duckduckgo/autoconsent](https://github.com/duckduckgo/autoconsent).
 
