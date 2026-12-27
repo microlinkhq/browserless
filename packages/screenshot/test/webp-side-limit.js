@@ -60,7 +60,7 @@ const rejects = (t, html, opts) => t.throwsAsync(shoot(t, html, opts), { code: '
 test('a full page webp over the side limit fails at once with EIMAGESIZE', async t => {
   const webpCaptures = []
   let attempts = 0
-  const started = Date.now()
+  let started
   const error = await t.throwsAsync(
     shoot(
       t,
@@ -68,6 +68,7 @@ test('a full page webp over the side limit fails at once with EIMAGESIZE', async
       { fullPage: true, type: 'webp', viewport: RETINA },
       browserPage => {
         attempts += 1
+        started = Date.now()
         const client = browserPage._client()
         const send = client.send.bind(client)
         client.send = (method, params, ...args) => {
@@ -140,6 +141,18 @@ test('type png wins over a .webp path past the side limit', async t => {
     fullPage: true,
     path: output,
     type: 'png',
+    viewport: ONE_X
+  })
+  t.deepEqual(pngSize(data), { width: 1280, height: WEBP_MAX_SIDE + 1 })
+})
+
+test('a null type is a png, whatever the path is named', async t => {
+  const output = path.join(tmpdir(), `browserless-${process.pid}-null-type.webp`)
+  t.teardown(() => rm(output, { force: true }))
+  const data = await shoot(t, page({ height: WEBP_MAX_SIDE + 1 }), {
+    fullPage: true,
+    path: output,
+    type: null,
     viewport: ONE_X
   })
   t.deepEqual(pngSize(data), { width: 1280, height: WEBP_MAX_SIDE + 1 })

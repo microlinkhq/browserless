@@ -1,5 +1,6 @@
 'use strict'
 
+const { runServer } = require('@browserless/test')
 const { readFile, rm } = require('node:fs/promises')
 const { tmpdir } = require('node:os')
 const { join } = require('node:path')
@@ -105,4 +106,43 @@ test('an overlay type WEBP past the side limit fails with EIMAGESIZE', async t =
     { code: 'EIMAGESIZE' }
   )
   t.is(error.message, SIDE_LIMIT)
+})
+
+const sharpJpegLimit = (width, height) =>
+  `EIMAGESIZE, Screenshot is ${width}x${height} pixels, over the 65500 pixel side limit of JPEG`
+
+for (const type of ['jpeg', 'jpg', 'JPEG', 'jpe']) {
+  test(`an overlay type ${type} past the JPEG side limit fails with EIMAGESIZE`, async t => {
+    const shot = await screenshot({ width: 65501 })
+    const error = await t.throwsAsync(encode(shot, { type }), { code: 'EIMAGESIZE' })
+    t.is(error.message, sharpJpegLimit(65501, 20))
+  })
+}
+
+test('a jpeg overlay taller than the JPEG side limit fails with EIMAGESIZE', async t => {
+  const shot = await screenshot({ height: 60000 })
+  const error = await t.throwsAsync(encode(shot, { margin: 0.2, type: 'jpeg' }), {
+    code: 'EIMAGESIZE'
+  })
+  t.is(error.message, sharpJpegLimit(22, 72000))
+})
+
+const imageBackground = async t => {
+  const image = await screenshot()
+  return runServer(t, ({ res }) => {
+    res.setHeader('content-type', 'image/png')
+    res.end(image)
+  })
+}
+
+test('a jpeg overlay exactly at the JPEG side limit encodes', async t => {
+  const background = await imageBackground(t)
+  const data = await encode(await screenshot({ width: 65500 }), { background, type: 'jpeg' })
+  t.is((await sharp(data).metadata()).width, 65500)
+})
+
+test('a png overlay past the JPEG side limit encodes', async t => {
+  const background = await imageBackground(t)
+  const data = await encode(await screenshot({ width: 65536 }), { background, type: 'png' })
+  t.is((await sharp(data).metadata()).width, 65536)
 })
