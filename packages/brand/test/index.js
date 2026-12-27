@@ -2346,27 +2346,34 @@ test('a page that navigates during an extraction is read whole, before or after 
   }
 })
 
-test('a page that navigates between two reads of the same extraction is read from the document it navigated to', async t => {
-  const { page } = await openPage(t)
-  const other = await servePage(t, html(OTHER_BUTTON))
-  await page.goto(await servePage(t, html(HOVER_PAGE)))
+const navigateDuringStates = (page, navigate) => {
   let navigated = false
   sessionHooks.set(page, session => {
     const send = session.send
     session.send = async (method, params) => {
       if (method === 'DOM.pushNodesByBackendIdsToFrontend' && !navigated) {
         navigated = true
-        await Promise.all([
-          page.waitForNavigation(),
-          page.evaluate(target => {
-            window.location.href = target
-          }, other)
-        ])
+        await navigate()
       }
       return send(method, params)
     }
     return session
   })
+}
+
+const navigateTo = (page, url) =>
+  Promise.all([
+    page.waitForNavigation(),
+    page.evaluate(target => {
+      window.location.href = target
+    }, url)
+  ])
+
+test('a page that navigates between two reads of the same extraction is read from the document it navigated to', async t => {
+  const { page } = await openPage(t)
+  const other = await servePage(t, html(OTHER_BUTTON))
+  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  navigateDuringStates(page, () => navigateTo(page, other))
   const { components, partial } = await createBrand.extract(page)
   t.is(components.button.primary.background, '#E11D48')
   t.false(partial)
@@ -2379,23 +2386,7 @@ test('a page that navigates during an extraction is not scrolled to where the ol
   const other = await servePage(t, html(`<p>Other</p>${TALL_PAGE}`))
   await page.goto(await servePage(t, html(`${HOVER_PAGE}${TALL_PAGE}`)))
   await page.evaluate(() => window.scrollTo(0, 1234))
-  let navigated = false
-  sessionHooks.set(page, session => {
-    const send = session.send
-    session.send = async (method, params) => {
-      if (method === 'DOM.pushNodesByBackendIdsToFrontend' && !navigated) {
-        navigated = true
-        await Promise.all([
-          page.waitForNavigation(),
-          page.evaluate(target => {
-            window.location.href = target
-          }, other)
-        ])
-      }
-      return send(method, params)
-    }
-    return session
-  })
+  navigateDuringStates(page, () => navigateTo(page, other))
   await createBrand.extract(page)
   await new Promise(resolve => setTimeout(resolve, 300))
   t.is(await page.evaluate(() => window.scrollY), 0)
@@ -2440,7 +2431,10 @@ test('a page still loading when the extraction starts is marked partial instead 
   t.teardown(() => {
     isolated.evaluate = evaluate
   })
-  const { partial } = await createBrand.extract(page, { timeout: 4000 })
+  const { partial } = await createBrand.extract(page, {
+    groups: { colors: false },
+    timeout: 4000
+  })
   t.true(partial)
 })
 
@@ -2448,23 +2442,14 @@ test('a page that navigates during an extraction into a document still loading i
   const { page } = await openPage(t)
   const { url: other, release } = await serveHeldBody(t, html(OTHER_BUTTON))
   await page.goto(await servePage(t, html(HOVER_PAGE)))
-  let navigated = false
-  sessionHooks.set(page, session => {
-    const send = session.send
-    session.send = async (method, params) => {
-      if (method === 'DOM.pushNodesByBackendIdsToFrontend' && !navigated) {
-        navigated = true
-        await Promise.all([
-          committed(page, other).then(release),
-          page.evaluate(target => {
-            window.location.href = target
-          }, other)
-        ])
-      }
-      return send(method, params)
-    }
-    return session
-  })
+  navigateDuringStates(page, () =>
+    Promise.all([
+      committed(page, other).then(release),
+      page.evaluate(target => {
+        window.location.href = target
+      }, other)
+    ])
+  )
   const { components, partial } = await createBrand.extract(page)
   t.is(components.button.primary.background, '#E11D48')
   t.false(partial)
@@ -2478,7 +2463,7 @@ test('a blank page that has loaded is a complete read', async t => {
   t.false(partial)
 })
 
-const SUBRESOURCE_DELAY_MS = 300
+const SUBRESOURCE_DELAY_MS = 700
 
 const serveWithSubresource = async (t, document, answer = () => {}) => {
   const held = []
@@ -2500,29 +2485,6 @@ const openUnloaded = async (page, url) => {
   await navigated
 }
 
-const navigateDuringStates = (page, navigate) => {
-  let navigated = false
-  sessionHooks.set(page, session => {
-    const send = session.send
-    session.send = async (method, params) => {
-      if (method === 'DOM.pushNodesByBackendIdsToFrontend' && !navigated) {
-        navigated = true
-        await navigate()
-      }
-      return send(method, params)
-    }
-    return session
-  })
-}
-
-const navigateTo = (page, url) =>
-  Promise.all([
-    page.waitForNavigation(),
-    page.evaluate(target => {
-      window.location.href = target
-    }, url)
-  ])
-
 test('a subresource that never answers does not make the read partial', async t => {
   const { page } = await openPage(t)
   await openUnloaded(
@@ -2538,7 +2500,12 @@ test('a stylesheet that answers shortly after the document is parsed is read', a
   const { page } = await openPage(t)
   const url = await serveWithSubresource(
     t,
-    html('<a class="button" href="/y">Other</a><link rel="stylesheet" href="/late.css">'),
+    html(`<a class="button" href="/y">Other</a><script>
+      const link = document.createElement('link')
+      link.rel = 'stylesheet'
+      link.href = '/late.css'
+      document.head.append(link)
+    </script>`),
     res =>
       setTimeout(() => {
         res.setHeader('content-type', 'text/css')
@@ -2611,8 +2578,7 @@ test('a loaded document that replaces the page past half of the deadline is a co
   t.false(partial)
 })
 
-test('a page that activates a prerendered document during an extraction is read from that document', async t => {
-  const { page } = await openPage(t)
+const openPrerendering = async (t, page) => {
   let onPrerendered
   const prerendered = new Promise(resolve => {
     onPrerendered = resolve
@@ -2620,6 +2586,7 @@ test('a page that activates a prerendered document during an extraction is read 
   const rules = JSON.stringify({
     prerender: [{ source: 'list', urls: ['/next'], eagerness: 'immediate' }]
   })
+  const next = `${OTHER_BUTTON}${TALL_PAGE}<script>addEventListener('load', () => fetch('/loaded'))</script>`
   const url = await runServer(t, ({ req, res }) => {
     res.setHeader('content-type', 'text/html')
     if (req.url === '/loaded') {
@@ -2627,19 +2594,104 @@ test('a page that activates a prerendered document during an extraction is read 
       return onPrerendered()
     }
     res.end(
-      req.url === '/next'
-        ? html(`${OTHER_BUTTON}<script>addEventListener('load', () => fetch('/loaded'))</script>`)
-        : html(`${HOVER_PAGE}<script type="speculationrules">${rules}</script>`)
+      html(
+        req.url === '/next'
+          ? next
+          : `${HOVER_PAGE}${TALL_PAGE}<script type="speculationrules">${rules}</script>`
+      )
     )
   })
   await page.goto(url)
   await prerendered
+}
+
+const extractionGlobals = page =>
+  page
+    .mainFrame()
+    .isolatedRealm()
+    .evaluate(() => Object.keys(globalThis).filter(key => key.startsWith('__browserlessBrand')))
+
+test('a page that activates a prerendered document during an extraction is read from that document, which keeps its scroll', async t => {
+  const { page } = await openPage(t)
+  await openPrerendering(t, page)
+  await page.evaluate(() => window.scrollTo(0, 1234))
   const client = page._client()
   navigateDuringStates(page, () => navigateTo(page, '/next'))
   const { components, partial } = await createBrand.extract(page)
   t.not(page._client(), client)
   t.is(components.button.primary.background, '#E11D48')
   t.false(partial)
+  await new Promise(resolve => setTimeout(resolve, 300))
+  t.is(await page.evaluate(() => window.scrollY), 0)
+})
+
+test('a page that activates a prerendered document right after marking the first keeps none of the extraction globals', async t => {
+  const { page } = await openPage(t)
+  await openPrerendering(t, page)
+  const isolated = page.mainFrame().isolatedRealm()
+  const evaluate = isolated.evaluate
+  const keys = []
+  isolated.evaluate = async function (...args) {
+    const value = await evaluate.apply(this, args)
+    keys.push(args[1]?.candidatesKey)
+    if (keys.length === 1) {
+      await navigateTo(page, '/next')
+      await new Promise(resolve => setTimeout(resolve, 300))
+      keys.push('swapped')
+    }
+    return value
+  }
+  t.teardown(() => {
+    isolated.evaluate = evaluate
+  })
+  const { components } = await createBrand.extract(page)
+  t.is(components.button.primary.background, '#E11D48')
+  t.false(keys.slice(keys.indexOf('swapped')).includes(keys[0]))
+  t.deepEqual(await extractionGlobals(page), [])
+})
+
+test('a command that fails because the page activated a prerendered document does not fail the extraction', async t => {
+  const { page } = await openPage(t)
+  await openPrerendering(t, page)
+  const client = page._client()
+  navigateDuringStates(page, async () => {
+    page
+      .evaluate(() => {
+        window.location.href = '/next'
+      })
+      .catch(() => {})
+    while (page._client() === client) await new Promise(resolve => setImmediate(resolve))
+    throw new Error('Protocol error (DOM.pushNodesByBackendIdsToFrontend): No node found')
+  })
+  const { components } = await createBrand.extract(page)
+  t.is(components.button.primary.background, '#E11D48')
+})
+
+test('an extraction whose deadline passes between two documents evaluates nothing in the second', async t => {
+  const { page } = await openPage(t)
+  const other = await servePage(t, html(OTHER_BUTTON))
+  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  const isolated = page.mainFrame().isolatedRealm()
+  const evaluate = isolated.evaluate
+  const evaluations = []
+  let navigated = false
+  isolated.evaluate = async function (...args) {
+    evaluations.push(Date.now())
+    if (navigated) return new Promise(() => {})
+    if (typeof args[0] === 'string') {
+      navigated = true
+      await navigateTo(page, other)
+    }
+    return evaluate.apply(this, args)
+  }
+  t.teardown(() => {
+    isolated.evaluate = evaluate
+  })
+  await t.throwsAsync(createBrand.extract(page, { timeout: 800 }), { code: 'EBRWSRTIMEOUT' })
+  const deadline = Date.now()
+  await new Promise(resolve => setTimeout(resolve, 1500))
+  t.true(navigated)
+  t.is(evaluations.filter(at => at > deadline).length, 0)
 })
 
 test('a loaded document is read without waiting for the grace of one that is still loading', async t => {

@@ -57,6 +57,7 @@ const PAGE_LIMITS = {
   maxVariableLength: 200
 }
 
+const CONTEXT_LOST = contextDisconnected().code
 const DOCUMENT_REPLACED = 'brand:document-replaced'
 const inMarkedDocument = (fn, options) =>
   `globalThis[${JSON.stringify(options.documentKey)}] === document.documentElement ? ${pageScript(
@@ -131,7 +132,7 @@ const captureArea = async (session, scale, { scrollY, width, height }) => {
 }
 
 const run = async (
-  { page, connect, cleanups, isAbandoned, deadlineAt },
+  { page, connect, cleanups, isAbandoned, isSwapped, deadlineAt },
   { groups, logoColors }
 ) => {
   const candidatesKey = nextCandidatesKey()
@@ -146,13 +147,14 @@ const run = async (
     throw contextDisconnected()
   }
   let replaced = false
+  const isReplaced = () => replaced || isSwapped()
   const step = async promise => {
     const value = await promise.catch(error => {
       if (isContextDestroyed(error)) replaced = true
-      throw replaced ? contextDisconnected() : error
+      throw isReplaced() ? contextDisconnected() : error
     })
     if (isAbandoned()) throw new Error('Brand extraction abandoned')
-    if (replaced) throw contextDisconnected()
+    if (isReplaced()) throw contextDisconnected()
     return value
   }
   const withColors = groups.colors !== false
@@ -173,7 +175,7 @@ const run = async (
   cleanups.push(() =>
     realm(page).evaluate(forgetScrollingLayers, {
       ...options,
-      home: replaced ? null : home,
+      home: isReplaced() ? null : home,
       waitsForRest: !isAbandoned()
     })
   )
@@ -453,8 +455,6 @@ const finishWithin = promise => pTimeout(promise, { milliseconds: CLEANUP_TIMEOU
 
 const runCleanups = cleanups => Promise.allSettled(cleanups.map(async cleanup => cleanup()))
 
-const isContextLost = error => isContextDestroyed(error) || error.code === 'EBRWSRCONTEXTCONNRESET'
-
 const extract = async (page, { groups = {}, logoColors, timeout = DEFAULT_TIMEOUT } = {}) => {
   let abandoned = false
   const cleanups = []
@@ -476,14 +476,23 @@ const extract = async (page, { groups = {}, logoColors, timeout = DEFAULT_TIMEOU
   const readNewestDocument = async () => {
     while (true) {
       const swap = onceSwapped(page)
-      const isAbandoned = () => abandoned || swap.happened()
       try {
         return await Promise.race([
-          run({ page, connect, cleanups, isAbandoned, deadlineAt }, { groups, logoColors }),
+          run(
+            {
+              page,
+              connect,
+              cleanups,
+              isAbandoned: () => abandoned,
+              isSwapped: swap.happened,
+              deadlineAt
+            },
+            { groups, logoColors }
+          ),
           swap.promise
         ])
       } catch (error) {
-        if (!swap.happened() && !isContextLost(error)) throw error
+        if (error.code !== CONTEXT_LOST) throw error
         await finishWithin(teardown())
         while (isSwapping()) await delay(SWAP_POLL_MS)
         if (abandoned || isDetached(page)) throw error
