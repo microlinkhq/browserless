@@ -289,6 +289,18 @@ test('a write that never ends does not hold the capture', async t => {
   t.false(await captureDuringWrite({ write: () => new Promise(() => {}) }))
 })
 
+test('a capture without a theme does not read the theme budget', async t => {
+  const goto = createGoto({ response: jsonResponse() })
+  delete goto.timeouts.base
+
+  await t.notThrowsAsync(
+    createScreenshot({ goto })(createPage())('https://example.com', {
+      codeScheme: false,
+      waitUntil: 'load'
+    })
+  )
+})
+
 test('a navigation that spent the whole budget still leaves the theme one step', async t => {
   const goto = createGoto({
     action: 1000,

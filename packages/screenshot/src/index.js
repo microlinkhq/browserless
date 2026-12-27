@@ -689,7 +689,7 @@ const createPrepare = goto => {
       stylesheetTimeout: (stepTimeout || goto.timeouts.postNavigationStep()) / 2,
       startWriting: () => (isWriting = !isExpired)
     })
-    await goto.run({ fn: theme, timeout: themeTimeout, debug: 'beforeScreenshot:waitForPrism' })
+    await goto.run({ fn: theme, timeout: themeTimeout(), debug: 'beforeScreenshot:waitForPrism' })
     isExpired = true
     if (!isWriting) return
     await goto.run({ fn: theme, timeout: stepTimeout, debug: 'beforeScreenshot:waitForPrismWrite' })
@@ -812,10 +812,7 @@ const createPrepare = goto => {
   ) => {
     const stepTimeout = goto.timeouts.postNavigationStep(opts.timeout)
     const duration = timeSpan()
-    const themeBudget = () => ({
-      stepTimeout,
-      themeTimeout: Math.max(stepTimeout, goto.timeouts.base(opts.timeout) - duration())
-    })
+    const themeTimeout = () => Math.max(stepTimeout, goto.timeouts.base(opts.timeout) - duration())
 
     if (waitUntil !== 'auto') {
       const { response } = await goto(page, { ...opts, url, waitUntil })
@@ -823,7 +820,7 @@ const createPrepare = goto => {
         page,
         response,
         { ...opts, codeScheme },
-        themeBudget()
+        { stepTimeout, themeTimeout }
       )
       if (opts.fullPage) await prepareFullDocument(page, { goto, timeout: opts.timeout })
       debug('prepare', { waitUntil, duration: duration() })
@@ -846,7 +843,7 @@ const createPrepare = goto => {
             page,
             response,
             { ...opts, codeScheme },
-            themeBudget()
+            { stepTimeout, themeTimeout }
           )
           const ready = await waitForReadyCapture(
             page,
