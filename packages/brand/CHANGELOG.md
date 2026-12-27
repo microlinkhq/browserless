@@ -3,6 +3,10 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [17.6.4](https://github.com/microlinkhq/browserless/compare/v17.6.3...v17.6.4) (2026-12-27)
+
+**Note:** Version bump only for package @browserless/brand
+
 ## [17.6.3](https://github.com/microlinkhq/browserless/compare/v17.6.2...v17.6.3) (2026-12-27)
 
 ### Bug Fixes
