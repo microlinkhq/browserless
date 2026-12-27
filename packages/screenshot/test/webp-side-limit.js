@@ -146,6 +146,18 @@ test('type png wins over a .webp path past the side limit', async t => {
   t.deepEqual(pngSize(data), { width: 1280, height: WEBP_MAX_SIDE + 1 })
 })
 
+test('a null type is a png, whatever the path is named', async t => {
+  const output = path.join(tmpdir(), `browserless-${process.pid}-null-type.webp`)
+  t.teardown(() => rm(output, { force: true }))
+  const data = await shoot(t, page({ height: WEBP_MAX_SIDE + 1 }), {
+    fullPage: true,
+    path: output,
+    type: null,
+    viewport: ONE_X
+  })
+  t.deepEqual(pngSize(data), { width: 1280, height: WEBP_MAX_SIDE + 1 })
+})
+
 test('a full page with no type or path keeps a side past the webp limit', async t => {
   const data = await shoot(t, page({ height: 10000 }), { fullPage: true, viewport: RETINA })
   t.true(pngSize(data).height > WEBP_MAX_SIDE)

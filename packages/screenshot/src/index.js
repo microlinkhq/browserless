@@ -164,13 +164,17 @@ const isLossy = ({ type, path }) =>
 
 const sideLimits = ({ decoded }) => (decoded ? SHARP_LIMITS : CAPTURE_LIMITS)
 
-const captureSideLimit = ({ type, path }, limits) =>
-  limits[
-    type ??
-      extname(path ?? '')
-        .slice(1)
-        .toLowerCase()
-  ]
+const screenshotType = path => {
+  const extension = path.slice(path.lastIndexOf('.') + 1).toLowerCase()
+  if (extension === 'png') return 'png'
+  if (extension === 'jpg' || extension === 'jpeg') return 'jpeg'
+  if (extension === 'webp') return 'webp'
+}
+
+const captureType = ({ type, path }) =>
+  type === undefined && typeof path === 'string' ? screenshotType(path) : type
+
+const captureSideLimit = (screenshotOpts, limits) => limits[captureType(screenshotOpts)]
 
 const deviceScaleFactor = page => page.viewport()?.deviceScaleFactor || 1
 
@@ -669,20 +673,11 @@ const viewportCapture = ({
   ...(optimizeForSpeed !== undefined ? { optimizeForSpeed } : {})
 })
 
-const screenshotType = path => {
-  const extension = path.slice(path.lastIndexOf('.') + 1).toLowerCase()
-  if (extension === 'png') return 'png'
-  if (extension === 'jpg' || extension === 'jpeg') return 'jpeg'
-  if (extension === 'webp') return 'webp'
-}
-
 const omitPath = opts => {
   if (!Object.prototype.hasOwnProperty.call(opts, 'path')) return opts
   const shot = { ...opts }
-  if (shot.type === undefined && typeof shot.path === 'string') {
-    const type = screenshotType(shot.path)
-    if (type !== undefined) shot.type = type
-  }
+  const type = captureType(shot)
+  if (type !== undefined) shot.type = type
   delete shot.path
   return shot
 }

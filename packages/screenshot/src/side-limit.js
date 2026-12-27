@@ -8,7 +8,7 @@ const WEBP = { type: 'WebP', limit: 16383 }
 const CAPTURE_JPEG = { type: 'JPEG', limit: 65535 }
 const SHARP_JPEG = { type: 'JPEG', limit: 65500 }
 
-const CAPTURE_LIMITS = { webp: WEBP, jpeg: CAPTURE_JPEG, jpg: CAPTURE_JPEG }
+const CAPTURE_LIMITS = { webp: WEBP, jpeg: CAPTURE_JPEG }
 const SHARP_LIMITS = { webp: WEBP, jpeg: SHARP_JPEG, jpg: SHARP_JPEG, jpe: SHARP_JPEG }
 
 const fitsSide = (side, { width, height }) => Math.max(width, height) <= side.limit

@@ -115,6 +115,16 @@ test('a full page named .JPG with no type fails like type jpeg', async t => {
   t.is(error.message, sideLimitMessage(JPEG_MAX_SIDE + 1, 150))
 })
 
+test('a full page whose path is only an extension fails like the jpeg it is captured as', async t => {
+  const directory = path.join(tmpdir(), `browserless-${process.pid}-side-limit`)
+  t.teardown(() => rm(directory, { force: true, recursive: true }))
+  const error = await rejects(t, page({ width: JPEG_MAX_SIDE + 1 }), {
+    fullPage: true,
+    path: path.join(directory, '.jpeg')
+  })
+  t.is(error.message, sideLimitMessage(JPEG_MAX_SIDE + 1, 150))
+})
+
 test('a jpeg clip is measured after its scale', async t => {
   const error = await rejects(t, page({ width: 40000 }), {
     clip: { height: 100, scale: 2, width: 40000, x: 0, y: 0 },
