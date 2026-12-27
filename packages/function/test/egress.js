@@ -1,8 +1,10 @@
 'use strict'
 
+const { getBrowser } = require('@browserless/test')
 const { default: test } = require('ava')
 
 const createRunFunction = require('../src/function')
+const browserlessFunction = require('..')()
 
 const run = opts => {
   let seen
@@ -130,4 +132,65 @@ test('without a policy the isolate dials stay unrestricted', async t => {
     vmOpts: {}
   })
   t.is(options.ssrf, undefined)
+})
+
+const reachOutside = async ({ page }) => {
+  const dgram = require('dgram')
+  const dns = require('dns')
+  const net = require('net')
+  const attempt = run =>
+    new Promise(resolve => {
+      try {
+        run(error => resolve(error ? error.code : 'reached'))
+      } catch (error) {
+        resolve(error.code)
+      }
+    })
+  const connection = await attempt(done => {
+    net.connect(9, '127.0.0.1').on('connect', done).on('error', done)
+  })
+  const socket = dgram.createSocket('udp4')
+  const datagram = await attempt(done => socket.send('x', 9, '127.0.0.1', done))
+  const multicast = await attempt(done => {
+    socket.addMembership('224.0.0.114')
+    done()
+  })
+  socket.close()
+  const dnsServer = await attempt(done => {
+    const resolver = new dns.Resolver({ timeout: 500, tries: 1 })
+    resolver.setServers(['127.0.0.2'])
+    resolver.resolve4('example.test', done)
+  })
+  return { title: await page.title(), connection, datagram, multicast, dnsServer }
+}
+
+const reachOutsideWith = async vmOpts => {
+  const fn = browserlessFunction(reachOutside, {
+    getBrowserless: getBrowser,
+    vmOpts,
+    retry: 0,
+    timeout: 120000
+  })
+  const { value } = await fn('data:text/html,<title>sandboxed</title>')
+  return value
+}
+
+test('a refusing policy covers connections, datagrams and DNS servers, not the browser socket', async t => {
+  t.deepEqual(await reachOutsideWith({ ssrf: () => false }), {
+    title: 'sandboxed',
+    connection: 'ERESERVEDADDRESSRANGE',
+    datagram: 'ERESERVEDADDRESSRANGE',
+    multicast: 'EACCES',
+    dnsServer: 'ERESERVEDADDRESSRANGE'
+  })
+})
+
+test('a hosts list covers connections, datagrams and DNS servers, not the browser socket', async t => {
+  t.deepEqual(await reachOutsideWith({ ssrf: () => true, hosts: [] }), {
+    title: 'sandboxed',
+    connection: 'EOUTGOINGREQUEST',
+    datagram: 'EOUTGOINGREQUEST',
+    multicast: 'EACCES',
+    dnsServer: 'EOUTGOINGREQUEST'
+  })
 })
