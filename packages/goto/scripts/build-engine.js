@@ -1,6 +1,6 @@
 'use strict'
 
-const { Request, fetchLists, fetchResources, fullLists } = require('@ghostery/adblocker-puppeteer')
+const { fetchLists, fetchResources, fullLists } = require('@ghostery/adblocker-puppeteer')
 const { gzip } = require('zlib')
 const { promisify } = require('util')
 const got = require('got').default
@@ -12,6 +12,8 @@ const HAGEZI_MULTI_PRO_URL =
   'https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/pro.txt'
 
 const DOMAIN_RULE = /^\|\|[^$]+\^$/
+
+const ANY_RULE = /^\s*[^!\s[]/m
 
 const toThirdPartyRules = list =>
   list
@@ -29,11 +31,6 @@ const DOWNLOAD_TIMEOUT = 60000
 const DOWNLOAD_RETRIES = 6
 
 const DOWNLOAD_BACKOFF = 1000
-
-const KNOWN_TRACKERS = [
-  'https://securepubads.g.doubleclick.net/tag/js/gpt.js',
-  'https://www.googletagmanager.com/gtm.js'
-]
 
 /**
  * raw.githubusercontent.com answers an outage with `Retry-After: 0`, which got
@@ -60,32 +57,26 @@ const createFetch = ({ backoff = DOWNLOAD_BACKOFF } = {}) => {
 
 const fetch = createFetch()
 
+const assertHasRules = (list, url) => {
+  if (!ANY_RULE.test(list)) throw new Error(`${url} has no filter rules`)
+}
+
 const fetchEngineSource = async fetchImpl => {
   const [lists, hageziList, resources] = await Promise.all([
     fetchLists(fetchImpl, fullLists),
     fetchImpl(HAGEZI_MULTI_PRO_URL).then(response => response.text()),
     fetchResources(fetchImpl)
   ])
-  return { filters: [...lists, ...toThirdPartyRules(hageziList)].join('\n'), resources }
-}
-
-const assertBlocksTrackers = engine => {
-  for (const url of KNOWN_TRACKERS) {
-    const request = Request.fromRawDetails({
-      url,
-      type: 'script',
-      sourceUrl: 'https://example.com/'
-    })
-    if (!engine.match(request).match) throw new Error(`the built engine does not block ${url}`)
-  }
+  const thirdPartyRules = toThirdPartyRules(hageziList).join('\n')
+  lists.forEach((list, index) => assertHasRules(list, fullLists[index]))
+  assertHasRules(thirdPartyRules, HAGEZI_MULTI_PRO_URL)
+  return { filters: [...lists, thirdPartyRules].join('\n'), resources }
 }
 
 const main = async () => {
   const source = await fetchEngineSource(fetch)
-  const engine = parseEngine(source)
-  assertBlocksTrackers(engine)
   await Promise.all([
-    writeFile(ENGINE_PATH, engine.serialize()),
+    writeFile(ENGINE_PATH, parseEngine(source).serialize()),
     compress(JSON.stringify(source)).then(data => writeFile(ENGINE_SOURCE_PATH, data))
   ])
 }

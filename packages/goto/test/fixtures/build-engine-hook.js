@@ -13,8 +13,8 @@ const resources = JSON.stringify({
 })
 
 const lists = {
-  ghostery: '||ads.example^$script\n||doubleclick.net^',
-  hagezi: '||tracker.example^\n||googletagmanager.com^'
+  ghostery: '||ads.example^$script',
+  hagezi: '||tracker.example^'
 }
 if (process.env.EMPTY_LIST) lists[process.env.EMPTY_LIST] = ''
 

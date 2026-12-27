@@ -52,7 +52,7 @@ test('allows a listed domain on its own site', t => {
 })
 
 test('builds the engine from every ghostery list, its resources, and third-party hagezi rules', async t => {
-  const ghostery = '||ads.example^$script'
+  const ghostery = '[Adblock Plus]\n! Title: a header\n||ads.example^$script'
   const resources = JSON.stringify({
     redirects: [
       { name: 'noop.js', aliases: [], body: 'void 0', contentType: 'application/javascript' }
@@ -92,6 +92,17 @@ const FIRST_ATTEMPT_FAILURES = {
   },
   'dropped before the response': res => res.socket.destroy()
 }
+
+test('a list without rules is an error that names it', async t => {
+  const withoutRules = '[Adblock Plus]\n! Title: only a header\n\n  ! an indented comment\n'
+  for (const emptyUrl of [...fullLists, HAGEZI_MULTI_PRO_URL]) {
+    const fetchImpl = url =>
+      Promise.resolve({ text: async () => (url === emptyUrl ? withoutRules : '||ads.example^') })
+    await t.throwsAsync(fetchEngineSource(fetchImpl), {
+      message: `${emptyUrl} has no filter rules`
+    })
+  }
+})
 
 for (const [failure, fail] of Object.entries(FIRST_ATTEMPT_FAILURES)) {
   test(`a download ${failure} is retried`, async t => {
@@ -200,7 +211,7 @@ for (const list of ['ghostery', 'hagezi']) {
   test(`the build writes nothing when the ${list} rules are empty`, t => {
     const { dir, status, stderr } = runBuild(t, { EMPTY_LIST: list })
     t.is(status, 1)
-    t.regex(stderr, /the built engine does not block/)
+    t.regex(stderr, /has no filter rules/)
     t.deepEqual(fs.readdirSync(dir), [])
   })
 }
