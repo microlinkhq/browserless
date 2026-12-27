@@ -3354,6 +3354,7 @@ test('a solid button keeps its fill as the background and the primary', async t 
 })
 
 const TINT = '#117AF3'
+const GRADIENT_OVER_TINT = `background: linear-gradient(#0067DE, #146DC7) ${TINT}`
 
 const tintedCallsToAction = buttonCss =>
   html(`<style>
@@ -3381,7 +3382,7 @@ test('a color under a box its gradient covers counts no area', async t => {
     await servePage(
       t,
       html(`<div style="background:#16A34A">
-        <div style="height:400px;background:linear-gradient(#0067DE, #146DC7) #117AF3"></div>
+        <div style="height:400px;${GRADIENT_OVER_TINT}"></div>
       </div>`)
     )
   )
@@ -3407,8 +3408,6 @@ for (const [name, css] of Object.entries(UNCOVERING_GRADIENTS)) {
     t.is(colors.primary, TINT)
   })
 }
-
-const GRADIENT_OVER_TINT = 'background: linear-gradient(#0067DE, #146DC7) #117AF3'
 
 const GRADIENT_CANVASES = {
   'the body': `<body style="margin:0;min-height:100vh;${GRADIENT_OVER_TINT}">`,
@@ -3894,20 +3893,23 @@ test('every section revealed down a long page counts the same, whatever its clas
   t.deepEqual(palettes[1], palettes[0])
 })
 
+const sectionsRevealedOnScroll =
+  sections => `<!doctype html><body style="margin:0;background:#FFFFFF">
+  <style>.reveal { height: 100vh; opacity: 0; transition: opacity 600ms } .reveal.in { opacity: 1 }</style>
+  <div style="height:100vh"></div>
+  ${sections}
+  <script>
+    const observer = new IntersectionObserver(entries => entries.forEach(entry => entry.isIntersecting && entry.target.classList.add('in')))
+    document.querySelectorAll('.reveal').forEach(section => observer.observe(section))
+  </script></body>`
+
 test('a section revealed on scroll whose color is covered by a gradient counts no area for that color', async t => {
   const { page } = await openPage(t)
   await page.goto(
     await servePage(
       t,
-      `<!doctype html><body style="margin:0;background:#FFFFFF">
-      <style>.reveal { height: 100vh; opacity: 0; transition: opacity 600ms } .reveal.in { opacity: 1 }</style>
-      <div style="height:100vh"></div>
-      <section class="reveal" style="background:#16A34A"></section>
-      <section class="reveal" style="background:linear-gradient(#0067DE, #146DC7) #117AF3"></section>
-      <script>
-        const observer = new IntersectionObserver(entries => entries.forEach(entry => entry.isIntersecting && entry.target.classList.add('in')))
-        document.querySelectorAll('.reveal').forEach(section => observer.observe(section))
-      </script></body>`
+      sectionsRevealedOnScroll(`<section class="reveal" style="background:#16A34A"></section>
+      <section class="reveal" style="${GRADIENT_OVER_TINT}"></section>`)
     )
   )
   const { colors } = await createBrand.extract(page)
@@ -3920,20 +3922,28 @@ test('a color behind a box its gradient covers counts no area in a section revea
   await page.goto(
     await servePage(
       t,
-      `<!doctype html><body style="margin:0;background:#FFFFFF">
-      <style>.reveal { height: 100vh; opacity: 0; transition: opacity 600ms } .reveal.in { opacity: 1 }</style>
-      <div style="height:100vh"></div>
-      <section class="reveal" style="background:#16A34A">
-        <div style="height:100%;background:linear-gradient(#0067DE, #146DC7) #117AF3"></div>
-      </section>
-      <script>
-        const observer = new IntersectionObserver(entries => entries.forEach(entry => entry.isIntersecting && entry.target.classList.add('in')))
-        document.querySelectorAll('.reveal').forEach(section => observer.observe(section))
-      </script></body>`
+      sectionsRevealedOnScroll(`<section class="reveal" style="background:#16A34A">
+        <div style="height:100%;${GRADIENT_OVER_TINT}"></div>
+      </section>`)
     )
   )
   const { colors } = await createBrand.extract(page)
   t.is(usageOf(colors, '#16A34A'), 0, JSON.stringify(colors.palette))
+  t.is(usageOf(colors, TINT), 0, JSON.stringify(colors.palette))
+})
+
+test('a color behind a faded box its gradient covers keeps its area while that box never shows', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      html(`<div style="position:relative;height:400px;background:#16A34A">
+        <div style="position:absolute;inset:0;opacity:0;${GRADIENT_OVER_TINT}"></div>
+      </div>`)
+    )
+  )
+  const { colors } = await createBrand.extract(page)
+  t.true(usageOf(colors, '#16A34A') > 0.2, JSON.stringify(colors.palette))
   t.is(usageOf(colors, TINT), 0, JSON.stringify(colors.palette))
 })
 
@@ -5773,7 +5783,7 @@ test('a color behind a box its gradient covers counts no area in a band wiped in
       t,
       `<!doctype html><body style="margin:0;background:#FFFFFF;font:16px Helvetica,sans-serif;color:#111111">
       <p>${LOREM.repeat(3)}</p><div style="height:100vh"></div>
-      <section class="reveal"><div class="wipe" style="clip-path:inset(0 100% 0 0);transition:clip-path 1s 300ms"><div style="height:40vh;background:#16A34A"><div style="height:100%;background:linear-gradient(#0067DE, #146DC7) #117AF3"></div></div></div></section>
+      <section class="reveal"><div class="wipe" style="clip-path:inset(0 100% 0 0);transition:clip-path 1s 300ms"><div style="height:40vh;background:#16A34A"><div style="height:100%;${GRADIENT_OVER_TINT}"></div></div></div></section>
       ${onScrolledInto(
         '.reveal',
         "section => { section.querySelector('.wipe').style.clipPath = 'inset(0)' }"
