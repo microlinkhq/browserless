@@ -37,6 +37,7 @@ const SCREENS_DEADLINE_SHARE = 0.35
 const DOMAINS_DEADLINE_SHARE = 0.75
 const FILLS_DEADLINE_SHARE = 0.85
 const FINISH_DEADLINE_SHARE = 0.9
+const LOADED_DEADLINE_SHARE = 0.5
 const LATE_REVEAL_MS = 600
 const PAUSE_STEP_MS = 50
 const MAX_SCREENS = 20
@@ -55,6 +56,7 @@ const PAGE_LIMITS = {
 }
 
 const DOCUMENT_REPLACED = 'brand:document-replaced'
+class DocumentReplaced extends Error {}
 const inMarkedDocument = (fn, options) =>
   `globalThis[${JSON.stringify(options.documentKey)}] ? ${pageScript(
     fn,
@@ -79,6 +81,7 @@ let extractions = 0
 const nextCandidatesKey = () => `${CANDIDATES_KEY}${++extractions}`
 
 const realm = page => page.mainFrame().isolatedRealm()
+const isDetached = page => page._client().detached
 
 const candidateBackendIds = async (page, candidatesKey) => {
   const handle = await realm(page).evaluateHandle(listCandidates, candidatesKey)
@@ -114,7 +117,7 @@ const captureArea = async (session, scale, { scrollY, width, height }) => {
 
 const run = async (
   { page, connect, cleanups, isAbandoned, deadlineAt },
-  { groups, logoColors }
+  { groups, logoColors, loaded }
 ) => {
   const candidatesKey = nextCandidatesKey()
   const options = { ...PAGE_LIMITS, candidatesKey, documentKey: `${candidatesKey}:document` }
@@ -125,16 +128,16 @@ const run = async (
     const value = await evaluateMarked(fn, extra)
     if (value !== DOCUMENT_REPLACED) return value
     replaced = true
-    throw contextDisconnected()
+    throw new DocumentReplaced()
   }
   let replaced = false
   const step = async promise => {
     const value = await promise.catch(error => {
       if (isContextDestroyed(error)) replaced = true
-      throw replaced ? contextDisconnected() : error
+      throw replaced ? new DocumentReplaced() : error
     })
     if (isAbandoned()) throw new Error('Brand extraction abandoned')
-    if (replaced) throw contextDisconnected()
+    if (replaced) throw new DocumentReplaced()
     return value
   }
   const withColors = groups.colors !== false
@@ -155,7 +158,7 @@ const run = async (
   await step(readDocument(findScrollingLayers))
   await step(readDocument(readyClipImages))
   const raw = (await step(readDocument(collect))) ?? EMPTY_RAW
-  let incomplete = false
+  let incomplete = !loaded
   const sampled = ({ screens = [], late = [], lateScrollY = 0 }) =>
     raw.document
       ? samplePaint({ layers: raw.layers, document: raw.document, screens, late, lateScrollY })
@@ -218,7 +221,7 @@ const run = async (
     onNavigated = frame => {
       if (frame !== page.mainFrame()) return
       replaced = true
-      reject(contextDisconnected())
+      reject(new DocumentReplaced())
     }
   })
   navigated.catch(noop)
@@ -419,6 +422,19 @@ const finishWithin = promise => pTimeout(promise, { milliseconds: CLEANUP_TIMEOU
 
 const runCleanups = cleanups => Promise.allSettled(cleanups.map(async cleanup => cleanup()))
 
+const isLoaded = () =>
+  document.readyState === 'complete' ||
+  new Promise(resolve => window.addEventListener('load', () => resolve(true), { once: true }))
+
+const waitForLoad = (page, milliseconds) =>
+  milliseconds > 0
+    ? pTimeout(realm(page).evaluate(isLoaded), { milliseconds, fallback: () => false }).catch(
+      error => {
+        throw isContextDestroyed(error) ? new DocumentReplaced() : error
+      }
+    )
+    : false
+
 const extract = async (page, { groups = {}, logoColors, timeout = DEFAULT_TIMEOUT } = {}) => {
   let abandoned = false
   const cleanups = []
@@ -430,18 +446,27 @@ const extract = async (page, { groups = {}, logoColors, timeout = DEFAULT_TIMEOU
   const crash = onceCrashed(page)
   const startedAt = Date.now()
   const deadlineAt = share => startedAt + timeout * share
-  const running = Promise.race([
-    run(
-      { page, connect, cleanups, isAbandoned: () => abandoned, deadlineAt },
-      { groups, logoColors }
-    ),
-    crash.promise
-  ])
   const teardown = () =>
     Promise.all([
       sessionReady.then(opened => opened?.detach(), noop),
-      pTimeout(runCleanups(cleanups), { milliseconds: TEARDOWN_TIMEOUT }).catch(noop)
+      pTimeout(runCleanups(cleanups.splice(0)), { milliseconds: TEARDOWN_TIMEOUT }).catch(noop)
     ])
+  const readNewestDocument = async () => {
+    while (true) {
+      try {
+        const loaded = await waitForLoad(page, deadlineAt(LOADED_DEADLINE_SHARE) - Date.now())
+        return await run(
+          { page, connect, cleanups, isAbandoned: () => abandoned, deadlineAt },
+          { groups, logoColors, loaded }
+        )
+      } catch (error) {
+        if (!(error instanceof DocumentReplaced) || isDetached(page)) throw error
+        await finishWithin(teardown())
+        if (abandoned) throw error
+      }
+    }
+  }
+  const running = Promise.race([readNewestDocument(), crash.promise])
   try {
     const result = await pTimeout(running, {
       milliseconds: timeout,
@@ -456,7 +481,9 @@ const extract = async (page, { groups = {}, logoColors, timeout = DEFAULT_TIMEOU
     abandoned = abandoned || crash.happened()
     const done = teardown()
     if (!abandoned) await finishWithin(done)
-    throw isContextDestroyed(error) ? contextDisconnected() : ensureError(error)
+    throw isContextDestroyed(error) || error instanceof DocumentReplaced
+      ? contextDisconnected()
+      : ensureError(error)
   } finally {
     crash.stop()
   }
