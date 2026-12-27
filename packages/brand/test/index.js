@@ -8,6 +8,7 @@ const { MAX_MESSAGE_BYTES } = sessionModule
 
 const TRANSPORT = process.env.BRAND_TRANSPORT ?? 'pipe'
 const { withOfflineArgs } = require('@browserless/test/offline')
+const { runServer } = require('@browserless/test')
 const { demuxPipe } = require('../src/session/demux')
 const { getBrowserContext } = require('@browserless/test/create')({
   timeout: 120000,
@@ -2313,13 +2314,11 @@ test('every pipe route is released once its extraction ends', async t => {
 })
 
 const NAVIGATION_DELAYS_MS = 40
+const OTHER_BUTTON = '<a class="button" href="/y" style="background:#E11D48">Other</a>'
 
-test('a page that navigates during an extraction fails it, or is read whole before the navigation', async t => {
+test('a page that navigates during an extraction is read whole, before or after the navigation', async t => {
   const { page } = await openPage(t)
-  const other = await servePage(
-    t,
-    html('<a class="button" href="/y" style="background:#E11D48">Other</a>')
-  )
+  const other = await servePage(t, html(OTHER_BUTTON))
   const url = await servePage(t, html(HOVER_PAGE))
   for (let delay = 0; delay <= NAVIGATION_DELAYS_MS; delay += 2) {
     const navigating = await page.browserContext().newPage()
@@ -2340,37 +2339,44 @@ test('a page that navigates during an extraction fails it, or is read whole befo
       error => ({ code: error.code, message: error.message })
     )
     t.true(
-      outcome.code === 'EBRWSRCONTEXTCONNRESET' || outcome.primary === '#533AFD',
+      outcome.primary === '#533AFD' || outcome.primary === '#E11D48',
       `delay ${delay}: ${JSON.stringify(outcome)}`
     )
     await navigating.close()
   }
 })
 
-test('a page that navigates between two reads of the same extraction fails it with EBRWSRCONTEXTCONNRESET', async t => {
-  const { page } = await openPage(t)
-  const other = await servePage(
-    t,
-    html('<a class="button" href="/y" style="background:#E11D48">Other</a>')
-  )
-  await page.goto(await servePage(t, html(HOVER_PAGE)))
+const navigateDuringStates = (page, navigate) => {
+  let navigated = false
   sessionHooks.set(page, session => {
     const send = session.send
     session.send = async (method, params) => {
-      if (method === 'DOM.pushNodesByBackendIdsToFrontend') {
-        await Promise.all([
-          page.waitForNavigation(),
-          page.evaluate(target => {
-            window.location.href = target
-          }, other)
-        ])
+      if (method === 'DOM.pushNodesByBackendIdsToFrontend' && !navigated) {
+        navigated = true
+        await navigate()
       }
       return send(method, params)
     }
     return session
   })
-  const error = await t.throwsAsync(createBrand.extract(page))
-  t.is(error.code, 'EBRWSRCONTEXTCONNRESET')
+}
+
+const navigateTo = (page, url) =>
+  Promise.all([
+    page.waitForNavigation(),
+    page.evaluate(target => {
+      window.location.href = target
+    }, url)
+  ])
+
+test('a page that navigates between two reads of the same extraction is read from the document it navigated to', async t => {
+  const { page } = await openPage(t)
+  const other = await servePage(t, html(OTHER_BUTTON))
+  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  navigateDuringStates(page, () => navigateTo(page, other))
+  const { components, partial } = await createBrand.extract(page)
+  t.is(components.button.primary.background, '#E11D48')
+  t.false(partial)
 })
 
 const TALL_PAGE = '<div style="height:6000px"></div>'
@@ -2380,24 +2386,434 @@ test('a page that navigates during an extraction is not scrolled to where the ol
   const other = await servePage(t, html(`<p>Other</p>${TALL_PAGE}`))
   await page.goto(await servePage(t, html(`${HOVER_PAGE}${TALL_PAGE}`)))
   await page.evaluate(() => window.scrollTo(0, 1234))
-  sessionHooks.set(page, session => {
-    const send = session.send
-    session.send = async (method, params) => {
-      if (method === 'DOM.pushNodesByBackendIdsToFrontend') {
-        await Promise.all([
-          page.waitForNavigation(),
-          page.evaluate(target => {
-            window.location.href = target
-          }, other)
-        ])
-      }
-      return send(method, params)
-    }
-    return session
-  })
-  await t.throwsAsync(createBrand.extract(page), { code: 'EBRWSRCONTEXTCONNRESET' })
+  navigateDuringStates(page, () => navigateTo(page, other))
+  await createBrand.extract(page)
   await new Promise(resolve => setTimeout(resolve, 300))
   t.is(await page.evaluate(() => window.scrollY), 0)
+})
+
+const serveHeldBody = async (t, document) => {
+  const [head, body] = document.split('<body>')
+  const held = []
+  const release = () => held.splice(0).forEach(send => send())
+  const url = await runServer(t, ({ res }) => {
+    res.setHeader('content-type', 'text/html')
+    res.write(`${head}${' '.repeat(2048)}`)
+    held.push(() => res.end(`<body>${body}`))
+  })
+  t.teardown(release)
+  return { url, release }
+}
+
+const committed = (page, url) =>
+  new Promise(resolve => {
+    const onNavigated = frame => {
+      if (frame !== page.mainFrame() || frame.url() !== url) return
+      page.off('framenavigated', onNavigated)
+      resolve()
+    }
+    page.on('framenavigated', onNavigated)
+  })
+
+test('a page still loading when the extraction starts is marked partial instead of read as a complete empty page', async t => {
+  const { page } = await openPage(t)
+  const { url } = await serveHeldBody(t, html(OTHER_BUTTON))
+  await openUnloaded(page, url)
+  const { partial } = await createBrand.extract(page, { groups: { colors: false }, timeout: 4000 })
+  t.true(partial)
+})
+
+test('a page that navigates during an extraction into a document still loading is read once that document loads', async t => {
+  const { page } = await openPage(t)
+  const { url: other, release } = await serveHeldBody(t, html(OTHER_BUTTON))
+  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  navigateDuringStates(page, () =>
+    Promise.all([
+      committed(page, other).then(release),
+      page.evaluate(target => {
+        window.location.href = target
+      }, other)
+    ])
+  )
+  const { components, partial } = await createBrand.extract(page)
+  t.is(components.button.primary.background, '#E11D48')
+  t.false(partial)
+})
+
+test('a blank page that has loaded is a complete read', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, '<!doctype html><title>Blank</title>'))
+  const { colors, partial } = await createBrand.extract(page)
+  t.is(colors.text, null)
+  t.false(partial)
+})
+
+const SUBRESOURCE_DELAY_MS = 700
+
+const serveWithSubresource = async (t, document, answer = () => {}) => {
+  const held = []
+  const url = await runServer(t, ({ req, res }) => {
+    if (req.url === '/') {
+      res.setHeader('content-type', 'text/html')
+      return res.end(document)
+    }
+    held.push(res)
+    answer(res)
+  })
+  t.teardown(() => held.forEach(res => res.end()))
+  return url
+}
+
+const openUnloaded = async (page, url) => {
+  const navigated = committed(page, url)
+  page.goto(url).catch(() => {})
+  await navigated
+}
+
+test('a subresource that never answers does not make the read partial', async t => {
+  const { page } = await openPage(t)
+  await openUnloaded(
+    page,
+    await serveWithSubresource(t, html(`${OTHER_BUTTON}<img src="/pending.png">`))
+  )
+  const { components, partial } = await createBrand.extract(page, { timeout: 6000 })
+  t.is(components.button.primary.background, '#E11D48')
+  t.false(partial)
+})
+
+test('a stylesheet that answers shortly after the document is parsed is read', async t => {
+  const { page } = await openPage(t)
+  const url = await serveWithSubresource(
+    t,
+    html(`<a class="button" href="/y">Other</a><script>
+      const link = document.createElement('link')
+      link.rel = 'stylesheet'
+      link.href = '/late.css'
+      document.head.append(link)
+    </script>`),
+    res =>
+      setTimeout(() => {
+        if (res.writableEnded) return
+        res.setHeader('content-type', 'text/css')
+        res.end('.button { background: #E11D48 !important }')
+      }, SUBRESOURCE_DELAY_MS)
+  )
+  await openUnloaded(page, url)
+  const { components, partial } = await createBrand.extract(page)
+  t.is(components.button.primary.background, '#E11D48')
+  t.false(partial)
+})
+
+test('a page that rewrites itself with document.open while it loads is read from the rewritten document', async t => {
+  const { page } = await openPage(t)
+  await openUnloaded(
+    page,
+    await serveWithSubresource(t, html(`${HOVER_PAGE}<img src="/pending.png">`))
+  )
+  const extracting = createBrand.extract(page, { timeout: 6000 })
+  await new Promise(resolve => setTimeout(resolve, SUBRESOURCE_DELAY_MS))
+  await page.evaluate(markup => {
+    document.open()
+    document.write(markup)
+    document.close()
+  }, html(OTHER_BUTTON))
+  const { components, partial } = await extracting
+  t.is(components.button.primary.background, '#E11D48')
+  t.false(partial)
+})
+
+test('a page that rewrites itself with document.open between marking the document and the first read is read from the rewritten document', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  const isolated = page.mainFrame().isolatedRealm()
+  const evaluate = isolated.evaluate
+  const reads = []
+  isolated.evaluate = async function (...args) {
+    if (typeof args[0] === 'string' && !reads.length) {
+      await page.evaluate(markup => {
+        document.open()
+        document.write(markup)
+        document.close()
+      }, html(OTHER_BUTTON))
+    }
+    const value = await evaluate.apply(this, args)
+    if (typeof args[0] === 'string') reads.push(value)
+    return value
+  }
+  t.teardown(() => {
+    isolated.evaluate = evaluate
+  })
+  const { components } = await createBrand.extract(page)
+  t.is(components.button.primary.background, '#E11D48')
+  t.is(reads[0], 'brand:document-replaced')
+})
+
+test('a page too busy to answer until half of the deadline is not waited for past it', async t => {
+  const { page } = await openPage(t)
+  const { url } = await serveHeldBody(t, html(OTHER_BUTTON))
+  await openUnloaded(page, url)
+  const isolated = page.mainFrame().isolatedRealm()
+  const evaluate = isolated.evaluate
+  let evaluations = 0
+  isolated.evaluate = async function (...args) {
+    if (evaluations++ === 0) await new Promise(resolve => setTimeout(resolve, 1700))
+    return evaluate.apply(this, args)
+  }
+  t.teardown(() => {
+    isolated.evaluate = evaluate
+  })
+  const { partial } = await createBrand.extract(page, { groups: { colors: false }, timeout: 3000 })
+  t.true(partial)
+})
+
+test('an extraction past its deadline stops watching the page', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  const isolated = page.mainFrame().isolatedRealm()
+  const evaluate = isolated.evaluate
+  isolated.evaluate = () => new Promise(() => {})
+  const client = page._client
+  let checks = 0
+  page._client = function () {
+    checks++
+    return client.call(this)
+  }
+  t.teardown(() => {
+    isolated.evaluate = evaluate
+    page._client = client
+  })
+  await t.throwsAsync(createBrand.extract(page, { timeout: 300 }), { code: 'EBRWSRTIMEOUT' })
+  const checksAtDeadline = checks
+  await new Promise(resolve => setTimeout(resolve, 300))
+  t.true(checksAtDeadline > 1)
+  t.is(checks, checksAtDeadline)
+})
+
+test('every document read in an extraction shares one session budget', async t => {
+  const { page } = await openPage(t)
+  const other = await servePage(t, html(OTHER_BUTTON))
+  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  const { openSession } = sessionModule
+  const budgets = []
+  const sessions = []
+  sessionModule.openSession = async (target, limits) => {
+    const session = await openSession(target, limits)
+    if (target === page) {
+      budgets.push(limits.budget)
+      sessions.push(session)
+    }
+    return session
+  }
+  t.teardown(() => {
+    sessionModule.openSession = openSession
+  })
+  navigateDuringStates(page, () => navigateTo(page, other))
+  await createBrand.extract(page)
+  t.is(budgets[0], MAX_SESSION_BYTES)
+  t.true(sessions[0].receivedBytes > 0)
+  t.is(budgets[1], MAX_SESSION_BYTES - sessions[0].receivedBytes)
+})
+
+test('a loaded document that replaces the page past half of the deadline is a complete read', async t => {
+  const { page } = await openPage(t)
+  const other = await servePage(t, html(OTHER_BUTTON))
+  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  navigateDuringStates(page, async () => {
+    await new Promise(resolve => setTimeout(resolve, 3000))
+    await navigateTo(page, other)
+  })
+  const { components, partial } = await createBrand.extract(page, {
+    groups: { colors: false },
+    timeout: 5500
+  })
+  t.is(components.button.primary.background, '#E11D48')
+  t.false(partial)
+})
+
+const openPrerendering = async (t, page) => {
+  let onPrerendered
+  const prerendered = new Promise(resolve => {
+    onPrerendered = resolve
+  })
+  const rules = JSON.stringify({
+    prerender: [{ source: 'list', urls: ['/next'], eagerness: 'immediate' }]
+  })
+  const next = `${OTHER_BUTTON}${TALL_PAGE}<script>addEventListener('load', () => fetch('/loaded'))</script>`
+  const url = await runServer(t, ({ req, res }) => {
+    res.setHeader('content-type', 'text/html')
+    if (req.url === '/loaded') {
+      res.end()
+      return onPrerendered()
+    }
+    res.end(
+      html(
+        req.url === '/next'
+          ? next
+          : `${HOVER_PAGE}${TALL_PAGE}<script type="speculationrules">${rules}</script>`
+      )
+    )
+  })
+  await page.goto(url)
+  await prerendered
+}
+
+const extractionGlobals = page =>
+  page
+    .mainFrame()
+    .isolatedRealm()
+    .evaluate(() => Object.keys(globalThis).filter(key => key.startsWith('__browserlessBrand')))
+
+test('a page that activates a prerendered document during an extraction is read from that document, which keeps its scroll', async t => {
+  const { page } = await openPage(t)
+  await openPrerendering(t, page)
+  await page.evaluate(() => window.scrollTo(0, 1234))
+  const client = page._client()
+  navigateDuringStates(page, () => navigateTo(page, '/next'))
+  const { components, partial } = await createBrand.extract(page)
+  t.not(page._client(), client)
+  t.is(components.button.primary.background, '#E11D48')
+  t.false(partial)
+  await new Promise(resolve => setTimeout(resolve, 300))
+  t.is(await page.evaluate(() => window.scrollY), 0)
+})
+
+test('a page that activates a prerendered document right after marking the first keeps none of the extraction globals', async t => {
+  const { page } = await openPage(t)
+  await openPrerendering(t, page)
+  const isolated = page.mainFrame().isolatedRealm()
+  const evaluate = isolated.evaluate
+  const keys = []
+  isolated.evaluate = async function (...args) {
+    const value = await evaluate.apply(this, args)
+    keys.push(args[1]?.candidatesKey)
+    if (keys.length === 1) {
+      await navigateTo(page, '/next')
+      await new Promise(resolve => setTimeout(resolve, 300))
+      keys.push('swapped')
+    }
+    return value
+  }
+  t.teardown(() => {
+    isolated.evaluate = evaluate
+  })
+  const { components } = await createBrand.extract(page)
+  t.is(components.button.primary.background, '#E11D48')
+  t.false(keys.slice(keys.indexOf('swapped')).includes(keys[0]))
+  t.deepEqual(await extractionGlobals(page), [])
+})
+
+test('a command that fails because the page activated a prerendered document does not fail the extraction', async t => {
+  const { page } = await openPage(t)
+  await openPrerendering(t, page)
+  const client = page._client()
+  navigateDuringStates(page, async () => {
+    page
+      .evaluate(() => {
+        window.location.href = '/next'
+      })
+      .catch(() => {})
+    while (page._client() === client) await new Promise(resolve => setImmediate(resolve))
+    throw new Error('Protocol error (DOM.pushNodesByBackendIdsToFrontend): No node found')
+  })
+  const { components } = await createBrand.extract(page)
+  t.is(components.button.primary.background, '#E11D48')
+})
+
+test('an extraction whose deadline passes between two documents evaluates nothing in the second', async t => {
+  const { page } = await openPage(t)
+  const other = await servePage(t, html(OTHER_BUTTON))
+  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  const isolated = page.mainFrame().isolatedRealm()
+  const evaluate = isolated.evaluate
+  const evaluations = []
+  let navigated = false
+  isolated.evaluate = async function (...args) {
+    evaluations.push(Date.now())
+    if (navigated) return new Promise(() => {})
+    if (typeof args[0] === 'string') {
+      navigated = true
+      await navigateTo(page, other)
+    }
+    return evaluate.apply(this, args)
+  }
+  t.teardown(() => {
+    isolated.evaluate = evaluate
+  })
+  await t.throwsAsync(createBrand.extract(page, { timeout: 800 }), { code: 'EBRWSRTIMEOUT' })
+  const deadline = Date.now()
+  await new Promise(resolve => setTimeout(resolve, 1500))
+  t.true(navigated)
+  t.is(evaluations.filter(at => at > deadline).length, 0)
+})
+
+test('a loaded document is read without waiting for the grace of one that is still loading', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, html(OTHER_BUTTON)))
+  const isolated = page.mainFrame().isolatedRealm()
+  const evaluate = isolated.evaluate
+  let marks = 0
+  isolated.evaluate = async function (...args) {
+    if (args[1] && 'waits' in args[1]) marks++
+    return evaluate.apply(this, args)
+  }
+  t.teardown(() => {
+    isolated.evaluate = evaluate
+  })
+  await createBrand.extract(page)
+  t.is(marks, 1)
+})
+
+test('a document that takes over a second to parse is read once it is parsed', async t => {
+  const { page } = await openPage(t)
+  const { url, release } = await serveHeldBody(t, html(OTHER_BUTTON))
+  await openUnloaded(page, url)
+  setTimeout(release, 1500)
+  const { components, partial } = await createBrand.extract(page)
+  t.is(components.button.primary.background, '#E11D48')
+  t.false(partial)
+})
+
+test('a page that detaches and never reports it closed ends at the deadline and is not polled after it', async t => {
+  const { page } = await openPage(t)
+  const { url } = await serveHeldBody(t, html(OTHER_BUTTON))
+  await openUnloaded(page, url)
+  const extracting = createBrand.extract(page, { timeout: 800 })
+  let checks = 0
+  await page.close()
+  page.isClosed = () => {
+    checks++
+    return false
+  }
+  await t.throwsAsync(extracting, { code: 'EBRWSRTIMEOUT' })
+  const checksAtDeadline = checks
+  await new Promise(resolve => setTimeout(resolve, 200))
+  t.true(checksAtDeadline > 0)
+  t.true(checks - checksAtDeadline <= 1)
+  delete page.isClosed
+})
+
+test('a page that closes while it loads fails the extraction at once', async t => {
+  const { page } = await openPage(t)
+  const { url } = await serveHeldBody(t, html(OTHER_BUTTON))
+  await openUnloaded(page, url)
+  const startedAt = Date.now()
+  const extracting = createBrand.extract(page)
+  await page.close()
+  await t.throwsAsync(extracting, { code: 'EBRWSRCONTEXTCONNRESET' })
+  t.true(Date.now() - startedAt < 3000)
+})
+
+test('a page that never stops navigating ends at the deadline', async t => {
+  const { page } = await openPage(t)
+  const url = await runServer(t, ({ res }) => {
+    res.setHeader('content-type', 'text/html')
+    res.end(html(`${OTHER_BUTTON}<script>location.replace('/' + Math.random())</script>`))
+  })
+  page.goto(url).catch(() => {})
+  await page.waitForRequest(url)
+  const startedAt = Date.now()
+  await t.throwsAsync(createBrand.extract(page, { timeout: 1500 }), { code: 'EBRWSRTIMEOUT' })
+  t.true(Date.now() - startedAt < 4000)
 })
 
 const hoverOf = async (t, page, body) => {
@@ -2452,7 +2868,7 @@ test('a pseudo-element painted under a control that forms no stacking context do
   t.is(primary.background, '#533AFD')
 })
 
-test('a page that rewrites itself with document.open between two reads fails the extraction with EBRWSRCONTEXTCONNRESET, and keeps none of its globals', async t => {
+test('a page that rewrites itself with document.open between two reads is read from the rewritten document, and keeps none of the extraction globals', async t => {
   const { page } = await openPage(t)
   await page.goto(
     await servePage(
@@ -2462,23 +2878,25 @@ test('a page that rewrites itself with document.open between two reads fails the
       )
     )
   )
+  let rewritten = false
   sessionHooks.set(page, session => {
     const send = session.send
     session.send = async (method, params) => {
       const response = await send(method, params)
-      if (method === 'DOM.pushNodesByBackendIdsToFrontend') {
-        await page.evaluate(() => {
+      if (method === 'DOM.pushNodesByBackendIdsToFrontend' && !rewritten) {
+        rewritten = true
+        await page.evaluate(markup => {
           document.open()
-          document.write('<a class="button" href="/y" style="background:#E11D48">Other</a>')
+          document.write(markup)
           document.close()
-        })
+        }, html(OTHER_BUTTON))
       }
       return response
     }
     return session
   })
-  const error = await t.throwsAsync(createBrand.extract(page))
-  t.is(error.code, 'EBRWSRCONTEXTCONNRESET')
+  const { components } = await createBrand.extract(page)
+  t.is(components.button.primary.background, '#E11D48')
   const leftovers = await page
     .mainFrame()
     .isolatedRealm()
@@ -2752,11 +3170,12 @@ test('a page that navigates while a read is running is not scrolled to where the
   t.teardown(() => {
     isolated.evaluate = evaluate
   })
-  await t.throwsAsync(createBrand.extract(page), { code: 'EBRWSRCONTEXTCONNRESET' })
-  t.deepEqual(homes, [null])
+  await createBrand.extract(page)
+  t.is(homes[0], null)
+  t.is(await page.evaluate(() => window.scrollY), 0)
 })
 
-test('a page that navigates between marking the document and the first read fails the extraction, and the new document keeps its scroll', async t => {
+test('a page that navigates between marking the document and the first read is read from the new document, which keeps its scroll', async t => {
   const { page } = await openPage(t)
   const other = await servePage(
     t,
@@ -2782,8 +3201,8 @@ test('a page that navigates between marking the document and the first read fail
   t.teardown(() => {
     isolated.evaluate = evaluate
   })
-  const error = await t.throwsAsync(createBrand.extract(page))
-  t.is(error.code, 'EBRWSRCONTEXTCONNRESET')
+  const { components } = await createBrand.extract(page)
+  t.is(components.button.primary.background, '#E11D48')
   await new Promise(resolve => setTimeout(resolve, 300))
   t.is(await page.evaluate(() => window.scrollY), 0)
 })
