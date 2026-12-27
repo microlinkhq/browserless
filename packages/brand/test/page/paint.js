@@ -1292,6 +1292,9 @@ const PLACED_GRADIENTS = {
     null,
     'display:inline;width:auto;height:auto;padding:8px;'
   ],
+  'drawn once at its own size': ['no-repeat 0 0/auto', null],
+  'drawn once to cover': ['no-repeat 0 0/cover', null],
+  'drawn once to fit': ['no-repeat 0 0/contain', null],
   'drawn once at the center': ['no-repeat 50% 50%/100% 100%', null],
   'drawn once at a negative share of no room': ['no-repeat -10% -10%/100% 100%', null],
   'drawn once at the corner': ['no-repeat 0px 0px/100% 100%', null],
