@@ -20,6 +20,7 @@ test('a package installs into tmpdir only from the addresses installSsrf allows'
   await once(server, 'listening')
   t.teardown(() => server.close())
   const { port } = server.address()
+  const specifier = `local-pkg@http://${LOOPBACK}:${port}/pkg.tgz`
 
   const install = async installSsrf => {
     const dir = mkdtempSync(path.join(tmpdir(), 'install-ssrf-'))
@@ -28,7 +29,7 @@ test('a package installs into tmpdir only from the addresses installSsrf allows'
       await createFunction.teardown()
       rmSync(dir, { recursive: true, force: true })
     })
-    const code = `() => require('local-pkg@http://${LOOPBACK}:${port}/pkg.tgz')`
+    const code = `() => require(${JSON.stringify(specifier)})`
     await t.throwsAsync(createFunction(code, { retry: 0 })('https://example.com'), {
       message: /^Tarball /
     })
