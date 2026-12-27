@@ -49,13 +49,17 @@ You can optionally pass a `tmpdir` for the sandbox working directory:
 const createFunction = require('@browserless/function')({ tmpdir: '/tmp/functions' })
 ```
 
-Pass `installSsrf` to decide which addresses the installation of the packages a function requires can connect to. It is called with each address before the connection opens, and only `true` allows it:
+Pass `installSsrf` to decide which addresses the installation of the packages a function requires can connect to. It is called with each address and port before the connection opens, only `true` allows it, and it has to be synchronous:
 
 ```js
+const ipaddr = require('ipaddr.js')
+
 const createFunction = require('@browserless/function')({
-  installSsrf: (address, port) => isPublicAddress(address)
+  installSsrf: address => ipaddr.process(address).range() === 'unicast'
 })
 ```
+
+A bundled host has to keep `isolated-function` external. Its [`installSsrf`](https://github.com/Kikobeats/isolated-function#installssrf) section details what the check covers, proxies included.
 
 Then use it to run arbitrary JavaScript:
 

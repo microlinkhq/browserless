@@ -3,7 +3,7 @@
 const { default: test } = require('ava')
 const { createServer } = require('http')
 const { once } = require('events')
-const { mkdtempSync, rmSync } = require('fs')
+const { mkdtempSync, readdirSync, rmSync } = require('fs')
 const { tmpdir } = require('os')
 const path = require('path')
 
@@ -11,7 +11,7 @@ const createFactory = require('..')
 
 const LOOPBACK = '127.0.0.1'
 
-test('installSsrf decides which addresses a package installs from', async t => {
+test('installSsrf decides which addresses a package installs from into tmpdir', async t => {
   const requests = []
   const server = createServer((req, res) => {
     requests.push(req.url)
@@ -32,6 +32,7 @@ test('installSsrf decides which addresses a package installs from', async t => {
     await t.throwsAsync(createFunction(code, { retry: 0 })('https://example.com'), {
       message: /^Tarball /
     })
+    t.notDeepEqual(readdirSync(dir), [])
   }
 
   const asked = []
