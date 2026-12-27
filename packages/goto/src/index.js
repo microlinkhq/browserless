@@ -301,7 +301,7 @@ const insertInlineStyle = (page, css) =>
   page
     .mainFrame()
     .isolatedRealm()
-    .evaluate(content => {
+    .evaluate(function appendStyleElement (content) {
       const parent = document.head || document.documentElement
       const style = document.createElementNS('http://www.w3.org/1999/xhtml', 'style')
       style.textContent = content

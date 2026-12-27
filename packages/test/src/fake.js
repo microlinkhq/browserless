@@ -40,6 +40,7 @@ const EMPTY_VIEWPORT = { ...QUIET_VIEWPORT, coverage: 0, sinceMutation: 0 }
 const VISUAL_VIEWPORT = { x: 0, y: 0, width: 1280, height: 800 }
 
 const PAGE_FUNCTION_DEFAULTS = {
+  appendStyleElement: () => undefined,
   'document.fonts.ready': () => undefined,
   disconnectSettleTracker: () => undefined,
   expandTallestScroller: () => undefined,
@@ -163,6 +164,7 @@ const createGoto = ({
       .finally(() => clearTimeout(timer))
   }
   goto.timeouts = {
+    base: () => action,
     action: () => action,
     postNavigationStep: () => action,
     goto: () => action

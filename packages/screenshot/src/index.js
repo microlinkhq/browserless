@@ -679,41 +679,45 @@ const READY_BUDGETS = {
 }
 
 const createPrepare = goto => {
-  const beforeCapture = async (page, response, opts, timeout) => {
-    const { codeScheme, element, fullPage = false } = opts
+  const applyTheme = async (page, response, opts, { stepTimeout, themeTimeout }) => {
+    if (!opts.codeScheme || !response) return
+    let isExpired = false
+    let isWriting = false
+    const theme = waitForPrism(page, response, {
+      ...opts,
+      timeout: stepTimeout,
+      stylesheetTimeout: (stepTimeout || goto.timeouts.postNavigationStep()) / 2,
+      startWriting: () => (isWriting = !isExpired)
+    })
+    await goto.run({ fn: theme, timeout: themeTimeout(), debug: 'beforeScreenshot:waitForPrism' })
+    isExpired = true
+    if (!isWriting) return
+    const written = await goto.run({ fn: theme, debug: 'beforeScreenshot:waitForPrismWrite' })
+    if (written.isRejected) throw written.reason
+  }
+
+  const beforeCapture = async (page, response, opts, { stepTimeout, themeTimeout }) => {
+    const { element, fullPage = false } = opts
     const captureOpts = {}
-    const tasks = [
-      {
-        fn: () => evaluateIsolated(page, 'document.fonts.ready'),
-        debug: 'beforeScreenshot:fontsReady'
-      },
-      {
-        fn: () => waitForViewportImages(page),
-        debug: 'beforeScreenshot:waitForViewportImages'
-      }
-    ]
+    const run = task => goto.run({ ...task, timeout: stepTimeout })
 
-    if (codeScheme && response) {
-      tasks.push({
-        fn: () =>
-          waitForPrism(page, response, {
-            ...opts,
-            stylesheetTimeout: (timeout || goto.timeouts.postNavigationStep()) / 2
-          }),
-        debug: 'beforeScreenshot:waitForPrism'
-      })
-    }
-
-    const run = ({ fn, ...task }) => goto.run({ fn: fn(), ...task, timeout })
-
-    const elementTask = {
-      fn: () => waitForElement(page, element, captureOpts),
-      debug: 'beforeScreenshot:waitForElement'
-    }
+    await applyTheme(page, response, opts, { stepTimeout, themeTimeout })
 
     const [elementWait] = await Promise.all([
-      element && !fullPage ? run(elementTask) : undefined,
-      ...tasks.map(run)
+      element && !fullPage
+        ? run({
+          fn: waitForElement(page, element, captureOpts),
+          debug: 'beforeScreenshot:waitForElement'
+        })
+        : undefined,
+      run({
+        fn: evaluateIsolated(page, 'document.fonts.ready'),
+        debug: 'beforeScreenshot:fontsReady'
+      }),
+      run({
+        fn: waitForViewportImages(page),
+        debug: 'beforeScreenshot:waitForViewportImages'
+      })
     ])
 
     const pageGone = findPageGone(elementWait?.reason)
@@ -809,10 +813,16 @@ const createPrepare = goto => {
   ) => {
     const stepTimeout = goto.timeouts.postNavigationStep(opts.timeout)
     const duration = timeSpan()
+    const themeTimeout = () => Math.max(stepTimeout, goto.timeouts.base(opts.timeout) - duration())
 
     if (waitUntil !== 'auto') {
       const { response } = await goto(page, { ...opts, url, waitUntil })
-      const captureOpts = await beforeCapture(page, response, { ...opts, codeScheme }, stepTimeout)
+      const captureOpts = await beforeCapture(
+        page,
+        response,
+        { ...opts, codeScheme },
+        { stepTimeout, themeTimeout }
+      )
       if (opts.fullPage) await prepareFullDocument(page, { goto, timeout: opts.timeout })
       debug('prepare', { waitUntil, duration: duration() })
       return { response, captureOpts, isReady: true }
@@ -834,7 +844,7 @@ const createPrepare = goto => {
             page,
             response,
             { ...opts, codeScheme },
-            stepTimeout
+            { stepTimeout, themeTimeout }
           )
           const ready = await waitForReadyCapture(
             page,

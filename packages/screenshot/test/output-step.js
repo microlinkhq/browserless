@@ -76,7 +76,10 @@ const retryBudget = async opts => {
     }
   })
   const goto = createGoto()
-  goto.timeouts = { postNavigationStep: () => ACTION_BUDGET, goto: () => SCROLL_BUDGET }
+  Object.assign(goto.timeouts, {
+    postNavigationStep: () => ACTION_BUDGET,
+    goto: () => SCROLL_BUDGET
+  })
   await createScreenshot({ goto })(page)('https://example.com', { codeScheme: false, ...opts })
   return goto.waits.at(-1).timeout
 }
@@ -253,7 +256,10 @@ test('a full page capture paints offscreen frames again after a navigation retry
   })
   const seen = watchOffscreenPaint(page)
   const goto = createGoto()
-  goto.timeouts = { postNavigationStep: () => ACTION_BUDGET, goto: () => SCROLL_BUDGET }
+  Object.assign(goto.timeouts, {
+    postNavigationStep: () => ACTION_BUDGET,
+    goto: () => SCROLL_BUDGET
+  })
   await createScreenshot({ goto })(page)('https://example.com', {
     codeScheme: false,
     fullPage: true,

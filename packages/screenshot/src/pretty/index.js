@@ -67,7 +67,16 @@ function writePrettyHtml (markup, timeout) {
 module.exports = async (
   page,
   response,
-  { timeout, stylesheetTimeout, codeScheme, animations = false, styles, scripts, modules }
+  {
+    timeout,
+    stylesheetTimeout,
+    codeScheme,
+    animations = false,
+    styles,
+    scripts,
+    modules,
+    startWriting = () => true
+  }
 ) => {
   let [theme, content] = await Promise.all([getTheme(codeScheme), response.text()])
 
@@ -85,6 +94,7 @@ module.exports = async (
   if (!PRETTY_CONTENT_TYPES.includes(contentType)) return
   const timePretty = timeSpan()
   const html = await getHtml(content, { contentType, theme })
+  if (!startWriting()) return
   if (refusesPrettyMarkup(response.headers())) await page.goto('about:blank')
   await evaluateIsolated(
     page,

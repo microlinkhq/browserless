@@ -170,6 +170,8 @@ const buffer = await browserless.screenshot('https://api.example.com/data', {
 })
 ```
 
+The theme gets the time the navigation left of two thirds of `timeout`, and never less than one step (`timeout / 11`). A theme already being written when that time ends is waited for, and the capture fails if it fails, because the raw page is gone by then. When it does not arrive, because the time runs out, the `codeScheme` is unknown or Chrome dropped the response body (above about 20 MB), the page is captured without it.
+
 Available themes from [automad-prism-themes](https://github.com/automadcms/automad-prism-themes) and [prism-themes](https://github.com/PrismJS/prism-themes). When a theme exists in both, the automad version is used.
 
 | Theme                             | Source       |
