@@ -109,6 +109,9 @@
     "screenshot",
     "text"
   ],
+  "dependencies": {
+    "got": "~16.3.2"
+  },
   "devDependencies": {
     "@browserless/test": "workspace:*",
     "@commitlint/cli": "latest",

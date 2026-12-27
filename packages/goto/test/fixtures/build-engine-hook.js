@@ -12,6 +12,12 @@ const resources = JSON.stringify({
   scriptlets: []
 })
 
+const lists = {
+  ghostery: '||ads.example^$script\n||doubleclick.net^',
+  hagezi: '||tracker.example^\n||googletagmanager.com^'
+}
+if (process.env.EMPTY_LIST) lists[process.env.EMPTY_LIST] = ''
+
 const reply = body => {
   const promise = Promise.resolve(body)
   promise.text = () => promise
@@ -24,10 +30,10 @@ Module.prototype.require = function (id) {
   if (id === 'got') {
     const got = url => {
       if (url === 'https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/pro.txt') {
-        return reply('||tracker.example^\n')
+        return reply(lists.hagezi)
       }
       if (url.endsWith('/ublock-origin/resources.json')) return reply(resources)
-      return reply('||ads.example^$script')
+      return reply(lists.ghostery)
     }
     got.defaults = realRequire.apply(this, arguments).default.defaults
     got.extend = options => {

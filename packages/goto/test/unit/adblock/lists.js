@@ -11,6 +11,7 @@ const path = require('path')
 
 const {
   HAGEZI_MULTI_PRO_URL,
+  createFetch,
   fetch,
   fetchEngineSource,
   toThirdPartyRules
@@ -108,28 +109,36 @@ for (const [failure, fail] of Object.entries(FIRST_ATTEMPT_FAILURES)) {
 }
 
 const serveUnavailable = async (t, outages) => {
-  let requests = 0
+  const requests = []
   const server = http.createServer((req, res) => {
-    if (++requests > outages) return res.end('||ads.example^')
+    if (requests.push(Date.now()) > outages) return res.end('||ads.example^')
     res.writeHead(503, { 'retry-after': '0' })
     res.end()
   })
   await new Promise(resolve => server.listen(0, resolve))
   t.teardown(() => server.close())
-  return { url: `http://127.0.0.1:${server.address().port}`, requests: () => requests }
+  return { url: `http://127.0.0.1:${server.address().port}`, requests }
 }
 
 test('a download survives a 503 on every retry', async t => {
   const server = await serveUnavailable(t, 6)
-  t.is(await (await fetch(server.url)).text(), '||ads.example^')
-  t.is(server.requests(), 7)
+  t.is(await (await createFetch({ backoff: 1 })(server.url)).text(), '||ads.example^')
+  t.is(server.requests.length, 7)
 })
 
 test('a download fails once the 503 outlasts every retry', async t => {
   const server = await serveUnavailable(t, 7)
-  const error = await t.throwsAsync((await fetch(server.url)).text())
+  const error = await t.throwsAsync((await createFetch({ backoff: 1 })(server.url)).text())
   t.is(error.response.statusCode, 503)
-  t.is(server.requests(), 7)
+  t.is(server.requests.length, 7)
+})
+
+test('retries back off even when the server asks for none', async t => {
+  const server = await serveUnavailable(t, 2)
+  await (await fetch(server.url)).text()
+  const [first, second, third] = server.requests
+  t.true(second - first >= 990, `${second - first}ms`)
+  t.true(third - second >= 1990, `${third - second}ms`)
 })
 
 test('fetch supplies every response method the adblocker declares', t => {
@@ -150,37 +159,48 @@ test('fetch supplies every response method the adblocker declares', t => {
   t.is(result.stdout.trim(), 'text:string,arrayBuffer:object,json:object')
 })
 
-test('running the build writes that engine and the source it came from', t => {
+const runBuild = (t, env) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'adblock-engine-'))
-  try {
-    const result = spawnSync(
-      process.execPath,
-      [
-        '-r',
-        path.join(__dirname, '../../fixtures/build-engine-hook.js'),
-        path.join(__dirname, '../../../scripts/build-engine.js')
-      ],
-      {
-        cwd: path.join(__dirname, '../../..'),
-        env: { ...process.env, ENGINE_DIR: dir },
-        encoding: 'utf8'
-      }
-    )
-    t.is(result.status, 0, result.stderr)
-    const read = file => fs.readFileSync(path.join(dir, file))
-    const engines = {
-      prebuilt: PuppeteerBlocker.deserialize(new Uint8Array(read('engine.bin'))),
-      parsed: parseEngine(JSON.parse(gunzipSync(read('engine-source.json.gz'))))
+  t.teardown(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const { status, stderr } = spawnSync(
+    process.execPath,
+    [
+      '-r',
+      path.join(__dirname, '../../fixtures/build-engine-hook.js'),
+      path.join(__dirname, '../../../scripts/build-engine.js')
+    ],
+    {
+      cwd: path.join(__dirname, '../../..'),
+      env: { ...process.env, ENGINE_DIR: dir, ...env },
+      encoding: 'utf8'
     }
-    for (const [name, built] of Object.entries(engines)) {
-      const match = (url, sourceUrl, type) =>
-        built.match(Request.fromRawDetails({ url, sourceUrl, type })).match
-      t.true(match('https://tracker.example/t.js', 'https://news.example.org/', 'script'), name)
-      t.false(match('https://tracker.example/app.js', 'https://tracker.example/', 'script'), name)
-      t.true(match('https://ads.example/a.js', 'https://news.example.org/', 'script'), name)
-      t.false(match('https://ads.example/a.png', 'https://news.example.org/', 'image'), name)
-    }
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true })
+  )
+  return { dir, status, stderr }
+}
+
+test('running the build writes that engine and the source it came from', t => {
+  const { dir, status, stderr } = runBuild(t)
+  t.is(status, 0, stderr)
+  const read = file => fs.readFileSync(path.join(dir, file))
+  const engines = {
+    prebuilt: PuppeteerBlocker.deserialize(new Uint8Array(read('engine.bin'))),
+    parsed: parseEngine(JSON.parse(gunzipSync(read('engine-source.json.gz'))))
+  }
+  for (const [name, built] of Object.entries(engines)) {
+    const match = (url, sourceUrl, type) =>
+      built.match(Request.fromRawDetails({ url, sourceUrl, type })).match
+    t.true(match('https://tracker.example/t.js', 'https://news.example.org/', 'script'), name)
+    t.false(match('https://tracker.example/app.js', 'https://tracker.example/', 'script'), name)
+    t.true(match('https://ads.example/a.js', 'https://news.example.org/', 'script'), name)
+    t.false(match('https://ads.example/a.png', 'https://news.example.org/', 'image'), name)
   }
 })
+
+for (const list of ['ghostery', 'hagezi']) {
+  test(`the build writes nothing when the ${list} rules are empty`, t => {
+    const { dir, status, stderr } = runBuild(t, { EMPTY_LIST: list })
+    t.is(status, 1)
+    t.regex(stderr, /the built engine does not block/)
+    t.deepEqual(fs.readdirSync(dir), [])
+  })
+}
