@@ -1255,7 +1255,7 @@ const OWN_BOXES = {
   'with padding around its size': `width:180px;height:40px;padding:5px 10px;background:${SIZED}`,
   'scaled up': `transform:scale(1.5);background:${SIZED}`,
   rotated: `transform:rotate(30deg);background:${SIZED}`,
-  'drawn inline': `display:inline;padding:8px;background:${RAMP} 0 0/200% 100% ${FILL}`
+  'drawn inline': `display:inline;width:auto;height:auto;padding:8px;background:${RAMP} 0 0/200% 100% ${FILL}`
 }
 
 for (const [name, css] of Object.entries(OWN_BOXES)) {
@@ -1268,7 +1268,7 @@ Object.assign(REPORTED_FILLS, {
     FILL
   ],
   'a color under a gradient line of an inline control': [
-    `display:inline;padding:8px;background:${RAMP} no-repeat 0 100%/200px 2px ${FILL}`,
+    `display:inline;width:auto;height:auto;padding:8px;background:${RAMP} no-repeat 0 100%/200px 2px ${FILL}`,
     FILL
   ]
 })
