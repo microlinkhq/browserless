@@ -1402,6 +1402,10 @@ const ARRIVALS = {
     'background-position:300px 50px',
     'background-position:right bottom'
   ],
+  'moves to the right on its own axis by name': [
+    'background-position-x:300px',
+    'background-position-x:right'
+  ],
   'moves to the center by name': ['background-position:300px 50px', 'background-position:center'],
   'leaves the padding uncovered no more': [
     'background-origin:content-box;padding:10px',

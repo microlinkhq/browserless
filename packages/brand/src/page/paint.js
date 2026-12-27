@@ -100,7 +100,7 @@ module.exports = function createPaint () {
   const TILED = /^(?:repeat|round)$/
   const COLLAPSED_LENGTH = /^0(?:px|%)$/
   const FULL_LENGTH = /^(?:auto|cover|contain|100%)$/
-  const UNSHIFTED = /^(?:0px|-?[\d.]+%|left|right|top|bottom|center)$/
+  const UNSHIFTED = /^(?:0px|-?[\d.]+%)$/
   const AXES_OF_REPEAT = {
     'repeat-x': ['repeat', 'no-repeat'],
     'repeat-y': ['no-repeat', 'repeat']
