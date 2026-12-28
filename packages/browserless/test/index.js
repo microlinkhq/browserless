@@ -967,6 +967,25 @@ test('a page opens once the screenshot another page is taking ends', async t => 
   t.deepEqual(state.closedTargets, [])
 })
 
+test('a page that fails to open releases the screenshot lock', async t => {
+  let isReleased = false
+  const { browser } = createFakeBrowser(t, {
+    waitForScreenshotOperations: async () => ({
+      [Symbol.dispose]: () => {
+        isReleased = true
+      }
+    }),
+    newPage: () => {
+      throw new Error('no page')
+    }
+  })
+  const browserless = await browser.createContext()
+
+  await t.throwsAsync(browserless.page(), { message: 'no page' })
+
+  t.true(isReleased)
+})
+
 const neverOpens = async () => {
   throw new Error('never opened')
 }
@@ -980,12 +999,21 @@ for (const [name, opts] of [
   ]
 ]) {
   test(`a window whose page ${name}`, async t => {
-    const { browser, state } = createFakeBrowser(t, opts)
+    let isReleased = false
+    const { browser, state } = createFakeBrowser(t, {
+      ...opts,
+      waitForScreenshotOperations: async () => ({
+        [Symbol.dispose]: () => {
+          isReleased = true
+        }
+      })
+    })
     const browserless = await browser.createContext()
 
     await t.throwsAsync(browserless.page(), { message: 'never opened' })
 
     t.deepEqual(state.closedTargets, ['target-0'])
+    t.true(isReleased)
   })
 }
 
