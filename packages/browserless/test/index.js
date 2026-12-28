@@ -969,10 +969,11 @@ test('every page opens through the newPage of its context', async t => {
 })
 
 test('a call that times out while it waits for its turn opens no page', async t => {
+  const secondOpening = Promise.withResolvers()
   let calls = 0
   const { browser } = createFakeBrowser(t, {
     newPage: () => {
-      calls++
+      if (++calls === 2) secondOpening.resolve()
       return new Promise(() => {})
     }
   })
@@ -983,7 +984,8 @@ test('a call that times out while it waits for its turn opens no page', async t 
   await t.throwsAsync(browserless.withPage(() => async () => {}, { timeout: 1500 })(), {
     code: 'EBRWSRTIMEOUT'
   })
-  await setTimeout(800)
+  await secondOpening.promise
+  await setTimeout(1100)
 
   t.is(calls, 2)
 })
