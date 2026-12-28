@@ -151,12 +151,17 @@ const trackScreen = page => {
   const screens = interceptMetricsOverrides(client.connection())
   if (!screens) return undefined
   const tab = client.parentSession() ?? client
-  const isFirstNavigation = !screens.has(tab.id())
-  if (isFirstNavigation) {
+  if (!screens.has(tab.id())) {
     screens.set(tab.id(), undefined)
     tab.once(CDPSessionEvent.Disconnected, () => screens.delete(tab.id()))
   }
-  return { isFirstNavigation, resetScreen: () => screens.set(tab.id(), undefined) }
+  return {
+    resetScreen: () => screens.set(tab.id(), undefined),
+    holds: ({ width, height }) => {
+      const held = screens.get(tab.id())
+      return Boolean(held) && held.width >= width && held.height >= height
+    }
+  }
 }
 
 const fitWindow = async page => {
@@ -407,10 +412,11 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
       if (screen) await fitWindow(page)
       return
     }
-    const emulated =
-      screen?.isFirstNavigation && current && !current.isMobile
-        ? page._client().send(METRICS_OVERRIDE, toMetricsOverride(current))
-        : undefined
+    let emulated
+    if (screen && current && !current.isMobile && !screen.holds(current)) {
+      screen.resetScreen()
+      emulated = page._client().send(METRICS_OVERRIDE, toMetricsOverride(current))
+    }
     await Promise.all([emulated, screen && fitWindow(page)])
   }
 

@@ -124,9 +124,16 @@ test('a refused window command keeps the viewport and loads the page', async t =
       ? Promise.reject(new Error(`'${method}' wasn't found`))
       : rawSend(callbacks, method, ...args)
   const page = createPage(connection, 'a')
+  let loads = 0
+  page.goto = async () => {
+    loads++
+    return null
+  }
 
   await t.notThrowsAsync(navigate(goto, page))
   await t.notThrowsAsync(navigate(goto, page, { viewport: { width: 1920, height: 1080 } }))
+
+  t.is(loads, 2)
 
   t.deepEqual(overrides(connection, 'a'), [
     '1280x800 screen 1440x900',
@@ -176,6 +183,23 @@ test('a viewport gone before the window id arrives sends no bounds', async t => 
   await navigate(goto, page)
 
   t.false(connection.sent.some(({ method }) => method === 'Browser.setWindowBounds'))
+})
+
+test('a viewport that outgrew its screen gets one that holds it, then its window', async t => {
+  const goto = createGoto({ timeout: 10000 })
+  const connection = createConnection()
+  const page = createPage(connection, 'a')
+
+  await navigate(goto, page)
+  await page.setViewport({ ...DEFAULT_VIEWPORT, height: 1000 })
+  await navigate(goto, page)
+  await navigate(goto, page)
+
+  t.deepEqual(overrides(connection, 'a'), [
+    '1280x800 screen 1440x900',
+    '1280x1000 screen 1440x900',
+    '1280x1000 screen 1920x1080'
+  ])
 })
 
 test('a mobile page is left as it is on its first navigation', async t => {
