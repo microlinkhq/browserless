@@ -47,10 +47,10 @@ const navigate = async (t, { loadHold, ...opts }) => {
   const browserless = await getBrowserContext(t)
 
   return browserless.withPage((page, goto) => async () => {
-    visit.calledAt = performance.now()
+    const calledAt = performance.now()
     const { response } = await goto(page, { url, timeout: TIMEOUT, adblock: false, ...opts })
     const elapsed = performance.now() - visit.startedAt
-    return { status: response?.status(), elapsed, calledAt: visit.calledAt }
+    return { status: response?.status(), elapsed, calledAt }
   })()
 }
 
