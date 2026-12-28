@@ -69,6 +69,7 @@ const { response, device, error } = await goto(page, {
 | `device` | `string` | `'Macbook Pro 13'` | Device to emulate; a desktop device supplies the viewport, while the platform token inside the user agent follows the host OS |
 | `headers` | `object` | `{}` | Extra HTTP headers. The ones that can hold a secret go only to the origin of `url`, see [Credentials](#credentials) |
 | `javascript` | `boolean` | `true` | Enable/disable JavaScript |
+| `idleWaitInBudget` | `boolean` | `false` | Give the network idle wait of `waitUntil: 'auto'` only what is left of the navigation budget. See [Idle wait budget](#idle-wait-budget) |
 | `keepLateResponse` | `boolean` | `false` | Return the main document's response when the navigation doesn't finish in time. See [Late load](#late-load) |
 | `notifications` | `boolean` | `false` | Allow the notifications permission prompt |
 | `animations` | `boolean` | `false` | Enable CSS animations |
@@ -105,7 +106,19 @@ await goto(page, { url: 'https://example.com', waitUntil: ['load', 'domcontentlo
 
 Auto mode waits for `load`, then for the network to settle the way Puppeteer's `networkidle2` does: at most 2 requests in flight for 500 ms. The part of that window the page was already quiet for before the wait started is credited, so a page that settled early does not pay the full window.
 
-Pass `waitUntilAuto` to replace that last step. `goto` calls it as `waitUntilAuto(page, { response, timeout })`, where `response` is the navigation response and `timeout` is the navigation timeout `page.goto` got, a fixed budget rather than the time left. It returns a promise settled with `p-reflect`'s shape, `{ isFulfilled, isRejected, ... }`, as the default does. The default, exposed as `goto.waitUntilAuto`, also takes `credit: false` to ask for the full window with no credit.
+Pass `waitUntilAuto` to replace that last step. `goto` calls it as `waitUntilAuto(page, { response, timeout })`, where `response` is the navigation response and `timeout` is the navigation timeout `page.goto` got, a fixed budget rather than the time left unless you pass [`idleWaitInBudget`](#idle-wait-budget). It returns a promise settled with `p-reflect`'s shape, `{ isFulfilled, isRejected, ... }`, as the default does. The default, exposed as `goto.waitUntilAuto`, also takes `credit: false` to ask for the full window with no credit.
+
+### Idle wait budget
+
+The navigation budget is two thirds of `timeout`. `page.goto` gets 7/8 of it, and by default the network idle wait of `waitUntil: 'auto'` gets those 7/8 again, whatever the navigation already spent. A page whose `load` came in time but whose network never settles can then outlast a caller that expects the whole `timeout` back.
+
+Pass `idleWaitInBudget: true` to end that wait with the navigation budget:
+
+```js
+const { response } = await goto(page, { url, timeout: 9500, idleWaitInBudget: true })
+```
+
+The wait gets the time left of the budget, counted from the start of the navigation, so the time spent in between, such as in `waitForSelector` or `waitForTimeout`, counts too. It never gets more than it gets without the option, and with nothing left it gets 1 ms. A `waitUntilAuto` of your own receives the same value as `timeout`.
 
 ### Late load
 

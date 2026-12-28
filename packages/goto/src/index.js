@@ -249,6 +249,8 @@ const stopLoadingOnTimeout = (page, timeout) => {
 
 const noParsedDocument = () => undefined
 
+const timeLeft = (budget, since) => Math.max(1, Math.round(budget - (performance.now() - since)))
+
 const parseCookies = (url, str) => {
   let parsedURL
 
@@ -442,6 +444,7 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
       flattenShadowDOM = false,
       headers: rawHeaders = {},
       html,
+      idleWaitInBudget = false,
       javascript = true,
       keepLateResponse = false,
       mediaType,
@@ -679,6 +682,7 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
       let clearStopLoadingTimer = () => {}
       const stopTrackingParsedDocument =
         keepLateResponse && !html ? trackParsedDocument(page) : noParsedDocument
+      const navigationStartedAt = performance.now()
       const navigationPromise = html
         ? page.setContent(html, { waitUntil, ...args })
         : (() => {
@@ -771,7 +775,10 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
       const isNetworkIdleSkipped = lateResponse && waitUntilAuto === waitUntilNetworkIdle
 
       if (isWaitUntilAuto && !isNetworkIdleSkipped) {
-        await waitUntilAuto(page, { response, timeout: gotoTimeout })
+        const idleTimeout = idleWaitInBudget
+          ? Math.min(gotoTimeout, timeLeft(baseTimeout, navigationStartedAt))
+          : gotoTimeout
+        await waitUntilAuto(page, { response, timeout: idleTimeout })
       }
 
       if (flattenShadowDOM) {
