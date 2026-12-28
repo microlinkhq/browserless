@@ -47,20 +47,24 @@ const navigate = async (t, { loadHold, ...opts }) => {
   const browserless = await getBrowserContext(t)
 
   return browserless.withPage((page, goto) => async () => {
+    visit.calledAt = performance.now()
     const { response } = await goto(page, { url, timeout: TIMEOUT, adblock: false, ...opts })
-    return { status: response?.status(), elapsed: performance.now() - visit.startedAt }
+    const elapsed = performance.now() - visit.startedAt
+    return { status: response?.status(), elapsed, calledAt: visit.calledAt }
   })()
 }
 
 const idleTimeoutOf = async (t, opts) => {
   let idleTimeout
-  const { status } = await navigate(t, {
+  let waitedAt
+  const { status, calledAt } = await navigate(t, {
     ...opts,
     waitUntilAuto: (page, idle) => {
+      waitedAt = performance.now()
       idleTimeout = idle.timeout
     }
   })
-  return { status, idleTimeout }
+  return { status, idleTimeout, sinceCall: waitedAt - calledAt }
 }
 
 test('the network idle wait gets the navigation timeout again by default', async t => {
@@ -84,8 +88,12 @@ test('`idleWaitInBudget` ends the network idle wait with the navigation budget',
 })
 
 test('`idleWaitInBudget` gives `waitUntilAuto` the time left', async t => {
-  const { idleTimeout } = await idleTimeoutOf(t, { loadHold: LOAD_HOLD, idleWaitInBudget: true })
+  const { idleTimeout, sinceCall } = await idleTimeoutOf(t, {
+    loadHold: LOAD_HOLD,
+    idleWaitInBudget: true
+  })
 
+  t.true(idleTimeout >= Math.floor(BUDGET - sinceCall), `${idleTimeout} ${sinceCall}`)
   t.true(Number.isInteger(idleTimeout), `${idleTimeout}`)
   t.true(idleTimeout > 0 && idleTimeout <= BUDGET - LOAD_HOLD + TIMER_GRANULARITY, `${idleTimeout}`)
 })
