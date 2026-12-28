@@ -6,6 +6,7 @@ const { default: test } = require('ava')
 const TIMEOUT = 3000
 const ROOMY_TIMEOUT = TIMEOUT * 3
 const STOP_LOADING_HEAD_START = 200
+const BUSY_REQUESTS = 3
 
 const blockEventLoop = milliseconds =>
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds)
@@ -138,7 +139,8 @@ test('`keepLateResponse` keeps the network idle wait of a `load` in time', async
   const url = await lateLoadServer(t, {
     '/': html(`<html><body><h1>loading</h1><script>
       addEventListener('load', async () => {
-        const data = await (await fetch('/data')).text()
+        const fetchData = async () => (await fetch('/data', { cache: 'no-store' })).text()
+        const [data] = await Promise.all(Array.from({ length: ${BUSY_REQUESTS} }, fetchData))
         document.querySelector('h1').textContent = data
       })
     </script></body></html>`),
