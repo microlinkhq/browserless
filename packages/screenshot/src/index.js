@@ -196,14 +196,14 @@ const captureArea = async (page, { clip, captureBeyondViewport, fullPage }) => {
   return intersectClip(rounded, await evaluateIsolated(page, readVisualViewport))
 }
 
-const assertCaptureSize = async (page, screenshotOpts, limits, pixels) => {
+const assertCaptureSize = async (page, screenshotOpts, limits, pixelLimit) => {
   const side = captureSideLimit(screenshotOpts, limits)
-  if (side === undefined && pixels === undefined) return
+  if (side === undefined && pixelLimit === undefined) return
   const area = await captureArea(page, screenshotOpts)
   if (area === null) return
   const size = imageDimensions(area, (area.scale ?? 1) * deviceScaleFactor(page))
   assertSide(side, size)
-  if (pixels !== undefined) assertArea(pixels, size)
+  if (pixelLimit !== undefined) assertArea(pixelLimit, size)
 }
 
 const captureScale = (page, captureOpts) =>

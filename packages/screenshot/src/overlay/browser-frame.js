@@ -324,7 +324,7 @@ const browserFrame = async (theme, { width, height, scale, url }) => {
       `<g clip-path="url(#frame-window)">${titleBar(windowWidth, colors, label)}</g>` +
       '</g>'
   })
-  return { barHeight, markup }
+  return { markup }
 }
 
 module.exports = browserFrame
