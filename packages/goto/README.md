@@ -69,7 +69,7 @@ const { response, device, error } = await goto(page, {
 | `device` | `string` | `'Macbook Pro 13'` | Device to emulate; a desktop device supplies the viewport, while the platform token inside the user agent follows the host OS |
 | `headers` | `object` | `{}` | Extra HTTP headers. The ones that can hold a secret go only to the origin of `url`, see [Credentials](#credentials) |
 | `javascript` | `boolean` | `true` | Enable/disable JavaScript |
-| `keepLateResponse` | `boolean` | `false` | Return the main document's response when `load` comes after the navigation timeout. See [Late load](#late-load) |
+| `keepLateResponse` | `boolean` | `false` | Return the main document's response when the navigation doesn't finish in time. See [Late load](#late-load) |
 | `notifications` | `boolean` | `false` | Allow the notifications permission prompt |
 | `animations` | `boolean` | `false` | Enable CSS animations |
 | `colorScheme` | `string` | — | `'light'` or `'dark'` preference |
@@ -116,13 +116,15 @@ Pass `keepLateResponse: true` to get that document's response instead:
 const { response } = await goto(page, { url, timeout: 9500, keepLateResponse: true })
 ```
 
-The response is the one of the last main frame document that reached `DOMContentLoaded` before the timeout, so the page holds the whole parsed document:
+The response is the one of the last main frame document that reached `DOMContentLoaded` before the timeout, so the page holds the whole parsed document. It's returned for any navigation that doesn't finish in time, including a `waitUntil: 'networkidle0'` that never settles:
 
 - After a redirect, it is the final response, with the redirect in `response.request().redirectChain()`.
 - When the page navigates again by itself, it is the response of the document the page ended on.
 - When the page committed a document that is still being parsed, there is no response, because the page holds only part of that document.
 
-A late response skips the network idle wait of `waitUntil: 'auto'`. The navigation already spent its share of `timeout`, and a page whose `load` never came seldom goes idle, so that wait would take the time left to read the page.
+A late response skips the network idle wait of `waitUntil: 'auto'`. The navigation already spent its share of `timeout`, and a page whose `load` never came seldom goes idle, so that wait would take the time left to read the page. A `waitUntilAuto` you pass still runs, with the late response.
+
+`keepLateResponse` doesn't apply to `html`, which has no main document response.
 
 ### Built-in Ad Blocker
 

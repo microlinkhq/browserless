@@ -10,7 +10,7 @@ const lateLoadPage = title =>
 
 const reNavigatingPage = target =>
   `<html><body><h1>first</h1><script>
-    addEventListener('DOMContentLoaded', () => setTimeout(() => location.assign('${target}'), 100))
+    addEventListener('DOMContentLoaded', () => location.assign('${target}'))
   </script><img src="/never-loads.png"></body></html>`
 
 const busyNetworkPage = title =>
@@ -98,6 +98,98 @@ test('`keepLateResponse` also applies with `waitUntil: auto`', async t => {
 
   t.is(result.status, 200)
   t.is(result.heading, 'parsed')
+})
+
+test('`keepLateResponse` still runs the `waitUntilAuto` of the caller', async t => {
+  const url = await lateLoadServer(t, { '/': html(lateLoadPage('parsed')) })
+  let status
+
+  await navigate(t, url, {
+    keepLateResponse: true,
+    waitUntil: 'auto',
+    waitUntilAuto: (page, { response }) => {
+      status = response?.status()
+    }
+  })
+
+  t.is(status, 200)
+})
+
+test('`keepLateResponse` still takes the screenshot of a page whose `load` is late', async t => {
+  const url = await lateLoadServer(t, { '/': html(lateLoadPage('parsed')) })
+  const browserless = await getBrowserContext(t)
+
+  const screenshot = await browserless.screenshot(url, {
+    timeout: 9000,
+    adblock: false,
+    keepLateResponse: true
+  })
+
+  t.true(screenshot?.length > 0)
+})
+
+test('`keepLateResponse` keeps the network idle wait of a `load` in time', async t => {
+  const url = await lateLoadServer(t, {
+    '/': html(`<html><body><h1>loading</h1><script>
+      addEventListener('load', async () => {
+        const data = await (await fetch('/data')).text()
+        document.querySelector('h1').textContent = data
+      })
+    </script></body></html>`),
+    '/data': res => setTimeout(() => res.end('fetched'), 300)
+  })
+
+  const result = await navigate(t, url, { keepLateResponse: true, waitUntil: 'auto' })
+
+  t.is(result.heading, 'fetched')
+})
+
+test('`keepLateResponse` ignores the documents of subframes', async t => {
+  const url = await lateLoadServer(t, {
+    '/': html('<html><body><h1>main</h1><iframe src="/frame"></iframe><img src="/never.png">'),
+    '/frame': html('<html><body>frame</body></html>')
+  })
+
+  const result = await navigate(t, url, { keepLateResponse: true })
+
+  t.is(result.status, 200)
+  t.is(result.url, url)
+})
+
+test('`keepLateResponse` returns no response for `html`', async t => {
+  const url = await lateLoadServer(t, {
+    '/': html('<html><body><h1>served</h1></body></html>')
+  })
+
+  const result = await navigate(t, url, {
+    keepLateResponse: true,
+    html: `<script>location.replace('${url}')</script>`
+  })
+
+  t.is(result.status, undefined)
+})
+
+test('`keepLateResponse` detaches its listeners after the navigation', async t => {
+  const url = await lateLoadServer(t, { '/': html(lateLoadPage('parsed')) })
+  const browserless = await getBrowserContext(t)
+
+  const counts = await browserless.withPage((page, goto) => async () => {
+    const count = () => [
+      page.listenerCount('response'),
+      page._client().listenerCount('Page.lifecycleEvent')
+    ]
+    const before = count()
+    await goto(page, {
+      url,
+      timeout: TIMEOUT,
+      adblock: false,
+      waitUntil: 'load',
+      keepLateResponse: true
+    })
+    return { before, after: count() }
+  })()
+
+  t.deepEqual(counts.after, counts.before)
 })
 
 test('`keepLateResponse` returns the final response of a redirect chain', async t => {

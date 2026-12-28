@@ -780,7 +780,9 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
         })
       }
 
-      if (isWaitUntilAuto && !lateResponse) {
+      const isNetworkIdleSkipped = lateResponse && waitUntilAuto === waitUntilNetworkIdle
+
+      if (isWaitUntilAuto && !isNetworkIdleSkipped) {
         await waitUntilAuto(page, { response, timeout: gotoTimeout })
       }
 
