@@ -125,7 +125,7 @@ The response is the one of the last main frame document that reached `DOMContent
 
 `error` can still hold the navigation timeout next to a late response, so check `response` first.
 
-A late response skips the network idle wait of `waitUntil: 'auto'`. The navigation already spent its share of `timeout`, and a page whose `load` never came seldom goes idle, so that wait would take the time left to read the page. A `waitUntilAuto` you pass still runs, with the late response.
+A late response skips the network idle wait of `waitUntil: 'auto'`. The navigation already spent its share of `timeout`, and a page whose `load` never came seldom goes idle, so that wait would take the time left to read the page. A `waitUntilAuto` of your own still runs, with the late response. Passing `goto.waitUntilAuto` is the same as passing none, so it's skipped too.
 
 `keepLateResponse` doesn't apply to `html`, which has no main document response.
 
