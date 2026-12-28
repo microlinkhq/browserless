@@ -31,7 +31,6 @@ const lateLoadServer = (t, routes) => {
       pending.push(res)
       return
     }
-    if (req.url.startsWith('/poll')) return setTimeout(() => res.end('{}'), 300)
     route(res, pending)
   })
 }
@@ -150,7 +149,9 @@ test('`keepLateResponse` keeps the network idle wait of a `load` in time', async
 
 test('`keepLateResponse` ignores the documents of subframes', async t => {
   const url = await lateLoadServer(t, {
-    '/': html('<html><body><h1>main</h1><iframe src="/frame"></iframe><img src="/never.png">'),
+    '/': html(
+      '<html><body><h1>main</h1><iframe src="/frame"></iframe><img src="/never-loads.png">'
+    ),
     '/frame': html('<html><body>frame</body></html>')
   })
 
@@ -240,9 +241,9 @@ test('`keepLateResponse` returns no response when stopping the load answers befo
   const browserless = await getBrowserContext(t)
 
   const status = await browserless.withPage((page, goto) => async () => {
-    const navigate = page.goto.bind(page)
+    const pageGoto = page.goto.bind(page)
     page.goto = (...args) => {
-      const navigation = navigate(...args)
+      const navigation = pageGoto(...args)
       blockEventLoop(STOP_LOADING_HEAD_START)
       return navigation
     }
