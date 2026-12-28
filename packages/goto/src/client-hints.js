@@ -19,6 +19,7 @@ const WINDOWS_PLATFORM_VERSIONS = { '10.0': '19.0.0', 6.3: '0.3.0', 6.2: '0.2.0'
 const CHROME_USER_AGENT =
   /\(KHTML, like Gecko\) (?:Version\/[\d.]+ )?Chrome\/((\d+)\.[\d.]+) (?:Mobile )?Safari\/[\d.]+$/
 const REDUCED_VERSION = /^\d+\.0\.0\.0$/
+const APPLE_MOBILE = /\b(?:iPhone|iPad|iPod)\b/
 const ANDROID_WEBVIEW = /; wv\)/
 
 const toPlatformVersion = version => {
@@ -114,11 +115,15 @@ const orderBrands = (major, [grease, chromium, chrome]) => {
 }
 
 const getClientHints = (userAgent, browserVersion) => {
-  const chrome = userAgent?.match(CHROME_USER_AGENT)
-  if (!chrome) return {}
+  const appleMobile = userAgent?.match(APPLE_MOBILE)
+  if (appleMobile) return { platform: appleMobile[0] }
 
-  const device = detectPlatform(userAgent)
+  const device = userAgent && detectPlatform(userAgent)
   if (!device) return {}
+
+  const { navigatorPlatform: platform, ...metadata } = device
+  const chrome = userAgent.match(CHROME_USER_AGENT)
+  if (!chrome) return { platform }
 
   const [, userAgentVersion, majorVersion] = chrome
   const major = Number(majorVersion)
@@ -128,10 +133,9 @@ const getClientHints = (userAgent, browserVersion) => {
       : userAgentVersion
   const grease = greaseBrand(major)
   const brand = ANDROID_WEBVIEW.test(userAgent) ? 'Android WebView' : 'Google Chrome'
-  const { navigatorPlatform, ...metadata } = device
 
   return {
-    platform: navigatorPlatform,
+    platform,
     userAgentMetadata: {
       brands: orderBrands(major, [
         grease,

@@ -135,16 +135,20 @@ test('Linux user agent reports an empty platform version like Chromium does', t 
   t.is(userAgentMetadata.platformVersion, '')
 })
 
-test('Chromium based browsers with their own brand get no client hints', t => {
-  const userAgents = [
-    'Mozilla/5.0 (Linux; Android 13; SM-S901B) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/23.0 Chrome/115.0.0.0 Mobile Safari/537.36',
-    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36 OPR/110.0.0.0',
-    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 YaBrowser/24.1.0.0 Safari/537.36',
-    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36 Edg/152.0.0.0',
-    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36 Vivaldi/7.1.3570.39'
-  ]
+test('Chromium based browsers with their own brand get their platform but no client hints', t => {
+  const windows = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko)'
+  const platforms = {
+    'Mozilla/5.0 (Linux; Android 13; SM-S901B) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/23.0 Chrome/115.0.0.0 Mobile Safari/537.36':
+      'Linux armv8l',
+    [`${windows} Chrome/152.0.0.0 Safari/537.36 OPR/110.0.0.0`]: 'Win32',
+    [`${windows} Chrome/152.0.0.0 YaBrowser/24.1.0.0 Safari/537.36`]: 'Win32',
+    [`${windows} Chrome/152.0.0.0 Safari/537.36 Edg/152.0.0.0`]: 'Win32',
+    [`${windows} Chrome/152.0.0.0 Safari/537.36 Vivaldi/7.1.3570.39`]: 'Win32'
+  }
 
-  for (const userAgent of userAgents) t.deepEqual(getClientHints(userAgent), {}, userAgent)
+  for (const [userAgent, platform] of Object.entries(platforms)) {
+    t.deepEqual(getClientHints(userAgent), { platform }, userAgent)
+  }
 })
 
 const goto = createGoto({ timeout: 10000 })
@@ -316,17 +320,28 @@ test('a reduced user agent header gets the browser full version on the first nav
   t.is(userAgentOverrides[0].userAgentMetadata.fullVersion, '152.0.7977.83')
 })
 
-test('non Chrome user agents get no client hints', t => {
-  const userAgents = [
-    undefined,
-    'googlebot',
-    'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1',
-    'Mozilla/5.0 (Macintosh; Intel Mac OS X 14.5; rv:127.0) Gecko/20100101 Firefox/127.0',
-    'Mozilla/5.0 (Linux; Android 6.0.1; Nexus 5X Build/MMB29P) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.7977.83 Mobile Safari/537.36 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)',
-    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/152.0.0.0 Safari/537.36'
-  ]
+test('non Chrome user agents get their platform but no client hints', t => {
+  const platforms = {
+    'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1':
+      'iPhone',
+    'Mozilla/5.0 (iPad; CPU OS 11_0 like Mac OS X) AppleWebKit/604.1.34 (KHTML, like Gecko) Version/11.0 Mobile/15A5341f Safari/604.1':
+      'iPad',
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 14.5; rv:127.0) Gecko/20100101 Firefox/127.0':
+      'MacIntel',
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:127.0) Gecko/20100101 Firefox/127.0': 'Win32',
+    'Mozilla/5.0 (Linux; Android 6.0.1; Nexus 5X Build/MMB29P) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.7977.83 Mobile Safari/537.36 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)':
+      'Linux armv8l',
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/152.0.0.0 Safari/537.36':
+      'MacIntel'
+  }
 
-  for (const userAgent of userAgents) t.deepEqual(getClientHints(userAgent), {}, userAgent)
+  for (const [userAgent, platform] of Object.entries(platforms)) {
+    t.deepEqual(getClientHints(userAgent), { platform }, userAgent)
+  }
+})
+
+test('a user agent that names no platform gets nothing', t => {
+  for (const userAgent of [undefined, 'googlebot']) t.deepEqual(getClientHints(userAgent), {})
 })
 
 test('the headers the caller passes are left untouched', async t => {
