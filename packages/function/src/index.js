@@ -89,10 +89,10 @@ const overrideToRestore = async page => {
 }
 
 /** The disconnect of the isolate drops the platform too, so it is sent again. */
-const restorePlatform = (page, pendingOverride) => {
-  pendingOverride.then(override => {
-    if (override) pReflect(page._client().send('Emulation.setUserAgentOverride', override))
-  })
+const restorePlatform = (page, override) => {
+  if (override) {
+    pReflect(page._client().send('Emulation.setUserAgentOverride', page[USER_AGENT_OVERRIDE]))
+  }
 }
 
 const isPageNotFound = error => error?.message === template.PAGE_NOT_FOUND
@@ -198,7 +198,7 @@ module.exports = ({ tmpdir, installSsrf } = {}) => {
       if (!browserWSEndpoint) throw new Error('Browser WebSocket endpoint not found')
 
       const { callOpts, args } = call
-      const pendingOverride = overrideToRestore(page)
+      const override = await overrideToRestore(page)
 
       const runOpts = withPrebuiltSource(
         {
@@ -219,16 +219,16 @@ module.exports = ({ tmpdir, installSsrf } = {}) => {
         },
         needsNetwork
       )
-      return { runOpts, pendingOverride }
+      return { runOpts, override }
     }
 
-    const runOnPage = async (page, { runOpts, pendingOverride }) => {
+    const runOnPage = async (page, { runOpts, override }) => {
       const result = await runFunction(runOpts)
         .catch(error => {
           emulateAgain(page)
           throw markAsProcessed(error)
         })
-        .finally(() => restorePlatform(page, pendingOverride))
+        .finally(() => restorePlatform(page, override))
       if (hasReleasedMetrics(result) || hasAbandonedPage(result)) emulateAgain(page)
       return result
     }

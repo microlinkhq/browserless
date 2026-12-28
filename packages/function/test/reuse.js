@@ -375,17 +375,26 @@ test('the device `goto` returns does not stop the platform from being restored',
   t.is(await readPlatform(page), 'Win32')
 })
 
-test('a function does not wait for the user agent of a page that does not answer', async t => {
-  const page = await windowsPage(t)
-  page.evaluate = () => new Promise(() => {})
+test('a page `goto` loads again during a function keeps the newer user agent', async t => {
+  const context = await browserless.createContext()
+  t.teardown(() => context.destroyContext())
+  const page = await context.page('reload')
+  await context.goto(page, { url: fileUrl, headers: { 'user-agent': WINDOWS_AGENT } })
+  const userAgent = WINDOWS_AGENT.replace('Win64; x64', 'WOW64')
 
-  const { isFulfilled } = await browserlessFunction(({ page }) => page.url(), {
-    getPage: async () => ({ page, device: { userAgent: WINDOWS_AGENT } }),
+  const { isFulfilled } = await browserlessFunction(({ page }) => page.load(), {
+    getPage: async () => ({ page }),
+    hostPage: {
+      load: async () => {
+        await context.goto(page, { url: fileUrl, headers: { 'user-agent': userAgent } })
+      }
+    },
     retry: 0,
     timeout: 120000
   })(fileUrl)
 
   t.true(isFulfilled)
+  t.is(await page.evaluate(() => navigator.userAgent), userAgent)
 })
 
 test('a supplied page that goto never loaded runs a function', async t => {
