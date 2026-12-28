@@ -46,12 +46,12 @@ const installFakeDriver = (
   }
   const factories = []
 
-  const targets = new Set()
+  const targets = []
 
   const createTarget = async browser => {
     const page = await (newPage ? newPage(browser, state) : fakePage(browser))
-    const target = { _targetId: `target-${targets.size}`, page: async () => page }
-    targets.add(target)
+    const target = { _targetId: `target-${targets.length}`, page: async () => page }
+    targets.push(target)
     return { targetId: target._targetId }
   }
 
@@ -65,7 +65,7 @@ const installFakeDriver = (
       browser: () => browser,
       waitForScreenshotOperations,
       waitForTarget: async isOpened => {
-        const target = [...targets].find(isOpened)
+        const target = targets.find(isOpened)
         if (!target) {
           const message = 'Timed out after waiting 30000ms'
           throw Object.assign(new Error(message), { name: 'TimeoutError' })
