@@ -51,17 +51,22 @@ const recordUserAgent = page => {
   if (recordedPages.has(page)) return
   recordedPages.add(page)
   const { setUserAgent } = page
+  let accepted
   page.setUserAgent = async (userAgent, userAgentMetadata) => {
     const override = structuredClone(
       typeof userAgent === 'string' ? { userAgent, userAgentMetadata } : userAgent
     )
     override.userAgent ??= await page.browser().userAgent()
-    const previous = page[USER_AGENT_OVERRIDE]
     page[USER_AGENT_OVERRIDE] = override
-    return setUserAgent.call(page, userAgent, userAgentMetadata).catch(error => {
-      if (page[USER_AGENT_OVERRIDE] === override) page[USER_AGENT_OVERRIDE] = previous
-      throw error
-    })
+    return setUserAgent.call(page, override).then(
+      () => {
+        accepted = override
+      },
+      error => {
+        if (page[USER_AGENT_OVERRIDE] === override) page[USER_AGENT_OVERRIDE] = accepted
+        throw error
+      }
+    )
   }
 }
 

@@ -437,6 +437,29 @@ test.serial('a rejected user agent does not undo a later one', async t => {
   t.is(page[OVERRIDE].userAgent, ANDROID_AGENT)
 })
 
+test.serial('two rejected user agents in a row leave the accepted one', async t => {
+  const page = await windowsPage(t)
+
+  const rejected = [ANDROID_AGENT, WINDOWS_AGENT].map(userAgent =>
+    page.setUserAgent({ userAgent, platform: 5 })
+  )
+  await Promise.all(rejected.map(promise => t.throwsAsync(promise)))
+
+  t.is(page[OVERRIDE].userAgent, WINDOWS_AGENT)
+  t.is(page[OVERRIDE].platform, 'Win32')
+})
+
+test.serial('the browser gets the options as they were when the call was made', async t => {
+  const page = await windowsPage(t)
+  const options = { platform: 'Linux armv8l' }
+
+  const pending = page.setUserAgent(options)
+  options.platform = 'Win32'
+  await pending
+
+  t.is(await readPlatform(page), 'Linux armv8l')
+})
+
 test.serial('options with no user agent keep their platform', async t => {
   const page = await windowsPage(t)
   await page.setUserAgent({ platform: 'Linux armv8l' })
