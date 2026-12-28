@@ -230,6 +230,16 @@ test('an agent without a platform of its own drops the previous one', async t =>
   }
 })
 
+test('an agent set on a page with no device agent wins', async t => {
+  const { origin } = await runRecorder(t)
+  const { page } = await visit(t, { url: `${origin}/page`, device: 'none', headers: SECRETS })
+
+  await page.setUserAgent({ userAgent: 'custom', platform: 'Custom' })
+  await page.goto(`${origin}/next`)
+
+  t.deepEqual(await readIdentity(page), ['custom', 'Custom'])
+})
+
 test('a page watches its user agent once', async t => {
   const { origin } = await runRecorder(t)
   const headers = { ...SECRETS, 'user-agent': WINDOWS_AGENT }
@@ -456,6 +466,25 @@ test('a refused user agent keeps the platform of the previous one', async t => {
   await t.throwsAsync(fake.page.setUserAgent({ userAgent: 'refused', platform: 'Refused' }))
   await setOriginHeaders(fake.page, 'http://localhost', SECRETS)
   t.deepEqual(platformsOf(fake.sent), ['Win32', 'Win32'])
+})
+
+test('a platform changed while the agent is being set is not shared', async t => {
+  const fake = await trackFakePage()
+  const override = { userAgent: 'windows', platform: 'Win32' }
+  const pending = fake.page.setUserAgent(override)
+  override.platform = 'Changed'
+  await pending
+  t.deepEqual(platformsOf(fake.sent), ['Win32'])
+})
+
+test('a session that cannot take the platform still gives the service worker back', async t => {
+  const fake = await trackFakePage()
+  await fake.page.setUserAgent({ userAgent: 'windows', platform: 'Win32' })
+  fake.failing.push('Emulation.setUserAgentOverride')
+  await setOriginHeaders(fake.page, 'http://localhost', {})
+  fake.bypassed = true
+  await setOriginHeaders(fake.page, 'http://localhost', {})
+  t.true(fake.bypassed)
 })
 
 test('a session that cannot take the platform does not fail the user agent', async t => {

@@ -51,7 +51,7 @@ const sharePlatform = (session, page) => {
   const platform = platforms.get(page)
   return (
     platform !== undefined &&
-    session.send('Emulation.setUserAgentOverride', { userAgent: '', platform })
+    session.send('Emulation.setUserAgentOverride', { userAgent: '', platform }).catch(reportFailure)
   )
 }
 
@@ -112,10 +112,11 @@ const watchPlatform = page => {
   const { setUserAgent } = page
   platforms.set(page, undefined)
   page.setUserAgent = async (...args) => {
+    const platform = args[0].platform
     await setUserAgent.apply(page, args)
-    platforms.set(page, args[0].platform ?? '')
+    platforms.set(page, platform ?? '')
     const sessions = [...(sentHeaders.get(page)?.sessions ?? [])]
-    await settleAll(sessions.map(session => sharePlatform(session, page))).catch(reportFailure)
+    await Promise.all(sessions.map(session => sharePlatform(session, page)))
   }
 }
 

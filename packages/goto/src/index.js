@@ -597,8 +597,9 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
         )
       }
 
+      setOriginHeaders.watchPlatform(page)
+
       if (headers.userAgent) {
-        setOriginHeaders.watchPlatform(page)
         prePromises.push(
           run({
             fn: page.setUserAgent({
