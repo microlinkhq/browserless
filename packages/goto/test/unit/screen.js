@@ -114,6 +114,25 @@ test('the window is fitted when the viewport changes, not on every navigation', 
   )
 })
 
+test('a refused window command keeps the viewport and loads the page', async t => {
+  const goto = createGoto({ timeout: 10000 })
+  const connection = createConnection()
+  const rawSend = connection._rawSend
+  connection._rawSend = (callbacks, method, ...args) =>
+    method.startsWith('Browser.')
+      ? Promise.reject(new Error(`'${method}' wasn't found`))
+      : rawSend(callbacks, method, ...args)
+  const page = createPage(connection, 'a')
+
+  await t.notThrowsAsync(navigate(goto, page))
+  await t.notThrowsAsync(navigate(goto, page, { viewport: { width: 1920, height: 1080 } }))
+
+  t.deepEqual(overrides(connection, 'a'), [
+    '1280x800 screen 1440x900',
+    '1920x1080 screen 1920x1080'
+  ])
+})
+
 test('a mobile page is left as it is on its first navigation', async t => {
   const goto = createGoto({ timeout: 10000, defaultDevice: 'iPhone 13' })
   const connection = createConnection()
