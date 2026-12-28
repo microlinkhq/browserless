@@ -64,7 +64,14 @@ const installFakeDriver = (
       },
       browser: () => browser,
       waitForScreenshotOperations,
-      waitForTarget: async isOpened => [...targets].find(isOpened)
+      waitForTarget: async isOpened => {
+        const target = [...targets].find(isOpened)
+        if (!target) {
+          const message = 'Timed out after waiting 30000ms'
+          throw Object.assign(new Error(message), { name: 'TimeoutError' })
+        }
+        return target
+      }
     }
   }
 
