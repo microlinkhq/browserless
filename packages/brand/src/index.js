@@ -455,7 +455,12 @@ const finishWithin = promise => pTimeout(promise, { milliseconds: CLEANUP_TIMEOU
 
 const runCleanups = cleanups => Promise.allSettled(cleanups.map(async cleanup => cleanup()))
 
-const extract = async (page, { groups = {}, logoColors, timeout = DEFAULT_TIMEOUT } = {}) => {
+const loaderOf = page => page.mainFrame()._loaderId
+
+const extract = async (
+  page,
+  { groups = {}, logoColors, timeout = DEFAULT_TIMEOUT, onDocument = noop } = {}
+) => {
   let abandoned = false
   const cleanups = []
   let sessionReady = Promise.resolve(null)
@@ -480,8 +485,9 @@ const extract = async (page, { groups = {}, logoColors, timeout = DEFAULT_TIMEOU
     while (true) {
       const swap = onceSwapped(page)
       cleanups.push(swap.stop)
+      const loaderId = loaderOf(page)
       try {
-        return await Promise.race([
+        const result = await Promise.race([
           run(
             {
               page,
@@ -495,6 +501,8 @@ const extract = async (page, { groups = {}, logoColors, timeout = DEFAULT_TIMEOU
           ),
           swap.promise
         ])
+        onDocument(loaderId)
+        return result
       } catch (error) {
         if (error.code !== CONTEXT_LOST) throw error
         await finishWithin(teardown())
@@ -536,11 +544,14 @@ module.exports = ({ goto, ...gotoOpts } = {}) => {
 
   const brand =
     page =>
-      async (url, { groups, logoColors, extractTimeout, clock = false, ...opts } = {}) => {
+      async (
+        url,
+        { groups, logoColors, extractTimeout, onDocument, clock = false, ...opts } = {}
+      ) => {
         const uninstallClock = clock ? await installClock(page) : async () => {}
         try {
           await capture.prepare(page, url, prepareOpts(opts), {})
-          return await extract(page, { groups, logoColors, timeout: extractTimeout })
+          return await extract(page, { groups, logoColors, timeout: extractTimeout, onDocument })
         } finally {
           await finishWithin(uninstallClock())
         }

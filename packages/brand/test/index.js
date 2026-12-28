@@ -2630,6 +2630,51 @@ test('a loaded document that replaces the page past half of the deadline is a co
   t.false(partial)
 })
 
+const loaderOf = page => page.mainFrame()._loaderId
+
+test('onDocument reports the document the result was read from when the page replaced it during the read', async t => {
+  const { page } = await openPage(t)
+  const other = await servePage(t, html(OTHER_BUTTON))
+  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  const first = loaderOf(page)
+  navigateDuringStates(page, () => navigateTo(page, other))
+  const reported = []
+  const { components } = await createBrand.extract(page, {
+    onDocument: loaderId => reported.push(loaderId)
+  })
+  t.is(components.button.primary.background, '#E11D48')
+  t.not(loaderOf(page), first)
+  t.deepEqual(reported, [loaderOf(page)])
+})
+
+test('onDocument reports the document the result was read from when the page leaves it after the read', async t => {
+  const { page } = await openPage(t)
+  const other = await servePage(t, html(OTHER_BUTTON))
+  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  const first = loaderOf(page)
+  const isolated = page.mainFrame().isolatedRealm()
+  const evaluate = isolated.evaluate
+  let left = false
+  isolated.evaluate = async function (...args) {
+    if (args[0]?.name === 'clearCandidates' && !left) {
+      left = true
+      await navigateTo(page, other)
+    }
+    return evaluate.apply(this, args)
+  }
+  t.teardown(() => {
+    isolated.evaluate = evaluate
+  })
+  const reported = []
+  const { components } = await createBrand.extract(page, {
+    onDocument: loaderId => reported.push(loaderId)
+  })
+  t.is(components.button.primary.background, '#533AFD')
+  t.true(left)
+  t.not(loaderOf(page), first)
+  t.deepEqual(reported, [first])
+})
+
 const openPrerendering = async (t, page) => {
   let onPrerendered
   const prerendered = new Promise(resolve => {
