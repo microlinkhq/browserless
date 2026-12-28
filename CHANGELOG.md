@@ -3,6 +3,13 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [17.6.10](https://github.com/microlinkhq/browserless/compare/v17.6.9...v17.6.10) (2026-12-28)
+
+### Bug Fixes
+
+* **browserless:** open pages through newPage, each in its own window ([#1204](https://github.com/microlinkhq/browserless/issues/1204)) ([dbfdeb8](https://github.com/microlinkhq/browserless/commit/dbfdeb80b922ac7ee4de5d9635e9d46073a8c01d)), references [#1199](https://github.com/microlinkhq/browserless/issues/1199)
+* **goto:** size the window to hold the page ([#1199](https://github.com/microlinkhq/browserless/issues/1199)) ([c1ef8bf](https://github.com/microlinkhq/browserless/commit/c1ef8bf22721b95c758f6cc5a3ed65d7a899b3d3))
+
 ## [17.6.9](https://github.com/microlinkhq/browserless/compare/v17.6.8...v17.6.9) (2026-12-28)
 
 ### Bug Fixes
