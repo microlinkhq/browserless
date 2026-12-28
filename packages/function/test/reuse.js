@@ -312,6 +312,11 @@ const readPlatform = page => page.evaluate(() => navigator.platform)
 const runOnSupplied = (page, fn) =>
   browserlessFunction(fn, { getPage: async () => ({ page }), retry: 0, timeout: 120000 })(fileUrl)
 
+const runTitle = async (t, page) => {
+  const { isFulfilled } = await runOnSupplied(page, ({ page }) => page.title())
+  t.true(isFulfilled)
+}
+
 test.serial('a supplied page keeps the platform of its user agent across functions', async t => {
   const page = await windowsPage(t)
 
@@ -354,7 +359,7 @@ test.serial('a supplied page with no viewport keeps the platform of its user age
   const page = await windowsPage(t)
   await page.setViewport(null)
 
-  await runOnSupplied(page, ({ page }) => page.title())
+  await runTitle(t, page)
 
   t.is(await readPlatform(page), 'Win32')
 })
@@ -404,8 +409,6 @@ const androidOptions = () => ({
   }
 })
 
-const runTitle = page => runOnSupplied(page, ({ page }) => page.title())
-
 test.serial('a user agent Chromium rejects does not replace the record', async t => {
   const page = await windowsPage(t)
 
@@ -451,7 +454,7 @@ test.serial('options with no user agent keep their platform', async t => {
   const page = await windowsPage(t)
   await page.setUserAgent({ platform: 'Linux armv8l' })
 
-  await runTitle(page)
+  await runTitle(t, page)
 
   t.is(page[OVERRIDE].userAgent, await page.browser().userAgent())
   t.is(await readPlatform(page), 'Linux armv8l')
@@ -464,7 +467,7 @@ test.serial('options the caller changes afterwards are not replayed', async t =>
   options.platform = 'Win32'
   options.userAgentMetadata.platform = 'Windows'
 
-  await runTitle(page)
+  await runTitle(t, page)
 
   t.deepEqual(await page.evaluate(() => [navigator.platform, navigator.userAgentData.platform]), [
     'Linux armv8l',
@@ -502,7 +505,7 @@ for (const [name, args, platform] of [
     await page.setUserAgent(...args)
     t.is(page[Symbol.for('browserless.userAgentOverride')].userAgent, ANDROID_AGENT)
 
-    await runOnSupplied(page, ({ page }) => page.title())
+    await runTitle(t, page)
 
     const [userAgent, platformAfter] = await readIdentity(page)
     t.is(userAgent, ANDROID_AGENT)
