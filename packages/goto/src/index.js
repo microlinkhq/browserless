@@ -42,34 +42,6 @@ const truncate = (str, n = 80) => (str.length > n ? str.substr(0, n - 1) + '…'
 
 const isEmpty = val => val == null || Object.keys(val).length === 0
 
-const USER_AGENT_OVERRIDE = Symbol.for('browserless.userAgentOverride')
-
-const recordedPages = new WeakSet()
-
-/** `function` sends the latest one again, after a disconnect dropped its platform. */
-const recordUserAgent = page => {
-  if (recordedPages.has(page)) return
-  recordedPages.add(page)
-  const { setUserAgent } = page
-  let accepted
-  page.setUserAgent = async (userAgent, userAgentMetadata) => {
-    const override = structuredClone(
-      typeof userAgent === 'string' ? { userAgent, userAgentMetadata } : userAgent
-    )
-    override.userAgent ??= await page.browser().userAgent()
-    page[USER_AGENT_OVERRIDE] = override
-    return setUserAgent.call(page, override).then(
-      () => {
-        accepted = override
-      },
-      error => {
-        if (page[USER_AGENT_OVERRIDE] === override) page[USER_AGENT_OVERRIDE] = accepted
-        throw error
-      }
-    )
-  }
-}
-
 const browserVersions = new WeakMap()
 
 const browserVersion = async (page, timeout) => {
@@ -628,7 +600,6 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
       setOriginHeaders.watchPlatform(page)
 
       if (headers.userAgent) {
-        recordUserAgent(page)
         prePromises.push(
           run({
             fn: page.setUserAgent({

@@ -390,19 +390,6 @@ test.serial('a page `goto` loads again during a function keeps the newer user ag
   t.is(await readPlatform(page), page[Symbol.for('browserless.userAgentOverride')].platform)
 })
 
-test.serial('a page loaded again and again wraps `setUserAgent` once', async t => {
-  const context = await browserless.createContext()
-  t.teardown(() => context.destroyContext())
-  const page = await context.page('once')
-  const load = () => context.goto(page, { url: fileUrl, headers: { 'user-agent': WINDOWS_AGENT } })
-
-  await load()
-  const { setUserAgent } = page
-  await load()
-
-  t.is(page.setUserAgent, setUserAgent)
-})
-
 const OVERRIDE = Symbol.for('browserless.userAgentOverride')
 
 const androidOptions = () => ({
