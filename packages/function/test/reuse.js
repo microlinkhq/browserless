@@ -361,10 +361,18 @@ test('a supplied page that goto never loaded runs a function', async t => {
   t.teardown(() => context.destroyContext())
   const page = await context.page('raw')
   await page.goto(fileUrl)
+  const sent = []
+  const client = page._client()
+  const send = client.send.bind(client)
+  client.send = (method, ...args) => {
+    sent.push(method)
+    return send(method, ...args)
+  }
 
   const { isFulfilled } = await runOnSupplied(page, ({ page }) => page.title())
 
   t.true(isFulfilled)
+  t.false(sent.includes('Emulation.setUserAgentOverride'))
 })
 
 for (const [name, prepare] of [
