@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [17.9.0](https://github.com/microlinkhq/browserless/compare/v17.8.0...v17.9.0) (2026-12-28)
+
+### Features
+
+* **goto:** keep the network idle wait within the navigation budget ([#1207](https://github.com/microlinkhq/browserless/issues/1207)) ([fb54793](https://github.com/microlinkhq/browserless/commit/fb547932f9d6c96ad82d322b21a33a9c40b95e8d))
+
 ## [17.8.0](https://github.com/microlinkhq/browserless/compare/v17.7.0...v17.8.0) (2026-12-28)
 
 **Note:** Version bump only for package @browserless/screenshot
