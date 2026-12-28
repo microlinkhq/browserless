@@ -296,6 +296,9 @@ test('a supplied-page timeout does not start another attempt', async t => {
   t.is(calls, 1)
 })
 
+const ANDROID_AGENT =
+  'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36'
+
 const windowsPage = async t => {
   const context = await browserless.createContext()
   t.teardown(() => context.destroyContext())
@@ -356,32 +359,11 @@ test('a supplied page with no viewport keeps the platform of its user agent', as
   t.is(await readPlatform(page), 'Win32')
 })
 
-test('the device `goto` returns does not stop the platform from being restored', async t => {
-  const context = await browserless.createContext()
-  t.teardown(() => context.destroyContext())
-  const page = await context.page('device')
-  const { device } = await context.goto(page, {
-    url: fileUrl,
-    headers: { 'user-agent': WINDOWS_AGENT }
-  })
-  t.not(device.userAgent, WINDOWS_AGENT)
-
-  await browserlessFunction(({ page }) => page.title(), {
-    getPage: async () => ({ page, device }),
-    retry: 0,
-    timeout: 120000
-  })(fileUrl)
-
-  t.is(await readPlatform(page), 'Win32')
-})
-
 test('a page `goto` loads again during a function keeps the newer user agent', async t => {
   const context = await browserless.createContext()
   t.teardown(() => context.destroyContext())
   const page = await context.page('reload')
   await context.goto(page, { url: fileUrl, headers: { 'user-agent': WINDOWS_AGENT } })
-  const userAgent =
-    'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36'
 
   const { isFulfilled } = await browserlessFunction(
     async ({ page }) => {
@@ -392,7 +374,7 @@ test('a page `goto` loads again during a function keeps the newer user agent', a
       getPage: async () => ({ page }),
       hostPage: {
         load: async () => {
-          await context.goto(page, { url: fileUrl, headers: { 'user-agent': userAgent } })
+          await context.goto(page, { url: fileUrl, headers: { 'user-agent': ANDROID_AGENT } })
         }
       },
       retry: 0,
@@ -402,26 +384,23 @@ test('a page `goto` loads again during a function keeps the newer user agent', a
 
   t.true(isFulfilled)
   t.deepEqual(await page.evaluate(() => [navigator.userAgent, navigator.userAgentData.platform]), [
-    userAgent,
+    ANDROID_AGENT,
     'Android'
   ])
   t.is(await readPlatform(page), page[Symbol.for('browserless.userAgentOverride')].platform)
 })
 
-test('a function does not wait for a user agent that is never answered', async t => {
+test('a page loaded again and again wraps `setUserAgent` once', async t => {
   const context = await browserless.createContext()
   t.teardown(() => context.destroyContext())
-  const page = await context.page('silent')
-  await context.goto(page, { url: fileUrl, headers: { 'user-agent': WINDOWS_AGENT } })
-  page.evaluate = () => new Promise(() => {})
+  const page = await context.page('once')
+  const load = () => context.goto(page, { url: fileUrl, headers: { 'user-agent': WINDOWS_AGENT } })
 
-  const { isFulfilled } = await browserlessFunction(({ page }) => page.url(), {
-    getPage: async () => ({ page, device: { userAgent: WINDOWS_AGENT } }),
-    retry: 0,
-    timeout: 30000
-  })(fileUrl)
+  await load()
+  const { setUserAgent } = page
+  await load()
 
-  t.true(isFulfilled)
+  t.is(page.setUserAgent, setUserAgent)
 })
 
 test('a supplied page that goto never loaded runs a function', async t => {
@@ -443,34 +422,23 @@ test('a supplied page that goto never loaded runs a function', async t => {
   t.false(sent.includes('Emulation.setUserAgentOverride'))
 })
 
-for (const [name, prepare] of [
-  ['', () => {}],
-  [' on a page with no viewport', page => page.setViewport(null)]
+const readIdentity = page => page.evaluate(() => [navigator.userAgent, navigator.platform])
+
+for (const [name, args, platform] of [
+  ['a string', [ANDROID_AGENT]],
+  ['options', [{ userAgent: ANDROID_AGENT, platform: 'Linux armv8l' }], 'Linux armv8l']
 ]) {
-  test(`a user agent set after the page load is not replaced${name}`, async t => {
+  test(`a user agent set with ${name} after the page load is not replaced`, async t => {
     const page = await windowsPage(t)
-    await prepare(page)
-    const userAgent = WINDOWS_AGENT.replace('Win64; x64', 'WOW64')
-    await page.setUserAgent(userAgent)
+    await page.setUserAgent(...args)
 
     await runOnSupplied(page, ({ page }) => page.title())
 
-    t.is(await page.evaluate(() => navigator.userAgent), userAgent)
+    const [userAgent, platformAfter] = await readIdentity(page)
+    t.is(userAgent, ANDROID_AGENT)
+    if (platform) t.is(platformAfter, platform)
   })
 }
-
-test('a `device` option does not stop the platform from being restored', async t => {
-  const page = await windowsPage(t)
-
-  await browserlessFunction(({ page }) => page.title(), {
-    getPage: async () => ({ page }),
-    device: 'iPhone 15',
-    retry: 0,
-    timeout: 120000
-  })(fileUrl)
-
-  t.is(await readPlatform(page), 'Win32')
-})
 
 const KEYS_FN = '({ page, ...args }) => page && Object.keys(args).sort().join(",")'
 

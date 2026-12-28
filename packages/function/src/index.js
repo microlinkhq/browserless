@@ -40,8 +40,6 @@ const nodePaths = [
 
 const DEFAULT_TIMEOUT = 30000
 
-const USER_AGENT_READ_TIMEOUT = 1000
-
 const USER_AGENT_OVERRIDE = Symbol.for('browserless.userAgentOverride')
 
 const stringify = fn => fn.toString().trim().replace(/;$/, '')
@@ -83,21 +81,10 @@ const emulateAgain = page => {
   pReflect(page.setViewport(viewport))
 }
 
-const overrideToRestore = async page => {
-  const override = page[USER_AGENT_OVERRIDE]
-  if (!override) return undefined
-  const read = page.evaluate(() => navigator.userAgent)
-  const { value: userAgent } = await pReflect(
-    withTimeout(read, USER_AGENT_READ_TIMEOUT, () => undefined)
-  )
-  return userAgent === override.userAgent ? override : undefined
-}
-
 /** The disconnect of the isolate drops the platform too, so it is sent again. */
-const restorePlatform = (page, override) => {
-  if (override) {
-    pReflect(page._client().send('Emulation.setUserAgentOverride', page[USER_AGENT_OVERRIDE]))
-  }
+const restorePlatform = page => {
+  const override = page[USER_AGENT_OVERRIDE]
+  if (override) pReflect(page._client().send('Emulation.setUserAgentOverride', override))
 }
 
 const isPageNotFound = error => error?.message === template.PAGE_NOT_FOUND
@@ -203,9 +190,7 @@ module.exports = ({ tmpdir, installSsrf } = {}) => {
       if (!browserWSEndpoint) throw new Error('Browser WebSocket endpoint not found')
 
       const { callOpts, args } = call
-      const override = await overrideToRestore(page)
-
-      const runOpts = withPrebuiltSource(
+      return withPrebuiltSource(
         {
           url,
           code,
@@ -224,16 +209,15 @@ module.exports = ({ tmpdir, installSsrf } = {}) => {
         },
         needsNetwork
       )
-      return { runOpts, override }
     }
 
-    const runOnPage = async (page, { runOpts, override }) => {
+    const runOnPage = async (page, runOpts) => {
       const result = await runFunction(runOpts)
         .catch(error => {
           emulateAgain(page)
           throw markAsProcessed(error)
         })
-        .finally(() => restorePlatform(page, override))
+        .finally(() => restorePlatform(page))
       if (hasReleasedMetrics(result) || hasAbandonedPage(result)) emulateAgain(page)
       return result
     }

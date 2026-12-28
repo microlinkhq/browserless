@@ -44,6 +44,17 @@ const isEmpty = val => val == null || Object.keys(val).length === 0
 
 const USER_AGENT_OVERRIDE = Symbol.for('browserless.userAgentOverride')
 
+/** `function` sends the latest one again, after a disconnect dropped its platform. */
+const recordUserAgent = page => {
+  if (page[USER_AGENT_OVERRIDE]) return
+  const { setUserAgent } = page
+  page.setUserAgent = (userAgent, userAgentMetadata) => {
+    page[USER_AGENT_OVERRIDE] =
+      typeof userAgent === 'string' ? { userAgent, userAgentMetadata } : userAgent
+    return setUserAgent.call(page, userAgent, userAgentMetadata)
+  }
+}
+
 const browserVersions = new WeakMap()
 
 const browserVersion = async (page, timeout) => {
@@ -600,14 +611,13 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
       }
 
       if (headers.userAgent) {
-        const userAgentOverride = {
-          userAgent: headers.userAgent,
-          ...getClientHints(headers.userAgent, chromeVersion)
-        }
-        page[USER_AGENT_OVERRIDE] = userAgentOverride
+        recordUserAgent(page)
         prePromises.push(
           run({
-            fn: page.setUserAgent(userAgentOverride),
+            fn: page.setUserAgent({
+              userAgent: headers.userAgent,
+              ...getClientHints(headers.userAgent, chromeVersion)
+            }),
             timeout: actionTimeout,
             debug: { 'user-agent': headers.userAgent }
           })
