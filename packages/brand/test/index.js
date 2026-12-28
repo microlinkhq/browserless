@@ -2630,6 +2630,130 @@ test('a loaded document that replaces the page past half of the deadline is a co
   t.false(partial)
 })
 
+const loaderOf = page => page.mainFrame()._loaderId
+
+test('onDocument reports the document the result was read from when the page replaced it during the read', async t => {
+  const { page } = await openPage(t)
+  const other = await servePage(t, html(OTHER_BUTTON))
+  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  const first = loaderOf(page)
+  navigateDuringStates(page, () => navigateTo(page, other))
+  const reported = []
+  const { components } = await createBrand.extract(page, {
+    onDocument: loaderId => reported.push(loaderId)
+  })
+  t.is(components.button.primary.background, '#E11D48')
+  t.not(loaderOf(page), first)
+  t.deepEqual(reported, [loaderOf(page)])
+})
+
+test('onDocument reports the document the result was read from when the page leaves it after the read', async t => {
+  const { page } = await openPage(t)
+  const other = await servePage(t, html(OTHER_BUTTON))
+  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  const first = loaderOf(page)
+  const isolated = page.mainFrame().isolatedRealm()
+  const evaluate = isolated.evaluate
+  let left = false
+  isolated.evaluate = async function (...args) {
+    if (args[0]?.name === 'clearCandidates' && !left) {
+      left = true
+      await navigateTo(page, other)
+    }
+    return evaluate.apply(this, args)
+  }
+  t.teardown(() => {
+    isolated.evaluate = evaluate
+  })
+  const reported = []
+  const { components } = await createBrand.extract(page, {
+    onDocument: loaderId => reported.push(loaderId)
+  })
+  t.is(components.button.primary.background, '#533AFD')
+  t.true(left)
+  t.not(loaderOf(page), first)
+  t.deepEqual(reported, [first])
+})
+
+test('onDocument reports the document the result was read from when the page replaced it before it was readable', async t => {
+  const { page } = await openPage(t)
+  const other = await servePage(t, html(OTHER_BUTTON))
+  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  const first = loaderOf(page)
+  const isolated = page.mainFrame().isolatedRealm()
+  const evaluate = isolated.evaluate
+  let left = false
+  isolated.evaluate = async function (...args) {
+    if (args[0]?.name === 'markReadableDocument' && !left) {
+      left = true
+      await navigateTo(page, other)
+      return null
+    }
+    return evaluate.apply(this, args)
+  }
+  t.teardown(() => {
+    isolated.evaluate = evaluate
+  })
+  const reported = []
+  const { components } = await createBrand.extract(page, {
+    onDocument: loaderId => reported.push(loaderId)
+  })
+  t.is(components.button.primary.background, '#E11D48')
+  t.not(loaderOf(page), first)
+  t.deepEqual(reported, [loaderOf(page)])
+})
+
+test('onDocument reports the document of a page brand loads itself', async t => {
+  const { page, brand } = await openPage(t)
+  const reported = []
+  await brand(page)(await servePage(t, html(HOVER_PAGE)), {
+    onDocument: loaderId => reported.push(loaderId)
+  })
+  t.deepEqual(reported, [loaderOf(page)])
+})
+
+test('onDocument is not called by an extraction that fails, even when its read resumes later', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  const isolated = page.mainFrame().isolatedRealm()
+  const evaluate = isolated.evaluate
+  let resume
+  const resumed = new Promise(resolve => {
+    resume = resolve
+  })
+  isolated.evaluate = async function (...args) {
+    await resumed
+    return evaluate.apply(this, args)
+  }
+  t.teardown(() => {
+    isolated.evaluate = evaluate
+  })
+  const reported = []
+  const extraction = createBrand.extract(page, {
+    timeout: 300,
+    onDocument: loaderId => reported.push(loaderId)
+  })
+  await t.throwsAsync(extraction, { code: 'EBRWSRTIMEOUT' })
+  resume()
+  await new Promise(resolve => setTimeout(resolve, 300))
+  t.deepEqual(reported, [])
+})
+
+test('onDocument that throws fails the extraction and is not called again, even with the error of a lost page', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  let calls = 0
+  const extraction = createBrand.extract(page, {
+    timeout: 3000,
+    onDocument: () => {
+      calls++
+      throw Object.assign(new Error('callback'), { code: 'EBRWSRCONTEXTCONNRESET' })
+    }
+  })
+  await t.throwsAsync(extraction, { message: 'callback' })
+  t.is(calls, 1)
+})
+
 const openPrerendering = async (t, page) => {
   let onPrerendered
   const prerendered = new Promise(resolve => {
