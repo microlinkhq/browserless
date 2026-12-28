@@ -19,7 +19,7 @@ const adblock = require('./adblock')
 const dismiss = require('./dismiss')
 const clickSelector = require('./click')
 const permissions = require('./permissions')
-const { getScreen } = require('./screen')
+const { getScreen, getWindow } = require('./screen')
 
 const debug = require('debug-logfmt')('browserless:goto')
 debug.continue = require('debug-logfmt')('browserless:goto:continue')
@@ -157,6 +157,14 @@ const trackScreen = page => {
     tab.once(CDPSessionEvent.Disconnected, () => screens.delete(tab.id()))
   }
   return { isFirstNavigation, resetScreen: () => screens.set(tab.id(), undefined) }
+}
+
+const fitWindow = async (page, viewport) => {
+  const bounds = getWindow(viewport)
+  if (!bounds) return
+  const client = page._client()
+  const { windowId } = await client.send('Browser.getWindowForTarget')
+  await client.send('Browser.setWindowBounds', { windowId, bounds })
 }
 
 const toMetricsOverride = viewport => ({
@@ -395,10 +403,13 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
     const current = page.viewport()
     if (needsViewport(current, viewport)) {
       screen?.resetScreen()
-      return page.setViewport(viewport)
+      await page.setViewport(viewport)
+      if (screen && !viewport.isMobile) await fitWindow(page, viewport)
+      return
     }
     if (!screen?.isFirstNavigation || !current || current.isMobile) return
-    return page._client().send(METRICS_OVERRIDE, toMetricsOverride(current))
+    const emulated = page._client().send(METRICS_OVERRIDE, toMetricsOverride(current))
+    await Promise.all([emulated, fitWindow(page, current)])
   }
 
   const timeouts = {

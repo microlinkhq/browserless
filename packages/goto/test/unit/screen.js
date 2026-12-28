@@ -2,7 +2,7 @@
 
 const { default: test } = require('ava')
 const createGoto = require('../../src')
-const { getScreen } = require('../../src/screen')
+const { getScreen, getWindow } = require('../../src/screen')
 
 const METRICS_OVERRIDE = 'Emulation.setDeviceMetricsOverride'
 const DEFAULT_VIEWPORT = {
@@ -21,7 +21,7 @@ const createConnection = () => {
     sent,
     _rawSend: (callbacks, method, params, sessionId) => {
       sent.push({ method, params, sessionId })
-      return Promise.resolve()
+      return Promise.resolve(method === 'Browser.getWindowForTarget' ? { windowId: 7 } : undefined)
     },
     session: id => sessions.get(id),
     createSession: (id, parentId) => {
@@ -91,6 +91,26 @@ test('a desktop page gets its screen once, not on every navigation', async t => 
   await navigate(goto, page)
 
   t.deepEqual(overrides(connection, 'a'), ['1280x800 screen 1440x900'])
+})
+
+test('the window is fitted when the viewport changes, not on every navigation', async t => {
+  const goto = createGoto({ timeout: 10000 })
+  const connection = createConnection()
+  const page = createPage(connection, 'a')
+
+  await navigate(goto, page)
+  await navigate(goto, page)
+  await navigate(goto, page, { viewport: { width: 1920, height: 1080 } })
+  await navigate(goto, page, { device: 'iPhone 13' })
+
+  const fitted = connection.sent.filter(({ method }) => method === 'Browser.setWindowBounds')
+  t.deepEqual(
+    fitted.map(({ params }) => params),
+    [
+      { windowId: 7, bounds: { left: 0, top: 0, width: 1280, height: 887 } },
+      { windowId: 7, bounds: { left: 0, top: 0, width: 1920, height: 1080 } }
+    ]
+  )
 })
 
 test('every metrics override on a tracked session carries the screen', async t => {
@@ -288,4 +308,20 @@ test('desktop screen is the smallest common resolution that fits the viewport', 
 test('portrait desktop viewports get a portrait screen', t => {
   t.deepEqual(getScreen({ width: 800, height: 1200 }), { width: 900, height: 1440 })
   t.deepEqual(getScreen({ width: 768, height: 1024 }), { width: 768, height: 1366 })
+})
+
+test('the window holds the viewport and the browser bars, inside the screen', t => {
+  const sizeOf = viewport => {
+    const { width, height } = getWindow(viewport)
+    return [width, height]
+  }
+  t.deepEqual(sizeOf({ width: 1280, height: 800 }), [1280, 887])
+  t.deepEqual(sizeOf({ width: 1366, height: 768 }), [1366, 768])
+  t.deepEqual(sizeOf({ width: 800, height: 1200 }), [800, 1287])
+  t.deepEqual(sizeOf({ width: 3840, height: 2160 }), [3840, 2160])
+})
+
+test('a viewport larger than any screen gets no window', t => {
+  t.is(getWindow({ width: 3841, height: 2160 }), undefined)
+  t.is(getWindow({ width: 65500, height: 150 }), undefined)
 })

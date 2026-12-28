@@ -1079,12 +1079,10 @@ const overlappingAbortTypesKeepBlocking = test.macro(async (t, { afterFailedSetu
 
   const navigate = browserless.withPage((page, goto) => async () => {
     const abortImages = { adblock: false, abortTypes: ['image'], timeout: 5000 }
-    if (afterFailedSetup) {
-      const restoreInterceptionSetup = failInterceptionSetup(page)
-      await goto(page, { url: new URL('/failed', url).href, ...abortImages })
-      restoreInterceptionSetup()
-      imageRequests.length = 0
-    }
+    const restoreInterceptionSetup = afterFailedSetup ? failInterceptionSetup(page) : () => {}
+    await goto(page, { url: new URL('/earlier', url).href, ...abortImages })
+    restoreInterceptionSetup()
+    imageRequests.length = 0
     const first = goto(page, { url: new URL('/first', url).href, ...abortImages })
     const second = goto(page, { url: new URL('/second', url).href, ...abortImages })
     await first
@@ -1330,6 +1328,55 @@ test('non default desktop viewport renders inside a screen that fits it', async 
   t.is(state.innerWidth, 1920)
   t.true(state.screenWidth >= state.innerWidth)
   t.true(state.screenHeight >= state.innerHeight)
+})
+
+const readWindow = page =>
+  page.evaluate(() => ({
+    outer: [window.outerWidth, window.outerHeight],
+    inner: [window.innerWidth, window.innerHeight],
+    screen: [window.screen.width, window.screen.height]
+  }))
+
+const BROWSER_UI_HEIGHT = 87
+
+for (const [name, opts, outer] of [
+  ['the default viewport', {}, [1280, 800 + BROWSER_UI_HEIGHT]],
+  ['a custom viewport', { viewport: { width: 900, height: 600 } }, [900, 600 + BROWSER_UI_HEIGHT]],
+  ['a viewport as tall as its screen', { viewport: { width: 1920, height: 1080 } }, [1920, 1080]],
+  ['a mobile device, by its emulation', { device: 'iPhone 13' }, [390, 844]]
+]) {
+  test(`the window holds ${name}`, async t => {
+    const browserless = await getBrowserContext(t)
+    const url = await emulationServer(t)
+
+    const run = browserless.withPage((page, goto) => async () => {
+      await goto(page, { url, waitUntil: 'load', adblock: false, ...opts })
+      return readWindow(page)
+    })
+
+    t.deepEqual((await run()).outer, outer)
+  })
+}
+
+test('the window follows the viewport of a later navigation', async t => {
+  const browserless = await getBrowserContext(t)
+  const url = await emulationServer(t)
+
+  const run = browserless.withPage((page, goto) => async () => {
+    await goto(page, { url, waitUntil: 'load', adblock: false })
+    await goto(page, {
+      url,
+      viewport: { width: 1600, height: 900 },
+      waitUntil: 'load',
+      adblock: false
+    })
+    return readWindow(page)
+  })
+
+  const { inner, outer, screen } = await run()
+  t.deepEqual(inner, [1600, 900])
+  t.deepEqual(outer, [1600, 900 + BROWSER_UI_HEIGHT])
+  t.true(outer[1] <= screen[1])
 })
 
 test('screen stays fitted after puppeteer re-applies the same viewport', async t => {
