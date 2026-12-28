@@ -19,7 +19,14 @@ const overlay = require('./overlay')
 const addressBarText = require('./overlay/address-bar-text')
 const paintOffscreenFrames = require('./paint-offscreen-frames')
 const { fullPageScale, placeSnapshots } = paintOffscreenFrames
-const { assertSide, fitsSide, CAPTURE_LIMITS, SHARP_LIMITS } = require('./side-limit')
+const {
+  assertArea,
+  assertSide,
+  fitsSide,
+  CAPTURE_LIMITS,
+  PROBE_PIXELS,
+  SHARP_LIMITS
+} = require('./side-limit')
 const {
   intersectClip,
   readDocumentScrollSize,
@@ -189,12 +196,14 @@ const captureArea = async (page, { clip, captureBeyondViewport, fullPage }) => {
   return intersectClip(rounded, await evaluateIsolated(page, readVisualViewport))
 }
 
-const assertCaptureSide = async (page, screenshotOpts, limits) => {
+const assertCaptureSize = async (page, screenshotOpts, limits, pixels) => {
   const side = captureSideLimit(screenshotOpts, limits)
-  if (side === undefined) return
+  if (side === undefined && pixels === undefined) return
   const area = await captureArea(page, screenshotOpts)
   if (area === null) return
-  assertSide(side, imageDimensions(area, (area.scale ?? 1) * deviceScaleFactor(page)))
+  const size = imageDimensions(area, (area.scale ?? 1) * deviceScaleFactor(page))
+  assertSide(side, size)
+  if (pixels !== undefined) assertArea(pixels, size)
 }
 
 const captureScale = (page, captureOpts) =>
@@ -603,7 +612,7 @@ const baseCaptureResizesViewport = async (page, opts) => {
 
 const fullPageScreenshotOpts = async (page, screenshotOpts, limitsFor) => {
   if (!screenshotOpts.fullPage || screenshotOpts.clip) {
-    await assertCaptureSide(page, screenshotOpts, limitsFor(screenshotOpts))
+    await assertCaptureSize(page, screenshotOpts, limitsFor(screenshotOpts))
     return screenshotOpts
   }
   const size = await readDocumentSize(page)
@@ -783,7 +792,7 @@ const createPrepare = goto => {
       screenshot = await captureWithNavigationRetry(
         async () => {
           const decodableOpts = decodableProbe(page, probeOpts)
-          await assertCaptureSide(page, decodableOpts, PROBE_LIMITS)
+          await assertCaptureSize(page, decodableOpts, PROBE_LIMITS, PROBE_PIXELS)
           screenshotScale = captureScale(page, decodableOpts)
           screenshotUrl = page.url()
           return takeScreenshot(page, decodableOpts)

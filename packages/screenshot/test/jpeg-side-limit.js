@@ -324,3 +324,21 @@ test('a scaled jpeg is repainted, so sharp limits it even when the viewport may 
   })
   t.is(error.message, sharpLimitMessage(471, 84853))
 })
+
+const OVER_PIXEL_LIMIT = { deviceScaleFactor: 1, height: 16400, width: 16400 }
+
+test('the blank page check fails with EIMAGESIZE past its pixel limit', async t => {
+  const error = await t.throwsAsync(
+    shoot(t, page({}), { type: 'png', viewport: OVER_PIXEL_LIMIT, waitUntil: 'auto' }),
+    { code: 'EIMAGESIZE' }
+  )
+  t.is(
+    error.message,
+    'EIMAGESIZE, Screenshot is 16400x16400 pixels, over the 268402689 pixel limit of the blank page check'
+  )
+})
+
+test('a capture past the pixel limit of the blank page check is returned without it', async t => {
+  const image = await shoot(t, page({}), { type: 'png', viewport: OVER_PIXEL_LIMIT })
+  t.deepEqual(pngSize(image), { width: 16400, height: 16400 })
+})

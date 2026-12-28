@@ -41,7 +41,7 @@ The `@browserless/errors` package allows you to:
 | `evaluationFailed` | `EINVALEVAL` | Page evaluation/script execution failed |
 | `contextDisconnected` | `EBRWSRCONTEXTCONNRESET` | Browser context connection was reset |
 | `pageRange` | `EPAGERANGE` | `printToPDF` was given a page range starting past the end of the document |
-| `imageSize` | `EIMAGESIZE` | A screenshot would be wider or taller than its image type can encode (WebP: 16383 pixels, JPEG: 65535, or 65500 when the capture is decoded again), or too large for an overlay to draw (32767 pixels a side, 268402689 pixels in total) |
+| `imageSize` | `EIMAGESIZE` | A screenshot would be wider or taller than its image type can encode (WebP: 16383 pixels, JPEG: 65535, or 65500 when the capture is decoded again), or too large to draw as an overlay (32767 pixels a side, 268402689 pixels in total) or to read in the blank page check (268402689 pixels) |
 
 Codes carry retryability: the core retries `EPROTOCOL` and `EBRWSRCONTEXTCONNRESET`, and nothing else. `EPAGERANGE` and `EIMAGESIZE` exist because an unsatisfiable page range and an image too large to encode are deterministic failures: retrying them burns the caller's budget and surfaces a timeout instead of the real reason.
 

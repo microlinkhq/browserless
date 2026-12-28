@@ -300,7 +300,7 @@ const shadow = (width, height) => {
   return { defs: defs.join(''), body: body.join('') }
 }
 
-const frameBarHeight = (theme, scale = 1) =>
+const frameBarHeight = (theme, scale) =>
   THEMES[theme] ? Math.max(Math.round(BAR_HEIGHT * scale), 1) : 0
 
 const browserFrame = async (theme, { width, height, scale, url }) => {

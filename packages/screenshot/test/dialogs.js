@@ -7,10 +7,12 @@ const { createGoto, createPage } = require('@browserless/test/fake')
 
 test('a dialog that opens while the overlay is composed is dismissed', async t => {
   let dismissed = 0
+  let opened = false
   const dialog = { dismiss: async () => dismissed++ }
   const page = createPage({
     viewport: () => {
-      page.listeners.get('dialog')?.(dialog)
+      if (!opened) page.listeners.get('dialog')?.(dialog)
+      opened = true
       return { width: 64, height: 64 }
     }
   })
