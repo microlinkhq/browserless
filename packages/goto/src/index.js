@@ -20,6 +20,7 @@ const dismiss = require('./dismiss')
 const clickSelector = require('./click')
 const permissions = require('./permissions')
 const { getScreen, getWindow } = require('./screen')
+const trackParsedDocument = require('./parsed-document')
 
 const debug = require('debug-logfmt')('browserless:goto')
 debug.continue = require('debug-logfmt')('browserless:goto:continue')
@@ -246,6 +247,8 @@ const stopLoadingOnTimeout = (page, timeout) => {
   }
 }
 
+const noParsedDocument = () => undefined
+
 const parseCookies = (url, str) => {
   let parsedURL
 
@@ -440,6 +443,7 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
       headers: rawHeaders = {},
       html,
       javascript = true,
+      keepLateResponse = false,
       mediaType,
       modules,
       notifications = false,
@@ -673,6 +677,8 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
       await Promise.all(prePromises)
 
       let clearStopLoadingTimer = () => {}
+      const stopTrackingParsedDocument =
+        keepLateResponse && !html ? trackParsedDocument(page) : noParsedDocument
       const navigationPromise = html
         ? page.setContent(html, { waitUntil, ...args })
         : (() => {
@@ -687,6 +693,13 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
         debug: { fn: html ? 'html' : 'url', waitUntil }
       })
       clearStopLoadingTimer()
+
+      const parsedResponse = stopTrackingParsedDocument()
+      const lateResponse = response ? undefined : parsedResponse
+      if (lateResponse) {
+        response = lateResponse
+        debug('lateResponse', { url: truncate(response.url()), status: response.status() })
+      }
 
       if (withAdblock) {
         await Promise.all([
@@ -755,7 +768,9 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
         })
       }
 
-      if (isWaitUntilAuto) {
+      const isNetworkIdleSkipped = lateResponse && waitUntilAuto === waitUntilNetworkIdle
+
+      if (isWaitUntilAuto && !isNetworkIdleSkipped) {
         await waitUntilAuto(page, { response, timeout: gotoTimeout })
       }
 

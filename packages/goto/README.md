@@ -69,6 +69,7 @@ const { response, device, error } = await goto(page, {
 | `device` | `string` | `'Macbook Pro 13'` | Device to emulate; a desktop device supplies the viewport, while the platform token inside the user agent follows the host OS |
 | `headers` | `object` | `{}` | Extra HTTP headers. The ones that can hold a secret go only to the origin of `url`, see [Credentials](#credentials) |
 | `javascript` | `boolean` | `true` | Enable/disable JavaScript |
+| `keepLateResponse` | `boolean` | `false` | Return the main document's response when the navigation doesn't finish in time. See [Late load](#late-load) |
 | `notifications` | `boolean` | `false` | Allow the notifications permission prompt |
 | `animations` | `boolean` | `false` | Enable CSS animations |
 | `colorScheme` | `string` | — | `'light'` or `'dark'` preference |
@@ -105,6 +106,29 @@ await goto(page, { url: 'https://example.com', waitUntil: ['load', 'domcontentlo
 Auto mode waits for `load`, then for the network to settle the way Puppeteer's `networkidle2` does: at most 2 requests in flight for 500 ms. The part of that window the page was already quiet for before the wait started is credited, so a page that settled early does not pay the full window.
 
 Pass `waitUntilAuto` to replace that last step. `goto` calls it as `waitUntilAuto(page, { response, timeout })`, where `response` is the navigation response and `timeout` is the navigation timeout `page.goto` got, a fixed budget rather than the time left. It returns a promise settled with `p-reflect`'s shape, `{ isFulfilled, isRejected, ... }`, as the default does. The default, exposed as `goto.waitUntilAuto`, also takes `credit: false` to ask for the full window with no credit.
+
+### Late load
+
+The navigation waits for `load` for 7/8 of two thirds of `timeout`. A page whose `load` never comes in time, such as one with a subresource that never finishes, gets `response: undefined`, although its document arrived.
+
+Pass `keepLateResponse: true` to get that document's response instead:
+
+```js
+const { response } = await goto(page, { url, timeout: 9500, keepLateResponse: true })
+```
+
+The response is the one of the last main frame document that reached `DOMContentLoaded` before the timeout, so the page holds the whole parsed document. It's returned for any navigation that doesn't finish in time, including a `waitUntil: 'networkidle0'` that never settles:
+
+- After a redirect, it is the final response, with the redirect in `response.request().redirectChain()`.
+- When the page navigates again by itself, it is the response of the document the page ended on.
+- When the page committed a document that is still being parsed, there is no response, because the page holds only part of that document.
+- When the page ends on a document the navigation did not load from the network, such as one restored from the back/forward cache or activated from a prerender, there is no response.
+
+`error` can still hold the navigation timeout next to a late response, so check `response` first.
+
+A late response skips the network idle wait of `waitUntil: 'auto'`. The navigation already spent its share of `timeout`, and a page whose `load` never came seldom goes idle, so that wait would take the time left to read the page. A `waitUntilAuto` of your own still runs, with the late response. Passing `goto.waitUntilAuto` is the same as passing none, so it's skipped too.
+
+`keepLateResponse` doesn't apply to `html`, which has no main document response.
 
 ### Built-in Ad Blocker
 
@@ -242,7 +266,7 @@ The `goto` function returns:
 ```js
 const { response, device, error } = await goto(page, { url })
 
-// response: Puppeteer Response object (or undefined if navigation failed)
+// response: Puppeteer Response object (or undefined if navigation failed or timed out, see keepLateResponse)
 // device: { userAgent, viewport } used for the request
 // error: Error object if navigation failed
 ```
