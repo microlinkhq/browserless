@@ -490,8 +490,9 @@ const extract = async (
       const swap = onceSwapped(page)
       cleanups.push(swap.stop)
       let loaderId
+      let result
       try {
-        const result = await Promise.race([
+        result = await Promise.race([
           run(
             {
               page,
@@ -508,14 +509,15 @@ const extract = async (
           ),
           swap.promise
         ])
-        onDocument(loaderId)
-        return result
       } catch (error) {
         if (error.code !== CONTEXT_LOST) throw error
         await finishWithin(teardown())
         while (isSwapping()) await delay(SWAP_POLL_MS)
         if (abandoned || isDetached(page)) throw error
+        continue
       }
+      onDocument(loaderId)
+      return result
     }
   }
   const running = Promise.race([readNewestDocument(), crash.promise])

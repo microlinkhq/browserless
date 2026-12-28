@@ -2739,6 +2739,21 @@ test('onDocument is not called by an extraction that fails, even when its read r
   t.deepEqual(reported, [])
 })
 
+test('onDocument that throws fails the extraction and is not called again, even with the error of a lost page', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  let calls = 0
+  const extraction = createBrand.extract(page, {
+    timeout: 3000,
+    onDocument: () => {
+      calls++
+      throw Object.assign(new Error('callback'), { code: 'EBRWSRCONTEXTCONNRESET' })
+    }
+  })
+  await t.throwsAsync(extraction, { message: 'callback' })
+  t.is(calls, 1)
+})
+
 const openPrerendering = async (t, page) => {
   let onPrerendered
   const prerendered = new Promise(resolve => {
