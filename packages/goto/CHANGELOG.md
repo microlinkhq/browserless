@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [17.8.0](https://github.com/microlinkhq/browserless/compare/v17.7.0...v17.8.0) (2026-12-28)
+
+### Features
+
+* **goto:** keep the response of a parsed document whose load is late ([#1202](https://github.com/microlinkhq/browserless/issues/1202)) ([22917d5](https://github.com/microlinkhq/browserless/commit/22917d59484fd0bfc7b829f56790ae3a5db7b80f))
+
 ## [17.7.0](https://github.com/microlinkhq/browserless/compare/v17.6.10...v17.7.0) (2026-12-28)
 
 ### Features
