@@ -965,7 +965,7 @@ test('every page opens through the newPage of its context', async t => {
   t.is(opened[1], evaluated)
 })
 
-test('pages of a context open one after another, and a failed one does not stop the next', async t => {
+test('a context with no page opens them one at a time until one holds', async t => {
   const events = []
   let calls = 0
   const { browser } = createFakeBrowser(t, {
@@ -980,10 +980,22 @@ test('pages of a context open one after another, and a failed one does not stop 
   })
   const browserless = await browser.createContext()
 
-  const [first, second] = await Promise.allSettled([browserless.page(), browserless.page()])
+  const results = await Promise.allSettled([1, 2, 3, 4].map(() => browserless.page()))
 
-  t.deepEqual(events, ['opening 1', 'settled 1', 'opening 2', 'settled 2'])
-  t.deepEqual([first.status, second.status], ['rejected', 'fulfilled'])
+  t.deepEqual(events, [
+    'opening 1',
+    'settled 1',
+    'opening 2',
+    'settled 2',
+    'opening 3',
+    'opening 4',
+    'settled 3',
+    'settled 4'
+  ])
+  t.deepEqual(
+    results.map(({ status }) => status),
+    ['rejected', 'fulfilled', 'fulfilled', 'fulfilled']
+  )
 })
 
 test('pages of a context that has one open at once', async t => {

@@ -45,10 +45,14 @@ const windowTurns = new WeakMap()
 const openWindow = browserContext => {
   const open = () => browserContext.newPage({ type: 'window' })
   if (browserContext.targets().length > 0) return open()
-  const turn = Promise.resolve(windowTurns.get(browserContext))
-  const opening = turn.then(open)
-  const nextTurn = turn.then(() => pReflect(withTimeout(opening, WINDOW_TURN_TIMEOUT)))
-  windowTurns.set(browserContext, nextTurn)
+  const turn = windowTurns.get(browserContext)
+  if (turn) return turn.then(() => openWindow(browserContext))
+  const opening = open()
+  const settled = pReflect(withTimeout(opening, WINDOW_TURN_TIMEOUT))
+  windowTurns.set(
+    browserContext,
+    settled.then(() => windowTurns.delete(browserContext))
+  )
   return opening
 }
 
