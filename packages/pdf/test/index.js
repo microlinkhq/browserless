@@ -203,6 +203,15 @@ test('pdf readiness is budgeted by the load timeout goto hands to waitUntilAuto'
   t.is(screenshot.calls(), 6)
 })
 
+test('a spent load timeout still settles the pdf for the step budget', async t => {
+  const page = createPage({ settles: false })
+  const goto = createGoto({ action: 300, loadTimeout: 1 })
+
+  await createPdf({ goto })(page)('https://example.com', { timeout: 300 })
+
+  t.true(page.evaluated.filter(name => name === 'readViewport').length > 1)
+})
+
 test('an on-screen image that never decodes holds a pdf for the step budget, not the load budget', async t => {
   const page = createPage({
     pageFunctions: {

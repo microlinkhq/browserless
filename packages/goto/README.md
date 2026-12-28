@@ -118,7 +118,7 @@ Pass `idleWaitInBudget: true` to end that wait with the navigation budget:
 const { response } = await goto(page, { url, timeout: 9500, idleWaitInBudget: true })
 ```
 
-The wait gets the time left of the budget, counted from the start of the navigation, so the time spent in between, such as in `waitForSelector` or `waitForTimeout`, counts too. It never gets more than it gets without the option, and with nothing left it gets 1 ms. A `waitUntilAuto` of your own receives the same value as `timeout`.
+The wait gets the time left of the budget, counted from the start of the navigation, so the time spent in between, such as in `waitForSelector` or `waitForTimeout`, counts too. It never gets more than it gets without the option, and with nothing left it gets 1 ms. A `waitUntilAuto` of your own receives the same value as `timeout`. `@browserless/pdf` passes one and sizes its viewport settle from that value, never below the action timeout, so a PDF of a slow page settles for less with the option on. `@browserless/screenshot` passes one too, but its screenshots settle for the action timeout whatever the value.
 
 ### Late load
 

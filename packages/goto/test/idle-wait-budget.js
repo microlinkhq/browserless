@@ -70,6 +70,12 @@ test('the network idle wait gets the navigation timeout again by default', async
   t.true(elapsed >= LOAD_HOLD + GOTO_TIMEOUT, `${elapsed}`)
 })
 
+test('`waitUntilAuto` gets the navigation timeout by default, however long `load` took', async t => {
+  const { idleTimeout } = await idleTimeoutOf(t, { loadHold: LOAD_HOLD })
+
+  t.is(idleTimeout, GOTO_TIMEOUT)
+})
+
 test('`idleWaitInBudget` ends the network idle wait with the navigation budget', async t => {
   const { status, elapsed } = await navigate(t, { loadHold: LOAD_HOLD, idleWaitInBudget: true })
 
@@ -80,6 +86,7 @@ test('`idleWaitInBudget` ends the network idle wait with the navigation budget',
 test('`idleWaitInBudget` gives `waitUntilAuto` the time left', async t => {
   const { idleTimeout } = await idleTimeoutOf(t, { loadHold: LOAD_HOLD, idleWaitInBudget: true })
 
+  t.true(Number.isInteger(idleTimeout), `${idleTimeout}`)
   t.true(idleTimeout > 0 && idleTimeout <= BUDGET - LOAD_HOLD + TIMER_GRANULARITY, `${idleTimeout}`)
 })
 
@@ -96,6 +103,16 @@ test('`idleWaitInBudget` never waits longer than without it', async t => {
 test('`idleWaitInBudget` counts the steps between the navigation and the wait', async t => {
   const { idleTimeout } = await idleTimeoutOf(t, {
     loadHold: 0,
+    idleWaitInBudget: true,
+    waitForTimeout: BUDGET
+  })
+
+  t.is(idleTimeout, 1)
+})
+
+test('`idleWaitInBudget` applies to an `html` navigation too', async t => {
+  const { idleTimeout } = await idleTimeoutOf(t, {
+    html: '<h1>inline</h1>',
     idleWaitInBudget: true,
     waitForTimeout: BUDGET
   })
