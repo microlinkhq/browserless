@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [17.6.8](https://github.com/microlinkhq/browserless/compare/v17.6.7...v17.6.8) (2026-12-28)
+
+### Bug Fixes
+
+* **function:** keep the platform of the user agent in a function ([#1198](https://github.com/microlinkhq/browserless/issues/1198)) ([5b74782](https://github.com/microlinkhq/browserless/commit/5b74782768db02cc826d1cf2fd750441ef7e70f9))
+
 ## [17.6.7](https://github.com/microlinkhq/browserless/compare/v17.6.6...v17.6.7) (2026-12-28)
 
 ### Bug Fixes
