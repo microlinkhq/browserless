@@ -38,6 +38,15 @@ const installFakeDriver = (t, { createBrowserContext, newPage, spawnDelay = () =
   }
   const factories = []
 
+  const targets = new Set()
+
+  const createTarget = async browser => {
+    const page = await (newPage ? newPage(browser, state) : fakePage(browser))
+    const target = { _targetId: `target-${targets.size}`, page: async () => page }
+    targets.add(target)
+    return { targetId: target._targetId }
+  }
+
   const newContext = browser => {
     state.contextsOpened += 1
     return {
@@ -45,7 +54,8 @@ const installFakeDriver = (t, { createBrowserContext, newPage, spawnDelay = () =
       close: async () => {
         state.contextsClosed += 1
       },
-      newPage: async () => (newPage ? newPage(browser, state) : fakePage(browser))
+      browser: () => browser,
+      waitForTarget: async isOpened => [...targets].find(isOpened)
     }
   }
 
@@ -59,6 +69,7 @@ const installFakeDriver = (t, { createBrowserContext, newPage, spawnDelay = () =
         return state.connected
       },
       once: () => {},
+      _connection: { send: () => createTarget(browser) },
       version: async () => 'fake',
       createBrowserContext: () =>
         createBrowserContext

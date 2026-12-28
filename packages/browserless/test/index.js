@@ -909,6 +909,43 @@ test('a page() that fails to open does not keep its context', async t => {
   t.is(state.contextsClosed, 1)
 })
 
+test('pages loading at once each get a window of their own size', async t => {
+  const browserless = await getBrowserContext(t)
+  const url = await runServer(t, ({ res }) => {
+    res.setHeader('content-type', 'text/html')
+    res.end('<h1>ok</h1>')
+  })
+  const viewports = [
+    { width: 800, height: 600 },
+    { width: 1280, height: 800 },
+    { width: 1600, height: 900 }
+  ]
+  const allLoaded = Promise.withResolvers()
+  let loaded = 0
+
+  const readWindow = browserless.withPage((page, goto) => async viewport => {
+    await goto(page, { url, viewport, waitUntil: 'load', adblock: false })
+    if (++loaded === viewports.length) allLoaded.resolve()
+    await allLoaded.promise
+    await page.waitForFunction(
+      width => window.outerWidth === width,
+      { timeout: 5000 },
+      viewport.width
+    )
+    return page.evaluate(() => ({
+      visibility: document.visibilityState,
+      width: window.outerWidth,
+      holdsThePage: window.outerHeight >= window.innerHeight
+    }))
+  })
+
+  const windows = await Promise.all(viewports.map(viewport => readWindow(viewport)))
+  t.deepEqual(
+    windows,
+    viewports.map(({ width }) => ({ visibility: 'visible', width, holdsThePage: true }))
+  )
+})
+
 test('page() rejects once the context is destroyed', async t => {
   const { browser, state } = createFakeBrowser(t)
   const browserless = await browser.createContext()

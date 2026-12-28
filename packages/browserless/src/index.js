@@ -38,6 +38,16 @@ const isUnresponsiveBrowser = error =>
     error.message.includes('timed out') &&
     error.message.includes('protocolTimeout'))
 
+const openWindow = async browserContext => {
+  const { targetId } = await browserContext.browser()._connection.send('Target.createTarget', {
+    url: 'about:blank',
+    browserContextId: browserContext.id,
+    newWindow: true
+  })
+  const target = await browserContext.waitForTarget(({ _targetId }) => _targetId === targetId)
+  return target.page()
+}
+
 module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
   const lock = withLock()
   const goto = createGoto({ timeout: globalTimeout, ...launchOpts })
@@ -206,7 +216,7 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
     const createPage = async (name, browserContextPromise) => {
       const duration = debug.duration('createPage')
       const browserContext = await browserContextPromise
-      const page = await browserContext.newPage()
+      const page = await openWindow(browserContext)
       const metadata = {
         id: page._client().id(),
         contextId: browserContext.id,
