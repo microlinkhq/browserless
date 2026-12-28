@@ -232,7 +232,7 @@ test('an agent without a platform of its own drops the previous one', async t =>
 
 test('an agent set on a page with no device agent wins', async t => {
   const { origin } = await runRecorder(t)
-  const { page } = await visit(t, { url: `${origin}/page`, device: 'none', headers: SECRETS })
+  const { page } = await visit(t, { url: `${origin}/page`, device: '', headers: SECRETS })
 
   await page.setUserAgent({ userAgent: 'custom', platform: 'Custom' })
   await page.goto(`${origin}/next`)
