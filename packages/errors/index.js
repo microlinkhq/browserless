@@ -52,8 +52,8 @@ browserlessError.pageRange = createBrowserlessError({
 
 browserlessError.imageSize = createBrowserlessError({
   code: 'EIMAGESIZE',
-  message: ({ width, height, limit, type }) =>
-    `Screenshot is ${width}x${height} pixels, over the ${limit} pixel side limit of ${type}`
+  message: ({ width, height, limit, type, measure = 'side limit' }) =>
+    `Screenshot is ${width}x${height} pixels, over the ${limit} pixel ${measure} of ${type}`
 })
 
 const getErrorMessage = rawError => {

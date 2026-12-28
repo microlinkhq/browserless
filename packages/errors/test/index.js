@@ -287,6 +287,21 @@ test('imageSize', t => {
   t.is(errors.ensureError(error), error)
 })
 
+test('imageSize names a limit that is not per side', t => {
+  const error = errors.imageSize({
+    width: 17600,
+    height: 17600,
+    limit: 268402689,
+    type: 'the overlay',
+    measure: 'limit'
+  })
+
+  t.is(
+    error.message,
+    'EIMAGESIZE, Screenshot is 17600x17600 pixels, over the 268402689 pixel limit of the overlay'
+  )
+})
+
 test('isPageRangeOvershoot', t => {
   t.true(
     errors.isPageRangeOvershoot({
