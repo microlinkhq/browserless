@@ -32,7 +32,9 @@ const installFakeDriver = (
     createBrowserContext,
     newPage,
     spawnDelay = () => 0,
-    waitForScreenshotOperations = async () => {}
+    waitForScreenshotOperations = async () => {},
+    waitForTarget,
+    closeTarget = async () => {}
   } = {}
 ) => {
   const originalSpawn = driver.spawn
@@ -42,6 +44,7 @@ const installFakeDriver = (
     closeCalls: [],
     contextsOpened: 0,
     contextsClosed: 0,
+    closedTargets: [],
     connected: true
   }
   const factories = []
@@ -65,6 +68,7 @@ const installFakeDriver = (
       browser: () => browser,
       waitForScreenshotOperations,
       waitForTarget: async isOpened => {
+        if (waitForTarget) return waitForTarget(isOpened)
         const target = targets.find(isOpened)
         if (!target) {
           const message = 'Timed out after waiting 30000ms'
@@ -86,7 +90,11 @@ const installFakeDriver = (
       },
       once: () => {},
       _connection: {
-        send: async (method, { url } = {}) => {
+        send: async (method, { url, targetId } = {}) => {
+          if (method === 'Target.closeTarget') {
+            state.closedTargets.push(targetId)
+            return closeTarget()
+          }
           if (method !== 'Target.createTarget' || !url) {
             throw new Error(`Protocol error (${method}): Invalid parameters`)
           }

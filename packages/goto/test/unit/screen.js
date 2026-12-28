@@ -151,31 +151,33 @@ test('the window is fitted on every desktop navigation', async t => {
   )
 })
 
-test('a refused window command keeps the viewport and loads the page', async t => {
-  const goto = createGoto({ timeout: 10000 })
-  const connection = createConnection()
-  const rawSend = connection._rawSend
-  connection._rawSend = (callbacks, method, ...args) =>
-    method.startsWith('Browser.')
-      ? Promise.reject(new Error(`'${method}' wasn't found`))
-      : rawSend(callbacks, method, ...args)
-  const page = createPage(connection, 'a')
-  let loads = 0
-  page.goto = async () => {
-    loads++
-    return null
-  }
+for (const refused of ['Browser.', 'Browser.setWindowBounds']) {
+  test(`a refused ${refused} keeps the viewport and loads the page`, async t => {
+    const goto = createGoto({ timeout: 10000 })
+    const connection = createConnection()
+    const rawSend = connection._rawSend
+    connection._rawSend = (callbacks, method, ...args) =>
+      method.startsWith(refused)
+        ? Promise.reject(new Error(`'${method}' wasn't found`))
+        : rawSend(callbacks, method, ...args)
+    const page = createPage(connection, 'a')
+    let loads = 0
+    page.goto = async () => {
+      loads++
+      return null
+    }
 
-  await t.notThrowsAsync(navigate(goto, page))
-  await t.notThrowsAsync(navigate(goto, page, { viewport: { width: 1920, height: 1080 } }))
+    await t.notThrowsAsync(navigate(goto, page))
+    await t.notThrowsAsync(navigate(goto, page, { viewport: { width: 1920, height: 1080 } }))
 
-  t.is(loads, 2)
+    t.is(loads, 2)
 
-  t.deepEqual(overrides(connection, 'a'), [
-    '1280x800 screen 1440x900',
-    '1920x1080 screen 1920x1080'
-  ])
-})
+    t.deepEqual(overrides(connection, 'a'), [
+      '1280x800 screen 1440x900',
+      '1920x1080 screen 1920x1080'
+    ])
+  })
+}
 
 test('a fit sends the viewport the page has when the window id arrives', async t => {
   const goto = createGoto({ timeout: 10000 })
@@ -236,6 +238,12 @@ test('a viewport that outgrew its screen gets one that holds it, then its window
     '1280x1000 screen 1440x900',
     '1280x1000 screen 1920x1080'
   ])
+  t.deepEqual(
+    connection.sent
+      .filter(({ method }) => method === 'Browser.setWindowBounds')
+      .map(({ params }) => params.bounds.height),
+    [887, 1080, 1080]
+  )
 })
 
 test('the window stays inside a kept screen shorter than a fresh one', async t => {

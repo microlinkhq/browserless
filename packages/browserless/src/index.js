@@ -41,13 +41,19 @@ const isUnresponsiveBrowser = error =>
 const openWindow = async browserContext => {
   const screenshotLock = await browserContext.waitForScreenshotOperations()
   try {
-    const { targetId } = await browserContext.browser()._connection.send('Target.createTarget', {
+    const connection = browserContext.browser()._connection
+    const { targetId } = await connection.send('Target.createTarget', {
       url: 'about:blank',
       browserContextId: browserContext.id,
       newWindow: true
     })
-    const target = await browserContext.waitForTarget(({ _targetId }) => _targetId === targetId)
-    return await target.page()
+    try {
+      const target = await browserContext.waitForTarget(({ _targetId }) => _targetId === targetId)
+      return await target.page()
+    } catch (error) {
+      pReflect(connection.send('Target.closeTarget', { targetId }))
+      throw error
+    }
   } finally {
     screenshotLock?.[Symbol.dispose]()
   }
