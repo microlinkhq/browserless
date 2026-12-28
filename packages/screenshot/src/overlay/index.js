@@ -6,7 +6,13 @@ const sharp = require('sharp')
 const { extname } = require('path')
 const got = require('got').default
 
-const { assertSide, SHARP_LIMITS, SVG_CANVAS } = require('../side-limit')
+const {
+  assertArea,
+  assertSide,
+  OVERLAY_PIXELS,
+  SHARP_LIMITS,
+  SVG_CANVAS
+} = require('../side-limit')
 const browserFrame = require('./browser-frame')
 
 const DEFAULT_MARGIN = 0.2
@@ -116,9 +122,8 @@ module.exports = async (
     resolveWithObject = false
   }
 ) => {
-  const { width, height } = await sharp(screenshot).metadata()
-  const frame = await browserFrame(theme, { width, height, scale, url })
-  const barHeight = frame ? frame.barHeight : 0
+  const { width, height } = await sharp(screenshot, { limitInputPixels: false }).metadata()
+  const barHeight = browserFrame.barHeight(theme, scale)
   const { left, top, canvas } = layout({
     width,
     height: height + barHeight,
@@ -127,7 +132,11 @@ module.exports = async (
 
   const format = outputFormat({ type, path })
   assertSide(SHARP_LIMITS[format], canvas)
-  if (frame || !isHttpUrl(background)) assertSide(SVG_CANVAS, canvas)
+  const drawsSvg = barHeight > 0 || !isHttpUrl(background)
+  if (drawsSvg) assertSide(SVG_CANVAS, canvas)
+  assertArea(OVERLAY_PIXELS, drawsSvg ? canvas : { width, height })
+
+  const frame = await browserFrame(theme, { width, height, scale, url })
 
   const image = await compose({
     background,
