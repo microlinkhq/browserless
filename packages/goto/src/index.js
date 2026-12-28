@@ -157,15 +157,16 @@ const trackScreen = page => {
   }
   return {
     resetScreen: () => screens.set(tab.id(), undefined),
-    holds: ({ height }) => screens.get(tab.id())?.height >= height
+    holds: ({ height }) => screens.get(tab.id())?.height >= height,
+    tracked: () => screens.get(tab.id())
   }
 }
 
-const fitWindow = async page => {
+const fitWindow = async (page, screen) => {
   if (!getWindow(page.viewport())) return
   const client = page._client()
   const { windowId } = await client.send('Browser.getWindowForTarget')
-  const bounds = getWindow(page.viewport())
+  const bounds = getWindow(page.viewport(), screen.tracked())
   if (bounds) await client.send('Browser.setWindowBounds', { windowId, bounds })
 }
 
@@ -406,7 +407,7 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
     if (needsViewport(current, viewport)) {
       screen?.resetScreen()
       await page.setViewport(viewport)
-      if (screen) await fitWindow(page)
+      if (screen) await fitWindow(page, screen)
       return
     }
     let emulated
@@ -414,7 +415,7 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
       screen.resetScreen()
       emulated = page._client().send(METRICS_OVERRIDE, toMetricsOverride(current))
     }
-    await Promise.all([emulated, screen && fitWindow(page)])
+    await Promise.all([emulated, screen && fitWindow(page, screen)])
   }
 
   const timeouts = {

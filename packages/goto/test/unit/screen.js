@@ -202,6 +202,19 @@ test('a viewport that outgrew its screen gets one that holds it, then its window
   ])
 })
 
+test('the window stays inside a kept screen shorter than a fresh one', async t => {
+  const goto = createGoto({ timeout: 10000 })
+  const connection = createConnection()
+  const page = createPage(connection, 'a')
+
+  await navigate(goto, page, { viewport: { width: 1536, height: 864 } })
+  await page.setViewport({ ...DEFAULT_VIEWPORT, height: 850 })
+  await navigate(goto, page)
+
+  const fitted = connection.sent.filter(({ method }) => method === 'Browser.setWindowBounds')
+  t.deepEqual(fitted.at(-1).params.bounds, { left: 0, top: 0, width: 1280, height: 864 })
+})
+
 test('a mobile page is left as it is on its first navigation', async t => {
   const goto = createGoto({ timeout: 10000, defaultDevice: 'iPhone 13' })
   const connection = createConnection()
