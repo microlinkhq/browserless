@@ -38,11 +38,16 @@ const isUnresponsiveBrowser = error =>
     error.message.includes('timed out') &&
     error.message.includes('protocolTimeout'))
 
-const windowLocks = new WeakMap()
+const WINDOW_TURN_TIMEOUT = 1000
+
+const windowTurns = new WeakMap()
 
 const openWindow = browserContext => {
-  if (!windowLocks.has(browserContext)) windowLocks.set(browserContext, withLock())
-  return windowLocks.get(browserContext)(() => browserContext.newPage({ type: 'window' }))
+  const turn = Promise.resolve(windowTurns.get(browserContext))
+  const opening = turn.then(() => browserContext.newPage({ type: 'window' }))
+  const nextTurn = turn.then(() => pReflect(withTimeout(opening, WINDOW_TURN_TIMEOUT)))
+  windowTurns.set(browserContext, nextTurn)
+  return opening
 }
 
 module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {

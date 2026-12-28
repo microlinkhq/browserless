@@ -965,6 +965,27 @@ test('every page opens through the newPage of its context', async t => {
   t.is(opened[1], evaluated)
 })
 
+test('pages of a context open one after another, and a failed one does not stop the next', async t => {
+  const events = []
+  let calls = 0
+  const { browser } = createFakeBrowser(t, {
+    newPage: async browser => {
+      const call = ++calls
+      events.push(`opening ${call}`)
+      await setImmediate()
+      events.push(`settled ${call}`)
+      if (call === 1) throw new Error('no page')
+      return fakePage(browser)
+    }
+  })
+  const browserless = await browser.createContext()
+
+  const [first, second] = await Promise.allSettled([browserless.page(), browserless.page()])
+
+  t.deepEqual(events, ['opening 1', 'settled 1', 'opening 2', 'settled 2'])
+  t.deepEqual([first.status, second.status], ['rejected', 'fulfilled'])
+})
+
 test('a page still opening in one context does not hold back another', async t => {
   const stuck = Promise.withResolvers()
   let calls = 0
@@ -976,11 +997,14 @@ test('a page still opening in one context does not hold back another', async t =
     }
   })
   const [first, second] = [await browser.createContext(), await browser.createContext()]
+  await Promise.all([first.context(), second.context()])
 
   first.page().catch(() => {})
   await stuck.promise
+  second.page().catch(() => {})
+  await setImmediate()
 
-  await t.notThrowsAsync(second.page())
+  t.is(calls, 2)
 })
 
 test('page() rejects once the context is destroyed', async t => {
