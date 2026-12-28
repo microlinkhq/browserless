@@ -133,6 +133,30 @@ test('a refused window command keeps the viewport and loads the page', async t =
   ])
 })
 
+test('a fit that outlives its viewport sends no bounds', async t => {
+  const goto = createGoto({ timeout: 10000 })
+  const connection = createConnection()
+  const rawSend = connection._rawSend
+  let answer
+  const asked = new Promise(resolve => {
+    connection._rawSend = (callbacks, method, ...args) => {
+      const sent = rawSend(callbacks, method, ...args)
+      if (method !== 'Browser.getWindowForTarget') return sent
+      resolve()
+      return new Promise(resolve => (answer = () => resolve({ windowId: 7 })))
+    }
+  })
+  const page = createPage(connection, 'a')
+
+  const navigation = navigate(goto, page)
+  await asked
+  await page.setViewport({ width: 1600, height: 900 })
+  answer()
+  await navigation
+
+  t.false(connection.sent.some(({ method }) => method === 'Browser.setWindowBounds'))
+})
+
 test('a mobile page is left as it is on its first navigation', async t => {
   const goto = createGoto({ timeout: 10000, defaultDevice: 'iPhone 13' })
   const connection = createConnection()

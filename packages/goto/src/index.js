@@ -164,6 +164,7 @@ const fitWindow = async (page, viewport) => {
   if (!bounds) return
   const client = page._client()
   const { windowId } = await client.send('Browser.getWindowForTarget')
+  if (!shallowEqualObjects(page.viewport(), viewport)) return
   await client.send('Browser.setWindowBounds', { windowId, bounds })
 }
 
