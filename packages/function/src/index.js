@@ -42,16 +42,16 @@ const DEFAULT_TIMEOUT = 30000
 
 const stringify = fn => fn.toString().trim().replace(/;$/, '')
 
+/**
+ * Asked over the page's own session: detaching any other session of the page
+ * makes Chromium drop the `navigator.platform` set with its user agent.
+ */
 const getTargetId = async page => {
-  let session
   try {
-    session = await page.createCDPSession()
-    const { targetInfo } = await session.send('Target.getTargetInfo')
+    const { targetInfo } = await page._client().send('Target.getTargetInfo')
     return targetInfo.targetId
   } catch {
     return undefined
-  } finally {
-    if (session) await pReflect(session.detach())
   }
 }
 

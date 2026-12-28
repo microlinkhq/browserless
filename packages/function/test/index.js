@@ -15,6 +15,9 @@ const opts = {
   timeout: 120000
 }
 
+const WINDOWS_AGENT =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36'
+
 const fileUrl = `file://${path.join(__dirname, './fixtures/example.html')}`
 
 const EXAMPLE_HTML = fs.readFileSync(path.join(__dirname, './fixtures/example.html'), 'utf8')
@@ -279,10 +282,7 @@ test('`args` stay nested on every path, and null options keep creation `args`', 
     nullProto.code = 7
     const page = {
       browser: () => ({ wsEndpoint: () => 'ws://example' }),
-      createCDPSession: async () => ({
-        send: async () => ({ targetInfo: { targetId: 'real' } }),
-        detach: async () => {}
-      })
+      _client: () => ({ send: async () => ({ targetInfo: { targetId: 'real' } }) })
     }
     const pageFn = browserlessFunction(async ({ page: current }) => current, {
       getBrowserless: async () => ({
@@ -1118,4 +1118,16 @@ test('a dependency already present is not installed again', async t => {
   const { profiling } = await browserlessFunction(code, opts)(fileUrl)
 
   t.is(profiling.phases.install, 0)
+})
+
+test('a function sees the platform of the user agent, as a page load does', async t => {
+  const url = await serveExample(t)
+  const readPlatform =
+    'async ({ page }) => page.evaluate(() => [navigator.platform, navigator.userAgentData.platform])'
+  const { value } = await browserlessFunction(readPlatform, {
+    ...opts,
+    gotoOpts: { headers: { 'user-agent': WINDOWS_AGENT } }
+  })(url)
+
+  t.deepEqual(value, ['Win32', 'Windows'])
 })

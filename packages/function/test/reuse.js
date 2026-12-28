@@ -28,6 +28,9 @@ const spyContext = context => {
   }
 }
 
+const WINDOWS_AGENT =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36'
+
 test('by default the context it created is destroyed', async t => {
   const real = await browserless.createContext()
   const spy = spyContext(real)
@@ -107,7 +110,7 @@ test('getPage throws when the supplied page cannot be identified', async t => {
   })
 
   // Fails in the host, before the isolate connects. The isolate miss is the next test.
-  marked.createCDPSession = async () => {
+  marked._client = () => {
     throw new Error('cdp down')
   }
 
@@ -139,10 +142,7 @@ test('getPage throws when the isolate cannot find the supplied target', async t 
   // its title.
   const ghost = {
     browser: () => marked.browser(),
-    createCDPSession: async () => ({
-      send: async () => ({ targetInfo: { targetId: 'missing-target' } }),
-      detach: async () => {}
-    })
+    _client: () => ({ send: async () => ({ targetInfo: { targetId: 'missing-target' } }) })
   }
 
   const error = await t.throwsAsync(
@@ -296,38 +296,19 @@ test('a supplied-page timeout does not start another attempt', async t => {
   t.is(calls, 1)
 })
 
-test('a failed target lookup does not strand a CDP session on a supplied page', async t => {
+test('a function sees the platform of the user agent on a supplied page', async t => {
   const context = await browserless.createContext()
   t.teardown(() => context.destroyContext())
 
-  const page = await context.page('session-leak')
-  await page.goto(fileUrl)
+  const page = await context.page('platform')
+  await context.goto(page, { url: fileUrl, headers: { 'user-agent': WINDOWS_AGENT } })
 
-  const sessions = []
-  const realCreateCDPSession = page.createCDPSession.bind(page)
-  page.createCDPSession = async () => {
-    const session = await realCreateCDPSession()
-    sessions.push(session)
-    const realSend = session.send.bind(session)
-    session.send = async (...args) =>
-      args[0] === 'Target.getTargetInfo'
-        ? Promise.reject(new Error('lookup unavailable'))
-        : realSend(...args)
-    return session
-  }
+  const { value } = await browserlessFunction(
+    async ({ page }) => page.evaluate(() => navigator.platform),
+    { getPage: async () => ({ page }), timeout: 120000 }
+  )(fileUrl)
 
-  await t.throwsAsync(
-    browserlessFunction(TITLE_FN, {
-      getPage: async () => ({ page }),
-      retry: 1,
-      timeout: 120000
-    })(fileUrl)
-  )
-
-  t.true(sessions.length >= 1)
-  // `detached` is the signal: `connection()` stays truthy after a detach.
-  for (const session of sessions) t.true(session.detached)
-  t.false(page.isClosed())
+  t.is(value, 'Win32')
 })
 
 const KEYS_FN = '({ page, ...args }) => page && Object.keys(args).sort().join(",")'
