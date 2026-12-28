@@ -1120,7 +1120,7 @@ test('a dependency already present is not installed again', async t => {
   t.is(profiling.phases.install, 0)
 })
 
-test('a function sees the platform of the user agent, as a page load does', async t => {
+test.serial('a function sees the platform of the user agent, as a page load does', async t => {
   const url = await serveExample(t)
   const readPlatform =
     'async ({ page }) => page.evaluate(() => [navigator.platform, navigator.userAgentData.platform])'

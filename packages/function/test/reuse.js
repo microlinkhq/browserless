@@ -312,7 +312,7 @@ const readPlatform = page => page.evaluate(() => navigator.platform)
 const runOnSupplied = (page, fn) =>
   browserlessFunction(fn, { getPage: async () => ({ page }), retry: 0, timeout: 120000 })(fileUrl)
 
-test('a supplied page keeps the platform of its user agent across functions', async t => {
+test.serial('a supplied page keeps the platform of its user agent across functions', async t => {
   const page = await windowsPage(t)
 
   for (let run = 0; run < 3; run++) {
@@ -324,7 +324,7 @@ test('a supplied page keeps the platform of its user agent across functions', as
   }
 })
 
-test('a function that fails leaves the platform of the user agent', async t => {
+test.serial('a function that fails leaves the platform of the user agent', async t => {
   const page = await windowsPage(t)
 
   const { isFulfilled } = await runOnSupplied(page, ({ page }) => {
@@ -336,7 +336,7 @@ test('a function that fails leaves the platform of the user agent', async t => {
   t.is(await readPlatform(page), 'Win32')
 })
 
-test('a function whose process dies leaves the platform of the user agent', async t => {
+test.serial('a function whose process dies leaves the platform of the user agent', async t => {
   const page = await windowsPage(t)
 
   await t.throwsAsync(
@@ -350,7 +350,7 @@ test('a function whose process dies leaves the platform of the user agent', asyn
   t.is(await readPlatform(page), 'Win32')
 })
 
-test('a supplied page with no viewport keeps the platform of its user agent', async t => {
+test.serial('a supplied page with no viewport keeps the platform of its user agent', async t => {
   const page = await windowsPage(t)
   await page.setViewport(null)
 
@@ -359,7 +359,7 @@ test('a supplied page with no viewport keeps the platform of its user agent', as
   t.is(await readPlatform(page), 'Win32')
 })
 
-test('a page `goto` loads again during a function keeps the newer user agent', async t => {
+test.serial('a page `goto` loads again during a function keeps the newer user agent', async t => {
   const context = await browserless.createContext()
   t.teardown(() => context.destroyContext())
   const page = await context.page('reload')
@@ -390,7 +390,7 @@ test('a page `goto` loads again during a function keeps the newer user agent', a
   t.is(await readPlatform(page), page[Symbol.for('browserless.userAgentOverride')].platform)
 })
 
-test('a page loaded again and again wraps `setUserAgent` once', async t => {
+test.serial('a page loaded again and again wraps `setUserAgent` once', async t => {
   const context = await browserless.createContext()
   t.teardown(() => context.destroyContext())
   const page = await context.page('once')
@@ -419,14 +419,14 @@ const androidOptions = () => ({
 
 const runTitle = page => runOnSupplied(page, ({ page }) => page.title())
 
-test('a user agent Chromium rejects does not replace the record', async t => {
+test.serial('a user agent Chromium rejects does not replace the record', async t => {
   const page = await windowsPage(t)
 
   await t.throwsAsync(page.setUserAgent({ userAgent: ANDROID_AGENT, platform: 5 }))
   t.is(page[OVERRIDE].userAgent, WINDOWS_AGENT)
 })
 
-test('a rejected user agent does not undo a later one', async t => {
+test.serial('a rejected user agent does not undo a later one', async t => {
   const page = await windowsPage(t)
 
   const rejected = page.setUserAgent({ userAgent: WINDOWS_AGENT, platform: 5 })
@@ -437,7 +437,7 @@ test('a rejected user agent does not undo a later one', async t => {
   t.is(page[OVERRIDE].userAgent, ANDROID_AGENT)
 })
 
-test('options with no user agent keep their platform', async t => {
+test.serial('options with no user agent keep their platform', async t => {
   const page = await windowsPage(t)
   await page.setUserAgent({ platform: 'Linux armv8l' })
 
@@ -447,7 +447,7 @@ test('options with no user agent keep their platform', async t => {
   t.is(await readPlatform(page), 'Linux armv8l')
 })
 
-test('options the caller changes afterwards are not replayed', async t => {
+test.serial('options the caller changes afterwards are not replayed', async t => {
   const page = await windowsPage(t)
   const options = androidOptions()
   await page.setUserAgent(options)
@@ -462,7 +462,7 @@ test('options the caller changes afterwards are not replayed', async t => {
   ])
 })
 
-test('a supplied page that goto never loaded runs a function', async t => {
+test.serial('a supplied page that goto never loaded runs a function', async t => {
   const context = await browserless.createContext()
   t.teardown(() => context.destroyContext())
   const page = await context.page('raw')
@@ -487,7 +487,7 @@ for (const [name, args, platform] of [
   ['a string', [ANDROID_AGENT]],
   ['options', [{ userAgent: ANDROID_AGENT, platform: 'Linux armv8l' }], 'Linux armv8l']
 ]) {
-  test(`a user agent set with ${name} after the page load is not replaced`, async t => {
+  test.serial(`a user agent set with ${name} after the page load is not replaced`, async t => {
     const page = await windowsPage(t)
     await page.setUserAgent(...args)
     t.is(page[Symbol.for('browserless.userAgentOverride')].userAgent, ANDROID_AGENT)
