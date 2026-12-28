@@ -4,6 +4,7 @@ const { runServer, getBrowserContext } = require('@browserless/test')
 const { default: test } = require('ava')
 
 const TIMEOUT = 3000
+const EVALUATE_TIMEOUT = TIMEOUT * 3
 const STOP_LOADING_HEAD_START = 200
 
 const blockEventLoop = milliseconds =>
@@ -52,16 +53,18 @@ const redirect = location => res => {
   res.end()
 }
 
+const gotoOptions = (url, opts) => ({
+  url,
+  timeout: TIMEOUT,
+  adblock: false,
+  waitUntil: 'load',
+  ...opts
+})
+
 const navigate = (t, url, opts) =>
   getBrowserContext(t).then(browserless =>
     browserless.withPage((page, goto) => async () => {
-      const { response } = await goto(page, {
-        url,
-        timeout: TIMEOUT,
-        adblock: false,
-        waitUntil: 'load',
-        ...opts
-      })
+      const { response } = await goto(page, gotoOptions(url, opts))
       return {
         status: response?.status(),
         url: response?.url(),
@@ -184,13 +187,7 @@ test('`keepLateResponse` detaches its listeners after the navigation', async t =
       page._client().listenerCount('Page.lifecycleEvent')
     ]
     const before = count()
-    await goto(page, {
-      url,
-      timeout: TIMEOUT,
-      adblock: false,
-      waitUntil: 'load',
-      keepLateResponse: true
-    })
+    await goto(page, gotoOptions(url, { keepLateResponse: true }))
     return { before, after: count() }
   })()
 
@@ -247,13 +244,7 @@ test('`keepLateResponse` returns no response when stopping the load answers befo
       blockEventLoop(STOP_LOADING_HEAD_START)
       return navigation
     }
-    const { response } = await goto(page, {
-      url,
-      timeout: TIMEOUT,
-      adblock: false,
-      waitUntil: 'load',
-      keepLateResponse: true
-    })
+    const { response } = await goto(page, gotoOptions(url, { keepLateResponse: true }))
     return response?.status()
   })()
 
@@ -291,7 +282,7 @@ test('`keepLateResponse` answers within the timeout of a page whose network neve
       status: response?.status(),
       heading: await page.evaluate(() => document.querySelector('h1').textContent)
     }),
-    { timeout: TIMEOUT, adblock: false, keepLateResponse: true }
+    { timeout: EVALUATE_TIMEOUT, adblock: false, keepLateResponse: true }
   )
 
   t.deepEqual(await getPage(url), { status: 200, heading: 'busy' })

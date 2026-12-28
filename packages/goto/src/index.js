@@ -682,7 +682,7 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
       await Promise.all(prePromises)
 
       let clearStopLoadingTimer = () => {}
-      const readParsedDocument =
+      const stopTrackingParsedDocument =
         keepLateResponse && !html ? trackParsedDocument(page) : noParsedDocument
       const navigationPromise = html
         ? page.setContent(html, { waitUntil, ...args })
@@ -699,7 +699,7 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
       })
       clearStopLoadingTimer()
 
-      const parsedResponse = readParsedDocument()
+      const parsedResponse = stopTrackingParsedDocument()
       const lateResponse = response ? undefined : parsedResponse
       if (lateResponse) {
         response = lateResponse
