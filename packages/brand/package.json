@@ -31,6 +31,7 @@
     "@browserless/errors": "workspace:*",
     "@browserless/goto": "workspace:*",
     "@browserless/screenshot": "workspace:*",
+    "debug-logfmt": "~1.4.15",
     "p-timeout": "~8.1.0",
     "sharp": "~0.35.5",
     "ws": "~8.23.0"
@@ -38,7 +39,8 @@
   "devDependencies": {
     "@browserless/test": "workspace:*",
     "ava": "8",
-    "browserless": "workspace:*"
+    "browserless": "workspace:*",
+    "debug": "~4.4.3"
   },
   "engines": {
     "node": ">= 24"
