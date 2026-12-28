@@ -2,6 +2,8 @@
 
 const sharp = require('sharp')
 
+const { SVG_CANVAS } = require('../side-limit')
+
 const THEMES = {
   dark: {
     barTop: '#3a3a3d',
@@ -54,7 +56,6 @@ const ADDRESS_TEXT = {
 }
 const ELLIPSIS = '\u2026'
 const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
-const SVG_SIDE_LIMIT = 32767
 const MAX_LABEL_LENGTH = 2048
 const LAYOUT_END = { text: ' \u2588', fill: '#ff0000' }
 const C1_CONTROLS = { first: '\u007F', last: '\u009F' }
@@ -195,7 +196,7 @@ const addressLabel = async (url, box, unit) => {
   const label = labelGraphemes(url)
   const room = Math.min(
     box.width - ADDRESS_TEXT.padding * 2,
-    (SVG_SIDE_LIMIT - measureMargin(unit) * 3) / unit
+    (SVG_CANVAS.limit - measureMargin(unit) * 3) / unit
   )
   if ((label.complete && label.graphemes.length === 0) || room <= 0) return
   const fitted = await fitText(label, room, unit)

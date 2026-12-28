@@ -6,7 +6,7 @@ const sharp = require('sharp')
 const { extname } = require('path')
 const got = require('got').default
 
-const { assertSide, SHARP_LIMITS } = require('../side-limit')
+const { assertSide, SHARP_LIMITS, SVG_CANVAS } = require('../side-limit')
 const browserFrame = require('./browser-frame')
 
 const DEFAULT_MARGIN = 0.2
@@ -127,6 +127,7 @@ module.exports = async (
 
   const format = outputFormat({ type, path })
   assertSide(SHARP_LIMITS[format], canvas)
+  if (frame || !isHttpUrl(background)) assertSide(SVG_CANVAS, canvas)
 
   const image = await compose({
     background,

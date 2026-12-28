@@ -8,6 +8,8 @@ const WEBP = { type: 'WebP', limit: 16383 }
 const CAPTURE_JPEG = { type: 'JPEG', limit: 65535 }
 const SHARP_JPEG = { type: 'JPEG', limit: 65500 }
 
+const SVG_CANVAS = { type: 'the overlay', limit: 32767 }
+
 const CAPTURE_LIMITS = { webp: WEBP, jpeg: CAPTURE_JPEG }
 const SHARP_LIMITS = { webp: WEBP, jpeg: SHARP_JPEG, jpg: SHARP_JPEG, jpe: SHARP_JPEG }
 
@@ -19,4 +21,4 @@ const assertSide = (side, { width, height }) => {
   }
 }
 
-module.exports = { assertSide, fitsSide, CAPTURE_LIMITS, SHARP_LIMITS }
+module.exports = { assertSide, fitsSide, CAPTURE_LIMITS, SHARP_LIMITS, SVG_CANVAS }
