@@ -136,6 +136,21 @@ test('Windows and Linux user agents send matching client hints', async t => {
   t.is(Linux.hints.platformVersion, '')
 })
 
+test('an iPhone device reports the platform of an iPhone and no client hints', async t => {
+  const browserless = await getBrowserContext(t)
+  const requests = []
+  const url = await hintsServer(t, requests)
+  const read = browserless.withPage((page, goto) => async () => {
+    await goto(page, { url, device: 'iPhone 13', waitUntil: 'load', adblock: false })
+    return page.evaluate(() => [navigator.platform, navigator.userAgentData?.platform])
+  })
+
+  const [platform, hint] = await read()
+  t.is(platform, 'iPhone')
+  t.falsy(hint)
+  t.is(requests[0]['sec-ch-ua'], undefined)
+})
+
 test('Android Chrome device reports mobile client hints', async t => {
   const browserless = await getBrowserContext(t)
   const url = await hintsServer(t)
