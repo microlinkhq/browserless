@@ -125,8 +125,10 @@ const captureArea = async (session, scale, { scrollY, width, height }) => {
   return decode(data)
 }
 
+const loaderOf = page => page.mainFrame()._loaderId
+
 const run = async (
-  { page, connect, cleanups, isAbandoned, isSwapped, deadlineAt },
+  { page, connect, cleanups, isAbandoned, isSwapped, deadlineAt, onMarked },
   { groups, logoColors }
 ) => {
   const candidatesKey = nextCandidatesKey()
@@ -158,6 +160,7 @@ const run = async (
   cleanups.push(() => evaluate(stopRenderingDeferred))
   const markOnceReadable = async () => {
     while (true) {
+      const loaderId = loaderOf(page)
       const isParsed = await step(
         realm(page).evaluate(markReadableDocument, {
           ...options,
@@ -165,7 +168,10 @@ const run = async (
           waits: Date.now() < deadlineAt(LOADED_DEADLINE_SHARE)
         })
       )
-      if (isParsed !== null) return isParsed
+      if (isParsed !== null) {
+        onMarked(loaderId)
+        return isParsed
+      }
       await step(delay(PAUSE_STEP_MS))
     }
   }
@@ -455,8 +461,6 @@ const finishWithin = promise => pTimeout(promise, { milliseconds: CLEANUP_TIMEOU
 
 const runCleanups = cleanups => Promise.allSettled(cleanups.map(async cleanup => cleanup()))
 
-const loaderOf = page => page.mainFrame()._loaderId
-
 const extract = async (
   page,
   { groups = {}, logoColors, timeout = DEFAULT_TIMEOUT, onDocument = noop } = {}
@@ -485,7 +489,7 @@ const extract = async (
     while (true) {
       const swap = onceSwapped(page)
       cleanups.push(swap.stop)
-      const loaderId = loaderOf(page)
+      let loaderId
       try {
         const result = await Promise.race([
           run(
@@ -495,7 +499,10 @@ const extract = async (
               cleanups,
               isAbandoned: () => abandoned,
               isSwapped: swap.happened,
-              deadlineAt
+              deadlineAt,
+              onMarked: marked => {
+                loaderId = marked
+              }
             },
             { groups, logoColors }
           ),
