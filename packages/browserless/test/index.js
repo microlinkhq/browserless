@@ -946,6 +946,45 @@ test('pages loading at once each get a window of their own size', async t => {
   )
 })
 
+test('a page opens once the screenshot another page is taking ends', async t => {
+  const events = []
+  const { browser } = createFakeBrowser(t, {
+    waitForScreenshotOperations: async () => {
+      await setImmediate()
+      events.push('screenshot ends')
+      return { [Symbol.dispose]: () => events.push('lock released') }
+    },
+    newPage: browser => {
+      events.push('page opens')
+      return fakePage(browser)
+    }
+  })
+  const browserless = await browser.createContext()
+
+  await browserless.page()
+
+  t.deepEqual(events, ['screenshot ends', 'page opens', 'lock released'])
+})
+
+test('a page that fails to open releases the screenshot lock', async t => {
+  let isReleased = false
+  const { browser } = createFakeBrowser(t, {
+    waitForScreenshotOperations: async () => ({
+      [Symbol.dispose]: () => {
+        isReleased = true
+      }
+    }),
+    newPage: () => {
+      throw new Error('no page')
+    }
+  })
+  const browserless = await browser.createContext()
+
+  await t.throwsAsync(browserless.page(), { message: 'no page' })
+
+  t.true(isReleased)
+})
+
 test('page() rejects once the context is destroyed', async t => {
   const { browser, state } = createFakeBrowser(t)
   const browserless = await browser.createContext()

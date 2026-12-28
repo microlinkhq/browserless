@@ -26,7 +26,15 @@ const fakePage = browser => {
   }
 }
 
-const installFakeDriver = (t, { createBrowserContext, newPage, spawnDelay = () => 0 } = {}) => {
+const installFakeDriver = (
+  t,
+  {
+    createBrowserContext,
+    newPage,
+    spawnDelay = () => 0,
+    waitForScreenshotOperations = async () => {}
+  } = {}
+) => {
   const originalSpawn = driver.spawn
   const originalClose = driver.close
   const state = {
@@ -55,6 +63,7 @@ const installFakeDriver = (t, { createBrowserContext, newPage, spawnDelay = () =
         state.contextsClosed += 1
       },
       browser: () => browser,
+      waitForScreenshotOperations,
       waitForTarget: async isOpened => [...targets].find(isOpened)
     }
   }

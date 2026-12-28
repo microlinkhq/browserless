@@ -39,13 +39,18 @@ const isUnresponsiveBrowser = error =>
     error.message.includes('protocolTimeout'))
 
 const openWindow = async browserContext => {
-  const { targetId } = await browserContext.browser()._connection.send('Target.createTarget', {
-    url: 'about:blank',
-    browserContextId: browserContext.id,
-    newWindow: true
-  })
-  const target = await browserContext.waitForTarget(({ _targetId }) => _targetId === targetId)
-  return target.page()
+  const screenshotLock = await browserContext.waitForScreenshotOperations()
+  try {
+    const { targetId } = await browserContext.browser()._connection.send('Target.createTarget', {
+      url: 'about:blank',
+      browserContextId: browserContext.id,
+      newWindow: true
+    })
+    const target = await browserContext.waitForTarget(({ _targetId }) => _targetId === targetId)
+    return await target.page()
+  } finally {
+    screenshotLock?.[Symbol.dispose]()
+  }
 }
 
 module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
