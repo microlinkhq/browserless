@@ -202,7 +202,7 @@ const openHiddenPage = async (t, url) => {
   const page = await browserless.page()
   t.teardown(() => page.close())
   if (url) await page.goto(url, { waitUntil: 'load' })
-  const foreground = await browserless.page()
+  const foreground = await page.browserContext().newPage()
   t.teardown(() => !foreground.isClosed() && foreground.close())
   await foreground.goto('about:blank')
   t.is(await page.evaluate(() => document.visibilityState), 'hidden')

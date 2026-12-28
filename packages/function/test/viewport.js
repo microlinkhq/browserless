@@ -185,8 +185,9 @@ for (const [name, viewport] of [
       url,
       `async ({ page }) => {
         const before = await page.evaluate('innerWidth')
+        const scale = await page.evaluate('devicePixelRatio')
         await page.setViewport(null)
-        await page.waitForFunction(width => innerWidth !== width, { timeout: 5000 }, before)
+        await page.waitForFunction(scale => devicePixelRatio !== scale, { timeout: 5000 }, scale)
         await page.setViewport(null)
         return { before, viewport: page.viewport() }
       }`,

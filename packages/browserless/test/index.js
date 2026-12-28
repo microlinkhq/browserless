@@ -909,6 +909,114 @@ test('a page() that fails to open does not keep its context', async t => {
   t.is(state.contextsClosed, 1)
 })
 
+test('pages loading at once each get a window of their own size', async t => {
+  const browserless = await getBrowserContext(t)
+  const url = await runServer(t, ({ res }) => {
+    res.setHeader('content-type', 'text/html')
+    res.end('<h1>ok</h1>')
+  })
+  const viewports = [
+    { width: 800, height: 600 },
+    { width: 1280, height: 800 },
+    { width: 1600, height: 900 }
+  ]
+  const allLoaded = Promise.withResolvers()
+  let loaded = 0
+
+  const readWindow = browserless.withPage((page, goto) => async viewport => {
+    await goto(page, { url, viewport, waitUntil: 'load', adblock: false })
+    if (++loaded === viewports.length) allLoaded.resolve()
+    await allLoaded.promise
+    await page.waitForFunction(
+      width => window.outerWidth === width,
+      { timeout: 5000 },
+      viewport.width
+    )
+    return page.evaluate(() => ({
+      visibility: document.visibilityState,
+      width: window.outerWidth,
+      holdsThePage: window.outerHeight >= window.innerHeight
+    }))
+  })
+
+  const windows = await Promise.all(viewports.map(viewport => readWindow(viewport)))
+  t.deepEqual(
+    windows,
+    viewports.map(({ width }) => ({ visibility: 'visible', width, holdsThePage: true }))
+  )
+})
+
+test('a page opens once the screenshot another page is taking ends', async t => {
+  const events = []
+  const { browser, state } = createFakeBrowser(t, {
+    waitForScreenshotOperations: async () => {
+      await setImmediate()
+      events.push('screenshot ends')
+      return { [Symbol.dispose]: () => events.push('lock released') }
+    },
+    newPage: browser => {
+      events.push('page opens')
+      return fakePage(browser)
+    }
+  })
+  const browserless = await browser.createContext()
+
+  await browserless.page()
+
+  t.deepEqual(events, ['screenshot ends', 'page opens', 'lock released'])
+  t.deepEqual(state.closedTargets, [])
+})
+
+test('a page that fails to open releases the screenshot lock', async t => {
+  let isReleased = false
+  const { browser } = createFakeBrowser(t, {
+    waitForScreenshotOperations: async () => ({
+      [Symbol.dispose]: () => {
+        isReleased = true
+      }
+    }),
+    newPage: () => {
+      throw new Error('no page')
+    }
+  })
+  const browserless = await browser.createContext()
+
+  await t.throwsAsync(browserless.page(), { message: 'no page' })
+
+  t.true(isReleased)
+})
+
+const neverOpens = async () => {
+  throw new Error('never opened')
+}
+
+for (const [name, opts] of [
+  ['never appears is closed', { waitForTarget: neverOpens }],
+  ['fails to load is closed', { waitForTarget: async () => ({ page: neverOpens }) }],
+  [
+    'cannot be closed keeps the first error',
+    { waitForTarget: neverOpens, closeTarget: () => Promise.reject(new Error('gone')) }
+  ]
+]) {
+  test(`a window whose page ${name}`, async t => {
+    let isReleased = false
+    const { browser, state } = createFakeBrowser(t, {
+      ...opts,
+      waitForScreenshotOperations: async () => ({
+        [Symbol.dispose]: () => {
+          isReleased = true
+        }
+      })
+    })
+    const browserless = await browser.createContext()
+
+    await t.throwsAsync(browserless.page(), { message: 'never opened' })
+
+    t.deepEqual(state.closedTargets, ['target-0'])
+    t.true(isReleased)
+  })
+}
+
 test('page() rejects once the context is destroyed', async t => {
   const { browser, state } = createFakeBrowser(t)
   const browserless = await browser.createContext()
