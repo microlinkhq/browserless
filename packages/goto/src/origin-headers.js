@@ -45,13 +45,18 @@ const settleAll = async promises => {
   if (failure) throw failure.reason
 }
 
+/** A session with no platform of its own resets the one the others set. */
+const sharePlatform = (session, { platform }) =>
+  platform && session.send('Emulation.setUserAgentOverride', { userAgent: '', platform })
+
 const intercept = (session, sent) => {
   const isDisabled = sent.origin === undefined
   return settleAll([
     session.send('Target.setAutoAttach', isDisabled ? NO_CHILD_FRAMES : CHILD_FRAMES),
     isDisabled
       ? session.send('Fetch.disable')
-      : session.send('Fetch.enable', { patterns: patternsOf(sent.origin) })
+      : session.send('Fetch.enable', { patterns: patternsOf(sent.origin) }),
+    sharePlatform(session, sent)
   ])
 }
 
@@ -97,12 +102,15 @@ const trackPage = page => {
 }
 
 /* Chromium does not carry the headers set here to a redirect, so each hop is matched on its own. */
-const setOriginHeaders = async (page, url, headers) => {
+const setOriginHeaders = async (page, url, headers, platform) => {
   const origin = httpOriginOf(url)
   const isDisabled = origin === undefined || isEmpty(headers)
-  if (isDisabled && sentHeaders.get(page)?.wasBypassed === undefined) return
+  if (isDisabled && !sentHeaders.has(page)) return
 
   const sent = sentHeaders.get(page) ?? trackPage(page)
+  sent.platform = platform
+  if (isDisabled && sent.wasBypassed === undefined) return sharePlatform(await sent.opening, sent)
+
   sent.wasBypassed ??= page.isServiceWorkerBypassed()
   Object.assign(sent, { origin: isDisabled ? undefined : origin, headers })
 

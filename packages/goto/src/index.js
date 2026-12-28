@@ -597,13 +597,15 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
         )
       }
 
-      if (headers.userAgent) {
+      const userAgent = headers.userAgent && {
+        userAgent: headers.userAgent,
+        ...getClientHints(headers.userAgent, chromeVersion)
+      }
+
+      if (userAgent) {
         prePromises.push(
           run({
-            fn: page.setUserAgent({
-              userAgent: headers.userAgent,
-              ...getClientHints(headers.userAgent, chromeVersion)
-            }),
+            fn: page.setUserAgent(userAgent),
             timeout: actionTimeout,
             debug: { 'user-agent': headers.userAgent }
           })
@@ -622,7 +624,7 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
 
       prePromises.push(
         run({
-          fn: setOriginHeaders(page, url, headers.credentials),
+          fn: setOriginHeaders(page, url, headers.credentials, userAgent?.platform),
           timeout: actionTimeout,
           debug: { originHeaders: Object.keys(headers.credentials) }
         })

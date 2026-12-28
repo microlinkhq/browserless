@@ -156,6 +156,52 @@ test('the credentials of the last navigation replace the previous ones', async t
   t.deepEqual(other.secretsAt('/third'), [[]])
 })
 
+const WINDOWS_AGENT =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36'
+
+const PHONE_AGENT =
+  'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Mobile Safari/537.36'
+
+const readIdentity = frame => frame.evaluate(() => [navigator.userAgent, navigator.platform])
+
+test('a page asked for with credentials keeps the platform of its user agent', async t => {
+  const { origin, requests } = await runRecorder(t)
+  const { browserless, page } = await visit(t, {
+    url: `${origin}/first`,
+    headers: { ...SECRETS, 'user-agent': WINDOWS_AGENT }
+  })
+  t.deepEqual(await readIdentity(page), [WINDOWS_AGENT, 'Win32'])
+  t.is(requests[0].headers['user-agent'], WINDOWS_AGENT)
+  t.is(requests[0].headers['sec-ch-ua-platform'], '"Windows"')
+
+  for (const [path, headers] of [
+    ['/another-agent', { ...SECRETS, 'user-agent': PHONE_AGENT }],
+    ['/without-credentials', { 'user-agent': PHONE_AGENT }]
+  ]) {
+    await browserless.goto(page, { url: `${origin}${path}`, adblock: false, headers })
+    t.deepEqual(await readIdentity(page), [PHONE_AGENT, 'Linux armv8l'], path)
+  }
+
+  await browserless.goto(page, {
+    url: `${origin}/back`,
+    adblock: false,
+    headers: { 'user-agent': WINDOWS_AGENT }
+  })
+  t.deepEqual(await readIdentity(page), [WINDOWS_AGENT, 'Win32'], '/back')
+})
+
+test('an agent set on the page after a load with credentials wins', async t => {
+  const { origin } = await runRecorder(t)
+  const { page } = await visit(t, {
+    url: `${origin}/page`,
+    headers: { ...SECRETS, 'user-agent': WINDOWS_AGENT }
+  })
+  await page.setUserAgent({ userAgent: 'custom' })
+  await page.goto(`${origin}/next`)
+  const [userAgent] = await readIdentity(page)
+  t.is(userAgent, 'custom')
+})
+
 test('a navigation without headers withdraws the credentials', async t => {
   const { site } = await createSite(t)
   const { browserless, page } = await visit(t, { url: `${site.origin}/first`, headers: SECRETS })
