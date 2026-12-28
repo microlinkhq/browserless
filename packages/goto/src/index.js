@@ -167,6 +167,13 @@ const fitWindow = async (page, viewport) => {
   await client.send('Browser.setWindowBounds', { windowId, bounds })
 }
 
+const pendingViewports = new WeakMap()
+
+const trackViewport = (page, pending) => {
+  pendingViewports.set(page, pReflect(pending))
+  return pending
+}
+
 const toMetricsOverride = viewport => ({
   mobile: false,
   width: viewport.width,
@@ -397,13 +404,6 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
     !shallowEqualObjects(current, viewport) &&
     (!shallowEqualObjects(defaultViewport, viewport) ||
       Boolean(current?.isMobile) !== Boolean(viewport.isMobile))
-
-  const pendingViewports = new WeakMap()
-
-  const trackViewport = (page, pending) => {
-    pendingViewports.set(page, pReflect(pending))
-    return pending
-  }
 
   const applyViewport = async (page, viewport) => {
     const screen = trackScreen(page)
