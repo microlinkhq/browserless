@@ -102,6 +102,7 @@ test('the window is fitted when the viewport changes, not on every navigation', 
   await navigate(goto, page)
   await navigate(goto, page, { viewport: { width: 1920, height: 1080 } })
   await navigate(goto, page, { device: 'iPhone 13' })
+  await navigate(goto, page, { viewport: { width: 65500, height: 150 } })
 
   const fitted = connection.sent.filter(({ method }) => method === 'Browser.setWindowBounds')
   t.deepEqual(
@@ -110,6 +111,21 @@ test('the window is fitted when the viewport changes, not on every navigation', 
       { windowId: 7, bounds: { left: 0, top: 0, width: 1280, height: 887 } },
       { windowId: 7, bounds: { left: 0, top: 0, width: 1920, height: 1080 } }
     ]
+  )
+})
+
+test('a mobile page is left as it is on its first navigation', async t => {
+  const goto = createGoto({ timeout: 10000, defaultDevice: 'iPhone 13' })
+  const connection = createConnection()
+  const page = createPage(connection, 'a', goto.defaultViewport)
+
+  await navigate(goto, page)
+
+  t.deepEqual(
+    connection.sent.filter(
+      ({ method }) => method === METRICS_OVERRIDE || method.startsWith('Browser.')
+    ),
+    []
   )
 })
 

@@ -401,7 +401,7 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
   const pendingViewports = new WeakMap()
 
   const trackViewport = (page, pending) => {
-    pendingViewports.set(page, pending)
+    pendingViewports.set(page, pReflect(pending))
     return pending
   }
 

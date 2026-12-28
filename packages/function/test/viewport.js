@@ -179,15 +179,15 @@ for (const [name, viewport] of [
     const { value } = await run(
       url,
       `async ({ page }) => {
-        const before = await page.evaluate('innerWidth')
+        const before = await page.evaluate('innerHeight')
         await page.setViewport(null)
-        await page.waitForFunction(width => innerWidth !== width, { timeout: 5000 }, before)
+        await page.waitForFunction(height => innerHeight !== height, { timeout: 5000 }, before)
         await page.setViewport(null)
         return { before, viewport: page.viewport() }
       }`,
       { viewport }
     )
-    t.deepEqual(value, { before: viewport.width, viewport: null })
+    t.deepEqual(value, { before: viewport.height, viewport: null })
   })
 }
 
