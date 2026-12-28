@@ -236,19 +236,13 @@ const stopLoadingOnTimeout = (page, timeout, beforeStop) => {
   }
 }
 
-const isMainFrameDocument = (page, request) =>
-  request.isNavigationRequest() && request.frame() === page.mainFrame()
-
 const trackParsedDocument = page => {
   const client = page._client()
   const mainFrameId = page.mainFrame()._id
-  const documentResponses = new Map()
+  const responsesById = new Map()
   let parsedLoaderId
 
-  const onResponse = response => {
-    const request = response.request()
-    if (isMainFrameDocument(page, request)) documentResponses.set(request.id, response)
-  }
+  const onResponse = response => responsesById.set(response.request().id, response)
 
   const onLifecycleEvent = ({ frameId, loaderId, name }) => {
     if (frameId !== mainFrameId) return
@@ -262,7 +256,7 @@ const trackParsedDocument = page => {
   return () => {
     page.off('response', onResponse)
     client.off('Page.lifecycleEvent', onLifecycleEvent)
-    return documentResponses.get(parsedLoaderId)
+    return responsesById.get(parsedLoaderId)
   }
 }
 

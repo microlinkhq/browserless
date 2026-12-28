@@ -4,6 +4,10 @@ const { runServer, getBrowserContext } = require('@browserless/test')
 const { default: test } = require('ava')
 
 const TIMEOUT = 3000
+const STOP_LOADING_HEAD_START = 200
+
+const blockEventLoop = milliseconds =>
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds)
 
 const lateLoadPage = title =>
   `<html><body><h1>${title}</h1><img src="/never-loads.png"></body></html>`
@@ -227,6 +231,32 @@ test('`keepLateResponse` returns no response for a document still being parsed',
   const result = await navigate(t, url, { keepLateResponse: true })
 
   t.is(result.status, undefined)
+})
+
+test('`keepLateResponse` returns no response when stopping the load is what ends the parsing', async t => {
+  const url = await lateLoadServer(t, {
+    '/': neverEndingHtml('<html><body><h1>partial</h1>')
+  })
+  const browserless = await getBrowserContext(t)
+
+  const status = await browserless.withPage((page, goto) => async () => {
+    const navigate = page.goto.bind(page)
+    page.goto = (...args) => {
+      const navigation = navigate(...args)
+      blockEventLoop(STOP_LOADING_HEAD_START)
+      return navigation
+    }
+    const { response } = await goto(page, {
+      url,
+      timeout: TIMEOUT,
+      adblock: false,
+      waitUntil: 'load',
+      keepLateResponse: true
+    })
+    return response?.status()
+  })()
+
+  t.is(status, undefined)
 })
 
 test('`keepLateResponse` drops the first document once the page committed another one still being parsed', async t => {
