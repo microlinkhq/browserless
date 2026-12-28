@@ -347,3 +347,20 @@ test('screenshot readiness is budgeted by the step timeout, not the load timeout
   t.deepEqual(result, white)
   t.true(Date.now() - start < 2000)
 })
+
+test('a capture with no size limit reads the viewport once, for its scale', async t => {
+  let reads = 0
+  const page = createPage({
+    viewport: () => {
+      reads++
+      return { width: 64, height: 64 }
+    }
+  })
+
+  await createScreenshot({ goto: createGoto() })(page)('https://example.com', {
+    codeScheme: false,
+    waitUntil: 'load'
+  })
+
+  t.is(reads, 1)
+})
