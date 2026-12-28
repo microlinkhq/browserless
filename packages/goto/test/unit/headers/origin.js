@@ -246,6 +246,63 @@ test('a frame of another origin keeps the platform of the user agent', async t =
   t.deepEqual(await readIdentity(frame), [WINDOWS_AGENT, 'Win32'])
 })
 
+test('a page watches its user agent once', async t => {
+  const { origin } = await runRecorder(t)
+  const headers = { ...SECRETS, 'user-agent': WINDOWS_AGENT }
+  const { browserless, page } = await visit(t, { url: `${origin}/first`, headers })
+  const { setUserAgent } = page
+
+  await browserless.goto(page, { url: `${origin}/second`, adblock: false, headers })
+  t.is(page.setUserAgent, setUserAgent)
+})
+
+const fakePage = ({ reject = () => false } = {}) => {
+  const platforms = []
+  const session = {
+    on: () => {},
+    send: async (method, params) => {
+      if (method !== 'Emulation.setUserAgentOverride') return
+      platforms.push(params.platform)
+      if (reject(params)) throw new Error('Session closed')
+    }
+  }
+  const page = {
+    createCDPSession: async () => session,
+    isServiceWorkerBypassed: () => false,
+    setBypassServiceWorker: async () => {},
+    setUserAgent: async ({ userAgent }) => {
+      if (userAgent === 'refused') throw new Error('Invalid override')
+    }
+  }
+  return { page, platforms }
+}
+
+const trackFakePage = async options => {
+  const { page, platforms } = fakePage(options)
+  setOriginHeaders.watchPlatform(page)
+  await setOriginHeaders(page, 'http://localhost', SECRETS)
+  return { page, platforms }
+}
+
+test('a page given no user agent shares no platform', async t => {
+  const { platforms } = await trackFakePage()
+  t.deepEqual(platforms, [])
+})
+
+test('a refused user agent keeps the platform of the previous one', async t => {
+  const { page, platforms } = await trackFakePage()
+  await page.setUserAgent({ userAgent: 'windows', platform: 'Win32' })
+  await t.throwsAsync(page.setUserAgent({ userAgent: 'refused', platform: 'Refused' }))
+  await setOriginHeaders(page, 'http://localhost', SECRETS)
+  t.deepEqual(platforms, ['Win32', 'Win32'])
+})
+
+test('a session that cannot take the platform does not fail the user agent', async t => {
+  const { page, platforms } = await trackFakePage({ reject: () => true })
+  await t.notThrowsAsync(page.setUserAgent({ userAgent: 'windows', platform: 'Win32' }))
+  t.deepEqual(platforms, ['Win32'])
+})
+
 test('a navigation without headers withdraws the credentials', async t => {
   const { site } = await createSite(t)
   const { browserless, page } = await visit(t, { url: `${site.origin}/first`, headers: SECRETS })

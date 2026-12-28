@@ -107,22 +107,15 @@ const trackPage = page => {
   return sent
 }
 
-const sharePlatformWithSessions = async sent => {
-  await sent.opening
-  await settleAll([...sent.sessions].map(session => sharePlatform(session, sent.page)))
-}
-
 const watchPlatform = page => {
   if (platforms.has(page)) return
   const { setUserAgent } = page
   platforms.set(page, undefined)
-  page.setUserAgent = (...args) => {
-    platforms.set(page, args[0]?.platform ?? '')
-    const sent = sentHeaders.get(page)
-    return settleAll([
-      setUserAgent.apply(page, args),
-      sent && sharePlatformWithSessions(sent).catch(reportFailure)
-    ])
+  page.setUserAgent = async (...args) => {
+    await setUserAgent.apply(page, args)
+    platforms.set(page, args[0].platform ?? '')
+    const sessions = [...(sentHeaders.get(page)?.sessions ?? [])]
+    await settleAll(sessions.map(session => sharePlatform(session, page))).catch(reportFailure)
   }
 }
 
