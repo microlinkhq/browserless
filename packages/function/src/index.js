@@ -40,18 +40,20 @@ const nodePaths = [
 
 const DEFAULT_TIMEOUT = 30000
 
+const USER_AGENT_OVERRIDE = Symbol.for('browserless.userAgentOverride')
+
 const stringify = fn => fn.toString().trim().replace(/;$/, '')
 
+/**
+ * Asked over the page's own session: detaching any other session of the page
+ * makes Chromium drop the `navigator.platform` set with its user agent.
+ */
 const getTargetId = async page => {
-  let session
   try {
-    session = await page.createCDPSession()
-    const { targetInfo } = await session.send('Target.getTargetInfo')
+    const { targetInfo } = await page._client().send('Target.getTargetInfo')
     return targetInfo.targetId
   } catch {
     return undefined
-  } finally {
-    if (session) await pReflect(session.detach())
   }
 }
 
@@ -77,6 +79,12 @@ const emulateAgain = page => {
   if (!viewport) return
   pReflect(page._client().send('Emulation.clearDeviceMetricsOverride'))
   pReflect(page.setViewport(viewport))
+}
+
+/** The disconnect of the isolate drops the platform too, so it is sent again. */
+const restorePlatform = page => {
+  const override = page[USER_AGENT_OVERRIDE]
+  if (override) pReflect(page._client().send('Emulation.setUserAgentOverride', override))
 }
 
 const isPageNotFound = error => error?.message === template.PAGE_NOT_FOUND
@@ -182,7 +190,6 @@ module.exports = ({ tmpdir, installSsrf } = {}) => {
       if (!browserWSEndpoint) throw new Error('Browser WebSocket endpoint not found')
 
       const { callOpts, args } = call
-
       return withPrebuiltSource(
         {
           url,
@@ -205,10 +212,12 @@ module.exports = ({ tmpdir, installSsrf } = {}) => {
     }
 
     const runOnPage = async (page, runOpts) => {
-      const result = await runFunction(runOpts).catch(error => {
-        emulateAgain(page)
-        throw markAsProcessed(error)
-      })
+      const result = await runFunction(runOpts)
+        .catch(error => {
+          emulateAgain(page)
+          throw markAsProcessed(error)
+        })
+        .finally(() => restorePlatform(page))
       if (hasReleasedMetrics(result) || hasAbandonedPage(result)) emulateAgain(page)
       return result
     }
