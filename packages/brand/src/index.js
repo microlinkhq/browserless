@@ -125,8 +125,10 @@ const captureArea = async (session, scale, { scrollY, width, height }) => {
   return decode(data)
 }
 
+const loaderOf = page => page.mainFrame()._loaderId
+
 const run = async (
-  { page, connect, cleanups, isAbandoned, isSwapped, deadlineAt },
+  { page, connect, cleanups, isAbandoned, isSwapped, deadlineAt, onMarked },
   { groups, logoColors }
 ) => {
   const candidatesKey = nextCandidatesKey()
@@ -158,6 +160,7 @@ const run = async (
   cleanups.push(() => evaluate(stopRenderingDeferred))
   const markOnceReadable = async () => {
     while (true) {
+      const loaderId = loaderOf(page)
       const isParsed = await step(
         realm(page).evaluate(markReadableDocument, {
           ...options,
@@ -165,7 +168,10 @@ const run = async (
           waits: Date.now() < deadlineAt(LOADED_DEADLINE_SHARE)
         })
       )
-      if (isParsed !== null) return isParsed
+      if (isParsed !== null) {
+        onMarked(loaderId)
+        return isParsed
+      }
       await step(delay(PAUSE_STEP_MS))
     }
   }
@@ -455,7 +461,10 @@ const finishWithin = promise => pTimeout(promise, { milliseconds: CLEANUP_TIMEOU
 
 const runCleanups = cleanups => Promise.allSettled(cleanups.map(async cleanup => cleanup()))
 
-const extract = async (page, { groups = {}, logoColors, timeout = DEFAULT_TIMEOUT } = {}) => {
+const extract = async (
+  page,
+  { groups = {}, logoColors, timeout = DEFAULT_TIMEOUT, onDocument = noop } = {}
+) => {
   let abandoned = false
   const cleanups = []
   let sessionReady = Promise.resolve(null)
@@ -480,8 +489,10 @@ const extract = async (page, { groups = {}, logoColors, timeout = DEFAULT_TIMEOU
     while (true) {
       const swap = onceSwapped(page)
       cleanups.push(swap.stop)
+      let loaderId
+      let result
       try {
-        return await Promise.race([
+        result = await Promise.race([
           run(
             {
               page,
@@ -489,7 +500,10 @@ const extract = async (page, { groups = {}, logoColors, timeout = DEFAULT_TIMEOU
               cleanups,
               isAbandoned: () => abandoned,
               isSwapped: swap.happened,
-              deadlineAt
+              deadlineAt,
+              onMarked: marked => {
+                loaderId = marked
+              }
             },
             { groups, logoColors }
           ),
@@ -500,7 +514,10 @@ const extract = async (page, { groups = {}, logoColors, timeout = DEFAULT_TIMEOU
         await finishWithin(teardown())
         while (isSwapping()) await delay(SWAP_POLL_MS)
         if (abandoned || isDetached(page)) throw error
+        continue
       }
+      onDocument(loaderId)
+      return result
     }
   }
   const running = Promise.race([readNewestDocument(), crash.promise])
@@ -536,11 +553,14 @@ module.exports = ({ goto, ...gotoOpts } = {}) => {
 
   const brand =
     page =>
-      async (url, { groups, logoColors, extractTimeout, clock = false, ...opts } = {}) => {
+      async (
+        url,
+        { groups, logoColors, extractTimeout, onDocument, clock = false, ...opts } = {}
+      ) => {
         const uninstallClock = clock ? await installClock(page) : async () => {}
         try {
           await capture.prepare(page, url, prepareOpts(opts), {})
-          return await extract(page, { groups, logoColors, timeout: extractTimeout })
+          return await extract(page, { groups, logoColors, timeout: extractTimeout, onDocument })
         } finally {
           await finishWithin(uninstallClock())
         }

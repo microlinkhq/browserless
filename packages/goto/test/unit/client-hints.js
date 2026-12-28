@@ -1,5 +1,6 @@
 'use strict'
 
+const { runServer, getBrowserContext } = require('@browserless/test')
 const { default: test } = require('ava')
 
 const { getClientHints } = require('../../src/client-hints')
@@ -173,12 +174,13 @@ const createMockPage = ({ browser, userAgentOverrides }) => {
   }
 }
 
-const gotoWithUserAgent = (page, userAgent) =>
+const gotoWithUserAgent = (page, userAgent, opts) =>
   goto(page, {
     url: 'about:blank',
     headers: { 'user-agent': userAgent },
     waitUntil: 'load',
-    adblock: false
+    adblock: false,
+    ...opts
   })
 
 test('a browser version lookup that never settles does not block the user agent override', async t => {
@@ -346,6 +348,82 @@ test('non Chrome user agents get their platform but no client hints', t => {
   }
 })
 
+const windowsUserAgent = (suffix = '') =>
+  `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36${suffix}`
+
+const brandedHints = userAgent =>
+  getClientHints(userAgent, '120.0.6099.109', { brandedClientHints: true })
+
+const PRODUCTS = [
+  [' Edg/120.0.0.0', 'Microsoft Edge', '120', '120.0.0.0'],
+  [' Edg/120', 'Microsoft Edge', '120', '120'],
+  [' Edg/120.0.2210.91', 'Microsoft Edge', '120', '120.0.2210.91'],
+  [' EdgA/120.0.0.0', 'Microsoft Edge', '120', '120.0.0.0'],
+  [' OPR/106.0.0.0', 'Opera', '106', '106.0.0.0']
+]
+
+for (const [suffix, brand, version, fullVersion] of PRODUCTS) {
+  test(`brandedClientHints names ${brand} for an agent ending in${suffix}`, t => {
+    const { platform, userAgentMetadata } = brandedHints(windowsUserAgent(suffix))
+
+    t.is(platform, 'Win32')
+    t.deepEqual(brandsOf(userAgentMetadata.brands), [
+      'Not_A Brand/8',
+      'Chromium/120',
+      `${brand}/${version}`
+    ])
+    t.deepEqual(brandsOf(userAgentMetadata.fullVersionList), [
+      'Not_A Brand/8.0.0.0',
+      'Chromium/120.0.6099.109',
+      `${brand}/${fullVersion}`
+    ])
+    t.is(userAgentMetadata.fullVersion, fullVersion)
+  })
+
+  test(`an agent ending in${suffix} gets no client hints without brandedClientHints`, t => {
+    const userAgent = windowsUserAgent(suffix)
+
+    for (const opts of [undefined, {}, { brandedClientHints: false }]) {
+      t.deepEqual(getClientHints(userAgent, '120.0.6099.109', opts), { platform: 'Win32' })
+    }
+  })
+}
+
+test('brandedClientHints leaves every other agent as it was', t => {
+  const userAgents = [
+    windowsUserAgent(),
+    macUserAgent('152.0.0.0'),
+    windowsUserAgent(' Foo/1.0'),
+    windowsUserAgent(' Edge/18.17763'),
+    windowsUserAgent(' Edg/'),
+    windowsUserAgent(' Edg/120.0.0.0 (compatible; Googlebot/2.1)'),
+    'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:127.0) Gecko/20100101 Firefox/127.0 OPR/106.0.0.0',
+    'mine/1.0 Edg/120.0.0.0',
+    ''
+  ]
+
+  for (const userAgent of userAgents) {
+    t.deepEqual(brandedHints(userAgent), getClientHints(userAgent, '120.0.6099.109'), userAgent)
+  }
+})
+
+test('the brandedClientHints navigation option reaches the user agent override', async t => {
+  const userAgentOverrides = []
+  const browser = { version: () => Promise.resolve('Chrome/120.0.6099.109') }
+  const page = createMockPage({ browser, userAgentOverrides })
+  const userAgent = windowsUserAgent(' Edg/120.0.0.0')
+
+  await gotoWithUserAgent(page, userAgent)
+  await gotoWithUserAgent(page, userAgent, { brandedClientHints: true })
+
+  t.is(userAgentOverrides[0].userAgentMetadata, undefined)
+  t.deepEqual(brandsOf(userAgentOverrides[1].userAgentMetadata.brands), [
+    'Not_A Brand/8',
+    'Chromium/120',
+    'Microsoft Edge/120'
+  ])
+})
+
 test('a user agent that names no platform gets nothing', t => {
   for (const userAgent of [undefined, 'googlebot']) t.deepEqual(getClientHints(userAgent), {})
 })
@@ -369,3 +447,36 @@ test('a fuzzy default device resolves the same viewport as its exact name', t =>
   t.truthy(exact.defaultViewport)
   t.deepEqual(fuzzy.defaultViewport, exact.defaultViewport)
 })
+
+for (const [name, brandedClientHints, expected] of [
+  ['with brandedClientHints', true, ['Not_A Brand/8', 'Chromium/120', 'Microsoft Edge/120']],
+  ['without brandedClientHints', false, []]
+]) {
+  test(`${name}, the page and its request agree on the brands of an Edge agent`, async t => {
+    let sent
+    const url = await runServer(t, ({ req, res }) => {
+      if (req.url === '/') sent = req.headers
+      res.setHeader('content-type', 'text/html')
+      res.end('<!doctype html><title>brands</title>')
+    })
+    const browserless = await getBrowserContext(t)
+    const readBrands = browserless.evaluate(
+      page => page.evaluate(() => navigator.userAgentData.brands),
+      { timeout: 10000 }
+    )
+
+    const brands = await readBrands(url, {
+      headers: { 'user-agent': windowsUserAgent(' Edg/120.0.0.0') },
+      adblock: false,
+      brandedClientHints
+    })
+
+    t.deepEqual(brandsOf(brands), expected)
+    t.is(
+      sent['sec-ch-ua'],
+      brands.length
+        ? brands.map(({ brand, version }) => `"${brand}";v="${version}"`).join(', ')
+        : undefined
+    )
+  })
+}

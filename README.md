@@ -656,6 +656,13 @@ type: `object`<br/>
 
 It will be passed down to [page.authenticate](https://pptr.dev/api/puppeteer.page.authenticate), which answers every login a request asks for, from a site or from a proxy, with these credentials. For proxy credentials use [proxyServer](#proxyserver) instead, so a site never receives them.
 
+##### brandedClientHints
+
+type: `boolean`<br/>
+default: `false`
+
+Sends client hints for a Microsoft Edge (`Edg/`, `EdgA/`) or Opera (`OPR/`) user agent, naming its brand instead of Google Chrome, both as `sec-ch-ua*` request headers and as `navigator.userAgentData`. Without it, such an agent gets none.
+
 ##### click
 
 type: `string` | `string[]`<br/>
