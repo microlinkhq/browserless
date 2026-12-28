@@ -356,6 +356,7 @@ const brandedHints = userAgent =>
 
 const PRODUCTS = [
   [' Edg/120.0.0.0', 'Microsoft Edge', '120', '120.0.0.0'],
+  [' Edg/120', 'Microsoft Edge', '120', '120'],
   [' Edg/120.0.2210.91', 'Microsoft Edge', '120', '120.0.2210.91'],
   [' EdgA/120.0.0.0', 'Microsoft Edge', '120', '120.0.0.0'],
   [' OPR/106.0.0.0', 'Opera', '106', '106.0.0.0']
