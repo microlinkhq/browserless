@@ -121,6 +121,7 @@ The response is the one of the last main frame document that reached `DOMContent
 - After a redirect, it is the final response, with the redirect in `response.request().redirectChain()`.
 - When the page navigates again by itself, it is the response of the document the page ended on.
 - When the page committed a document that is still being parsed, there is no response, because the page holds only part of that document.
+- When the page ends on a document the navigation did not load from the network, such as one restored from the back/forward cache or activated from a prerender, there is no response.
 
 `error` can still hold the navigation timeout next to a late response, so check `response` first.
 

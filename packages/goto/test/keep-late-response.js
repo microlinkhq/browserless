@@ -4,8 +4,9 @@ const { runServer, getBrowserContext } = require('@browserless/test')
 const { default: test } = require('ava')
 
 const TIMEOUT = 3000
-const EVALUATE_TIMEOUT = TIMEOUT * 3
+const ROOMY_TIMEOUT = TIMEOUT * 3
 const STOP_LOADING_HEAD_START = 200
+const PRERENDER_ATTEMPTS = 3
 
 const blockEventLoop = milliseconds =>
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds)
@@ -184,7 +185,8 @@ test('`keepLateResponse` detaches its listeners after the navigation', async t =
   const counts = await browserless.withPage((page, goto) => async () => {
     const count = () => [
       page.listenerCount('response'),
-      page._client().listenerCount('Page.lifecycleEvent')
+      page._client().listenerCount('Page.lifecycleEvent'),
+      page._client().listenerCount('Page.frameNavigated')
     ]
     const before = count()
     await goto(page, gotoOptions(url, { keepLateResponse: true }))
@@ -282,8 +284,102 @@ test('`keepLateResponse` answers within the timeout of a page whose network neve
       status: response?.status(),
       heading: await page.evaluate(() => document.querySelector('h1').textContent)
     }),
-    { timeout: EVALUATE_TIMEOUT, adblock: false, keepLateResponse: true }
+    { timeout: ROOMY_TIMEOUT, adblock: false, keepLateResponse: true }
   )
 
   t.deepEqual(await getPage(url), { status: 200, heading: 'busy' })
+})
+
+const prerenderServer = t => {
+  let prerendered
+  const whenPrerendered = new Promise(resolve => {
+    prerendered = resolve
+  })
+  return lateLoadServer(t, {
+    '/': html(`<html><head><script type="speculationrules">
+        {"prerender":[{"source":"list","urls":["/next"],"eagerness":"immediate"}]}
+      </script></head><body><h1>first</h1><script>
+        addEventListener('load', async () => {
+          await fetch('/ready')
+          location.assign('/next')
+        })
+      </script></body></html>`),
+    '/next': html(
+      '<html><body><h1>second</h1><script>fetch("/beacon")</script><img src="/never-loads.png">'
+    ),
+    '/ready': res => whenPrerendered.then(() => res.end()),
+    '/beacon': res => {
+      prerendered()
+      res.end()
+    }
+  })
+}
+
+const navigateIntoPrerender = async (t, attempt = 1) => {
+  const url = await prerenderServer(t)
+  const browserless = await getBrowserContext(t)
+  const result = await browserless.withPage((page, goto) => async () => {
+    const hostSession = page._client()
+    const { response } = await goto(
+      page,
+      gotoOptions(url, {
+        timeout: ROOMY_TIMEOUT,
+        waitUntil: 'networkidle0',
+        keepLateResponse: true
+      })
+    )
+    return {
+      activated: page._client() !== hostSession,
+      status: response?.status(),
+      heading: await page.evaluate(() => document.querySelector('h1').textContent)
+    }
+  })()
+  if (result.activated || attempt === PRERENDER_ATTEMPTS) return result
+  return navigateIntoPrerender(t, attempt + 1)
+}
+
+test('`keepLateResponse` returns no response once a prerendered page replaced the tracked one', async t => {
+  const result = await navigateIntoPrerender(t)
+
+  t.deepEqual(result, { activated: true, status: undefined, heading: 'second' })
+})
+
+test('`keepLateResponse` returns no response after a restore from the back/forward cache', async t => {
+  const url = await lateLoadServer(t, {
+    '/': html(`<html><body><h1>first</h1><script>
+      addEventListener('load', () => setTimeout(() => {
+        if (sessionStorage.left) return
+        sessionStorage.left = true
+        location.assign('/next')
+      }))
+    </script></body></html>`),
+    '/next': html(`<html><body><h1>second</h1><script>
+      addEventListener('DOMContentLoaded', () => setTimeout(() => history.back()))
+    </script><img src="/never-loads.png"></body></html>`)
+  })
+
+  const result = await navigate(t, url, {
+    timeout: ROOMY_TIMEOUT,
+    waitUntil: 'networkidle0',
+    keepLateResponse: true
+  })
+
+  t.is(result.heading, 'first')
+  t.is(result.status, undefined)
+})
+
+test('`keepLateResponse` returns no response for a document being rewritten', async t => {
+  const url = await lateLoadServer(t, {
+    '/': html(`<html><body><h1>first</h1><script>
+      addEventListener('DOMContentLoaded', () => setTimeout(() => {
+        document.open()
+        document.write('<h1>rewritten</h1>')
+      }))
+    </script><img src="/never-loads.png"></body></html>`)
+  })
+
+  const result = await navigate(t, url, { keepLateResponse: true })
+
+  t.is(result.heading, 'rewritten')
+  t.is(result.status, undefined)
 })

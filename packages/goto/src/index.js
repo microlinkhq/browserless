@@ -249,13 +249,19 @@ const trackParsedDocument = page => {
     if (name === 'DOMContentLoaded') parsedLoaderId = loaderId
   }
 
+  const onFrameNavigated = ({ frame }) => {
+    if (frame.id === mainFrameId) parsedLoaderId = undefined
+  }
+
   page.on('response', onResponse)
   client.on('Page.lifecycleEvent', onLifecycleEvent)
+  client.on('Page.frameNavigated', onFrameNavigated)
 
   return () => {
     page.off('response', onResponse)
     client.off('Page.lifecycleEvent', onLifecycleEvent)
-    return responsesById.get(parsedLoaderId)
+    client.off('Page.frameNavigated', onFrameNavigated)
+    if (page._client() === client) return responsesById.get(parsedLoaderId)
   }
 }
 
