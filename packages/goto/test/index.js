@@ -1381,6 +1381,22 @@ test('the window follows the viewport of a later navigation', async t => {
   t.true(outer[1] <= screen[1])
 })
 
+test('a page gets its window back after another page resized it', async t => {
+  const browserless = await getBrowserContext(t)
+  const url = await emulationServer(t)
+  const visit = (goto, page, width, height) =>
+    goto(page, { url, viewport: { width, height }, waitUntil: 'load', adblock: false })
+
+  const run = browserless.withPage((page, goto) => async () => {
+    await visit(goto, page, 1600, 900)
+    await browserless.withPage((other, goto) => () => visit(goto, other, 800, 600))()
+    await visit(goto, page, 1600, 900)
+    return readWindow(page)
+  })
+
+  t.deepEqual((await run()).outer, [1600, 900 + BROWSER_UI_HEIGHT])
+})
+
 test('screen stays fitted after puppeteer re-applies the same viewport', async t => {
   const browserless = await getBrowserContext(t)
   const url = await emulationServer(t)

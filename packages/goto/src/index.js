@@ -159,20 +159,12 @@ const trackScreen = page => {
   return { isFirstNavigation, resetScreen: () => screens.set(tab.id(), undefined) }
 }
 
-const fitWindow = async (page, viewport) => {
-  const bounds = getWindow(viewport)
-  if (!bounds) return
+const fitWindow = async page => {
+  if (!getWindow(page.viewport())) return
   const client = page._client()
   const { windowId } = await client.send('Browser.getWindowForTarget')
-  if (!shallowEqualObjects(page.viewport(), viewport)) return
-  await client.send('Browser.setWindowBounds', { windowId, bounds })
-}
-
-const pendingViewports = new WeakMap()
-
-const trackViewport = (page, pending) => {
-  pendingViewports.set(page, pReflect(pending))
-  return pending
+  const bounds = getWindow(page.viewport())
+  if (bounds) await client.send('Browser.setWindowBounds', { windowId, bounds })
 }
 
 const toMetricsOverride = viewport => ({
@@ -411,18 +403,15 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
     const current = page.viewport()
     if (needsViewport(current, viewport)) {
       screen?.resetScreen()
-      const applied = page.setViewport(viewport)
-      if (!screen || viewport.isMobile) return applied
-      return trackViewport(
-        page,
-        applied.then(() => fitWindow(page, viewport))
-      )
+      await page.setViewport(viewport)
+      if (screen) await fitWindow(page)
+      return
     }
-    if (!screen?.isFirstNavigation || !current || current.isMobile) {
-      return pendingViewports.get(page)
-    }
-    const emulated = page._client().send(METRICS_OVERRIDE, toMetricsOverride(current))
-    return trackViewport(page, Promise.all([emulated, fitWindow(page, current)]))
+    const emulated =
+      screen?.isFirstNavigation && current && !current.isMobile
+        ? page._client().send(METRICS_OVERRIDE, toMetricsOverride(current))
+        : undefined
+    await Promise.all([emulated, screen && fitWindow(page)])
   }
 
   const timeouts = {

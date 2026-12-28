@@ -93,7 +93,7 @@ test('a desktop page gets its screen once, not on every navigation', async t => 
   t.deepEqual(overrides(connection, 'a'), ['1280x800 screen 1440x900'])
 })
 
-test('the window is fitted when the viewport changes, not on every navigation', async t => {
+test('the window is fitted on every desktop navigation', async t => {
   const goto = createGoto({ timeout: 10000 })
   const connection = createConnection()
   const page = createPage(connection, 'a')
@@ -108,6 +108,7 @@ test('the window is fitted when the viewport changes, not on every navigation', 
   t.deepEqual(
     fitted.map(({ params }) => params),
     [
+      { windowId: 7, bounds: { left: 0, top: 0, width: 1280, height: 887 } },
       { windowId: 7, bounds: { left: 0, top: 0, width: 1280, height: 887 } },
       { windowId: 7, bounds: { left: 0, top: 0, width: 1920, height: 1080 } }
     ]
@@ -133,7 +134,7 @@ test('a refused window command keeps the viewport and loads the page', async t =
   ])
 })
 
-test('a fit that outlives its viewport sends no bounds', async t => {
+test('a fit sends the viewport the page has when the window id arrives', async t => {
   const goto = createGoto({ timeout: 10000 })
   const connection = createConnection()
   const rawSend = connection._rawSend
@@ -153,6 +154,26 @@ test('a fit that outlives its viewport sends no bounds', async t => {
   await page.setViewport({ width: 1600, height: 900 })
   answer()
   await navigation
+
+  const fitted = connection.sent.filter(({ method }) => method === 'Browser.setWindowBounds')
+  t.deepEqual(
+    fitted.map(({ params }) => params.bounds),
+    [{ left: 0, top: 0, width: 1600, height: 987 }]
+  )
+})
+
+test('a viewport gone before the window id arrives sends no bounds', async t => {
+  const goto = createGoto({ timeout: 10000 })
+  const connection = createConnection()
+  const rawSend = connection._rawSend
+  const page = createPage(connection, 'a')
+  connection._rawSend = (callbacks, method, ...args) => {
+    const sent = rawSend(callbacks, method, ...args)
+    if (method !== 'Browser.getWindowForTarget') return sent
+    return page.setViewport({ width: 390, height: 844, isMobile: true }).then(() => sent)
+  }
+
+  await navigate(goto, page)
 
   t.false(connection.sent.some(({ method }) => method === 'Browser.setWindowBounds'))
 })
@@ -383,6 +404,11 @@ test('the window holds the viewport and the browser bars, inside the screen', t 
 test('a viewport larger than any screen gets no window', t => {
   t.is(getWindow({ width: 3841, height: 2160 }), undefined)
   t.is(getWindow({ width: 65500, height: 150 }), undefined)
+})
+
+test('a mobile or missing viewport gets no window', t => {
+  t.is(getWindow(null), undefined)
+  t.is(getWindow({ width: 390, height: 844, isMobile: true }), undefined)
 })
 
 test('a viewport that leaves a side to the window gets no window', t => {

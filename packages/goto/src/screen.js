@@ -26,7 +26,8 @@ const getScreen = viewport =>
 
 /* Chromium hangs on a window of 65500 pixels, so a viewport no screen holds gets none. */
 const getWindow = viewport => {
-  const screen = viewport.width && viewport.height ? findScreen(viewport) : undefined
+  if (!viewport || viewport.isMobile || !viewport.width || !viewport.height) return undefined
+  const screen = findScreen(viewport)
   if (!screen) return undefined
   return {
     left: 0,
