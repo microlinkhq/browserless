@@ -78,7 +78,14 @@ const installFakeDriver = (
         return state.connected
       },
       once: () => {},
-      _connection: { send: () => createTarget(browser) },
+      _connection: {
+        send: async (method, { url } = {}) => {
+          if (method !== 'Target.createTarget' || !url) {
+            throw new Error(`Protocol error (${method}): Invalid parameters`)
+          }
+          return createTarget(browser)
+        }
+      },
       version: async () => 'fake',
       createBrowserContext: () =>
         createBrowserContext

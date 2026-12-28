@@ -93,6 +93,42 @@ test('a desktop page gets its screen once, not on every navigation', async t => 
   t.deepEqual(overrides(connection, 'a'), ['1280x800 screen 1440x900'])
 })
 
+test('a viewport as tall as its screen keeps that screen', async t => {
+  const goto = createGoto({ timeout: 10000 })
+  const connection = createConnection()
+  const page = createPage(connection, 'a')
+
+  await navigate(goto, page, { viewport: { width: 1920, height: 1080 } })
+  await navigate(goto, page, { viewport: { width: 1920, height: 1080 } })
+
+  t.deepEqual(overrides(connection, 'a'), ['1920x1080 screen 1920x1080'])
+})
+
+test('the viewport step succeeds without a viewport or a tracked screen', async t => {
+  const debug = require('debug')
+  debug.enable('browserless:goto')
+  const lines = []
+  const write = process.stderr.write
+  process.stderr.write = (chunk, ...args) => {
+    lines.push(String(chunk))
+    return write.call(process.stderr, chunk, ...args)
+  }
+  t.teardown(() => {
+    process.stderr.write = write
+    debug.disable()
+  })
+  const goto = createGoto({ timeout: 10000 })
+  const untracked = createConnection()
+  Object.defineProperty(untracked, '_rawSend', { value: untracked._rawSend, writable: false })
+
+  await navigate(goto, createPage(untracked, 'a', goto.defaultViewport))
+  await navigate(goto, createPage(createConnection(), 'b', null))
+
+  const steps = lines.filter(line => line.includes('viewport '))
+  t.is(steps.length, 2)
+  t.false(steps.some(line => line.includes('error=')))
+})
+
 test('the window is fitted on every desktop navigation', async t => {
   const goto = createGoto({ timeout: 10000 })
   const connection = createConnection()
