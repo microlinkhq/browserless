@@ -81,10 +81,7 @@ const emulateAgain = page => {
   pReflect(page.setViewport(viewport))
 }
 
-/**
- * The disconnect of the isolate drops the platform too. Chromium takes it back
- * from the `Emulation` command, not from the `Network` one.
- */
+/** The disconnect of the isolate drops the platform too, so it is sent again. */
 const restorePlatform = (page, device) => {
   const override = page[USER_AGENT_OVERRIDE]
   if (!override || (device && device.userAgent !== override.userAgent)) return

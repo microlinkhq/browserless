@@ -356,6 +356,17 @@ test('a supplied page with no viewport keeps the platform of its user agent', as
   t.is(await readPlatform(page), 'Win32')
 })
 
+test('a supplied page that goto never loaded runs a function', async t => {
+  const context = await browserless.createContext()
+  t.teardown(() => context.destroyContext())
+  const page = await context.page('raw')
+  await page.goto(fileUrl)
+
+  const { isFulfilled } = await runOnSupplied(page, ({ page }) => page.title())
+
+  t.true(isFulfilled)
+})
+
 test('a user agent set after the page load is not replaced', async t => {
   const page = await windowsPage(t)
   const userAgent = WINDOWS_AGENT.replace('Win64; x64', 'WOW64')
