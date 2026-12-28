@@ -233,7 +233,7 @@ test('`keepLateResponse` returns no response for a document still being parsed',
   t.is(result.status, undefined)
 })
 
-test('`keepLateResponse` returns no response when stopping the load is what ends the parsing', async t => {
+test('`keepLateResponse` returns no response when stopping the load answers before the timeout', async t => {
   const url = await lateLoadServer(t, {
     '/': neverEndingHtml('<html><body><h1>partial</h1>')
   })

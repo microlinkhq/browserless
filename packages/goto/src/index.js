@@ -218,13 +218,12 @@ const waitUntilNetworkIdle = (page, { timeout, credit }) =>
     timeout
   })
 
-const stopLoadingOnTimeout = (page, timeout, beforeStop) => {
+const stopLoadingOnTimeout = (page, timeout) => {
   let timeoutId
 
   return {
     promise: new Promise(resolve => {
       timeoutId = globalThis.setTimeout(() => {
-        beforeStop()
         pReflect(page._client().send('Page.stopLoading')).then(() => resolve())
       }, timeout)
 
@@ -688,7 +687,7 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
       const navigationPromise = html
         ? page.setContent(html, { waitUntil, ...args })
         : (() => {
-            const { promise, clear } = stopLoadingOnTimeout(page, gotoTimeout, readParsedDocument)
+            const { promise, clear } = stopLoadingOnTimeout(page, gotoTimeout)
             clearStopLoadingTimer = clear
             return Promise.race([page.goto(url, { waitUntil, ...args }), promise])
           })()
