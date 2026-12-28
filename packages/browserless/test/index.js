@@ -965,7 +965,7 @@ test('every page opens through the newPage of its context', async t => {
   t.is(opened[1], evaluated)
 })
 
-test('a context with no page opens them one at a time until one holds', async t => {
+const createLoggingBrowser = async (t, { failingCall } = {}) => {
   const events = []
   let calls = 0
   const { browser } = createFakeBrowser(t, {
@@ -974,11 +974,15 @@ test('a context with no page opens them one at a time until one holds', async t 
       events.push(`opening ${call}`)
       await setImmediate()
       events.push(`settled ${call}`)
-      if (call === 1) throw new Error('no page')
+      if (call === failingCall) throw new Error('no page')
       return fakePage(browser)
     }
   })
-  const browserless = await browser.createContext()
+  return { events, browserless: await browser.createContext() }
+}
+
+test('a context with no page opens them one at a time until one holds', async t => {
+  const { events, browserless } = await createLoggingBrowser(t, { failingCall: 1 })
 
   const results = await Promise.allSettled([1, 2, 3, 4].map(() => browserless.page()))
 
@@ -999,18 +1003,7 @@ test('a context with no page opens them one at a time until one holds', async t 
 })
 
 test('pages of a context that has one open at once', async t => {
-  const events = []
-  let calls = 0
-  const { browser } = createFakeBrowser(t, {
-    newPage: async browser => {
-      const call = ++calls
-      events.push(`opening ${call}`)
-      await setImmediate()
-      events.push(`settled ${call}`)
-      return fakePage(browser)
-    }
-  })
-  const browserless = await browser.createContext()
+  const { events, browserless } = await createLoggingBrowser(t)
   await browserless.page()
   events.length = 0
 
