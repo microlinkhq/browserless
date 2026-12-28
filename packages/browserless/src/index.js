@@ -38,25 +38,23 @@ const isUnresponsiveBrowser = error =>
     error.message.includes('timed out') &&
     error.message.includes('protocolTimeout'))
 
-const openWindow = async browserContext => {
-  const screenshotLock = await browserContext.waitForScreenshotOperations()
-  try {
-    const connection = browserContext.browser()._connection
-    const { targetId } = await connection.send('Target.createTarget', {
-      url: 'about:blank',
-      browserContextId: browserContext.id,
-      newWindow: true
-    })
-    try {
-      const target = await browserContext.waitForTarget(({ _targetId }) => _targetId === targetId)
-      return await target.page()
-    } catch (error) {
-      pReflect(connection.send('Target.closeTarget', { targetId }))
-      throw error
-    }
-  } finally {
-    screenshotLock?.[Symbol.dispose]()
-  }
+const WINDOW_TURN_TIMEOUT = 1000
+
+const windowTurns = new WeakMap()
+
+const openWindow = (browserContext, throwIfOver) => {
+  throwIfOver()
+  const open = () => browserContext.newPage({ type: 'window' })
+  if (browserContext.targets().length > 0) return open()
+  const turn = windowTurns.get(browserContext)
+  if (turn) return turn.then(() => openWindow(browserContext, throwIfOver))
+  const opening = open()
+  const settled = pReflect(withTimeout(opening, WINDOW_TURN_TIMEOUT))
+  windowTurns.set(
+    browserContext,
+    settled.then(() => windowTurns.delete(browserContext))
+  )
+  return opening
 }
 
 module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
@@ -224,10 +222,10 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
       return { generation, release }
     }
 
-    const createPage = async (name, browserContextPromise) => {
+    const createPage = async (name, browserContextPromise, throwIfOver) => {
       const duration = debug.duration('createPage')
       const browserContext = await browserContextPromise
-      const page = await openWindow(browserContext)
+      const page = await openWindow(browserContext, throwIfOver)
       const metadata = {
         id: page._client().id(),
         contextId: browserContext.id,
@@ -238,11 +236,15 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
       return page
     }
 
-    const openPage = async name => {
+    const throwIfAbandoned = () => {
       if (isAbandoned()) throw contextDisconnected()
+    }
+
+    const openPage = async name => {
+      throwIfAbandoned()
       const { generation, release } = holdGeneration()
       try {
-        const page = await createPage(name, generation.promise)
+        const page = await createPage(name, generation.promise, throwIfAbandoned)
         releaseOnClose(page, release)
         return page
       } catch (error) {
@@ -291,7 +293,7 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
           try {
             throwIfOver()
             attemptHold = holdGeneration()
-            page = await createPage(name, attemptHold.generation.promise)
+            page = await createPage(name, attemptHold.generation.promise, throwIfOver)
             throwIfOver()
             closePageTimeout = startCloseTimeout()
             const value = await fn(page, goto)(...args)
