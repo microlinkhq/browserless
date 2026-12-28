@@ -3,6 +3,13 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [17.7.0](https://github.com/microlinkhq/browserless/compare/v17.6.10...v17.7.0) (2026-12-28)
+
+### Features
+
+* **brand:** name the document a read comes from ([#1205](https://github.com/microlinkhq/browserless/issues/1205)) ([93059d6](https://github.com/microlinkhq/browserless/commit/93059d6b38590d4ff0722c6ddfed81d7a51b10c4))
+* **goto:** brand Edge and Opera client hints behind brandedClientHints ([#1206](https://github.com/microlinkhq/browserless/issues/1206)) ([8442a3a](https://github.com/microlinkhq/browserless/commit/8442a3a8bf3b02b739c6e050746e071adef4e570))
+
 ## [17.6.10](https://github.com/microlinkhq/browserless/compare/v17.6.9...v17.6.10) (2026-12-28)
 
 ### Bug Fixes
