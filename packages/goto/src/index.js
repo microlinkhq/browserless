@@ -44,14 +44,24 @@ const isEmpty = val => val == null || Object.keys(val).length === 0
 
 const USER_AGENT_OVERRIDE = Symbol.for('browserless.userAgentOverride')
 
+const recordedPages = new WeakSet()
+
 /** `function` sends the latest one again, after a disconnect dropped its platform. */
 const recordUserAgent = page => {
-  if (page[USER_AGENT_OVERRIDE]) return
+  if (recordedPages.has(page)) return
+  recordedPages.add(page)
   const { setUserAgent } = page
-  page.setUserAgent = (userAgent, userAgentMetadata) => {
-    page[USER_AGENT_OVERRIDE] =
+  page.setUserAgent = async (userAgent, userAgentMetadata) => {
+    const override = structuredClone(
       typeof userAgent === 'string' ? { userAgent, userAgentMetadata } : userAgent
-    return setUserAgent.call(page, userAgent, userAgentMetadata)
+    )
+    override.userAgent ??= await page.browser().userAgent()
+    const previous = page[USER_AGENT_OVERRIDE]
+    page[USER_AGENT_OVERRIDE] = override
+    return setUserAgent.call(page, userAgent, userAgentMetadata).catch(error => {
+      if (page[USER_AGENT_OVERRIDE] === override) page[USER_AGENT_OVERRIDE] = previous
+      throw error
+    })
   }
 }
 

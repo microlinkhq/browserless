@@ -403,6 +403,65 @@ test('a page loaded again and again wraps `setUserAgent` once', async t => {
   t.is(page.setUserAgent, setUserAgent)
 })
 
+const OVERRIDE = Symbol.for('browserless.userAgentOverride')
+
+const androidOptions = () => ({
+  userAgent: ANDROID_AGENT,
+  platform: 'Linux armv8l',
+  userAgentMetadata: {
+    platform: 'Android',
+    platformVersion: '14.0.0',
+    architecture: '',
+    model: 'Pixel 8',
+    mobile: true
+  }
+})
+
+const runTitle = page => runOnSupplied(page, ({ page }) => page.title())
+
+test('a user agent Chromium rejects does not replace the record', async t => {
+  const page = await windowsPage(t)
+
+  await t.throwsAsync(page.setUserAgent({ userAgent: ANDROID_AGENT, platform: 5 }))
+  t.is(page[OVERRIDE].userAgent, WINDOWS_AGENT)
+})
+
+test('a rejected user agent does not undo a later one', async t => {
+  const page = await windowsPage(t)
+
+  const rejected = page.setUserAgent({ userAgent: WINDOWS_AGENT, platform: 5 })
+  const accepted = page.setUserAgent(ANDROID_AGENT)
+  await t.throwsAsync(rejected)
+  await accepted
+
+  t.is(page[OVERRIDE].userAgent, ANDROID_AGENT)
+})
+
+test('options with no user agent keep their platform', async t => {
+  const page = await windowsPage(t)
+  await page.setUserAgent({ platform: 'Linux armv8l' })
+
+  await runTitle(page)
+
+  t.is(page[OVERRIDE].userAgent, await page.browser().userAgent())
+  t.is(await readPlatform(page), 'Linux armv8l')
+})
+
+test('options the caller changes afterwards are not replayed', async t => {
+  const page = await windowsPage(t)
+  const options = androidOptions()
+  await page.setUserAgent(options)
+  options.platform = 'Win32'
+  options.userAgentMetadata.platform = 'Windows'
+
+  await runTitle(page)
+
+  t.deepEqual(await page.evaluate(() => [navigator.platform, navigator.userAgentData.platform]), [
+    'Linux armv8l',
+    'Android'
+  ])
+})
+
 test('a supplied page that goto never loaded runs a function', async t => {
   const context = await browserless.createContext()
   t.teardown(() => context.destroyContext())
