@@ -42,16 +42,12 @@ const WINDOW_TURN_TIMEOUT = 1000
 
 const windowTurns = new WeakMap()
 
-const openWindow = (browserContext, throwIfOver = () => {}) => {
+const openWindow = (browserContext, throwIfOver) => {
+  throwIfOver()
   const open = () => browserContext.newPage({ type: 'window' })
   if (browserContext.targets().length > 0) return open()
   const turn = windowTurns.get(browserContext)
-  if (turn) {
-    return turn.then(() => {
-      throwIfOver()
-      return openWindow(browserContext, throwIfOver)
-    })
-  }
+  if (turn) return turn.then(() => openWindow(browserContext, throwIfOver))
   const opening = open()
   const settled = pReflect(withTimeout(opening, WINDOW_TURN_TIMEOUT))
   windowTurns.set(
@@ -240,11 +236,15 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
       return page
     }
 
-    const openPage = async name => {
+    const throwIfAbandoned = () => {
       if (isAbandoned()) throw contextDisconnected()
+    }
+
+    const openPage = async name => {
+      throwIfAbandoned()
       const { generation, release } = holdGeneration()
       try {
-        const page = await createPage(name, generation.promise)
+        const page = await createPage(name, generation.promise, throwIfAbandoned)
         releaseOnClose(page, release)
         return page
       } catch (error) {

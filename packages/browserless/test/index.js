@@ -1072,6 +1072,51 @@ test('a page still opening in one context does not hold back another', async t =
   t.is(calls, 2)
 })
 
+test('a page() still waiting for its turn when the context is destroyed opens no page', async t => {
+  const started = Promise.withResolvers()
+  let calls = 0
+  const { browser } = createFakeBrowser(t, {
+    newPage: () => {
+      calls++
+      started.resolve()
+      return new Promise(() => {})
+    }
+  })
+  const browserless = await browser.createContext()
+  browserless.page().catch(() => {})
+  const waiting = browserless.page()
+  await started.promise
+
+  await browserless.destroyContext()
+
+  await t.throwsAsync(waiting, { code: 'EBRWSRCONTEXTCONNRESET' })
+  t.is(calls, 1)
+})
+
+test('a page() whose context is destroyed while it is created opens no page', async t => {
+  const created = Promise.withResolvers()
+  let calls = 0
+  const { browser } = createFakeBrowser(t, {
+    createBrowserContext: async ({ newContext }) => {
+      await created.promise
+      return newContext()
+    },
+    newPage: browser => {
+      calls++
+      return fakePage(browser)
+    }
+  })
+  const browserless = await browser.createContext()
+  const opening = browserless.page()
+
+  const destroying = browserless.destroyContext()
+  created.resolve()
+
+  await t.throwsAsync(opening, { code: 'EBRWSRCONTEXTCONNRESET' })
+  await destroying
+  t.is(calls, 0)
+})
+
 test('page() rejects once the context is destroyed', async t => {
   const { browser, state } = createFakeBrowser(t)
   const browserless = await browser.createContext()
