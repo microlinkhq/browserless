@@ -146,3 +146,33 @@ test('a png overlay past the JPEG side limit encodes', async t => {
   const data = await encode(await screenshot({ width: 65536 }), { background, type: 'png' })
   t.is((await sharp(data).metadata()).width, 65536)
 })
+
+const overlaySideLimit = (width, height) =>
+  `EIMAGESIZE, Screenshot is ${width}x${height} pixels, over the 32767 pixel side limit of the overlay`
+
+for (const [name, size] of [
+  ['wider', { width: 32768, height: 20 }],
+  ['taller', { width: 20, height: 32768 }]
+]) {
+  test(`a color overlay ${name} than an SVG canvas allows fails with EIMAGESIZE`, async t => {
+    const error = await t.throwsAsync(encode(await screenshot(size), { type: 'png' }), {
+      code: 'EIMAGESIZE'
+    })
+    t.is(error.message, overlaySideLimit(size.width, size.height))
+  })
+}
+
+test('a framed overlay on an image background past the SVG side limit fails with EIMAGESIZE', async t => {
+  const background = await imageBackground(t)
+  const error = await t.throwsAsync(
+    encode(await screenshot({ width: 32768 }), { background, browser: 'dark' }),
+    { code: 'EIMAGESIZE' }
+  )
+  t.is(error.message, overlaySideLimit(32768, 58))
+})
+
+test('a color overlay exactly at the SVG side limit encodes', async t => {
+  const data = await encode(await screenshot({ width: 32767 }), { browser: 'dark' })
+  const { width, height } = await sharp(data).metadata()
+  t.deepEqual([width, height], [32767, 58])
+})
