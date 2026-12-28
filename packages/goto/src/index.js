@@ -218,12 +218,13 @@ const waitUntilNetworkIdle = (page, { timeout, credit }) =>
     timeout
   })
 
-const stopLoadingOnTimeout = (page, timeout) => {
+const stopLoadingOnTimeout = (page, timeout, beforeStop) => {
   let timeoutId
 
   return {
     promise: new Promise(resolve => {
       timeoutId = globalThis.setTimeout(() => {
+        beforeStop()
         pReflect(page._client().send('Page.stopLoading')).then(() => resolve())
       }, timeout)
 
@@ -234,6 +235,38 @@ const stopLoadingOnTimeout = (page, timeout) => {
     }
   }
 }
+
+const isMainFrameDocument = (page, request) =>
+  request.isNavigationRequest() && request.frame() === page.mainFrame()
+
+const trackParsedDocument = page => {
+  const client = page._client()
+  const mainFrameId = page.mainFrame()._id
+  const documentResponses = new Map()
+  let parsedLoaderId
+
+  const onResponse = response => {
+    const request = response.request()
+    if (isMainFrameDocument(page, request)) documentResponses.set(request.id, response)
+  }
+
+  const onLifecycleEvent = ({ frameId, loaderId, name }) => {
+    if (frameId !== mainFrameId) return
+    if (name === 'init') parsedLoaderId = undefined
+    if (name === 'DOMContentLoaded') parsedLoaderId = loaderId
+  }
+
+  page.on('response', onResponse)
+  client.on('Page.lifecycleEvent', onLifecycleEvent)
+
+  return () => {
+    page.off('response', onResponse)
+    client.off('Page.lifecycleEvent', onLifecycleEvent)
+    return documentResponses.get(parsedLoaderId)
+  }
+}
+
+const noParsedDocument = () => undefined
 
 const parseCookies = (url, str) => {
   let parsedURL
@@ -422,6 +455,7 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
       headers: rawHeaders = {},
       html,
       javascript = true,
+      keepLateResponse = false,
       mediaType,
       modules,
       notifications = false,
@@ -655,10 +689,12 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
       await Promise.all(prePromises)
 
       let clearStopLoadingTimer = () => {}
+      const readParsedDocument =
+        keepLateResponse && !html ? trackParsedDocument(page) : noParsedDocument
       const navigationPromise = html
         ? page.setContent(html, { waitUntil, ...args })
         : (() => {
-            const { promise, clear } = stopLoadingOnTimeout(page, gotoTimeout)
+            const { promise, clear } = stopLoadingOnTimeout(page, gotoTimeout, readParsedDocument)
             clearStopLoadingTimer = clear
             return Promise.race([page.goto(url, { waitUntil, ...args }), promise])
           })()
@@ -669,6 +705,13 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
         debug: { fn: html ? 'html' : 'url', waitUntil }
       })
       clearStopLoadingTimer()
+
+      const parsedResponse = readParsedDocument()
+      const lateResponse = response ? undefined : parsedResponse
+      if (lateResponse) {
+        response = lateResponse
+        debug('lateResponse', { url: truncate(response.url()), status: response.status() })
+      }
 
       if (withAdblock) {
         await Promise.all([
@@ -737,7 +780,7 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
         })
       }
 
-      if (isWaitUntilAuto) {
+      if (isWaitUntilAuto && !lateResponse) {
         await waitUntilAuto(page, { response, timeout: gotoTimeout })
       }
 

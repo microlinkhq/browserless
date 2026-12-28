@@ -1,0 +1,175 @@
+'use strict'
+
+const { runServer, getBrowserContext } = require('@browserless/test')
+const { default: test } = require('ava')
+
+const TIMEOUT = 3000
+
+const lateLoadPage = title =>
+  `<html><body><h1>${title}</h1><img src="/never-loads.png"></body></html>`
+
+const reNavigatingPage = target =>
+  `<html><body><h1>first</h1><script>
+    addEventListener('DOMContentLoaded', () => setTimeout(() => location.assign('${target}'), 100))
+  </script><img src="/never-loads.png"></body></html>`
+
+const busyNetworkPage = title =>
+  `<html><body><h1>${title}</h1><script>
+    setInterval(() => fetch('/poll?' + Math.random()), 100)
+  </script><img src="/never-loads.png"></body></html>`
+
+const lateLoadServer = (t, routes) => {
+  const pending = []
+  t.teardown(() => pending.forEach(res => res.destroy()))
+  return runServer(t, ({ req, res }) => {
+    const route = routes[req.url]
+    if (!route) {
+      pending.push(res)
+      return
+    }
+    if (req.url.startsWith('/poll')) return setTimeout(() => res.end('{}'), 300)
+    route(res, pending)
+  })
+}
+
+const html = body => res => {
+  res.setHeader('content-type', 'text/html')
+  res.end(body)
+}
+
+const neverEndingHtml = head => (res, pending) => {
+  pending.push(res)
+  res.setHeader('content-type', 'text/html')
+  res.write(head)
+}
+
+const redirect = location => res => {
+  res.statusCode = 302
+  res.setHeader('location', location)
+  res.end()
+}
+
+const navigate = (t, url, opts) =>
+  getBrowserContext(t).then(browserless =>
+    browserless.withPage((page, goto) => async () => {
+      const { response } = await goto(page, {
+        url,
+        timeout: TIMEOUT,
+        adblock: false,
+        waitUntil: 'load',
+        ...opts
+      })
+      return {
+        status: response?.status(),
+        url: response?.url(),
+        redirects: response
+          ?.request()
+          .redirectChain()
+          .map(req => req.response().status()),
+        heading: await page.evaluate(() => document.querySelector('h1')?.textContent)
+      }
+    })()
+  )
+
+test('a late `load` returns no response by default', async t => {
+  const url = await lateLoadServer(t, { '/': html(lateLoadPage('parsed')) })
+
+  const result = await navigate(t, url)
+
+  t.is(result.status, undefined)
+  t.is(result.heading, 'parsed')
+})
+
+test('`keepLateResponse` returns the response of a parsed document whose `load` is late', async t => {
+  const url = await lateLoadServer(t, { '/': html(lateLoadPage('parsed')) })
+
+  const result = await navigate(t, url, { keepLateResponse: true })
+
+  t.is(result.status, 200)
+  t.is(result.url, url)
+  t.deepEqual(result.redirects, [])
+  t.is(result.heading, 'parsed')
+})
+
+test('`keepLateResponse` also applies with `waitUntil: auto`', async t => {
+  const url = await lateLoadServer(t, { '/': html(lateLoadPage('parsed')) })
+
+  const result = await navigate(t, url, { keepLateResponse: true, waitUntil: 'auto' })
+
+  t.is(result.status, 200)
+  t.is(result.heading, 'parsed')
+})
+
+test('`keepLateResponse` returns the final response of a redirect chain', async t => {
+  const url = await lateLoadServer(t, {
+    '/': redirect('/landing'),
+    '/landing': html(lateLoadPage('landed'))
+  })
+
+  const result = await navigate(t, url, { keepLateResponse: true })
+
+  t.is(result.status, 200)
+  t.is(result.url, new URL('/landing', url).href)
+  t.deepEqual(result.redirects, [302])
+  t.is(result.heading, 'landed')
+})
+
+test('`keepLateResponse` returns the document the page navigated to by itself', async t => {
+  const url = await lateLoadServer(t, {
+    '/': html(reNavigatingPage('/?delivery_country=dk')),
+    '/?delivery_country=dk': html(lateLoadPage('second'))
+  })
+
+  const result = await navigate(t, url, { keepLateResponse: true })
+
+  t.is(result.status, 200)
+  t.is(result.url, new URL('/?delivery_country=dk', url).href)
+  t.is(result.heading, 'second')
+})
+
+test('`keepLateResponse` returns no response for a document still being parsed', async t => {
+  const url = await lateLoadServer(t, {
+    '/': neverEndingHtml('<html><body><h1>partial</h1>')
+  })
+
+  const result = await navigate(t, url, { keepLateResponse: true })
+
+  t.is(result.status, undefined)
+})
+
+test('`keepLateResponse` drops the first document once the page committed another one still being parsed', async t => {
+  const url = await lateLoadServer(t, {
+    '/': html(reNavigatingPage('/next')),
+    '/next': neverEndingHtml('<html><body><h1>partial</h1>')
+  })
+
+  const result = await navigate(t, url, { keepLateResponse: true })
+
+  t.is(result.status, undefined)
+})
+
+test('`keepLateResponse` keeps the response of a `load` in time', async t => {
+  const url = await lateLoadServer(t, {
+    '/': html('<html><body><h1>fast</h1></body></html>')
+  })
+
+  const result = await navigate(t, url, { keepLateResponse: true })
+
+  t.is(result.status, 200)
+  t.is(result.heading, 'fast')
+})
+
+test('`keepLateResponse` answers within the timeout of a page whose network never settles', async t => {
+  const url = await lateLoadServer(t, { '/': html(busyNetworkPage('busy')) })
+  const browserless = await getBrowserContext(t)
+
+  const getPage = browserless.evaluate(
+    async (page, response) => ({
+      status: response?.status(),
+      heading: await page.evaluate(() => document.querySelector('h1').textContent)
+    }),
+    { timeout: TIMEOUT, adblock: false, keepLateResponse: true }
+  )
+
+  t.deepEqual(await getPage(url), { status: 200, heading: 'busy' })
+})

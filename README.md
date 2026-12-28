@@ -712,6 +712,13 @@ default: `true`
 
 When it's `false`, it disables JavaScript on the current page.
 
+##### keepLateResponse
+
+type: `boolean`<br/>
+default: `false`
+
+When it's `true` and the `load` event comes after the navigation timeout, `response` is the main document's response instead of `undefined`, as long as that document reached `DOMContentLoaded`. See [late load](https://github.com/microlinkhq/browserless/tree/master/packages/goto#late-load).
+
 ##### mediaType
 
 type: `string`<br/>
