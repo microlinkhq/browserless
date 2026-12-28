@@ -380,21 +380,32 @@ test('a page `goto` loads again during a function keeps the newer user agent', a
   t.teardown(() => context.destroyContext())
   const page = await context.page('reload')
   await context.goto(page, { url: fileUrl, headers: { 'user-agent': WINDOWS_AGENT } })
-  const userAgent = WINDOWS_AGENT.replace('Win64; x64', 'WOW64')
+  const userAgent =
+    'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36'
 
-  const { isFulfilled } = await browserlessFunction(({ page }) => page.load(), {
-    getPage: async () => ({ page }),
-    hostPage: {
-      load: async () => {
-        await context.goto(page, { url: fileUrl, headers: { 'user-agent': userAgent } })
-      }
+  const { isFulfilled } = await browserlessFunction(
+    async ({ page }) => {
+      await page.load()
+      return page.url()
     },
-    retry: 0,
-    timeout: 120000
-  })(fileUrl)
+    {
+      getPage: async () => ({ page }),
+      hostPage: {
+        load: async () => {
+          await context.goto(page, { url: fileUrl, headers: { 'user-agent': userAgent } })
+        }
+      },
+      retry: 0,
+      timeout: 120000
+    }
+  )(fileUrl)
 
   t.true(isFulfilled)
-  t.is(await page.evaluate(() => navigator.userAgent), userAgent)
+  t.deepEqual(await page.evaluate(() => [navigator.userAgent, navigator.userAgentData.platform]), [
+    userAgent,
+    'Android'
+  ])
+  t.is(await readPlatform(page), page[Symbol.for('browserless.userAgentOverride')].platform)
 })
 
 test('a supplied page that goto never loaded runs a function', async t => {
