@@ -6,6 +6,7 @@ const debug = require('debug-logfmt')('browserless:goto:origin')
 const PAUSED_REQUEST = 'Fetch.requestPaused'
 
 const sentHeaders = new WeakMap()
+const platforms = new WeakMap()
 
 const httpOriginOf = url => {
   const { origin, protocol } = URL.parse(url) ?? {}
@@ -45,13 +46,23 @@ const settleAll = async promises => {
   if (failure) throw failure.reason
 }
 
+/** A session with no platform of its own resets the one the others set. */
+const sharePlatform = (session, page) => {
+  const platform = platforms.get(page)
+  return (
+    platform !== undefined &&
+    session.send('Emulation.setUserAgentOverride', { userAgent: '', platform }).catch(reportFailure)
+  )
+}
+
 const intercept = (session, sent) => {
   const isDisabled = sent.origin === undefined
   return settleAll([
     session.send('Target.setAutoAttach', isDisabled ? NO_CHILD_FRAMES : CHILD_FRAMES),
     isDisabled
       ? session.send('Fetch.disable')
-      : session.send('Fetch.enable', { patterns: patternsOf(sent.origin) })
+      : session.send('Fetch.enable', { patterns: patternsOf(sent.origin) }),
+    sharePlatform(session, sent.page)
   ])
 }
 
@@ -89,11 +100,24 @@ const openSession = async (page, sent) => {
 }
 
 const trackPage = page => {
-  const sent = { origin: undefined, headers: {}, sessions: new Set(), updates: 0 }
+  const sent = { page, origin: undefined, headers: {}, sessions: new Set(), updates: 0 }
   sent.opening = openSession(page, sent)
   sent.opening.catch(() => sentHeaders.delete(page))
   sentHeaders.set(page, sent)
   return sent
+}
+
+const watchPlatform = page => {
+  if (platforms.has(page)) return
+  const { setUserAgent } = page
+  platforms.set(page, undefined)
+  page.setUserAgent = async (...args) => {
+    const platform = args[0].platform
+    await setUserAgent.apply(page, args)
+    platforms.set(page, platform ?? '')
+    const sessions = [...(sentHeaders.get(page)?.sessions ?? [])]
+    await Promise.all(sessions.map(session => sharePlatform(session, page)))
+  }
 }
 
 /* Chromium does not carry the headers set here to a redirect, so each hop is matched on its own. */
@@ -118,3 +142,4 @@ const setOriginHeaders = async (page, url, headers) => {
 }
 
 module.exports = setOriginHeaders
+module.exports.watchPlatform = watchPlatform

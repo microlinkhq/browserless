@@ -156,6 +156,100 @@ test('the credentials of the last navigation replace the previous ones', async t
   t.deepEqual(other.secretsAt('/third'), [[]])
 })
 
+const WINDOWS_AGENT =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36'
+
+const PHONE_AGENT =
+  'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Mobile Safari/537.36'
+
+const readIdentity = frame => frame.evaluate(() => [navigator.userAgent, navigator.platform])
+
+const readHostPlatform = async (t, browserless) => {
+  const page = await browserless.page()
+  t.teardown(() => page.close())
+  return page.evaluate(() => navigator.platform)
+}
+
+test('a page asked for with credentials keeps the platform of its user agent', async t => {
+  const { origin, requests } = await runRecorder(t)
+  const { browserless, page } = await visit(t, {
+    url: `${origin}/first`,
+    headers: { ...SECRETS, 'user-agent': WINDOWS_AGENT }
+  })
+  t.deepEqual(await readIdentity(page), [WINDOWS_AGENT, 'Win32'])
+  t.is(requests[0].headers['user-agent'], WINDOWS_AGENT)
+  t.is(requests[0].headers['sec-ch-ua-platform'], '"Windows"')
+
+  for (const [path, headers] of [
+    ['/another-agent', { ...SECRETS, 'user-agent': PHONE_AGENT }],
+    ['/without-credentials', { 'user-agent': PHONE_AGENT }]
+  ]) {
+    await browserless.goto(page, { url: `${origin}${path}`, adblock: false, headers })
+    t.deepEqual(await readIdentity(page), [PHONE_AGENT, 'Linux armv8l'], path)
+  }
+
+  await browserless.goto(page, {
+    url: `${origin}/back`,
+    adblock: false,
+    headers: { 'user-agent': WINDOWS_AGENT }
+  })
+  t.deepEqual(await readIdentity(page), [WINDOWS_AGENT, 'Win32'], '/back')
+})
+
+test('an agent set on the page after a load with credentials wins', async t => {
+  const { origin } = await runRecorder(t)
+  const { browserless, page } = await visit(t, {
+    url: `${origin}/page`,
+    headers: { ...SECRETS, 'user-agent': WINDOWS_AGENT }
+  })
+  const host = await readHostPlatform(t, browserless)
+
+  await page.setUserAgent({ userAgent: 'custom', platform: 'Custom' })
+  await page.goto(`${origin}/next`)
+  t.deepEqual(await readIdentity(page), ['custom', 'Custom'])
+
+  await page.setUserAgent('plain')
+  await page.goto(`${origin}/last`)
+  t.deepEqual(await readIdentity(page), ['plain', host])
+})
+
+test('an agent without a platform of its own drops the previous one', async t => {
+  const { origin } = await runRecorder(t)
+  const { browserless, page } = await visit(t, {
+    url: `${origin}/first`,
+    headers: { ...SECRETS, 'user-agent': WINDOWS_AGENT }
+  })
+  const host = await readHostPlatform(t, browserless)
+
+  for (const [path, headers] of [
+    ['/with-credentials', { ...SECRETS, 'user-agent': 'custom' }],
+    ['/without-credentials', { 'user-agent': 'custom' }]
+  ]) {
+    await browserless.goto(page, { url: `${origin}${path}`, adblock: false, headers })
+    t.deepEqual(await readIdentity(page), ['custom', host], path)
+  }
+})
+
+test('an agent set on a page with no device agent wins', async t => {
+  const { origin } = await runRecorder(t)
+  const { page } = await visit(t, { url: `${origin}/page`, device: '', headers: SECRETS })
+
+  await page.setUserAgent({ userAgent: 'custom', platform: 'Custom' })
+  await page.goto(`${origin}/next`)
+
+  t.deepEqual(await readIdentity(page), ['custom', 'Custom'])
+})
+
+test('a page watches its user agent once', async t => {
+  const { origin } = await runRecorder(t)
+  const headers = { ...SECRETS, 'user-agent': WINDOWS_AGENT }
+  const { browserless, page } = await visit(t, { url: `${origin}/first`, headers })
+  const { setUserAgent } = page
+
+  await browserless.goto(page, { url: `${origin}/second`, adblock: false, headers })
+  t.is(page.setUserAgent, setUserAgent)
+})
+
 test('a navigation without headers withdraws the credentials', async t => {
   const { site } = await createSite(t)
   const { browserless, page } = await visit(t, { url: `${site.origin}/first`, headers: SECRETS })
@@ -289,6 +383,31 @@ test('a cross-site iframe in its own process gets the credentials on the origin 
   }
 })
 
+test('a frame in its own process keeps the platform when it navigates again', async t => {
+  const other = await runRecorder(t)
+  const frameOrigin = other.origin.replace('127.0.0.1', 'localhost')
+  const site = await runRecorder(t, {
+    '/page': { body: `<iframe src="${frameOrigin}/frame"></iframe>` }
+  })
+  const browserless = await isolated.getBrowserContext(t)
+  const page = await browserless.page()
+  t.teardown(() => page.close())
+  await browserless.goto(page, {
+    adblock: false,
+    url: `${site.origin}/page`,
+    headers: { ...SECRETS, 'user-agent': WINDOWS_AGENT },
+    waitUntil: 'load'
+  })
+
+  const frame = await page.waitForFrame(`${frameOrigin}/frame`)
+  await Promise.all([
+    frame.waitForNavigation(),
+    frame.evaluate(() => window.location.assign('/again'))
+  ])
+
+  t.deepEqual(await readIdentity(frame), [WINDOWS_AGENT, 'Win32'])
+})
+
 const createFakeSession = ({ name, sent, failing = [] }) => {
   const listeners = {}
   return {
@@ -319,6 +438,60 @@ const createFakePage = ({ failures = 0 } = {}) => {
   }
   return fake
 }
+
+const trackFakePage = async ({ failing = [] } = {}) => {
+  const fake = createFakePage()
+  fake.page.setUserAgent = async ({ userAgent }) => {
+    if (userAgent === 'refused') throw new Error('Invalid override')
+  }
+  setOriginHeaders.watchPlatform(fake.page)
+  await setOriginHeaders(fake.page, 'http://localhost', SECRETS)
+  fake.failing.push(...failing)
+  return fake
+}
+
+const platformsOf = sent =>
+  sent
+    .filter(([, method]) => method === 'Emulation.setUserAgentOverride')
+    .map(([, , { platform }]) => platform)
+
+test('a page given no user agent shares no platform', async t => {
+  const fake = await trackFakePage()
+  t.deepEqual(platformsOf(fake.sent), [])
+})
+
+test('a refused user agent keeps the platform of the previous one', async t => {
+  const fake = await trackFakePage()
+  await fake.page.setUserAgent({ userAgent: 'windows', platform: 'Win32' })
+  await t.throwsAsync(fake.page.setUserAgent({ userAgent: 'refused', platform: 'Refused' }))
+  await setOriginHeaders(fake.page, 'http://localhost', SECRETS)
+  t.deepEqual(platformsOf(fake.sent), ['Win32', 'Win32'])
+})
+
+test('a platform changed while the agent is being set is not shared', async t => {
+  const fake = await trackFakePage()
+  const override = { userAgent: 'windows', platform: 'Win32' }
+  const pending = fake.page.setUserAgent(override)
+  override.platform = 'Changed'
+  await pending
+  t.deepEqual(platformsOf(fake.sent), ['Win32'])
+})
+
+test('a session that cannot take the platform still gives the service worker back', async t => {
+  const fake = await trackFakePage()
+  await fake.page.setUserAgent({ userAgent: 'windows', platform: 'Win32' })
+  fake.failing.push('Emulation.setUserAgentOverride')
+  await setOriginHeaders(fake.page, 'http://localhost', {})
+  fake.bypassed = true
+  await setOriginHeaders(fake.page, 'http://localhost', {})
+  t.true(fake.bypassed)
+})
+
+test('a session that cannot take the platform does not fail the user agent', async t => {
+  const fake = await trackFakePage({ failing: ['Emulation.setUserAgentOverride'] })
+  await t.notThrowsAsync(fake.page.setUserAgent({ userAgent: 'windows', platform: 'Win32' }))
+  t.deepEqual(platformsOf(fake.sent), ['Win32'])
+})
 
 const withoutAttach = sent =>
   sent
