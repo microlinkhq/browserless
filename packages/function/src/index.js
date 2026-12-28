@@ -81,11 +81,17 @@ const emulateAgain = page => {
   pReflect(page.setViewport(viewport))
 }
 
-/** The disconnect of the isolate drops the platform too, so it is sent again. */
-const restorePlatform = (page, device) => {
+const overrideToRestore = async (page, device) => {
   const override = page[USER_AGENT_OVERRIDE]
-  if (!override || (device && device.userAgent !== override.userAgent)) return
-  pReflect(page._client().send('Emulation.setUserAgentOverride', override))
+  if (!override) return undefined
+  const userAgent =
+    device?.userAgent ?? (await pReflect(page.evaluate(() => navigator.userAgent))).value
+  return userAgent === override.userAgent ? override : undefined
+}
+
+/** The disconnect of the isolate drops the platform too, so it is sent again. */
+const restorePlatform = (page, override) => {
+  if (override) pReflect(page._client().send('Emulation.setUserAgentOverride', override))
 }
 
 const isPageNotFound = error => error?.message === template.PAGE_NOT_FOUND
@@ -191,8 +197,9 @@ module.exports = ({ tmpdir, installSsrf } = {}) => {
       if (!browserWSEndpoint) throw new Error('Browser WebSocket endpoint not found')
 
       const { callOpts, args } = call
+      const override = await overrideToRestore(page, resolvedDevice)
 
-      return withPrebuiltSource(
+      const runOpts = withPrebuiltSource(
         {
           url,
           code,
@@ -211,15 +218,16 @@ module.exports = ({ tmpdir, installSsrf } = {}) => {
         },
         needsNetwork
       )
+      return { runOpts, override }
     }
 
-    const runOnPage = async (page, runOpts) => {
+    const runOnPage = async (page, { runOpts, override }) => {
       const result = await runFunction(runOpts)
         .catch(error => {
           emulateAgain(page)
           throw markAsProcessed(error)
         })
-        .finally(() => restorePlatform(page, runOpts.device))
+        .finally(() => restorePlatform(page, override))
       if (hasReleasedMetrics(result) || hasAbandonedPage(result)) emulateAgain(page)
       return result
     }

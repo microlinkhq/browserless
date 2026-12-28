@@ -367,14 +367,33 @@ test('a supplied page that goto never loaded runs a function', async t => {
   t.true(isFulfilled)
 })
 
-test('a user agent set after the page load is not replaced', async t => {
+for (const [name, prepare] of [
+  ['', () => {}],
+  [' on a page with no viewport', page => page.setViewport(null)]
+]) {
+  test(`a user agent set after the page load is not replaced${name}`, async t => {
+    const page = await windowsPage(t)
+    await prepare(page)
+    const userAgent = WINDOWS_AGENT.replace('Win64; x64', 'WOW64')
+    await page.setUserAgent(userAgent)
+
+    await runOnSupplied(page, ({ page }) => page.title())
+
+    t.is(await page.evaluate(() => navigator.userAgent), userAgent)
+  })
+}
+
+test('a `device` option does not stop the platform from being restored', async t => {
   const page = await windowsPage(t)
-  const userAgent = WINDOWS_AGENT.replace('Win64; x64', 'WOW64')
-  await page.setUserAgent(userAgent)
 
-  await runOnSupplied(page, ({ page }) => page.title())
+  await browserlessFunction(({ page }) => page.title(), {
+    getPage: async () => ({ page }),
+    device: 'iPhone 15',
+    retry: 0,
+    timeout: 120000
+  })(fileUrl)
 
-  t.is(await page.evaluate(() => navigator.userAgent), userAgent)
+  t.is(await readPlatform(page), 'Win32')
 })
 
 const KEYS_FN = '({ page, ...args }) => page && Object.keys(args).sort().join(",")'
