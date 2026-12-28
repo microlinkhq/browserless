@@ -19,7 +19,7 @@ const WINDOWS_PLATFORM_VERSIONS = { '10.0': '19.0.0', 6.3: '0.3.0', 6.2: '0.2.0'
 const CHROME_USER_AGENT =
   /\(KHTML, like Gecko\) (?:Version\/[\d.]+ )?Chrome\/((\d+)\.[\d.]+) (?:Mobile )?Safari\/[\d.]+$/
 const REDUCED_VERSION = /^\d+\.0\.0\.0$/
-const APPLE_MOBILE = /\b(?:iPhone|iPad|iPod)\b/
+const APPLE_MOBILE = /\((iPhone|iPad|iPod)\b/
 const ANDROID_WEBVIEW = /; wv\)/
 
 const toPlatformVersion = version => {
@@ -116,7 +116,7 @@ const orderBrands = (major, [grease, chromium, chrome]) => {
 
 const getClientHints = (userAgent, browserVersion) => {
   const appleMobile = userAgent?.match(APPLE_MOBILE)
-  if (appleMobile) return { platform: appleMobile[0] }
+  if (appleMobile) return { platform: appleMobile[1] }
 
   const device = userAgent && detectPlatform(userAgent)
   if (!device) return {}
