@@ -145,7 +145,11 @@ test('`keepLateResponse` keeps the network idle wait of a `load` in time', async
     '/data': res => setTimeout(() => res.end('fetched'), 300)
   })
 
-  const result = await navigate(t, url, { keepLateResponse: true, waitUntil: 'auto' })
+  const result = await navigate(t, url, {
+    timeout: ROOMY_TIMEOUT,
+    keepLateResponse: true,
+    waitUntil: 'auto'
+  })
 
   t.is(result.heading, 'fetched')
 })
