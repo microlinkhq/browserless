@@ -364,17 +364,24 @@ test('a connection that cannot be intercepted still applies the viewport', async
     const connection = createConnection()
     const page = createPage(connection, 'a', { width: 800, height: 600 })
     const sent = []
+    const methods = []
     page.session.send = (method, params) => {
+      methods.push(method)
       sent.push(params)
       return connection._rawSend?.(undefined, method, params, 'a')
     }
     makeUnpatchable(connection)
 
     const { error } = await navigate(goto, page, { viewport: { width: 1920, height: 1080 } })
+    await navigate(goto, page, { viewport: { width: 1920, height: 1080 } })
 
     t.falsy(error, name)
     t.like(page.viewport(), { width: 1920, height: 1080 }, name)
-    t.is(sent.filter(params => params.screenWidth).length, 0, name)
+    t.is(sent.filter(params => params?.screenWidth).length, 0, name)
+    t.false(
+      methods.some(method => method.startsWith('Browser.')),
+      name
+    )
   }
 })
 
