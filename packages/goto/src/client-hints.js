@@ -115,10 +115,12 @@ const orderBrands = (major, [grease, chromium, chrome]) => {
 }
 
 const getClientHints = (userAgent, browserVersion) => {
-  const appleMobile = userAgent?.match(APPLE_MOBILE)
+  if (!userAgent) return {}
+
+  const appleMobile = userAgent.match(APPLE_MOBILE)
   if (appleMobile) return { platform: appleMobile[1] }
 
-  const device = userAgent && detectPlatform(userAgent)
+  const device = detectPlatform(userAgent)
   if (!device) return {}
 
   const { navigatorPlatform: platform, ...metadata } = device
