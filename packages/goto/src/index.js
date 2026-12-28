@@ -157,10 +157,7 @@ const trackScreen = page => {
   }
   return {
     resetScreen: () => screens.set(tab.id(), undefined),
-    holds: ({ width, height }) => {
-      const held = screens.get(tab.id())
-      return Boolean(held) && held.width >= width && held.height >= height
-    }
+    holds: ({ height }) => screens.get(tab.id())?.height >= height
   }
 }
 
