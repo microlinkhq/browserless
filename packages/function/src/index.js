@@ -40,6 +40,8 @@ const nodePaths = [
 
 const DEFAULT_TIMEOUT = 30000
 
+const USER_AGENT_READ_TIMEOUT = 1000
+
 const USER_AGENT_OVERRIDE = Symbol.for('browserless.userAgentOverride')
 
 const stringify = fn => fn.toString().trim().replace(/;$/, '')
@@ -84,7 +86,10 @@ const emulateAgain = page => {
 const overrideToRestore = async page => {
   const override = page[USER_AGENT_OVERRIDE]
   if (!override) return undefined
-  const { value: userAgent } = await pReflect(page.evaluate(() => navigator.userAgent))
+  const read = page.evaluate(() => navigator.userAgent)
+  const { value: userAgent } = await pReflect(
+    withTimeout(read, USER_AGENT_READ_TIMEOUT, () => undefined)
+  )
   return userAgent === override.userAgent ? override : undefined
 }
 

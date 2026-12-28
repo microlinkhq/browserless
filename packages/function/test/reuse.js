@@ -408,6 +408,22 @@ test('a page `goto` loads again during a function keeps the newer user agent', a
   t.is(await readPlatform(page), page[Symbol.for('browserless.userAgentOverride')].platform)
 })
 
+test('a function does not wait for a user agent that is never answered', async t => {
+  const context = await browserless.createContext()
+  t.teardown(() => context.destroyContext())
+  const page = await context.page('silent')
+  await context.goto(page, { url: fileUrl, headers: { 'user-agent': WINDOWS_AGENT } })
+  page.evaluate = () => new Promise(() => {})
+
+  const { isFulfilled } = await browserlessFunction(({ page }) => page.url(), {
+    getPage: async () => ({ page, device: { userAgent: WINDOWS_AGENT } }),
+    retry: 0,
+    timeout: 30000
+  })(fileUrl)
+
+  t.true(isFulfilled)
+})
+
 test('a supplied page that goto never loaded runs a function', async t => {
   const context = await browserless.createContext()
   t.teardown(() => context.destroyContext())
