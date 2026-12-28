@@ -40,6 +40,8 @@ const nodePaths = [
 
 const DEFAULT_TIMEOUT = 30000
 
+const USER_AGENT_OVERRIDE = Symbol.for('browserless.userAgentOverride')
+
 const stringify = fn => fn.toString().trim().replace(/;$/, '')
 
 /**
@@ -77,6 +79,16 @@ const emulateAgain = page => {
   if (!viewport) return
   pReflect(page._client().send('Emulation.clearDeviceMetricsOverride'))
   pReflect(page.setViewport(viewport))
+}
+
+/**
+ * The disconnect of the isolate drops the platform too. Chromium takes it back
+ * from the `Emulation` command, not from the `Network` one.
+ */
+const restorePlatform = (page, device) => {
+  const override = page[USER_AGENT_OVERRIDE]
+  if (!override || (device && device.userAgent !== override.userAgent)) return
+  pReflect(page._client().send('Emulation.setUserAgentOverride', override))
 }
 
 const isPageNotFound = error => error?.message === template.PAGE_NOT_FOUND
@@ -205,10 +217,12 @@ module.exports = ({ tmpdir, installSsrf } = {}) => {
     }
 
     const runOnPage = async (page, runOpts) => {
-      const result = await runFunction(runOpts).catch(error => {
-        emulateAgain(page)
-        throw markAsProcessed(error)
-      })
+      const result = await runFunction(runOpts)
+        .catch(error => {
+          emulateAgain(page)
+          throw markAsProcessed(error)
+        })
+        .finally(() => restorePlatform(page, runOpts.device))
       if (hasReleasedMetrics(result) || hasAbandonedPage(result)) emulateAgain(page)
       return result
     }

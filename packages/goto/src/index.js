@@ -42,6 +42,8 @@ const truncate = (str, n = 80) => (str.length > n ? str.substr(0, n - 1) + '…'
 
 const isEmpty = val => val == null || Object.keys(val).length === 0
 
+const USER_AGENT_OVERRIDE = Symbol.for('browserless.userAgentOverride')
+
 const browserVersions = new WeakMap()
 
 const browserVersion = async (page, timeout) => {
@@ -598,12 +600,14 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
       }
 
       if (headers.userAgent) {
+        const userAgentOverride = {
+          userAgent: headers.userAgent,
+          ...getClientHints(headers.userAgent, chromeVersion)
+        }
+        page[USER_AGENT_OVERRIDE] = userAgentOverride
         prePromises.push(
           run({
-            fn: page.setUserAgent({
-              userAgent: headers.userAgent,
-              ...getClientHints(headers.userAgent, chromeVersion)
-            }),
+            fn: page.setUserAgent(userAgentOverride),
             timeout: actionTimeout,
             debug: { 'user-agent': headers.userAgent }
           })

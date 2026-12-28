@@ -296,19 +296,74 @@ test('a supplied-page timeout does not start another attempt', async t => {
   t.is(calls, 1)
 })
 
-test('a function sees the platform of the user agent on a supplied page', async t => {
+const windowsPage = async t => {
   const context = await browserless.createContext()
   t.teardown(() => context.destroyContext())
-
   const page = await context.page('platform')
   await context.goto(page, { url: fileUrl, headers: { 'user-agent': WINDOWS_AGENT } })
+  return page
+}
 
-  const { value } = await browserlessFunction(
-    async ({ page }) => page.evaluate(() => navigator.platform),
-    { getPage: async () => ({ page }), timeout: 120000 }
-  )(fileUrl)
+const readPlatform = page => page.evaluate(() => navigator.platform)
 
-  t.is(value, 'Win32')
+const runOnSupplied = (page, fn) =>
+  browserlessFunction(fn, { getPage: async () => ({ page }), retry: 0, timeout: 120000 })(fileUrl)
+
+test('a supplied page keeps the platform of its user agent across functions', async t => {
+  const page = await windowsPage(t)
+
+  for (let run = 0; run < 3; run++) {
+    const { value } = await runOnSupplied(page, ({ page }) =>
+      page.evaluate(() => navigator.platform)
+    )
+    t.is(value, 'Win32')
+    t.is(await readPlatform(page), 'Win32')
+  }
+})
+
+test('a function that fails leaves the platform of the user agent', async t => {
+  const page = await windowsPage(t)
+
+  const { isFulfilled } = await runOnSupplied(page, ({ page }) => {
+    page.url()
+    throw new Error('nope')
+  })
+
+  t.false(isFulfilled)
+  t.is(await readPlatform(page), 'Win32')
+})
+
+test('a function whose process dies leaves the platform of the user agent', async t => {
+  const page = await windowsPage(t)
+
+  await t.throwsAsync(
+    runOnSupplied(page, ({ page }) => {
+      page.url()
+      process.exit(1)
+    }),
+    { message: /exited with/ }
+  )
+
+  t.is(await readPlatform(page), 'Win32')
+})
+
+test('a supplied page with no viewport keeps the platform of its user agent', async t => {
+  const page = await windowsPage(t)
+  await page.setViewport(null)
+
+  await runOnSupplied(page, ({ page }) => page.title())
+
+  t.is(await readPlatform(page), 'Win32')
+})
+
+test('a user agent set after the page load is not replaced', async t => {
+  const page = await windowsPage(t)
+  const userAgent = WINDOWS_AGENT.replace('Win64; x64', 'WOW64')
+  await page.setUserAgent(userAgent)
+
+  await runOnSupplied(page, ({ page }) => page.title())
+
+  t.is(await page.evaluate(() => navigator.userAgent), userAgent)
 })
 
 const KEYS_FN = '({ page, ...args }) => page && Object.keys(args).sort().join(",")'
