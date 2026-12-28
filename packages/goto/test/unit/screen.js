@@ -325,3 +325,9 @@ test('a viewport larger than any screen gets no window', t => {
   t.is(getWindow({ width: 3841, height: 2160 }), undefined)
   t.is(getWindow({ width: 65500, height: 150 }), undefined)
 })
+
+test('a viewport that leaves a side to the window gets no window', t => {
+  t.is(getWindow({ width: 0, height: 0 }), undefined)
+  t.is(getWindow({ width: 0, height: 600 }), undefined)
+  t.is(getWindow({ width: 800, height: 0 }), undefined)
+})

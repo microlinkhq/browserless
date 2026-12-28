@@ -398,18 +398,30 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
     (!shallowEqualObjects(defaultViewport, viewport) ||
       Boolean(current?.isMobile) !== Boolean(viewport.isMobile))
 
+  const pendingViewports = new WeakMap()
+
+  const trackViewport = (page, pending) => {
+    pendingViewports.set(page, pending)
+    return pending
+  }
+
   const applyViewport = async (page, viewport) => {
     const screen = trackScreen(page)
     const current = page.viewport()
     if (needsViewport(current, viewport)) {
       screen?.resetScreen()
-      await page.setViewport(viewport)
-      if (screen && !viewport.isMobile) await fitWindow(page, viewport)
-      return
+      const applied = page.setViewport(viewport)
+      if (!screen || viewport.isMobile) return applied
+      return trackViewport(
+        page,
+        applied.then(() => fitWindow(page, viewport))
+      )
     }
-    if (!screen?.isFirstNavigation || !current || current.isMobile) return
+    if (!screen?.isFirstNavigation || !current || current.isMobile) {
+      return pendingViewports.get(page)
+    }
     const emulated = page._client().send(METRICS_OVERRIDE, toMetricsOverride(current))
-    await Promise.all([emulated, fitWindow(page, current)])
+    return trackViewport(page, Promise.all([emulated, fitWindow(page, current)]))
   }
 
   const timeouts = {

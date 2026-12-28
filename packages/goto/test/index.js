@@ -1079,10 +1079,12 @@ const overlappingAbortTypesKeepBlocking = test.macro(async (t, { afterFailedSetu
 
   const navigate = browserless.withPage((page, goto) => async () => {
     const abortImages = { adblock: false, abortTypes: ['image'], timeout: 5000 }
-    const restoreInterceptionSetup = afterFailedSetup ? failInterceptionSetup(page) : () => {}
-    await goto(page, { url: new URL('/earlier', url).href, ...abortImages })
-    restoreInterceptionSetup()
-    imageRequests.length = 0
+    if (afterFailedSetup) {
+      const restoreInterceptionSetup = failInterceptionSetup(page)
+      await goto(page, { url: new URL('/failed', url).href, ...abortImages })
+      restoreInterceptionSetup()
+      imageRequests.length = 0
+    }
     const first = goto(page, { url: new URL('/first', url).href, ...abortImages })
     const second = goto(page, { url: new URL('/second', url).href, ...abortImages })
     await first
