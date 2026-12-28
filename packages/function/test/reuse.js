@@ -356,6 +356,38 @@ test('a supplied page with no viewport keeps the platform of its user agent', as
   t.is(await readPlatform(page), 'Win32')
 })
 
+test('the device `goto` returns does not stop the platform from being restored', async t => {
+  const context = await browserless.createContext()
+  t.teardown(() => context.destroyContext())
+  const page = await context.page('device')
+  const { device } = await context.goto(page, {
+    url: fileUrl,
+    headers: { 'user-agent': WINDOWS_AGENT }
+  })
+  t.not(device.userAgent, WINDOWS_AGENT)
+
+  await browserlessFunction(({ page }) => page.title(), {
+    getPage: async () => ({ page, device }),
+    retry: 0,
+    timeout: 120000
+  })(fileUrl)
+
+  t.is(await readPlatform(page), 'Win32')
+})
+
+test('a function does not wait for the user agent of a page that does not answer', async t => {
+  const page = await windowsPage(t)
+  page.evaluate = () => new Promise(() => {})
+
+  const { isFulfilled } = await browserlessFunction(({ page }) => page.url(), {
+    getPage: async () => ({ page, device: { userAgent: WINDOWS_AGENT } }),
+    retry: 0,
+    timeout: 120000
+  })(fileUrl)
+
+  t.true(isFulfilled)
+})
+
 test('a supplied page that goto never loaded runs a function', async t => {
   const context = await browserless.createContext()
   t.teardown(() => context.destroyContext())
