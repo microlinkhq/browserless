@@ -164,6 +164,12 @@ const PHONE_AGENT =
 
 const readIdentity = frame => frame.evaluate(() => [navigator.userAgent, navigator.platform])
 
+const readHostPlatform = async (t, browserless) => {
+  const page = await browserless.page()
+  t.teardown(() => page.close())
+  return page.evaluate(() => navigator.platform)
+}
+
 test('a page asked for with credentials keeps the platform of its user agent', async t => {
   const { origin, requests } = await runRecorder(t)
   const { browserless, page } = await visit(t, {
@@ -192,14 +198,52 @@ test('a page asked for with credentials keeps the platform of its user agent', a
 
 test('an agent set on the page after a load with credentials wins', async t => {
   const { origin } = await runRecorder(t)
-  const { page } = await visit(t, {
+  const { browserless, page } = await visit(t, {
     url: `${origin}/page`,
     headers: { ...SECRETS, 'user-agent': WINDOWS_AGENT }
   })
-  await page.setUserAgent({ userAgent: 'custom' })
+  const host = await readHostPlatform(t, browserless)
+
+  await page.setUserAgent({ userAgent: 'custom', platform: 'Custom' })
   await page.goto(`${origin}/next`)
-  const [userAgent] = await readIdentity(page)
-  t.is(userAgent, 'custom')
+  t.deepEqual(await readIdentity(page), ['custom', 'Custom'])
+
+  await page.setUserAgent('plain')
+  await page.goto(`${origin}/last`)
+  t.deepEqual(await readIdentity(page), ['plain', host])
+})
+
+test('an agent without a platform of its own drops the previous one', async t => {
+  const { origin } = await runRecorder(t)
+  const { browserless, page } = await visit(t, {
+    url: `${origin}/first`,
+    headers: { ...SECRETS, 'user-agent': WINDOWS_AGENT }
+  })
+  const host = await readHostPlatform(t, browserless)
+
+  for (const [path, headers] of [
+    ['/with-credentials', { ...SECRETS, 'user-agent': 'custom' }],
+    ['/without-credentials', { 'user-agent': 'custom' }]
+  ]) {
+    await browserless.goto(page, { url: `${origin}${path}`, adblock: false, headers })
+    t.deepEqual(await readIdentity(page), ['custom', host], path)
+  }
+})
+
+test('a frame of another origin keeps the platform of the user agent', async t => {
+  const other = await runRecorder(t)
+  const site = await runRecorder(t, {
+    '/page': {
+      type: 'text/html',
+      body: `<iframe src="${other.origin.replace('localhost', '127.0.0.1')}/frame"></iframe>`
+    }
+  })
+  const { page } = await visit(t, {
+    url: `${site.origin}/page`,
+    headers: { ...SECRETS, 'user-agent': WINDOWS_AGENT }
+  })
+  const frame = await page.waitForFrame(frame => frame.url().endsWith('/frame'))
+  t.deepEqual(await readIdentity(frame), [WINDOWS_AGENT, 'Win32'])
 })
 
 test('a navigation without headers withdraws the credentials', async t => {

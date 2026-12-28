@@ -6,6 +6,7 @@ const debug = require('debug-logfmt')('browserless:goto:origin')
 const PAUSED_REQUEST = 'Fetch.requestPaused'
 
 const sentHeaders = new WeakMap()
+const platforms = new WeakMap()
 
 const httpOriginOf = url => {
   const { origin, protocol } = URL.parse(url) ?? {}
@@ -46,8 +47,13 @@ const settleAll = async promises => {
 }
 
 /** A session with no platform of its own resets the one the others set. */
-const sharePlatform = (session, { platform }) =>
-  platform && session.send('Emulation.setUserAgentOverride', { userAgent: '', platform })
+const sharePlatform = (session, page) => {
+  const platform = platforms.get(page)
+  return (
+    platform !== undefined &&
+    session.send('Emulation.setUserAgentOverride', { userAgent: '', platform })
+  )
+}
 
 const intercept = (session, sent) => {
   const isDisabled = sent.origin === undefined
@@ -56,7 +62,7 @@ const intercept = (session, sent) => {
     isDisabled
       ? session.send('Fetch.disable')
       : session.send('Fetch.enable', { patterns: patternsOf(sent.origin) }),
-    sharePlatform(session, sent)
+    sharePlatform(session, sent.page)
   ])
 }
 
@@ -94,23 +100,39 @@ const openSession = async (page, sent) => {
 }
 
 const trackPage = page => {
-  const sent = { origin: undefined, headers: {}, sessions: new Set(), updates: 0 }
+  const sent = { page, origin: undefined, headers: {}, sessions: new Set(), updates: 0 }
   sent.opening = openSession(page, sent)
   sent.opening.catch(() => sentHeaders.delete(page))
   sentHeaders.set(page, sent)
   return sent
 }
 
+const sharePlatformWithSessions = async sent => {
+  await sent.opening
+  await settleAll([...sent.sessions].map(session => sharePlatform(session, sent.page)))
+}
+
+const watchPlatform = page => {
+  if (platforms.has(page)) return
+  const { setUserAgent } = page
+  platforms.set(page, undefined)
+  page.setUserAgent = (...args) => {
+    platforms.set(page, args[0]?.platform ?? '')
+    const sent = sentHeaders.get(page)
+    return settleAll([
+      setUserAgent.apply(page, args),
+      sent && sharePlatformWithSessions(sent).catch(reportFailure)
+    ])
+  }
+}
+
 /* Chromium does not carry the headers set here to a redirect, so each hop is matched on its own. */
-const setOriginHeaders = async (page, url, headers, platform) => {
+const setOriginHeaders = async (page, url, headers) => {
   const origin = httpOriginOf(url)
   const isDisabled = origin === undefined || isEmpty(headers)
-  if (isDisabled && !sentHeaders.has(page)) return
+  if (isDisabled && sentHeaders.get(page)?.wasBypassed === undefined) return
 
   const sent = sentHeaders.get(page) ?? trackPage(page)
-  sent.platform = platform
-  if (isDisabled && sent.wasBypassed === undefined) return sharePlatform(await sent.opening, sent)
-
   sent.wasBypassed ??= page.isServiceWorkerBypassed()
   Object.assign(sent, { origin: isDisabled ? undefined : origin, headers })
 
@@ -126,3 +148,4 @@ const setOriginHeaders = async (page, url, headers, platform) => {
 }
 
 module.exports = setOriginHeaders
+module.exports.watchPlatform = watchPlatform
