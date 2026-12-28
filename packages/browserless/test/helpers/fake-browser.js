@@ -40,12 +40,19 @@ const installFakeDriver = (t, { createBrowserContext, newPage, spawnDelay = () =
 
   const newContext = browser => {
     state.contextsOpened += 1
+    const targets = new Set()
     return {
       id: `ctx-${state.contextsOpened}`,
       close: async () => {
         state.contextsClosed += 1
       },
-      newPage: async () => (newPage ? newPage(browser, state) : fakePage(browser))
+      targets: () => [...targets],
+      newPage: async () => {
+        const page = await (newPage ? newPage(browser, state) : fakePage(browser))
+        targets.add(page)
+        page.once('close', () => targets.delete(page))
+        return page
+      }
     }
   }
 

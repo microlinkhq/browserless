@@ -986,6 +986,43 @@ test('pages of a context open one after another, and a failed one does not stop 
   t.deepEqual([first.status, second.status], ['rejected', 'fulfilled'])
 })
 
+test('pages of a context that has one open at once', async t => {
+  const events = []
+  let calls = 0
+  const { browser } = createFakeBrowser(t, {
+    newPage: async browser => {
+      const call = ++calls
+      events.push(`opening ${call}`)
+      await setImmediate()
+      events.push(`settled ${call}`)
+      return fakePage(browser)
+    }
+  })
+  const browserless = await browser.createContext()
+  await browserless.page()
+  events.length = 0
+
+  await Promise.all([browserless.page(), browserless.page()])
+
+  t.deepEqual(events, ['opening 2', 'opening 3', 'settled 2', 'settled 3'])
+})
+
+test('pages opened next to a held one each get a window of their own', async t => {
+  const browserless = await getBrowserContext(t)
+  const windowId = async page => {
+    const session = await page.createCDPSession()
+    const { windowId } = await session.send('Browser.getWindowForTarget')
+    return windowId
+  }
+  const held = await browserless.page()
+
+  const pages = [held, ...(await Promise.all([1, 2, 3].map(() => browserless.page())))]
+  const windowIds = await Promise.all(pages.map(windowId))
+  await Promise.all(pages.map(page => page.close()))
+
+  t.is(new Set(windowIds).size, pages.length)
+})
+
 test('a page still opening in one context does not hold back another', async t => {
   const stuck = Promise.withResolvers()
   let calls = 0

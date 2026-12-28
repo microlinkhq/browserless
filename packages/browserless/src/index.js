@@ -43,8 +43,10 @@ const WINDOW_TURN_TIMEOUT = 1000
 const windowTurns = new WeakMap()
 
 const openWindow = browserContext => {
+  const open = () => browserContext.newPage({ type: 'window' })
+  if (browserContext.targets().length > 0) return open()
   const turn = Promise.resolve(windowTurns.get(browserContext))
-  const opening = turn.then(() => browserContext.newPage({ type: 'window' }))
+  const opening = turn.then(open)
   const nextTurn = turn.then(() => pReflect(withTimeout(opening, WINDOW_TURN_TIMEOUT)))
   windowTurns.set(browserContext, nextTurn)
   return opening
