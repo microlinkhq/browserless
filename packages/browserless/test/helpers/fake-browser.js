@@ -26,17 +26,7 @@ const fakePage = browser => {
   }
 }
 
-const installFakeDriver = (
-  t,
-  {
-    createBrowserContext,
-    newPage,
-    spawnDelay = () => 0,
-    waitForScreenshotOperations = async () => {},
-    waitForTarget,
-    closeTarget = async () => {}
-  } = {}
-) => {
+const installFakeDriver = (t, { createBrowserContext, newPage, spawnDelay = () => 0 } = {}) => {
   const originalSpawn = driver.spawn
   const originalClose = driver.close
   const state = {
@@ -44,19 +34,9 @@ const installFakeDriver = (
     closeCalls: [],
     contextsOpened: 0,
     contextsClosed: 0,
-    closedTargets: [],
     connected: true
   }
   const factories = []
-
-  const targets = []
-
-  const createTarget = async browser => {
-    const page = await (newPage ? newPage(browser, state) : fakePage(browser))
-    const target = { _targetId: `target-${targets.length}`, page: async () => page }
-    targets.push(target)
-    return { targetId: target._targetId }
-  }
 
   const newContext = browser => {
     state.contextsOpened += 1
@@ -65,17 +45,7 @@ const installFakeDriver = (
       close: async () => {
         state.contextsClosed += 1
       },
-      browser: () => browser,
-      waitForScreenshotOperations,
-      waitForTarget: async isOpened => {
-        if (waitForTarget) return waitForTarget(isOpened)
-        const target = targets.find(isOpened)
-        if (!target) {
-          const message = 'Timed out after waiting 30000ms'
-          throw Object.assign(new Error(message), { name: 'TimeoutError' })
-        }
-        return target
-      }
+      newPage: async () => (newPage ? newPage(browser, state) : fakePage(browser))
     }
   }
 
@@ -89,18 +59,6 @@ const installFakeDriver = (
         return state.connected
       },
       once: () => {},
-      _connection: {
-        send: async (method, { url, targetId } = {}) => {
-          if (method === 'Target.closeTarget') {
-            state.closedTargets.push(targetId)
-            return closeTarget()
-          }
-          if (method !== 'Target.createTarget' || !url) {
-            throw new Error(`Protocol error (${method}): Invalid parameters`)
-          }
-          return createTarget(browser)
-        }
-      },
       version: async () => 'fake',
       createBrowserContext: () =>
         createBrowserContext
