@@ -951,9 +951,11 @@ test('every page opens through the newPage of its context', async t => {
   const context = await browserless.context()
   const newPage = context.newPage.bind(context)
   const opened = []
+  const requested = []
   context.newPage = async (...args) => {
     const page = await newPage(...args)
     opened.push(page)
+    requested.push(...args)
     return page
   }
 
@@ -963,6 +965,27 @@ test('every page opens through the newPage of its context', async t => {
   t.is(opened.length, 2)
   t.is(opened[0], held)
   t.is(opened[1], evaluated)
+  t.deepEqual(requested, [{ type: 'window' }, { type: 'window' }])
+})
+
+test('a call that times out while it waits for its turn opens no page', async t => {
+  let calls = 0
+  const { browser } = createFakeBrowser(t, {
+    newPage: () => {
+      calls++
+      return new Promise(() => {})
+    }
+  })
+  const browserless = await browser.createContext()
+  browserless.page().catch(() => {})
+  browserless.page().catch(() => {})
+
+  await t.throwsAsync(browserless.withPage(() => async () => {}, { timeout: 1500 })(), {
+    code: 'EBRWSRTIMEOUT'
+  })
+  await setTimeout(800)
+
+  t.is(calls, 2)
 })
 
 const createLoggingBrowser = async (t, { failingCall } = {}) => {
