@@ -118,7 +118,7 @@ A PDF is prepared exactly like a full-page screenshot: both run `createCapture` 
 
 The default `isPageReady` accepts any probe that is not blank. A custom predicate can accept a blank probe, and that page is scrolled. Two budgets apply:
 
-- Settling and re-waiting a page that is not ready yet use the load timeout `goto` passes to `waitUntilAuto`, or the action timeout when there is none.
+- Settling and re-waiting a page that is not ready yet use the load timeout `goto` passes to `waitUntilAuto`, and never less than the action timeout. With `goto`'s [`idleWaitInBudget`](https://github.com/microlinkhq/browserless/tree/master/packages/goto#idle-wait-budget), that load timeout is only what is left of the navigation budget.
 - Fonts, image decodes and pending on-screen images use the action timeout, as they do for a screenshot.
 
 ```js

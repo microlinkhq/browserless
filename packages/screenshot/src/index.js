@@ -703,7 +703,7 @@ const viewportProbe = opts => {
 
 const READY_BUDGETS = {
   step: ({ stepTimeout }) => stepTimeout,
-  load: ({ timeout, stepTimeout }) => timeout ?? stepTimeout
+  load: ({ timeout = 0, stepTimeout }) => Math.max(timeout, stepTimeout)
 }
 
 const createPrepare = goto => {

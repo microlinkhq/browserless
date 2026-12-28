@@ -712,6 +712,13 @@ type: `string` <br/>
 
 In case you provide HTML markup, a [page.setContent](https://github.com/puppeteer/puppeteer/blob/v5.2.1/docs/api.md#pagesetcontenthtml-options) avoiding fetch the content from the target URL.
 
+##### idleWaitInBudget
+
+type: `boolean`<br/>
+default: `false`
+
+When it's `true`, the network idle wait of `waitUntil: 'auto'` gets only the time left of the navigation budget instead of the navigation timeout again. See [idle wait budget](https://github.com/microlinkhq/browserless/tree/master/packages/goto#idle-wait-budget).
+
 ##### javascript
 
 type: `boolean`<br/>
