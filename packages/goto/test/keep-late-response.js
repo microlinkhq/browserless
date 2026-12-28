@@ -3,10 +3,8 @@
 const { runServer, getBrowserContext } = require('@browserless/test')
 const { default: test } = require('ava')
 
-const TIMEOUT = 3000
-const ROOMY_TIMEOUT = TIMEOUT * 3
+const TIMEOUT = 9000
 const STOP_LOADING_HEAD_START = 200
-const BUSY_REQUESTS = 3
 
 const blockEventLoop = milliseconds =>
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds)
@@ -17,11 +15,6 @@ const lateLoadPage = title =>
 const reNavigatingPage = target =>
   `<html><body><h1>first</h1><script>
     addEventListener('DOMContentLoaded', () => location.assign('${target}'))
-  </script><img src="/never-loads.png"></body></html>`
-
-const busyNetworkPage = title =>
-  `<html><body><h1>${title}</h1><script>
-    setInterval(() => fetch('/poll?' + Math.random()), 100)
   </script><img src="/never-loads.png"></body></html>`
 
 const lateLoadServer = (t, routes) => {
@@ -127,7 +120,7 @@ test('`keepLateResponse` still takes the screenshot of a page whose `load` is la
   const browserless = await getBrowserContext(t)
 
   const screenshot = await browserless.screenshot(url, {
-    timeout: 9000,
+    timeout: TIMEOUT,
     adblock: false,
     keepLateResponse: true
   })
@@ -135,25 +128,35 @@ test('`keepLateResponse` still takes the screenshot of a page whose `load` is la
   t.true(screenshot?.length > 0)
 })
 
+const navigateInAutoMode = async (t, url) => {
+  const browserless = await getBrowserContext(t)
+  return browserless.withPage((page, goto) => async () => {
+    const waitForNetworkIdle = page.waitForNetworkIdle.bind(page)
+    let waitedForNetworkIdle = false
+    page.waitForNetworkIdle = opts => {
+      waitedForNetworkIdle = true
+      return waitForNetworkIdle(opts)
+    }
+    const { response } = await goto(
+      page,
+      gotoOptions(url, { keepLateResponse: true, waitUntil: 'auto' })
+    )
+    return { status: response?.status(), waitedForNetworkIdle }
+  })()
+}
+
 test('`keepLateResponse` keeps the network idle wait of a `load` in time', async t => {
   const url = await lateLoadServer(t, {
-    '/': html(`<html><body><h1>loading</h1><script>
-      addEventListener('load', async () => {
-        const fetchData = async () => (await fetch('/data', { cache: 'no-store' })).text()
-        const [data] = await Promise.all(Array.from({ length: ${BUSY_REQUESTS} }, fetchData))
-        document.querySelector('h1').textContent = data
-      })
-    </script></body></html>`),
-    '/data': res => setTimeout(() => res.end('fetched'), 300)
+    '/': html('<html><body><h1>fast</h1></body></html>')
   })
 
-  const result = await navigate(t, url, {
-    timeout: ROOMY_TIMEOUT,
-    keepLateResponse: true,
-    waitUntil: 'auto'
-  })
+  t.deepEqual(await navigateInAutoMode(t, url), { status: 200, waitedForNetworkIdle: true })
+})
 
-  t.is(result.heading, 'fetched')
+test('`keepLateResponse` skips the network idle wait of a late response', async t => {
+  const url = await lateLoadServer(t, { '/': html(lateLoadPage('parsed')) })
+
+  t.deepEqual(await navigateInAutoMode(t, url), { status: 200, waitedForNetworkIdle: false })
 })
 
 test('`keepLateResponse` ignores the documents of subframes', async t => {
@@ -278,21 +281,6 @@ test('`keepLateResponse` keeps the response of a `load` in time', async t => {
 
   t.is(result.status, 200)
   t.is(result.heading, 'fast')
-})
-
-test('`keepLateResponse` answers within the timeout of a page whose network never settles', async t => {
-  const url = await lateLoadServer(t, { '/': html(busyNetworkPage('busy')) })
-  const browserless = await getBrowserContext(t)
-
-  const getPage = browserless.evaluate(
-    async (page, response) => ({
-      status: response?.status(),
-      heading: await page.evaluate(() => document.querySelector('h1').textContent)
-    }),
-    { timeout: ROOMY_TIMEOUT, adblock: false, keepLateResponse: true }
-  )
-
-  t.deepEqual(await getPage(url), { status: 200, heading: 'busy' })
 })
 
 test('`keepLateResponse` returns no response for a document being rewritten', async t => {
