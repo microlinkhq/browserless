@@ -431,6 +431,7 @@ for (const [name, args, platform] of [
   test(`a user agent set with ${name} after the page load is not replaced`, async t => {
     const page = await windowsPage(t)
     await page.setUserAgent(...args)
+    t.is(page[Symbol.for('browserless.userAgentOverride')].userAgent, ANDROID_AGENT)
 
     await runOnSupplied(page, ({ page }) => page.title())
 
