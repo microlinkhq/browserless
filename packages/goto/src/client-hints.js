@@ -18,6 +18,8 @@ const WINDOWS_PLATFORM_VERSIONS = { '10.0': '19.0.0', 6.3: '0.3.0', 6.2: '0.2.0'
 
 const CHROME_USER_AGENT =
   /\(KHTML, like Gecko\) (?:Version\/[\d.]+ )?Chrome\/((\d+)\.[\d.]+) (?:Mobile )?Safari\/[\d.]+$/
+const PRODUCT_SUFFIX = / (Edg|EdgA|OPR)\/((\d+)(?:\.\d+)*)$/
+const PRODUCT_BRANDS = { Edg: 'Microsoft Edge', EdgA: 'Microsoft Edge', OPR: 'Opera' }
 const REDUCED_VERSION = /^\d+\.0\.0\.0$/
 const APPLE_MOBILE = /\((iPhone|iPad|iPod)\b/
 const ANDROID_WEBVIEW = /; wv\)/
@@ -114,7 +116,18 @@ const orderBrands = (major, [grease, chromium, chrome]) => {
   return brands
 }
 
-const getClientHints = (userAgent, browserVersion) => {
+const splitProduct = userAgent => {
+  const suffix = userAgent.match(PRODUCT_SUFFIX)
+  if (!suffix) return { chromiumUserAgent: userAgent }
+
+  const [, token, fullVersion, version] = suffix
+  return {
+    chromiumUserAgent: userAgent.slice(0, suffix.index),
+    product: { brand: PRODUCT_BRANDS[token], version, fullVersion }
+  }
+}
+
+const getClientHints = (userAgent, browserVersion, { brandedClientHints = false } = {}) => {
   if (!userAgent) return {}
 
   const appleMobile = userAgent.match(APPLE_MOBILE)
@@ -124,17 +137,24 @@ const getClientHints = (userAgent, browserVersion) => {
   if (!device) return {}
 
   const { navigatorPlatform: platform, ...metadata } = device
-  const chrome = userAgent.match(CHROME_USER_AGENT)
+  const { chromiumUserAgent, product } = brandedClientHints
+    ? splitProduct(userAgent)
+    : { chromiumUserAgent: userAgent }
+  const chrome = chromiumUserAgent.match(CHROME_USER_AGENT)
   if (!chrome) return { platform }
 
   const [, userAgentVersion, majorVersion] = chrome
   const major = Number(majorVersion)
-  const fullVersion =
+  const chromiumFullVersion =
     REDUCED_VERSION.test(userAgentVersion) && browserVersion?.startsWith(`${major}.`)
       ? browserVersion
       : userAgentVersion
   const grease = greaseBrand(major)
-  const brand = ANDROID_WEBVIEW.test(userAgent) ? 'Android WebView' : 'Google Chrome'
+  const { brand, version, fullVersion } = product ?? {
+    brand: ANDROID_WEBVIEW.test(userAgent) ? 'Android WebView' : 'Google Chrome',
+    version: majorVersion,
+    fullVersion: chromiumFullVersion
+  }
 
   return {
     platform,
@@ -142,11 +162,11 @@ const getClientHints = (userAgent, browserVersion) => {
       brands: orderBrands(major, [
         grease,
         { brand: 'Chromium', version: majorVersion },
-        { brand, version: majorVersion }
+        { brand, version }
       ]),
       fullVersionList: orderBrands(major, [
         { brand: grease.brand, version: `${grease.version}.0.0.0` },
-        { brand: 'Chromium', version: fullVersion },
+        { brand: 'Chromium', version: chromiumFullVersion },
         { brand, version: fullVersion }
       ]),
       fullVersion,

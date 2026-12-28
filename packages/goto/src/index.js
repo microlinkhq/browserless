@@ -433,6 +433,7 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
       adblock: withAdblock = true,
       animations = false,
       authenticate,
+      brandedClientHints = false,
       click,
       colorScheme,
       flattenShadowDOM = false,
@@ -621,7 +622,7 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
           run({
             fn: page.setUserAgent({
               userAgent: headers.userAgent,
-              ...getClientHints(headers.userAgent, chromeVersion)
+              ...getClientHints(headers.userAgent, chromeVersion, { brandedClientHints })
             }),
             timeout: actionTimeout,
             debug: { 'user-agent': headers.userAgent }

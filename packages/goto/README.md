@@ -75,6 +75,7 @@ const { response, device, error } = await goto(page, {
 | `flattenShadowDOM` | `boolean` | `false` (`true` for `html()`) | Serialize open shadow DOM into HTML (mutates the page DOM; closed shadow roots are skipped) |
 | `mediaType` | `string` | — | CSS media type (`'screen'`, `'print'`) |
 | `timezone` | `string` | — | Timezone to emulate |
+| `brandedClientHints` | `boolean` | `false` | Send client hints for a Microsoft Edge (`Edg/`, `EdgA/`) or Opera (`OPR/`) user agent, naming its brand instead of Google Chrome. Without it, such an agent gets none |
 | `authenticate` | `object` | — | HTTP authentication credentials |
 | `scripts` | `string\|string[]` | — | Scripts to inject |
 | `modules` | `string\|string[]` | — | ES modules to inject |
