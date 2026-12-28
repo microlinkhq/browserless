@@ -54,7 +54,6 @@ const ADDRESS_TEXT = {
 }
 const ELLIPSIS = '\u2026'
 const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
-const SVG_SIDE_LIMIT = 32767
 const MAX_LABEL_LENGTH = 2048
 const LAYOUT_END = { text: ' \u2588', fill: '#ff0000' }
 const C1_CONTROLS = { first: '\u007F', last: '\u009F' }
@@ -193,10 +192,7 @@ const centeredOrigin = (box, ink, unit) =>
 const addressLabel = async (url, box, unit) => {
   if (typeof url !== 'string') return
   const label = labelGraphemes(url)
-  const room = Math.min(
-    box.width - ADDRESS_TEXT.padding * 2,
-    (SVG_SIDE_LIMIT - measureMargin(unit) * 3) / unit
-  )
+  const room = box.width - ADDRESS_TEXT.padding * 2
   if ((label.complete && label.graphemes.length === 0) || room <= 0) return
   const fitted = await fitText(label, room, unit)
   return fitted && { text: fitted.text, x: centeredOrigin(box, fitted.ink, unit) }
@@ -304,10 +300,13 @@ const shadow = (width, height) => {
   return { defs: defs.join(''), body: body.join('') }
 }
 
+const frameBarHeight = (theme, scale) =>
+  THEMES[theme] ? Math.max(Math.round(BAR_HEIGHT * scale), 1) : 0
+
 const browserFrame = async (theme, { width, height, scale, url }) => {
   const colors = THEMES[theme]
   if (!colors) return
-  const barHeight = Math.max(Math.round(BAR_HEIGHT * scale), 1)
+  const barHeight = frameBarHeight(theme, scale)
   const unit = barHeight / BAR_HEIGHT
   const windowWidth = width / unit
   const label = await addressLabel(url, addressBarBox(windowWidth, hasToolbarAt(windowWidth)), unit)
@@ -325,8 +324,9 @@ const browserFrame = async (theme, { width, height, scale, url }) => {
       `<g clip-path="url(#frame-window)">${titleBar(windowWidth, colors, label)}</g>` +
       '</g>'
   })
-  return { barHeight, markup }
+  return { markup }
 }
 
 module.exports = browserFrame
 module.exports.addressLabel = addressLabel
+module.exports.barHeight = frameBarHeight

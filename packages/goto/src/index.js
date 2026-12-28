@@ -19,7 +19,7 @@ const adblock = require('./adblock')
 const dismiss = require('./dismiss')
 const clickSelector = require('./click')
 const permissions = require('./permissions')
-const { getScreen } = require('./screen')
+const { getScreen, getWindow } = require('./screen')
 const trackParsedDocument = require('./parsed-document')
 
 const debug = require('debug-logfmt')('browserless:goto')
@@ -152,12 +152,23 @@ const trackScreen = page => {
   const screens = interceptMetricsOverrides(client.connection())
   if (!screens) return undefined
   const tab = client.parentSession() ?? client
-  const isFirstNavigation = !screens.has(tab.id())
-  if (isFirstNavigation) {
+  if (!screens.has(tab.id())) {
     screens.set(tab.id(), undefined)
     tab.once(CDPSessionEvent.Disconnected, () => screens.delete(tab.id()))
   }
-  return { isFirstNavigation, resetScreen: () => screens.set(tab.id(), undefined) }
+  return {
+    resetScreen: () => screens.set(tab.id(), undefined),
+    holds: ({ height }) => screens.get(tab.id())?.height >= height,
+    tracked: () => screens.get(tab.id())
+  }
+}
+
+const fitWindow = async (page, screen) => {
+  if (!getWindow(page.viewport())) return
+  const client = page._client()
+  const { windowId } = await client.send('Browser.getWindowForTarget')
+  const bounds = getWindow(page.viewport(), screen.tracked())
+  if (bounds) await client.send('Browser.setWindowBounds', { windowId, bounds })
 }
 
 const toMetricsOverride = viewport => ({
@@ -398,10 +409,16 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
     const current = page.viewport()
     if (needsViewport(current, viewport)) {
       screen?.resetScreen()
-      return page.setViewport(viewport)
+      await page.setViewport(viewport)
+      if (screen) await fitWindow(page, screen)
+      return
     }
-    if (!screen?.isFirstNavigation || !current || current.isMobile) return
-    return page._client().send(METRICS_OVERRIDE, toMetricsOverride(current))
+    let emulated
+    if (screen && current && !current.isMobile && !screen.holds(current)) {
+      screen.resetScreen()
+      emulated = page._client().send(METRICS_OVERRIDE, toMetricsOverride(current))
+    }
+    await Promise.all([emulated, screen && fitWindow(page, screen)])
   }
 
   const timeouts = {

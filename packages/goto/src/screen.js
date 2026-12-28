@@ -14,9 +14,27 @@ const PORTRAIT_DESKTOP_SCREENS = DESKTOP_SCREENS.map(({ width, height }) => ({
   height: width
 }))
 
-const getScreen = ({ width, height }) =>
+const BROWSER_UI_HEIGHT = 87
+
+const findScreen = ({ width, height }) =>
   (height > width ? PORTRAIT_DESKTOP_SCREENS : DESKTOP_SCREENS).find(
     screen => screen.width >= width && screen.height >= height
-  ) ?? { width, height }
+  )
 
-module.exports = { getScreen }
+const getScreen = viewport =>
+  findScreen(viewport) ?? { width: viewport.width, height: viewport.height }
+
+/* Chromium hangs on a window of 65500 pixels, so a viewport no screen holds gets none. */
+const getWindow = (viewport, trackedScreen) => {
+  if (!viewport || viewport.isMobile || !viewport.width || !viewport.height) return undefined
+  const screen = findScreen(viewport)
+  if (!screen) return undefined
+  return {
+    left: 0,
+    top: 0,
+    width: viewport.width,
+    height: Math.min(viewport.height + BROWSER_UI_HEIGHT, (trackedScreen ?? screen).height)
+  }
+}
+
+module.exports = { getScreen, getWindow }

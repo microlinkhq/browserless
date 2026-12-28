@@ -28,6 +28,9 @@ const spyContext = context => {
   }
 }
 
+const WINDOWS_AGENT =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36'
+
 test('by default the context it created is destroyed', async t => {
   const real = await browserless.createContext()
   const spy = spyContext(real)
@@ -107,7 +110,7 @@ test('getPage throws when the supplied page cannot be identified', async t => {
   })
 
   // Fails in the host, before the isolate connects. The isolate miss is the next test.
-  marked.createCDPSession = async () => {
+  marked._client = () => {
     throw new Error('cdp down')
   }
 
@@ -139,10 +142,7 @@ test('getPage throws when the isolate cannot find the supplied target', async t 
   // its title.
   const ghost = {
     browser: () => marked.browser(),
-    createCDPSession: async () => ({
-      send: async () => ({ targetInfo: { targetId: 'missing-target' } }),
-      detach: async () => {}
-    })
+    _client: () => ({ send: async () => ({ targetInfo: { targetId: 'missing-target' } }) })
   }
 
   const error = await t.throwsAsync(
@@ -296,39 +296,222 @@ test('a supplied-page timeout does not start another attempt', async t => {
   t.is(calls, 1)
 })
 
-test('a failed target lookup does not strand a CDP session on a supplied page', async t => {
+const ANDROID_AGENT =
+  'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36'
+
+const windowsPage = async t => {
   const context = await browserless.createContext()
   t.teardown(() => context.destroyContext())
+  const page = await context.page('platform')
+  await context.goto(page, { url: fileUrl, headers: { 'user-agent': WINDOWS_AGENT } })
+  return page
+}
 
-  const page = await context.page('session-leak')
-  await page.goto(fileUrl)
+const readPlatform = page => page.evaluate(() => navigator.platform)
 
-  const sessions = []
-  const realCreateCDPSession = page.createCDPSession.bind(page)
-  page.createCDPSession = async () => {
-    const session = await realCreateCDPSession()
-    sessions.push(session)
-    const realSend = session.send.bind(session)
-    session.send = async (...args) =>
-      args[0] === 'Target.getTargetInfo'
-        ? Promise.reject(new Error('lookup unavailable'))
-        : realSend(...args)
-    return session
+const runOnSupplied = (page, fn) =>
+  browserlessFunction(fn, { getPage: async () => ({ page }), retry: 0, timeout: 120000 })(fileUrl)
+
+const runTitle = async (t, page) => {
+  const { isFulfilled } = await runOnSupplied(page, ({ page }) => page.title())
+  t.true(isFulfilled)
+}
+
+test.serial('a supplied page keeps the platform of its user agent across functions', async t => {
+  const page = await windowsPage(t)
+
+  for (let run = 0; run < 3; run++) {
+    const { value } = await runOnSupplied(page, ({ page }) =>
+      page.evaluate(() => navigator.platform)
+    )
+    t.is(value, 'Win32')
+    t.is(await readPlatform(page), 'Win32')
   }
+})
+
+test.serial('a function that fails leaves the platform of the user agent', async t => {
+  const page = await windowsPage(t)
+
+  const { isFulfilled } = await runOnSupplied(page, ({ page }) => {
+    page.url()
+    throw new Error('nope')
+  })
+
+  t.false(isFulfilled)
+  t.is(await readPlatform(page), 'Win32')
+})
+
+test.serial('a function whose process dies leaves the platform of the user agent', async t => {
+  const page = await windowsPage(t)
 
   await t.throwsAsync(
-    browserlessFunction(TITLE_FN, {
-      getPage: async () => ({ page }),
-      retry: 1,
-      timeout: 120000
-    })(fileUrl)
+    runOnSupplied(page, ({ page }) => {
+      page.url()
+      process.exit(1)
+    }),
+    { message: /exited with/ }
   )
 
-  t.true(sessions.length >= 1)
-  // `detached` is the signal: `connection()` stays truthy after a detach.
-  for (const session of sessions) t.true(session.detached)
-  t.false(page.isClosed())
+  t.is(await readPlatform(page), 'Win32')
 })
+
+test.serial('a supplied page with no viewport keeps the platform of its user agent', async t => {
+  const page = await windowsPage(t)
+  await page.setViewport(null)
+
+  await runTitle(t, page)
+
+  t.is(await readPlatform(page), 'Win32')
+})
+
+test.serial('a page `goto` loads again during a function keeps the newer user agent', async t => {
+  const context = await browserless.createContext()
+  t.teardown(() => context.destroyContext())
+  const page = await context.page('reload')
+  await context.goto(page, { url: fileUrl, headers: { 'user-agent': WINDOWS_AGENT } })
+
+  const { isFulfilled } = await browserlessFunction(
+    async ({ page }) => {
+      await page.load()
+      return page.url()
+    },
+    {
+      getPage: async () => ({ page }),
+      hostPage: {
+        load: async () => {
+          await context.goto(page, { url: fileUrl, headers: { 'user-agent': ANDROID_AGENT } })
+        }
+      },
+      retry: 0,
+      timeout: 120000
+    }
+  )(fileUrl)
+
+  t.true(isFulfilled)
+  t.deepEqual(await page.evaluate(() => [navigator.userAgent, navigator.userAgentData.platform]), [
+    ANDROID_AGENT,
+    'Android'
+  ])
+  t.is(await readPlatform(page), page[Symbol.for('browserless.userAgentOverride')].platform)
+})
+
+const OVERRIDE = Symbol.for('browserless.userAgentOverride')
+
+const androidOptions = () => ({
+  userAgent: ANDROID_AGENT,
+  platform: 'Linux armv8l',
+  userAgentMetadata: {
+    platform: 'Android',
+    platformVersion: '14.0.0',
+    architecture: '',
+    model: 'Pixel 8',
+    mobile: true
+  }
+})
+
+test.serial('a user agent Chromium rejects does not replace the record', async t => {
+  const page = await windowsPage(t)
+
+  await t.throwsAsync(page.setUserAgent({ userAgent: ANDROID_AGENT, platform: 5 }))
+  t.is(page[OVERRIDE].userAgent, WINDOWS_AGENT)
+})
+
+test.serial('a rejected user agent does not undo a later one', async t => {
+  const page = await windowsPage(t)
+
+  const rejected = page.setUserAgent({ userAgent: WINDOWS_AGENT, platform: 5 })
+  const accepted = page.setUserAgent(ANDROID_AGENT)
+  await t.throwsAsync(rejected)
+  await accepted
+
+  t.is(page[OVERRIDE].userAgent, ANDROID_AGENT)
+})
+
+test.serial('two rejected user agents in a row leave the accepted one', async t => {
+  const page = await windowsPage(t)
+
+  const rejected = [ANDROID_AGENT, WINDOWS_AGENT].map(userAgent =>
+    page.setUserAgent({ userAgent, platform: 5 })
+  )
+  await Promise.all(rejected.map(promise => t.throwsAsync(promise)))
+
+  t.is(page[OVERRIDE].userAgent, WINDOWS_AGENT)
+  t.is(page[OVERRIDE].platform, 'Win32')
+})
+
+test.serial('the browser gets the options as they were when the call was made', async t => {
+  const page = await windowsPage(t)
+  const options = { platform: 'Linux armv8l' }
+
+  const pending = page.setUserAgent(options)
+  options.platform = 'Win32'
+  await pending
+
+  t.is(await readPlatform(page), 'Linux armv8l')
+})
+
+test.serial('options with no user agent keep their platform', async t => {
+  const page = await windowsPage(t)
+  await page.setUserAgent({ platform: 'Linux armv8l' })
+
+  await runTitle(t, page)
+
+  t.is(page[OVERRIDE].userAgent, await page.browser().userAgent())
+  t.is(await readPlatform(page), 'Linux armv8l')
+})
+
+test.serial('options the caller changes afterwards are not replayed', async t => {
+  const page = await windowsPage(t)
+  const options = androidOptions()
+  await page.setUserAgent(options)
+  options.platform = 'Win32'
+  options.userAgentMetadata.platform = 'Windows'
+
+  await runTitle(t, page)
+
+  t.deepEqual(await page.evaluate(() => [navigator.platform, navigator.userAgentData.platform]), [
+    'Linux armv8l',
+    'Android'
+  ])
+})
+
+test.serial('a supplied page that goto never loaded runs a function', async t => {
+  const context = await browserless.createContext()
+  t.teardown(() => context.destroyContext())
+  const page = await context.page('raw')
+  await page.goto(fileUrl)
+  const sent = []
+  const client = page._client()
+  const send = client.send.bind(client)
+  client.send = (method, ...args) => {
+    sent.push(method)
+    return send(method, ...args)
+  }
+
+  const { isFulfilled } = await runOnSupplied(page, ({ page }) => page.title())
+
+  t.true(isFulfilled)
+  t.false(sent.includes('Emulation.setUserAgentOverride'))
+})
+
+const readIdentity = page => page.evaluate(() => [navigator.userAgent, navigator.platform])
+
+for (const [name, args, platform] of [
+  ['a string', [ANDROID_AGENT]],
+  ['options', [{ userAgent: ANDROID_AGENT, platform: 'Linux armv8l' }], 'Linux armv8l']
+]) {
+  test.serial(`a user agent set with ${name} after the page load is not replaced`, async t => {
+    const page = await windowsPage(t)
+    await page.setUserAgent(...args)
+    t.is(page[Symbol.for('browserless.userAgentOverride')].userAgent, ANDROID_AGENT)
+
+    await runTitle(t, page)
+
+    const [userAgent, platformAfter] = await readIdentity(page)
+    t.is(userAgent, ANDROID_AGENT)
+    if (platform) t.is(platformAfter, platform)
+  })
+}
 
 const KEYS_FN = '({ page, ...args }) => page && Object.keys(args).sort().join(",")'
 

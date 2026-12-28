@@ -50,14 +50,19 @@ const run = (url, code, gotoOpts) =>
     gotoOpts
   })(url)
 
+const answerTargetInfo = (page, answer) => {
+  const client = page._client()
+  const send = client.send.bind(client)
+  client.send = (method, ...args) =>
+    method === 'Target.getTargetInfo' ? answer() : send(method, ...args)
+}
+
 const withoutTargetId = {
   createContext: async opts => {
     const context = await browserless.createContext(opts)
     const withPage = fn =>
       context.withPage((page, goto) => {
-        page.createCDPSession = async () => {
-          throw new Error('target id unavailable')
-        }
+        answerTargetInfo(page, () => Promise.reject(new Error('target id unavailable')))
         return fn(page, goto)
       })
     return { ...context, withPage }
@@ -180,8 +185,9 @@ for (const [name, viewport] of [
       url,
       `async ({ page }) => {
         const before = await page.evaluate('innerWidth')
+        const scale = await page.evaluate('devicePixelRatio')
         await page.setViewport(null)
-        await page.waitForFunction(width => innerWidth !== width, { timeout: 5000 }, before)
+        await page.waitForFunction(scale => devicePixelRatio !== scale, { timeout: 5000 }, scale)
         await page.setViewport(null)
         return { before, viewport: page.viewport() }
       }`,
@@ -605,10 +611,7 @@ test('a function that lands on another page does not emulate it', async t => {
       const context = await browserless.createContext(opts)
       const withPage = fn =>
         context.withPage((page, goto) => {
-          page.createCDPSession = async () => ({
-            send: async () => ({ targetInfo: { targetId: 'gone' } }),
-            detach: async () => {}
-          })
+          answerTargetInfo(page, async () => ({ targetInfo: { targetId: 'gone' } }))
           return fn(page, goto)
         })
       return { ...context, withPage }

@@ -4,6 +4,7 @@ const { CDPSessionEvent } = require('puppeteer')
 const debug = require('debug-logfmt')('browserless:goto:origin')
 
 const PAUSED_REQUEST = 'Fetch.requestPaused'
+const USER_AGENT_OVERRIDE = Symbol.for('browserless.userAgentOverride')
 
 const sentHeaders = new WeakMap()
 const platforms = new WeakMap()
@@ -111,10 +112,14 @@ const watchPlatform = page => {
   if (platforms.has(page)) return
   const { setUserAgent } = page
   platforms.set(page, undefined)
-  page.setUserAgent = async (...args) => {
-    const platform = args[0].platform
-    await setUserAgent.apply(page, args)
-    platforms.set(page, platform ?? '')
+  page.setUserAgent = async (userAgent, userAgentMetadata) => {
+    const override = structuredClone(
+      typeof userAgent === 'string' ? { userAgent, userAgentMetadata } : userAgent
+    )
+    override.userAgent ??= await page.browser().userAgent()
+    await setUserAgent.call(page, override)
+    page[USER_AGENT_OVERRIDE] = override
+    platforms.set(page, override.platform ?? '')
     const sessions = [...(sentHeaders.get(page)?.sessions ?? [])]
     await Promise.all(sessions.map(session => sharePlatform(session, page)))
   }
