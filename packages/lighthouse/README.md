@@ -98,7 +98,7 @@ const lighthouse = createLighthouse(getBrowserless, {
 })
 ```
 
-The heap counts garbage that V8 has not collected yet, so leave some room above what an audit needs. When the process runs with a `--max-old-space-size` below `heapLimitMb` plus 1024 MB, the worker is stopped earlier: 1024 MB below that size or at half of it, whichever is higher.
+The heap counts garbage that V8 has not collected yet, so leave some room above what an audit needs. When the process runs with a `--max-old-space-size` below `heapLimitMb` plus 1024 MB, the worker is stopped earlier: 1024 MB below that size or at half of it, whichever is higher. With a size of 64 MB, a worker that fills its heap can still abort the process.
 
 ### Output formats
 

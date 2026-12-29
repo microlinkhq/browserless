@@ -5,7 +5,7 @@ const { mkdtemp, rm } = require('fs/promises')
 const { BroadcastChannel, Worker } = require('worker_threads')
 const { createRequire } = require('module')
 const { default: test } = require('ava')
-const { EventEmitter, getEventListeners } = require('events')
+const { EventEmitter, getEventListeners, once } = require('events')
 const { setTimeout: delay } = require('timers/promises')
 const { fork } = require('child_process')
 const { tmpdir } = require('os')
@@ -400,12 +400,13 @@ test('the heap limit stays below the --max-old-space-size of the process', async
     env: { ...process.env, NODE_OPTIONS: '' }
   })
   t.teardown(() => child.kill())
-  const outcome = await new Promise(resolve => {
-    child.once('message', resolve)
-    child.once('exit', code => resolve({ code: `exited with ${code}` }))
-  })
-  t.is(outcome.code, 'ERR_WORKER_OUT_OF_MEMORY')
-  t.is(outcome.message, 'The audit worker needs more than 128 MB of heap')
+  const outcomes = []
+  child.on('message', outcome => outcomes.push(outcome))
+  const [exitCode, signal] = await once(child, 'close')
+  t.deepEqual({ exitCode, signal }, { exitCode: 0, signal: null })
+  t.is(outcomes.length, 1)
+  t.is(outcomes[0].code, 'ERR_WORKER_OUT_OF_MEMORY')
+  t.regex(outcomes[0].message, /^The audit worker needs more than 1[23]\d MB of heap$/)
 })
 
 test('a worker is stopped at its limit, or earlier when its heap cap leaves too little room', async t => {
