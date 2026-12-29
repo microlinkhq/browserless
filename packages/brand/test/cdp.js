@@ -349,6 +349,40 @@ test('a read that fails is reported even when releasing its state runs out of ti
   t.is(ranOut, 0)
 })
 
+test('a release that fails after the read ran out of time is reported', async t => {
+  let ranOut = 0
+  const reads = [[{ background: '#FFFFFF' }]]
+  const reading = readStates(recordingSession(), {
+    backendNodeIds: [1],
+    readCandidates: () => (reads.length ? Promise.resolve(reads.shift()) : never()),
+    finishTransitions: async () => {
+      throw new Error('replaced')
+    },
+    deadline: Date.now() + 100,
+    releaseDeadline: Date.now() + 1000,
+    onRanOut: () => ranOut++
+  })
+  await t.throwsAsync(answerWithin(reading, 2000), { message: 'replaced' })
+  t.is(ranOut, 0)
+})
+
+test('a read error is kept over the error of releasing its state', async t => {
+  const reads = [[{ background: '#FFFFFF' }]]
+  await t.throwsAsync(
+    readStates(recordingSession(), {
+      backendNodeIds: [1],
+      readCandidates: async () => {
+        if (reads.length) return reads.shift()
+        throw new Error('gone')
+      },
+      finishTransitions: async () => {
+        throw new Error('replaced')
+      }
+    }),
+    { message: 'gone' }
+  )
+})
+
 const activeTimers = () =>
   process.getActiveResourcesInfo().filter(resource => resource === 'Timeout').length
 
