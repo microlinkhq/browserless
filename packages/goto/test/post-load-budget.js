@@ -128,13 +128,18 @@ test('`postLoadInBudget` keeps the steps of a page that answers in time', async 
   t.is(disabledAnimations, 1)
 })
 
-test('`postLoadInBudget` ends the network idle wait in time to flatten the shadow DOM', async t => {
-  const { status, elapsed, html } = await navigate(t, neverIdlePage, { postLoadInBudget: true })
+for (const idleWaitInBudget of [false, true]) {
+  test(`\`postLoadInBudget\` ends the network idle wait in time to flatten the shadow DOM, \`idleWaitInBudget: ${idleWaitInBudget}\``, async t => {
+    const { status, elapsed, html } = await navigate(t, neverIdlePage, {
+      postLoadInBudget: true,
+      idleWaitInBudget
+    })
 
-  t.is(status, 200)
-  t.true(html.includes(SHADOW_TEXT))
-  t.true(elapsed <= BUDGET + TOLERANCE, `${elapsed}`)
-})
+    t.is(status, 200)
+    t.true(html.includes(SHADOW_TEXT))
+    t.true(elapsed <= BUDGET + TOLERANCE, `${elapsed}`)
+  })
+}
 
 const idleTimeoutOf = async (t, opts) => {
   let idleTimeout
@@ -287,6 +292,31 @@ test.serial('`postLoadInBudget` skips every post-load step with no budget left',
 
   t.deepEqual(steps, NO_STEP)
 })
+
+test.serial(
+  '`postLoadInBudget` caps a hung step at the action timeout while budget is left',
+  async t => {
+    const { run } = dismiss
+    t.teardown(() => {
+      dismiss.run = run
+    })
+    const browserless = await getBrowserContext(t)
+    const page = await browserless.page()
+    t.teardown(() => page.close())
+    dismiss.run = (target, ...args) =>
+      target === page ? new Promise(() => {}) : run(target, ...args)
+    const startedAt = performance.now()
+
+    await createGoto({ timeout: TIMEOUT })(page, {
+      url: 'about:blank',
+      html: stepsPage,
+      postLoadInBudget: true
+    })
+    const elapsed = performance.now() - startedAt
+
+    t.true(elapsed < BUDGET / 2, `${elapsed}`)
+  }
+)
 
 for (const postLoadInBudget of [false, true]) {
   test.serial(
