@@ -52,7 +52,11 @@
     "access": "public"
   },
   "scripts": {
-    "test": "ava && BRAND_TRANSPORT=websocket ava test/index.js && BRAND_CLOCK=off ava test/index.js"
+    "test": "pnpm run --sequential \"/^shard:/\"",
+    "shard:clock-off": "BRAND_CLOCK=off ava test/index.js",
+    "shard:index": "ava test/index.js",
+    "shard:units": "ava \"**/*\" \"!test/index.js\"",
+    "shard:websocket": "BRAND_TRANSPORT=websocket ava test/index.js"
   },
   "license": "MIT",
   "ava": {
