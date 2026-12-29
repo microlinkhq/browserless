@@ -547,26 +547,33 @@ for (const [title, abandon] of Object.entries(abandonments)) {
   })
 }
 
-test('a call that ends while its page is gathered starts no worker', async t => {
-  const workers = trackWorkers(t)
-  const call = new AbortController()
-  const url = await runServer(t, ({ res }) => {
-    call.abort()
-    res.setHeader('content-type', 'text/html')
-    res.end(PAGE)
-  })
-  const error = await t.throwsAsync(
-    runLighthouse({
-      url,
-      page: await openPage(t),
-      auditWorker: true,
-      config: PLAIN_CONFIG,
-      signal: call.signal
+const gatheredConfigs = {
+  'that analyzes no trace': () => PLAIN_CONFIG,
+  'that analyzes its trace': () => ANALYZED_CONFIG
+}
+
+for (const [title, getGatheredConfig] of Object.entries(gatheredConfigs)) {
+  test(`a call ${title} and ends while its page is gathered starts no worker`, async t => {
+    const workers = trackWorkers(t)
+    const call = new AbortController()
+    const url = await runServer(t, ({ res }) => {
+      call.abort()
+      res.setHeader('content-type', 'text/html')
+      res.end(PAGE)
     })
-  )
-  t.is(error.code, 'EBRWSRCONTEXTCONNRESET')
-  t.is(workers.length, 0)
-})
+    const error = await t.throwsAsync(
+      runLighthouse({
+        url,
+        page: await openPage(t),
+        auditWorker: true,
+        config: getGatheredConfig(),
+        signal: call.signal
+      })
+    )
+    t.is(error.code, 'EBRWSRCONTEXTCONNRESET')
+    t.is(workers.length, 0)
+  })
+}
 
 const failures = {
   'runs out of memory': {
