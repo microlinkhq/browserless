@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [17.12.0](https://github.com/microlinkhq/browserless/compare/v17.11.0...v17.12.0) (2026-12-29)
+
+### Features
+
+* **lighthouse:** compute the report on a worker thread ([#1212](https://github.com/microlinkhq/browserless/issues/1212)) ([717ffbf](https://github.com/microlinkhq/browserless/commit/717ffbfda7dbeb22a3bc4b98914470c3880627a1))
+
 ## [17.11.0](https://github.com/microlinkhq/browserless/compare/v17.10.1...v17.11.0) (2026-12-29)
 
 ### Features
