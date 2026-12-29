@@ -45,11 +45,6 @@ const parseMegabytes = raw => {
   return megabytes < MAX_FLAG_MB ? megabytes : undefined
 }
 
-const parsePercentage = raw => {
-  const percentage = Number(raw)
-  return percentage > 0 && percentage <= 100 ? percentage : undefined
-}
-
 const getAvailableMemoryMb = () => {
   const constrained = process.constrainedMemory()
   if (constrained > 0 && constrained < UNCONSTRAINED_MEMORY) return Math.floor(constrained / MB)
@@ -59,7 +54,7 @@ const getAvailableMemoryMb = () => {
     : totalMb
 }
 
-const percentage = getStartupFlag('max-old-space-size-percentage', parsePercentage)
+const percentage = getStartupFlag('max-old-space-size-percentage', Number)
 
 const getProcessOldSpaceMb = () =>
   percentage
@@ -92,15 +87,16 @@ const getHeapPolicy = (worker, heap, limitMb) => {
 const watchHeap = (worker, limitMb, onExceeded) => {
   let stopped = false
   let timer
-  let policy
   const check = async () => {
     const heap = await worker.getHeapStatistics().catch(() => {})
     if (stopped) return
-    if (heap) {
-      policy ??= getHeapPolicy(worker, heap, limitMb)
-      if (heap.used_heap_size > policy.effectiveMb * MB) return onExceeded(policy.effectiveMb)
+    if (!heap) {
+      timer = setTimeout(check, MIN_HEAP_CHECK_MS)
+      return
     }
-    timer = setTimeout(check, policy?.delay ?? MIN_HEAP_CHECK_MS)
+    const { effectiveMb, delay } = getHeapPolicy(worker, heap, limitMb)
+    if (heap.used_heap_size > effectiveMb * MB) return onExceeded(effectiveMb)
+    timer = setTimeout(check, delay)
   }
   timer = setTimeout(check, MIN_HEAP_CHECK_MS)
   return () => {

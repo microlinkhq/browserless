@@ -18,13 +18,13 @@ const {
 
 if (runtimeFlag) v8.setFlagsFromString(runtimeFlag)
 if (constrainedMb !== undefined) process.constrainedMemory = () => constrainedMb * MB
-if (totalMb) os.totalmem = () => totalMb * MB
 if (pointerCompression) {
   Object.defineProperty(process, 'config', {
     value: { variables: { v8_enable_pointer_compression: 1 } }
   })
   os.totalmem = () => 2 ** 40
 }
+if (totalMb) os.totalmem = () => totalMb * MB
 
 const worker = new Worker('setInterval(() => {}, 1000)', {
   eval: true,

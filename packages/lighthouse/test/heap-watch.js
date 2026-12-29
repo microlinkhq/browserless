@@ -9,10 +9,13 @@ const MB = 2 ** 20
 
 const FIXTURE = path.join(__dirname, 'fixtures/heap-policy.js')
 
-const getPolicy = ({ flags = [], nodeOptions = '', ...options } = {}) =>
+const env = { ...process.env }
+delete env.NODE_OPTIONS
+
+const getPolicy = ({ flags = [], nodeOptions, ...options } = {}) =>
   JSON.parse(
     execFileSync(process.execPath, [...flags, FIXTURE, JSON.stringify(options)], {
-      env: { ...process.env, NODE_OPTIONS: nodeOptions },
+      env: nodeOptions === undefined ? env : { ...env, NODE_OPTIONS: nodeOptions },
       stdio: ['ignore', 'pipe', 'ignore']
     })
   )
@@ -26,6 +29,7 @@ const memoryMb = () => {
 
 test('the heap limit is kept when the worker has room above it', t => {
   t.deepEqual(getPolicy(), { effectiveMb: 1024, delay: 100 })
+  t.deepEqual(getPolicy({ nodeOptions: '' }), { effectiveMb: 1024, delay: 100 })
   t.deepEqual(getPolicy({ limitMb: 128 }), { effectiveMb: 128, delay: 100 })
   t.deepEqual(getPolicy({ flags: ['--max-old-space-size=4096'] }), {
     effectiveMb: 1024,
@@ -34,18 +38,22 @@ test('the heap limit is kept when the worker has room above it', t => {
 })
 
 test('the heap limit stays below the heap limit of the process', t => {
+  const heap = '--max-heap-size=1024'
   const cases = [
     { flags: ['--max-old-space-size=256'] },
-    { flags: ['--max_old_space_size=256'] },
-    { flags: ['-max-old-space-size=+256'] },
-    { flags: ['--max-old-space-size=512', '--max-old-space-size=256'] },
-    { flags: ['--max-old-space-size=256', '--max-old-space-size=-1'] },
-    { flags: ['--max-old-space-size=256', '--max-old-space-size=9223372036854775808'] },
-    { flags: ['--max-old-space-size=256', '--max-heap-size=1024'] },
+    { flags: ['--max-old-space-size=256', heap] },
+    { flags: ['--max_old_space_size=256', heap] },
+    { flags: ['-max-old-space-size=+256', heap] },
+    { flags: ['--max-old-space-size= 256', heap] },
+    { flags: ['--max-old-space-size=512', '--max-old-space-size=256', heap] },
+    { flags: ['--max-old-space-size=256', '--max-old-space-size=-1', heap] },
+    { flags: ['--max-old-space-size=256', '--max-old-space-size=9223372036854775808', heap] },
     { flags: ['--max-old-space-size=256', '--max-semi-space-size=128'] },
-    { nodeOptions: '--max-old-space-size=256' },
-    { nodeOptions: '--no-warnings "--max-old-space-size=2\\56"' },
-    { nodeOptions: '--max-old-space-size=512', flags: ['--max-old-space-size=256'] },
+    { flags: ['--max-old-space-size=512'], runtimeFlag: '--max-old-space-size=256' },
+    { nodeOptions: `--max-old-space-size=256 ${heap}` },
+    { nodeOptions: `--no-warnings "--max-old-space-size=2\\56" ${heap}` },
+    { nodeOptions: `--max-old-space-size=256 --title="a \\" --max-old-space-size=512" ${heap}` },
+    { nodeOptions: '--max-old-space-size=512', flags: ['--max-old-space-size=256', heap] },
     { runtimeFlag: '--max-old-space-size=256' }
   ]
   for (const options of cases) {
@@ -109,6 +117,10 @@ test('--max-old-space-size-percentage counts the memory the process may use', t 
       pointerCompression: true
     }).effectiveMb,
     effectiveFor(204)
+  )
+  t.is(
+    getPolicy({ flags, constrainedMb: 0, pointerCompression: true, totalMb: 400 }).effectiveMb,
+    effectiveFor(200)
   )
 })
 

@@ -410,7 +410,7 @@ test('the heap limit stays below the --max-old-space-size of the process', async
 
 test('an invalid heapLimitMb rejects before a worker starts', async t => {
   const workers = trackWorkers(t)
-  for (const heapLimitMb of [0, -2000, NaN, Infinity, 2 ** 44, '128', null]) {
+  for (const heapLimitMb of [0, -2000, NaN, Infinity, 2 ** 32 + 1, '128', null]) {
     const run = runLighthouse({
       url: 'http://127.0.0.1',
       page: fakePage(),
@@ -424,6 +424,18 @@ test('an invalid heapLimitMb rejects before a worker starts', async t => {
     })
   }
   t.is(workers.length, 0)
+})
+
+test('the largest heapLimitMb starts a worker', async t => {
+  const saved = await saveArtifacts(t)
+  const workers = trackWorkers(t)
+  const { channel, report } = await startCommanded(t, {
+    saved,
+    auditWorker: { heapLimitMb: 2 ** 32 }
+  })
+  channel.send({ name: 'report' })
+  t.is((await report).audits['commanded-audit'].score, 1)
+  t.is(workers[0].heapLimitMb, 2 ** 32 + 1024)
 })
 
 test('a failed audit reaches the host when unhandled rejections are ignored', async t => {

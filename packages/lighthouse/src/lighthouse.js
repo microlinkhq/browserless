@@ -96,7 +96,7 @@ const AUDIT_WORKER = path.join(__dirname, 'audit-worker.js')
 
 const AUDIT_HEAP_LIMIT_MB = 1024
 
-const MAX_HEAP_LIMIT_MB = 2 ** 43 - HEAP_HEADROOM_MB
+const MAX_HEAP_LIMIT_MB = 2 ** 32
 
 const getHeapLimitMb = ({ heapLimitMb = AUDIT_HEAP_LIMIT_MB }) => {
   if (!Number.isFinite(heapLimitMb) || heapLimitMb <= 0 || heapLimitMb > MAX_HEAP_LIMIT_MB) {
