@@ -405,6 +405,7 @@ test('the heap limit stays below the --max-old-space-size of the process', async
     child.once('exit', code => resolve({ code: `exited with ${code}` }))
   })
   t.is(outcome.code, 'ERR_WORKER_OUT_OF_MEMORY')
+  t.regex(outcome.message, /^The audit worker needs more than/)
 })
 
 test('an invalid heapLimitMb rejects before a worker starts', async t => {
