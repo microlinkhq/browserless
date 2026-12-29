@@ -81,6 +81,13 @@ const ALL = 'browserless:brand,browserless:brand:step'
 
 const timeoutLines = lines => lines.filter(line => line.startsWith(TIMEOUT_PREFIX))
 
+const DELAY_MS = 20
+
+const sleep = () => new Promise(resolve => setTimeout(resolve, DELAY_MS))
+
+const maskIdsAndDurations = lines =>
+  lines.map(line => line.replace(/id=\d+ /, '').replace(/(duration=|:)[\d.]+m?s/g, '$1_'))
+
 const stepNames = lines =>
   lines
     .filter(line => line.startsWith('browserless:brand:step '))
@@ -148,6 +155,7 @@ test.serial('a protocol call that never answers is named when the read times out
   )
   t.is(error.code, 'EBRWSRTIMEOUT')
   t.deepEqual(pendingSteps(lines), ['readForcedStates', 'readStates'])
+  t.is(lines.length, 1)
   t.regex(
     timeoutLines(lines)[0],
     /^browserless:brand timeout id=\d+ url=http:\/\/\S+ timeout=3000 /
@@ -200,24 +208,6 @@ test.serial('nothing is logged while the namespace is off', async t => {
   t.deepEqual(lines, [])
 })
 
-const DELAY_MS = 20
-
-const sleep = () => new Promise(resolve => setTimeout(resolve, DELAY_MS))
-
-const parse = lines =>
-  lines.map(line => line.replace(/id=\d+ /, '').replace(/(duration=|:)[\d.]+m?s/g, '$1_'))
-
-test.serial('the default namespace gets the timeout line and no step lines', async t => {
-  const page = await openPage(t, await servePage(t, BUTTON_PAGE))
-  hangOn(page, 'CSS.forcePseudoState')
-  const { error, lines } = await withDebug('browserless:brand', () =>
-    createBrand.extract(page, { timeout: 3000 })
-  )
-  t.is(error.code, 'EBRWSRTIMEOUT')
-  t.is(lines.length, 1)
-  t.is(timeoutLines(lines).length, 1)
-})
-
 test.serial('a step logs its outcome and returns what the work returned', async t => {
   const failure = new Error('nope')
   const { value, lines } = await withDebug(ALL, async () => {
@@ -240,7 +230,7 @@ test.serial('a step logs its outcome and returns what the work returned', async 
     ]
   })
   t.deepEqual(value, [1, failure, failure, 2, failure, undefined])
-  t.deepEqual(parse(lines), [
+  t.deepEqual(maskIdsAndDurations(lines), [
     'browserless:brand:step name=resolves duration=_',
     'browserless:brand:step name=rejects duration=_ failed=true',
     'browserless:brand:step name=throwsBeforeReturning duration=_ failed=true',
@@ -265,7 +255,7 @@ test.serial('pending keeps the parallel steps still running, in start order', as
     steps.restart()
     steps.timedOut('about:blank', 3)
   })
-  t.deepEqual(parse(lines), [
+  t.deepEqual(maskIdsAndDurations(lines), [
     'browserless:brand timeout url=about:blank timeout=1 pending=outer:_,first:_,third:_',
     'browserless:brand timeout url=about:blank timeout=2 pending=outer:_,third:_',
     'browserless:brand timeout url=about:blank timeout=3 pending=none'
@@ -279,7 +269,7 @@ test.serial('the step namespace alone logs steps and no timeout line', async t =
     steps.time('returns', () => 2)
     steps.timedOut('about:blank', 1)
   })
-  t.deepEqual(parse(lines), [
+  t.deepEqual(maskIdsAndDurations(lines), [
     'browserless:brand:step name=resolves duration=_',
     'browserless:brand:step name=returns duration=_'
   ])
