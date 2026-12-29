@@ -149,6 +149,25 @@ const diffStates = (base, forcedByState, unreadable = new Set()) => {
   return states
 }
 
+const RAN_OUT = Symbol('brand states ran out of time')
+
+const createRunOut = deadline => {
+  let timer
+  const ranOut = new Promise((resolve, reject) => {
+    if (deadline !== Infinity) {
+      timer = setTimeout(reject, Math.max(0, deadline - Date.now()), RAN_OUT)
+    }
+  })
+  return {
+    within: async promise => {
+      const value = await Promise.race([promise, ranOut])
+      if (Date.now() >= deadline) throw RAN_OUT
+      return value
+    },
+    stop: () => clearTimeout(timer)
+  }
+}
+
 const readStates = async (
   session,
   {
@@ -157,30 +176,54 @@ const readStates = async (
     recordTransitions = async () => {},
     finishTransitions = async () => {},
     onSettled = async () => {},
-    isStopped = () => false
+    onRead = () => {},
+    isStopped = () => false,
+    deadline = Infinity,
+    releaseDeadline = deadline,
+    onRanOut = () => {}
   }
 ) => {
   if (!backendNodeIds.length) return {}
   if (isStopped()) throw new Error('Brand extraction stopped')
-  const nodeIds = await toNodeIds(session, backendNodeIds)
-  const base = await readCandidates()
-  await onSettled(BASE_STATE)
+  const reading = createRunOut(deadline)
+  const releasing = createRunOut(releaseDeadline)
+  const { within } = reading
+  let base
   const forcedByState = {}
   const unreadable = new Set()
-  for (const [state, pseudoClasses] of Object.entries(FORCED_STATES)) {
-    if (isStopped()) throw new Error('Brand extraction stopped')
-    await recordTransitions()
-    try {
-      for (const candidate of await forceOn(session, nodeIds, pseudoClasses)) {
-        unreadable.add(candidate)
+  const release = async nodeIds => {
+    await forceOff(session, nodeIds)
+    await finishTransitions()
+  }
+  try {
+    const nodeIds = await within(toNodeIds(session, backendNodeIds))
+    base = await within(readCandidates())
+    await within(onSettled(BASE_STATE))
+    for (const [state, pseudoClasses] of Object.entries(FORCED_STATES)) {
+      if (isStopped()) throw new Error('Brand extraction stopped')
+      await within(recordTransitions())
+      try {
+        const rejected = await within(forceOn(session, nodeIds, pseudoClasses))
+        const forced = await within(readCandidates())
+        await within(finishTransitions())
+        const settled = await within(onSettled(state))
+        for (const candidate of rejected) unreadable.add(candidate)
+        forcedByState[state] = forced
+        onRead(state, settled)
+      } catch (error) {
+        await releasing.within(release(nodeIds)).catch(releaseError => {
+          if (error === RAN_OUT) throw releaseError
+        })
+        throw error
       }
-      forcedByState[state] = await readCandidates()
-      await finishTransitions()
-      await onSettled(state)
-    } finally {
-      await forceOff(session, nodeIds)
-      await finishTransitions()
+      await releasing.within(release(nodeIds))
     }
+  } catch (error) {
+    if (error !== RAN_OUT) throw error
+    onRanOut()
+  } finally {
+    reading.stop()
+    releasing.stop()
   }
   return diffStates(base, forcedByState, unreadable)
 }

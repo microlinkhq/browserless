@@ -15,6 +15,7 @@ const { default: test } = require('ava')
 
 const createBrand = require('..')
 const createSteps = require('../src/steps')
+const { measureScreen } = require('../src/page/screen')
 const { EXTRACT_TIMEOUT, serveFixture, servePage, LOREM } = require('./_fixture')
 
 const sessionHooks = new WeakMap()
@@ -149,12 +150,12 @@ test.serial('every step of a read is logged with its duration', async t => {
 
 test.serial('a protocol call that never answers is named when the read times out', async t => {
   const page = await openPage(t, await servePage(t, BUTTON_PAGE))
-  hangOn(page, 'CSS.forcePseudoState')
+  hangOn(page, 'CSS.getStyleSheetText')
   const { error, lines } = await withDebug('browserless:brand', () =>
     createBrand.extract(page, { timeout: 3000 })
   )
   t.is(error.code, 'EBRWSRTIMEOUT')
-  t.deepEqual(pendingSteps(lines), ['readForcedStates', 'readStates'])
+  t.deepEqual(pendingSteps(lines), ['readStylesheets'])
   t.is(lines.length, 1)
   t.regex(
     timeoutLines(lines)[0],
@@ -174,15 +175,21 @@ test.serial('nested steps are named from the outer one to the inner one', async 
 
 test.serial('a first nested step is named after the step that started it', async t => {
   const page = await openPage(t, await servePage(t, BUTTON_PAGE))
-  const client = page._client()
-  const send = client.send.bind(client)
-  client.send = (method, ...args) =>
-    method === 'DOM.describeNode' ? new Promise(() => {}) : send(method, ...args)
+  const isolated = page.mainFrame().isolatedRealm()
+  const evaluate = isolated.evaluate
+  isolated.evaluate = function (script, ...args) {
+    return String(script).includes(String(measureScreen))
+      ? new Promise(() => {})
+      : evaluate.call(this, script, ...args)
+  }
+  t.teardown(() => {
+    isolated.evaluate = evaluate
+  })
   const { error, lines } = await withDebug('browserless:brand', () =>
     createBrand.extract(page, { timeout: 3000 })
   )
   t.is(error.code, 'EBRWSRTIMEOUT')
-  t.deepEqual(pendingSteps(lines), ['readForcedStates', 'candidateBackendIds'])
+  t.deepEqual(pendingSteps(lines), ['captureScreens', 'measureScreen'])
 })
 
 test.serial('a page that never answers is named when the read times out', async t => {
@@ -200,7 +207,7 @@ test.serial('a page that never answers is named when the read times out', async 
 
 test.serial('nothing is logged while the namespace is off', async t => {
   const page = await openPage(t, await servePage(t, BUTTON_PAGE))
-  hangOn(page, 'CSS.forcePseudoState')
+  hangOn(page, 'CSS.getStyleSheetText')
   const { error, lines } = await withDebug('browserless:screenshot', () =>
     createBrand.extract(page, { timeout: 1000 })
   )

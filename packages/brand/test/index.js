@@ -20,6 +20,8 @@ const { default: test } = require('ava')
 const createBrand = require('..')
 const { extractComplete, serveFixture, servePage, serveRoutes, LOREM } = require('./_fixture')
 const { findScrollingLayers } = require('../src/page/scrolling-layers')
+const { candidateBoxes, probeCandidates, measureScreen } = require('../src/page/screen')
+const { finishForcedTransitions } = require('../src/page/transitions')
 
 const WITH_CLOCK = process.env.BRAND_CLOCK !== 'off'
 const clockTest = WITH_CLOCK ? test : test.skip
@@ -556,18 +558,200 @@ test('a deadline that fires mid extraction stops it and still restores the page'
   t.false(candidates)
 })
 
-test('a deadline that fires while a state is forced forces no further state', async t => {
+test('a deadline that fires while a state is forced answers partial and forces no further state', async t => {
   const { page } = await openPage(t)
   await page.goto(await servePage(t, html(HOVER_PAGE)))
   const calls = recordProtocol(page, { slow: { method: 'CSS.forcePseudoState', ms: 4000 } })
-  await t.throwsAsync(createBrand.extract(page, { timeout: 3000 }), { code: 'EBRWSRTIMEOUT' })
-  const rejectedAt = Date.now()
+  const { partial } = await createBrand.extract(page, { timeout: 3000 })
+  const answeredAt = Date.now()
+  t.true(partial)
   await new Promise(resolve => setTimeout(resolve, 6000))
-  t.true(forcing(calls).some(({ at }) => at < rejectedAt))
+  t.true(forcing(calls).some(({ at }) => at < answeredAt))
   t.deepEqual(
-    forcing(calls).filter(({ at }) => at > rejectedAt),
+    forcing(calls).filter(({ at }) => at > answeredAt),
     []
   )
+})
+
+const onRealm = (t, page, method, intercept) => {
+  const isolated = page.mainFrame().isolatedRealm()
+  const original = isolated[method]
+  isolated[method] = function (script, ...args) {
+    return intercept(String(script), () => original.call(this, script, ...args))
+  }
+  t.teardown(() => {
+    isolated[method] = original
+  })
+}
+
+const never = () => new Promise(() => {})
+
+test('state candidates that are never listed leave the read partial, inside its deadline', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  onRealm(t, page, 'evaluateHandle', never)
+  const { components, partial } = await createBrand.extract(page, { timeout: 6000 })
+  t.true(partial)
+  t.is(components.button.primary.hover, undefined)
+})
+
+test('state candidates that are never placed leave the read partial, inside its deadline', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  onRealm(t, page, 'evaluate', (script, evaluate) =>
+    script.includes(String(candidateBoxes)) ? never() : evaluate()
+  )
+  const { components, partial } = await createBrand.extract(page, { timeout: 6000 })
+  t.true(partial)
+  t.is(components.button.primary.hover, undefined)
+})
+
+test('a forced state that never answers keeps the states read before it, marked partial', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  sessionHooks.set(page, session => {
+    const send = session.send
+    session.send = (method, params = {}) =>
+      method === 'CSS.forcePseudoState' && params.forcedPseudoClasses.includes('focus')
+        ? new Promise(() => {})
+        : send(method, params)
+    return session
+  })
+  const { components, partial } = await createBrand.extract(page, { timeout: 6000 })
+  t.true(partial)
+  t.deepEqual(components.button.primary.hover, { background: '#4434D4' })
+})
+
+const COVERED_AT_REST_PAGE = `<style>
+    .cover { position: relative; display: inline-block }
+    .cover i { position: absolute; inset: 0; background: #000000; pointer-events: none }
+    .cta { background: #533AFD }
+    .far { margin-top: 3000px; background: #533AFD }
+    .cta:hover, .far:hover { background: #4434D4 }
+  </style>
+  <div class="cover"><a class="button cta" href="/x">Start now</a><i></i></div>
+  <div><a class="button far" href="/y">Read more</a></div>`
+
+const STATE_CAPTURE_SCALE = 0.5
+
+const onStateCapture = (page, answer) => {
+  let captures = 0
+  sessionHooks.set(page, session => {
+    const send = session.send
+    session.send = (method, params = {}) => {
+      const read = () => send(method, params)
+      return method === 'Page.captureScreenshot' && params.clip.scale === STATE_CAPTURE_SCALE
+        ? answer(++captures, read)
+        : read()
+    }
+    return session
+  })
+}
+
+test('a state whose control windows are not all read is left out, marked partial', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  onStateCapture(page, (nth, read) => (nth === 1 ? read() : never()))
+  const { components, partial } = await createBrand.extract(page, { timeout: 3500 })
+  t.true(partial)
+  t.is(components.button.primary.hover, undefined)
+  t.deepEqual(await pageLeftovers(page), PAGE_RESTORED)
+})
+
+test('base control windows read before the share ran out still judge their controls', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, html(COVERED_AT_REST_PAGE)))
+  onStateCapture(page, (nth, read) => (nth === 1 ? read() : never()))
+  const { components, partial } = await createBrand.extract(page, { timeout: 3500 })
+  t.true(partial)
+  t.is(components.button.primary.background, '#000000')
+})
+
+const slowStylesheetText = (page, until, onDue = () => {}) => {
+  const recorded = sessionHooks.get(page)
+  sessionHooks.set(page, session => {
+    const wrapped = recorded(session)
+    const send = wrapped.send
+    wrapped.send = async (method, params) => {
+      if (method === 'CSS.getStyleSheetText') {
+        await new Promise(resolve => setTimeout(resolve, until - Date.now()))
+        await onDue()
+      }
+      return send(method, params)
+    }
+    return wrapped
+  })
+}
+
+test('a control window that answers after the share ran out judges no control', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, html(COVERED_AT_REST_PAGE)))
+  let answerLate
+  onStateCapture(
+    page,
+    (nth, read) =>
+      new Promise(resolve => {
+        answerLate = () => resolve(read())
+      })
+  )
+  slowStylesheetText(page, Date.now() + 3100, async () => {
+    answerLate?.()
+    await new Promise(resolve => setTimeout(resolve, 100))
+  })
+  const { components, partial } = await createBrand.extract(page, { timeout: 3500 })
+  t.true(partial)
+  t.is(components.button.primary.background, '#533AFD')
+})
+
+test('a control window placed after the share ran out is never captured', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  const calls = recordProtocol(page)
+  const shareEndsAt = Date.now() + 3100
+  slowStylesheetText(page, shareEndsAt + 200)
+  let placedAt
+  onRealm(t, page, 'evaluate', async (script, evaluate) => {
+    if (!script.includes(String(probeCandidates))) return evaluate()
+    await new Promise(resolve => setTimeout(resolve, shareEndsAt - Date.now()))
+    const placed = await evaluate()
+    placedAt = Date.now()
+    return placed
+  })
+  const { partial } = await createBrand.extract(page, { timeout: 3500 })
+  t.true(partial)
+  t.truthy(placedAt)
+  t.deepEqual(
+    calls.filter(({ method, at }) => method === 'Page.getLayoutMetrics' && at >= placedAt),
+    []
+  )
+})
+
+test('states released past the share settle before the page is read again', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  const reads = []
+  sessionHooks.set(page, session => {
+    const send = session.send
+    session.send = async (method, params = {}) => {
+      if (method !== 'CSS.forcePseudoState') return send(method, params)
+      if (params.forcedPseudoClasses.includes('focus')) return never()
+      const response = await send(method, params)
+      if (!params.forcedPseudoClasses.length) {
+        reads.push('release')
+        await new Promise(resolve => setTimeout(resolve, 30))
+      }
+      return response
+    }
+    return session
+  })
+  onRealm(t, page, 'evaluate', (script, evaluate) => {
+    if (script.includes(String(finishForcedTransitions))) reads.push('settle')
+    if (script.includes(String(measureScreen))) reads.push('measure')
+    return evaluate()
+  })
+  await createBrand.extract(page, { timeout: 6000 })
+  const released = reads.slice(reads.lastIndexOf('release'), reads.lastIndexOf('measure'))
+  t.true(released.includes('settle'))
 })
 
 test('a session cut short while a state is forced, after screenshots stopped answering, forces no further state', async t => {
@@ -1476,11 +1660,12 @@ test('a light-dark variable resolves to the scheme the page renders in', async t
   t.is(dark.colors.variables['--color-text-primary'], '#FFFFFF')
 })
 
-test('a protocol call that never answers is cut by the deadline and the session still closes', async t => {
+test('a protocol call that never answers is cut by its share of the deadline and the session still closes', async t => {
   const { page } = await openPage(t)
   await page.goto(await servePage(t, html(HOVER_PAGE)))
   const calls = recordProtocol(page, { hanging: 'CSS.forcePseudoState' })
-  await t.throwsAsync(createBrand.extract(page, { timeout: 1000 }), { code: 'EBRWSRTIMEOUT' })
+  const { partial } = await createBrand.extract(page, { timeout: 1000 })
+  t.true(partial)
   await new Promise(resolve => setTimeout(resolve, 500))
   t.true(calls.session.detached)
   t.deepEqual(await pageLeftovers(page), PAGE_RESTORED)
