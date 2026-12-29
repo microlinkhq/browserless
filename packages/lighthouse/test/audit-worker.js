@@ -298,6 +298,99 @@ test('a call that ends while its trace is analyzed stops the worker', async t =>
   await workers[0].exited
 })
 
+const startThread = t => {
+  const thread = createAuditThread({
+    config: PLAIN_CONFIG,
+    page: fakePage(),
+    signal: new AbortController().signal,
+    heapLimitMb: 1024
+  })
+  t.teardown(() => thread.end())
+  return thread
+}
+
+const EMPTY_TRACE_INPUT = { trace: { traceEvents: [] }, SourceMaps: [], settings: {}, HostDPR: 1 }
+
+const stubHeapStatistics = (t, getHeapStatistics) => {
+  const original = Worker.prototype.getHeapStatistics
+  Worker.prototype.getHeapStatistics = getHeapStatistics
+  t.teardown(() => (Worker.prototype.getHeapStatistics = original))
+}
+
+const interceptMessages = (t, intercept) => {
+  const { postMessage } = Worker.prototype
+  Worker.prototype.postMessage = function (message) {
+    return postMessage.call(this, intercept(message))
+  }
+  t.teardown(() => (Worker.prototype.postMessage = postMessage))
+}
+
+const failToSendTheTrace = message => {
+  if (message.task === 'analyzeTrace') throw new Error('not cloneable')
+  return message
+}
+
+test('a worker over its limit is stopped without waiting for the run to end', async t => {
+  stubHeapStatistics(t, async () => ({ heap_size_limit: 2 ** 32, used_heap_size: 2 ** 31 }))
+  const workers = trackWorkers(t)
+  await t.throwsAsync(startThread(t).analyzeTrace(EMPTY_TRACE_INPUT), {
+    code: 'ERR_WORKER_OUT_OF_MEMORY'
+  })
+  await workers[0].exited
+})
+
+test('a trace that cannot be sent leaves no unhandled rejection', async t => {
+  interceptMessages(t, failToSendTheTrace)
+  const workers = trackWorkers(t)
+  const created = once(process, 'worker')
+  const thread = startThread(t)
+  await t.throwsAsync(thread.analyzeTrace(EMPTY_TRACE_INPUT), { message: 'not cloneable' })
+  await created
+  thread.end()
+  await workers[0].exited
+  await delay(50)
+})
+
+test('a trace that could not be sent to be analyzed is sent to be audited', async t => {
+  const sent = []
+  interceptMessages(t, message => {
+    sent.push(message)
+    return failToSendTheTrace(message)
+  })
+  await reportOnWorker(t, await servePage(t))
+  const audit = sent.find(({ task }) => task === 'audit')
+  t.true('Trace' in audit.input.artifacts)
+  t.true('SourceMaps' in audit.input.artifacts)
+})
+
+test('a run whose trace cannot be analyzed still reports', async t => {
+  interceptMessages(t, message =>
+    message.task === 'analyzeTrace'
+      ? { ...message, input: { ...message.input, trace: { traceEvents: [] } } }
+      : message
+  )
+  const report = await reportOnWorker(t, await servePage(t))
+  t.truthy(report.audits[ANALYZED_AUDIT].errorMessage)
+})
+
+test('a run ends its worker while its call is still open', async t => {
+  const workers = trackWorkers(t)
+  await reportOnWorker(t, await servePage(t))
+  t.is(workers.length, 1)
+  await workers[0].exited
+})
+
+test('a heap check the worker cannot answer is skipped', async t => {
+  let checks = 0
+  stubHeapStatistics(t, async () => {
+    checks++
+    throw new Error('not running')
+  })
+  const report = await reportOnWorker(t, await servePage(t))
+  t.is(report.audits[ANALYZED_AUDIT].errorMessage, undefined)
+  t.true(checks > 0)
+})
+
 test('a config that extends another one is rejected as in process', async t => {
   await t.throwsAsync(
     reportOnWorker(t, await servePage(t), {

@@ -110,8 +110,8 @@ const createAuditThread = opts => {
     )
   return {
     analyzeTrace: async input => {
-      analyzed = { Trace: input.trace, SourceMaps: input.SourceMaps }
       const { computed, serializedError } = await run('analyzeTrace', input)
+      analyzed = { Trace: input.trace, SourceMaps: input.SourceMaps }
       if (serializedError) throw (await reviveErrors(serializedError)).error
       return computed
     },
