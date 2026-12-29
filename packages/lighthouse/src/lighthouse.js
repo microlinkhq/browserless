@@ -6,6 +6,7 @@ const lighthouse = require('lighthouse/core/index.cjs')
 const { Worker } = require('worker_threads')
 const { types } = require('util')
 const path = require('path')
+const v8 = require('v8')
 
 const debug = createRequire(require.resolve('lighthouse/core/index.cjs'))('debug')
 
@@ -94,7 +95,13 @@ const AUDIT_WORKER = path.join(__dirname, 'audit-worker.js')
 
 const AUDIT_HEAP_LIMIT_MB = 1024
 
+const MB = 2 ** 20
+
 const HEAP_CHECK_MS = 100
+
+const MIN_HEAP_CHECK_MS = 5
+
+const HEAP_GROWTH_MB_PER_MS = 10
 
 // A thread that allocates past `resourceLimits` before Node.js can stop it
 // aborts the whole process, so the host stops the worker well below them.
@@ -107,12 +114,37 @@ const getHeapLimitMb = ({ heapLimitMb = AUDIT_HEAP_LIMIT_MB }) => {
   return heapLimitMb
 }
 
+const getHeapCeilingMb = (worker, heap) => {
+  if (heap.heap_size_limit !== v8.getHeapStatistics().heap_size_limit) return Infinity
+  return heap.heap_size_limit / MB - worker.resourceLimits.maxYoungGenerationSizeMb
+}
+
 const watchHeap = (worker, limitMb, onExceeded) => {
-  const timer = setInterval(async () => {
+  let stopped = false
+  let timer
+  let effectiveMb
+  let delay = MIN_HEAP_CHECK_MS
+  const check = async () => {
     const heap = await worker.getHeapStatistics().catch(() => {})
-    if (heap?.used_heap_size > limitMb * 2 ** 20) onExceeded()
-  }, HEAP_CHECK_MS)
-  return () => clearInterval(timer)
+    if (stopped) return
+    if (heap) {
+      if (effectiveMb === undefined) {
+        const ceilingMb = getHeapCeilingMb(worker, heap)
+        effectiveMb = Math.min(limitMb, ceilingMb - Math.min(HEAP_HEADROOM_MB, ceilingMb / 2))
+        delay = Math.min(
+          HEAP_CHECK_MS,
+          Math.max(MIN_HEAP_CHECK_MS, (ceilingMb - effectiveMb) / HEAP_GROWTH_MB_PER_MS)
+        )
+      }
+      if (heap.used_heap_size > effectiveMb * MB) return onExceeded(effectiveMb)
+    }
+    timer = setTimeout(check, delay)
+  }
+  timer = setTimeout(check, delay)
+  return () => {
+    stopped = true
+    clearTimeout(timer)
+  }
 }
 
 const outOfMemory = limitMb =>
@@ -151,8 +183,8 @@ const auditOnWorker = ({ heapLimitMb, page, signal, ...input }) =>
     const stopListening = onceAbandoned(page, signal, () =>
       stop(reject, errors.contextDisconnected())
     )
-    const stopWatching = watchHeap(worker, heapLimitMb, () =>
-      stop(reject, outOfMemory(heapLimitMb))
+    const stopWatching = watchHeap(worker, heapLimitMb, limitMb =>
+      stop(reject, outOfMemory(limitMb))
     )
     worker.once('message', result => stop(resolve, result))
     worker.once('error', error => reject(toNativeError(error)))

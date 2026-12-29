@@ -6,6 +6,8 @@ const { BroadcastChannel, Worker } = require('worker_threads')
 const { createRequire } = require('module')
 const { default: test } = require('ava')
 const { EventEmitter, getEventListeners } = require('events')
+const { setTimeout: delay } = require('timers/promises')
+const { fork } = require('child_process')
 const { tmpdir } = require('os')
 const path = require('path')
 
@@ -371,32 +373,39 @@ test('the worker logs at the level of the run', async t => {
 test('a run on saved artifacts leaves no timing marks or heap checks behind', async t => {
   const saved = await saveArtifacts(t)
   const { default: Log } = await import('lighthouse/core/lib/lighthouse-logger.js')
-  const { setInterval: realSetInterval, clearInterval: realClearInterval } = global
-  const heapChecks = new Set()
-  t.teardown(() =>
-    Object.assign(global, { setInterval: realSetInterval, clearInterval: realClearInterval })
-  )
-  let started = 0
-  global.setInterval = (fn, ms) => {
-    const timer = realSetInterval(fn, ms)
-    if (ms === 100) {
-      started++
-      heapChecks.add(timer)
-    }
-    return timer
+  const { getHeapStatistics } = Worker.prototype
+  let heapChecks = 0
+  Worker.prototype.getHeapStatistics = function () {
+    heapChecks++
+    return getHeapStatistics.call(this)
   }
-  global.clearInterval = timer => {
-    heapChecks.delete(timer)
-    realClearInterval(timer)
-  }
+  t.teardown(() => (Worker.prototype.getHeapStatistics = getHeapStatistics))
   const workers = trackWorkers(t)
   const { channel, report } = await startCommanded(t, { saved })
+  await delay(250)
   channel.send({ name: 'report' })
   await report
   await workers[0].exited
-  t.is(started, 1)
-  t.is(heapChecks.size, 0)
+  const checksAtExit = heapChecks
+  await delay(250)
+  t.true(checksAtExit > 1)
+  t.is(heapChecks, checksAtExit)
   t.deepEqual(Log.getTimeEntries(), [])
+})
+
+test('the heap limit stays below the --max-old-space-size of the process', async t => {
+  const saved = await saveArtifacts(t)
+  const child = fork(path.join(__dirname, 'fixtures/hoard-on-worker.js'), [saved], {
+    execArgv: ['--max-old-space-size=256'],
+    env: { ...process.env, NODE_OPTIONS: '' }
+  })
+  t.teardown(() => child.kill())
+  const outcome = await new Promise(resolve => {
+    child.once('message', resolve)
+    child.once('exit', code => resolve({ code: `exited with ${code}` }))
+  })
+  t.is(outcome.code, 'ERR_WORKER_OUT_OF_MEMORY')
+  t.regex(outcome.message, /more than 128 MB/)
 })
 
 test('an invalid heapLimitMb rejects before a worker starts', async t => {

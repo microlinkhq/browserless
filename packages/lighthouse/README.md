@@ -98,7 +98,7 @@ const lighthouse = createLighthouse(getBrowserless, {
 })
 ```
 
-The limit also holds when the process runs with `--max-old-space-size`, which overrides the `resourceLimits` of every worker.
+The limit also holds when the process runs with `--max-old-space-size`, which overrides the `resourceLimits` of every worker. When that flag leaves too little room above `heapLimitMb`, the worker is stopped earlier, at half of the process limit or 1024 MB below it, whichever is higher.
 
 ### Output formats
 
