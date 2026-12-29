@@ -175,8 +175,6 @@ const withSettings = (config, settings) => ({
   settings: { ...config.settings, ...settings }
 })
 
-const withSaved = (config, auditMode) => withSettings(config, { auditMode })
-
 let savedArtifacts
 
 test.after.always(() => savedArtifacts && rm(savedArtifacts, { recursive: true }))
@@ -201,7 +199,7 @@ const startCommanded = async (t, { url, auditWorker = true, flags, saved }) => {
     page,
     flags,
     auditWorker,
-    config: saved ? withSaved(COMMANDED_CONFIG, saved) : COMMANDED_CONFIG,
+    config: saved ? withSettings(COMMANDED_CONFIG, { auditMode: saved }) : COMMANDED_CONFIG,
     signal: call.signal
   })
   await Promise.race([
@@ -408,7 +406,7 @@ test('an invalid heapLimitMb rejects before a worker starts', async t => {
       url: 'http://127.0.0.1',
       page: fakePage(),
       auditWorker: { heapLimitMb },
-      config: withSaved(PLAIN_CONFIG, '/missing'),
+      config: withSettings(PLAIN_CONFIG, { auditMode: '/missing' }),
       signal: new AbortController().signal
     })
     await t.throwsAsync(run, {

@@ -163,7 +163,8 @@ const auditOnWorker = ({ heapLimitMb, page, signal, ...input }) =>
     })
   })
 
-const gatherThenAuditOnWorker = async ({ url, config, flags, page, signal, heapLimitMb, Log }) => {
+const gatherThenAuditOnWorker = async ({ url, config, flags, page, signal, auditWorker, Log }) => {
+  const heapLimitMb = getHeapLimitMb(auditWorker)
   const { navigationGather } = await import('lighthouse/core/gather/navigation-runner.js')
   const { artifacts } = await takeTurn(Log, page, signal, async () => {
     const gathered = await navigationGather(page, url, { config, flags })
@@ -178,15 +179,7 @@ module.exports = async ({ url, config, flags, page, signal, auditWorker }) => {
   const Log = await patchLogger()
   try {
     const { lhr, report } = auditWorker
-      ? await gatherThenAuditOnWorker({
-        url,
-        config,
-        flags,
-        page,
-        signal,
-        heapLimitMb: getHeapLimitMb(auditWorker),
-        Log
-      })
+      ? await gatherThenAuditOnWorker({ url, config, flags, page, signal, auditWorker, Log })
       : await takeTurn(Log, page, signal, () => lighthouse(url, flags, config, page))
     return config.settings.output === 'json' ? lhr : report
   } catch (error) {
