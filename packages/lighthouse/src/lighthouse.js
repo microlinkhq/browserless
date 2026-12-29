@@ -3,9 +3,10 @@
 const errors = require('@browserless/errors')
 const { createRequire } = require('module')
 const lighthouse = require('lighthouse/core/index.cjs')
-const { Worker } = require('worker_threads')
-const { types } = require('util')
-const path = require('path')
+
+const { createAuditThread, getHeapLimitMb } = require('./audit-thread')
+const { isAbandoned, onceAbandoned } = require('./abandonment')
+const withTraceElements = require('./trace-elements')
 
 const debug = createRequire(require.resolve('lighthouse/core/index.cjs'))('debug')
 
@@ -46,17 +47,6 @@ const ABANDONED_RUN_GRACE_MS = 5000
 
 const LAST_TURN = Symbol.for('@browserless/lighthouse/last-turn')
 
-const isAbandoned = (page, signal) => page.isClosed() || signal.aborted
-
-const onceAbandoned = (page, signal, onAbandoned) => {
-  page.once('close', onAbandoned)
-  signal.addEventListener('abort', onAbandoned, { once: true })
-  return () => {
-    page.off('close', onAbandoned)
-    signal.removeEventListener('abort', onAbandoned)
-  }
-}
-
 const graceAfterAbandoned = (page, signal) => {
   let release
   const promise = new Promise(resolve => (release = resolve))
@@ -90,101 +80,21 @@ const takeTurn = async (queue, page, signal, run) => {
   return running
 }
 
-const AUDIT_WORKER = path.join(__dirname, 'audit-worker.js')
-
-const AUDIT_HEAP_LIMIT_MB = 1024
-
-const HEAP_CHECK_MS = 100
-
-// A thread that allocates past `resourceLimits` before Node.js can stop it
-// aborts the whole process, so the host stops the worker well below them.
-const HEAP_HEADROOM_MB = 1024
-
-const MB = 2 ** 20
-
-const getHeapLimitMb = ({ heapLimitMb = AUDIT_HEAP_LIMIT_MB }) => {
-  if (!Number.isFinite(heapLimitMb) || heapLimitMb <= 0) {
-    throw new TypeError(`\`heapLimitMb\` must be a positive number, got ${String(heapLimitMb)}`)
-  }
-  return heapLimitMb
-}
-
-// `--max-old-space-size` overrides `resourceLimits`, so the room above the
-// limit is measured from the cap the worker really has.
-const getStopAtMb = (worker, heap, limitMb) => {
-  const { maxYoungGenerationSizeMb } = worker.resourceLimits
-  const capMb = Math.floor(heap.heap_size_limit / MB - maxYoungGenerationSizeMb)
-  return Math.min(limitMb, Math.max(capMb - HEAP_HEADROOM_MB, Math.floor(capMb / 2)))
-}
-
-const watchHeap = (worker, limitMb, onExceeded) => {
-  const timer = setInterval(async () => {
-    const heap = await worker.getHeapStatistics().catch(() => {})
-    if (!heap) return
-    const stopAtMb = getStopAtMb(worker, heap, limitMb)
-    if (heap.used_heap_size > stopAtMb * MB) onExceeded(stopAtMb)
-  }, HEAP_CHECK_MS)
-  return () => clearInterval(timer)
-}
-
-const outOfMemory = limitMb =>
-  Object.assign(new Error(`The audit worker needs more than ${limitMb} MB of heap`), {
-    code: 'ERR_WORKER_OUT_OF_MEMORY'
-  })
-
-const splitErrors = async artifacts => {
-  const { LighthouseError } = await import('lighthouse/core/lib/lh-error.js')
-  const failed = Object.entries(artifacts).filter(([, artifact]) => artifact instanceof Error)
-  return {
-    artifacts: { ...artifacts, ...Object.fromEntries(failed.map(([name]) => [name, undefined])) },
-    artifactErrors: JSON.stringify(Object.fromEntries(failed), (_, value) =>
-      value instanceof Error ? LighthouseError.stringifyReplacer(value) : value
-    )
-  }
-}
-
-const toNativeError = error => {
-  if (types.isNativeError(error)) return error
-  if (error === null || typeof error !== 'object') return new Error(String(error))
-  return Object.defineProperties(new Error(), Object.getOwnPropertyDescriptors(error))
-}
-
-const auditOnWorker = ({ heapLimitMb, page, signal, ...input }) =>
-  new Promise((resolve, reject) => {
-    if (isAbandoned(page, signal)) throw errors.contextDisconnected()
-    const worker = new Worker(AUDIT_WORKER, {
-      workerData: input,
-      resourceLimits: { maxOldGenerationSizeMb: heapLimitMb + HEAP_HEADROOM_MB }
-    })
-    const stop = (settle, outcome) => {
-      settle(outcome)
-      worker.terminate()
-    }
-    const stopListening = onceAbandoned(page, signal, () =>
-      stop(reject, errors.contextDisconnected())
-    )
-    const stopWatching = watchHeap(worker, heapLimitMb, limitMb =>
-      stop(reject, outOfMemory(limitMb))
-    )
-    worker.once('message', result => stop(resolve, result))
-    worker.once('error', error => reject(toNativeError(error)))
-    worker.once('exit', code => {
-      stopListening()
-      stopWatching()
-      reject(new Error(`The audit worker exited with code ${code} before its report`))
-    })
-  })
-
 const gatherThenAuditOnWorker = async ({ url, config, flags, page, signal, auditWorker, Log }) => {
   const heapLimitMb = getHeapLimitMb(auditWorker)
   const { navigationGather } = await import('lighthouse/core/gather/navigation-runner.js')
-  const { artifacts } = await takeTurn(Log, page, signal, async () => {
-    const gathered = await navigationGather(page, url, { config, flags })
-    Log.takeTimeEntries()
-    return gathered
-  })
-  const input = { ...(await splitErrors(artifacts)), config, flags }
-  return auditOnWorker({ ...input, page, signal, heapLimitMb })
+  const thread = createAuditThread({ config, flags, page, signal, heapLimitMb })
+  const gatherConfig = await withTraceElements(config, thread.analyzeTrace)
+  try {
+    const { artifacts } = await takeTurn(Log, page, signal, async () => {
+      const gathered = await navigationGather(page, url, { config: gatherConfig, flags })
+      Log.takeTimeEntries()
+      return gathered
+    })
+    return await thread.audit(artifacts)
+  } finally {
+    thread.end()
+  }
 }
 
 module.exports = async ({ url, config, flags, page, signal, auditWorker }) => {
