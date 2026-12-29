@@ -1,7 +1,7 @@
 'use strict'
 
 const { getBrowserContext, runServer } = require('@browserless/test')
-const { mkdtemp, readFile, rm } = require('fs/promises')
+const { mkdtemp, readdir, readFile, rm } = require('fs/promises')
 const { BroadcastChannel, Worker } = require('worker_threads')
 const { createRequire } = require('module')
 const { default: test } = require('ava')
@@ -13,9 +13,14 @@ const path = require('path')
 
 const errors = require('@browserless/errors')
 
+const computeForTraceElements = require('../src/trace-analysis')
 const { createAuditThread } = require('../src/audit-thread')
+const withTraceElements = require('../src/trace-elements')
 const runLighthouse = require('../src/lighthouse')
+const getConfig = require('../src/get-config')
 const createLighthouse = require('..')
+
+const CONFIG_DIR = path.join(path.dirname(require.resolve('lighthouse/core/index.cjs')), 'config')
 
 const PAGE = `<!doctype html>
 <html lang="en">
@@ -215,22 +220,150 @@ test('a trace that cannot be analyzed fails with the error of Lighthouse', async
   t.truthy(error.friendlyMessage)
 })
 
-test('a call that ends while its trace is analyzed stops the worker', async t => {
-  const workers = trackWorkers(t)
-  const call = new AbortController()
-  process.once('worker', () => call.abort())
-  const error = await t.throwsAsync(
-    runLighthouse({
-      url: await servePage(t),
-      page: await openPage(t),
-      auditWorker: true,
-      config: withSettings(PLAIN_CONFIG, { onlyAudits: ['largest-contentful-paint'] }),
-      signal: call.signal
-    })
+const ANALYZED_AUDIT = 'lcp-breakdown-insight'
+
+const ANALYZED_CONFIG = {
+  extends: 'lighthouse:default',
+  settings: { onlyAudits: [ANALYZED_AUDIT], output: 'json' }
+}
+
+const reportOnWorker = async (t, url, opts) =>
+  runLighthouse({
+    url,
+    page: await openPage(t),
+    auditWorker: true,
+    config: ANALYZED_CONFIG,
+    signal: new AbortController().signal,
+    ...opts
+  })
+
+const trackMessages = t => {
+  const messages = []
+  const { postMessage } = Worker.prototype
+  Worker.prototype.postMessage = function (message) {
+    messages.push(message)
+    return postMessage.call(this, message)
+  }
+  t.teardown(() => (Worker.prototype.postMessage = postMessage))
+  return messages
+}
+
+test('the trace is copied to the worker once', async t => {
+  const messages = trackMessages(t)
+  const report = await reportOnWorker(t, await servePage(t))
+  t.is(report.audits[ANALYZED_AUDIT].errorMessage, undefined)
+  t.deepEqual(
+    messages.map(({ task, input }) => [task, 'trace' in input]),
+    [
+      ['analyzeTrace', true],
+      ['audit', false]
+    ]
   )
-  t.is(error.code, 'EBRWSRCONTEXTCONNRESET')
+  const [, { input }] = messages
+  t.false('Trace' in input.artifacts)
+  t.false('SourceMaps' in input.artifacts)
+  t.true('DevtoolsLog' in input.artifacts)
+})
+
+test('a worker that dies while it analyzes the trace rejects its run with that error', async t => {
+  const { getHeapStatistics } = Worker.prototype
+  Worker.prototype.getHeapStatistics = async () => ({
+    heap_size_limit: 2 ** 32,
+    used_heap_size: 2 ** 31
+  })
+  t.teardown(() => (Worker.prototype.getHeapStatistics = getHeapStatistics))
+  const messages = trackMessages(t)
+  const workers = trackWorkers(t)
+  const error = await t.throwsAsync(
+    reportOnWorker(t, await servePage(t), { auditWorker: { heapLimitMb: 1024 } })
+  )
+  t.is(error.code, 'ERR_WORKER_OUT_OF_MEMORY')
+  t.is(messages[0].task, 'analyzeTrace')
   t.is(workers.length, 1)
   await workers[0].exited
+})
+
+test('a call that ends while its trace is analyzed stops the worker', async t => {
+  const workers = trackWorkers(t)
+  const messages = trackMessages(t)
+  const call = new AbortController()
+  process.once('worker', () => call.abort())
+  const error = await t.throwsAsync(reportOnWorker(t, await servePage(t), { signal: call.signal }))
+  t.is(error.code, 'EBRWSRCONTEXTCONNRESET')
+  t.deepEqual(
+    messages.map(({ task }) => task),
+    ['analyzeTrace', 'audit']
+  )
+  t.is(workers.length, 1)
+  await workers[0].exited
+})
+
+test('a config that extends another one is rejected as in process', async t => {
+  await t.throwsAsync(
+    reportOnWorker(t, await servePage(t), {
+      config: { extends: 'missing', settings: { output: 'json' } }
+    }),
+    { message: /only valid extension method/ }
+  )
+})
+
+const resolveArtifacts = async config => {
+  const { default: Log } = await import('lighthouse/core/lib/lighthouse-logger.js')
+  const { initializeConfig } = await import('lighthouse/core/config/config.js')
+  const { resolvedConfig } = await initializeConfig('navigation', config)
+  Log.takeTimeEntries()
+  return resolvedConfig.artifacts
+}
+
+test('the elements of every preset are analyzed on the worker', async t => {
+  const shipped = (await readdir(CONFIG_DIR))
+    .filter(file => file.endsWith('-config.js'))
+    .map(file => file.replace('-config.js', ''))
+  const presets = [undefined, ...shipped]
+  t.true(presets.includes('default'))
+  for (const preset of presets) {
+    const config = await getConfig({ preset })
+    const expected = await resolveArtifacts(config)
+    const actual = await resolveArtifacts(await withTraceElements(config, () => {}))
+    t.deepEqual(
+      actual.map(({ id }) => id),
+      expected.map(({ id }) => id),
+      String(preset)
+    )
+    const gatherer = actual.find(({ id }) => id === 'TraceElements').gatherer.instance
+    const original = expected.find(({ id }) => id === 'TraceElements').gatherer.instance
+    t.not(gatherer.constructor, original.constructor, String(preset))
+    t.true(gatherer instanceof original.constructor, String(preset))
+  }
+})
+
+test('a config that extends nothing gets no default artifacts', async t => {
+  const settings = { output: 'json' }
+  const bare = await withTraceElements({ settings }, () => {})
+  t.is(bare.artifacts, undefined)
+  const own = await withTraceElements({ artifacts: [{ id: 'Trace', gatherer: 'trace' }] }, () => {})
+  t.deepEqual(own.artifacts, [{ id: 'Trace', gatherer: 'trace' }])
+})
+
+test('a trace without insights or layout shifts has no elements', async t => {
+  const stubbed = [
+    [
+      'trace-engine-result',
+      'TraceEngineResult',
+      { insights: new Map(), data: { LayoutShifts: {} } }
+    ],
+    ['processed-trace', 'ProcessedTrace', { mainThreadEvents: [], timeOriginEvt: { args: {} } }],
+    ['metrics/cumulative-layout-shift', 'CumulativeLayoutShift', { impactByNodeId: new Map() }]
+  ]
+  for (const [file, name, value] of stubbed) {
+    const { [name]: computed } = await import(`lighthouse/core/computed/${file}.js`)
+    const { request } = computed
+    computed.request = async () => value
+    t.teardown(() => (computed.request = request))
+  }
+  const computed = await computeForTraceElements({}, new Map())
+  t.is(computed.TraceEngineResult.insights.size, 0)
+  t.deepEqual(computed.TraceEngineResult.data.LayoutShifts.clusters, [{ events: [] }])
 })
 
 test('the timing keeps both phases on one clock', async t => {

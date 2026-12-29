@@ -4,7 +4,8 @@ const errors = require('@browserless/errors')
 const { createRequire } = require('module')
 const lighthouse = require('lighthouse/core/index.cjs')
 
-const { createAuditThread, getHeapLimitMb, isAbandoned, onceAbandoned } = require('./audit-thread')
+const { createAuditThread, getHeapLimitMb } = require('./audit-thread')
+const { isAbandoned, onceAbandoned } = require('./abandonment')
 const withTraceElements = require('./trace-elements')
 
 const debug = createRequire(require.resolve('lighthouse/core/index.cjs'))('debug')

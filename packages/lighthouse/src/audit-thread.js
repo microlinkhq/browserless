@@ -6,17 +6,7 @@ const { types } = require('util')
 const path = require('path')
 
 const { serializeErrors, reviveErrors } = require('./serialize-errors')
-
-const isAbandoned = (page, signal) => page.isClosed() || signal.aborted
-
-const onceAbandoned = (page, signal, onAbandoned) => {
-  page.once('close', onAbandoned)
-  signal.addEventListener('abort', onAbandoned, { once: true })
-  return () => {
-    page.off('close', onAbandoned)
-    signal.removeEventListener('abort', onAbandoned)
-  }
-}
+const { isAbandoned, onceAbandoned } = require('./abandonment')
 
 const AUDIT_WORKER = path.join(__dirname, 'audit-worker.js')
 
@@ -121,8 +111,8 @@ const createAuditThread = opts => {
   return {
     analyzeTrace: async input => {
       analyzed = { Trace: input.trace, SourceMaps: input.SourceMaps }
-      const { computed, errors } = await run('analyzeTrace', input)
-      if (errors) throw (await reviveErrors(errors)).error
+      const { computed, serializedError } = await run('analyzeTrace', input)
+      if (serializedError) throw (await reviveErrors(serializedError)).error
       return computed
     },
     audit: async artifacts => {
@@ -133,4 +123,4 @@ const createAuditThread = opts => {
   }
 }
 
-module.exports = { createAuditThread, getHeapLimitMb, isAbandoned, onceAbandoned }
+module.exports = { createAuditThread, getHeapLimitMb }
