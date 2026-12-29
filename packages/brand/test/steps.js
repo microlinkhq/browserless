@@ -5,6 +5,7 @@ process.env.DEBUG_COLORS = 'false'
 const { readFileSync } = require('fs')
 const path = require('path')
 const debug = require('debug')
+const createDebug = require('debug-logfmt')
 const sessionModule = require('../src/session')
 const { getBrowserContext } = require('@browserless/test/create')({
   timeout: 120000,
@@ -290,7 +291,11 @@ test.serial('a long url is cut in the timeout line', async t => {
   t.true(lines[0].includes(` url=${url.slice(0, 200)} timeout=1 `))
 })
 
-test.serial('with both namespaces off the work is handed back untouched', async t => {
+test.serial('with both namespaces off nothing is timed or formatted', async t => {
+  const { timeSpan } = createDebug
+  createDebug.timeSpan = () => t.fail('timed a step while off')
+  t.teardown(() => (createDebug.timeSpan = timeSpan))
+  const url = { slice: () => t.fail('formatted the url while off') }
   const pending = Promise.resolve(1)
   const failure = new Error('nope')
   const { value, lines } = await withDebug('browserless:screenshot', async () => {
@@ -307,7 +312,7 @@ test.serial('with both namespaces off the work is handed back untouched', async 
       { is: failure }
     )
     const value = steps.time('returns', () => 2)
-    steps.timedOut('about:blank', 1)
+    steps.timedOut(url, 1)
     return value
   })
   t.is(value, 2)
