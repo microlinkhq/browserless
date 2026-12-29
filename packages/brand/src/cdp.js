@@ -203,12 +203,11 @@ const readStates = async (
       if (isStopped()) throw new Error('Brand extraction stopped')
       await within(recordTransitions())
       try {
-        for (const candidate of await within(forceOn(session, nodeIds, pseudoClasses))) {
-          unreadable.add(candidate)
-        }
+        const rejected = await within(forceOn(session, nodeIds, pseudoClasses))
         const forced = await within(readCandidates())
         await within(finishTransitions())
         const settled = await within(onSettled(state))
+        for (const candidate of rejected) unreadable.add(candidate)
         forcedByState[state] = forced
         onRead(state, settled)
       } catch (error) {

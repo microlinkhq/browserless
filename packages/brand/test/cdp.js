@@ -383,6 +383,25 @@ test('a read error is kept over the error of releasing its state', async t => {
   )
 })
 
+test('a state left unfinished drops no candidate from the states read before it', async t => {
+  const session = recordingSession()
+  const send = session.send
+  session.send = (method, params) =>
+    params.forcedPseudoClasses?.includes('focus')
+      ? Promise.reject(new Error('No node with given id'))
+      : send(method, params)
+  const reads = [[{ background: '#FFFFFF' }], [{ background: '#EEEEEE' }]]
+  const states = await answerWithin(
+    readStates(session, {
+      backendNodeIds: [1],
+      readCandidates: () => (reads.length ? Promise.resolve(reads.shift()) : never()),
+      deadline: Date.now() + 100
+    }),
+    2000
+  )
+  t.deepEqual(states, { 0: { hover: { background: '#EEEEEE' } } })
+})
+
 const activeTimers = () =>
   process.getActiveResourcesInfo().filter(resource => resource === 'Timeout').length
 
