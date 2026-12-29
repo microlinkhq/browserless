@@ -398,7 +398,6 @@ const run = async (
   const fills = { [BASE_STATE]: {} }
   const readShownFills = async (windows, shown) => {
     for (const { top, candidates } of windows) {
-      if (pastShare(FILLS_DEADLINE_SHARE)) break
       const { scrollY, points } = await steps.track('probeCandidates', () =>
         scrollTo(probeCandidates, { top })
       )

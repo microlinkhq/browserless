@@ -573,21 +573,23 @@ test('a deadline that fires while a state is forced answers partial and forces n
   )
 })
 
-const hangInRealm = (t, page, method, isHung) => {
+const onRealm = (t, page, method, intercept) => {
   const isolated = page.mainFrame().isolatedRealm()
   const original = isolated[method]
-  isolated[method] = function (...args) {
-    return isHung(...args) ? new Promise(() => {}) : original.apply(this, args)
+  isolated[method] = function (script, ...args) {
+    return intercept(String(script), () => original.call(this, script, ...args))
   }
   t.teardown(() => {
     isolated[method] = original
   })
 }
 
+const never = () => new Promise(() => {})
+
 test('state candidates that are never listed leave the read partial, inside its deadline', async t => {
   const { page } = await openPage(t)
   await page.goto(await servePage(t, html(HOVER_PAGE)))
-  hangInRealm(t, page, 'evaluateHandle', () => true)
+  onRealm(t, page, 'evaluateHandle', never)
   const { components, partial } = await createBrand.extract(page, { timeout: 6000 })
   t.true(partial)
   t.is(components.button.primary.hover, undefined)
@@ -596,7 +598,9 @@ test('state candidates that are never listed leave the read partial, inside its 
 test('state candidates that are never placed leave the read partial, inside its deadline', async t => {
   const { page } = await openPage(t)
   await page.goto(await servePage(t, html(HOVER_PAGE)))
-  hangInRealm(t, page, 'evaluate', script => String(script).includes(String(candidateBoxes)))
+  onRealm(t, page, 'evaluate', (script, evaluate) =>
+    script.includes(String(candidateBoxes)) ? never() : evaluate()
+  )
   const { components, partial } = await createBrand.extract(page, { timeout: 6000 })
   t.true(partial)
   t.is(components.button.primary.hover, undefined)
@@ -647,8 +651,8 @@ const onStateCapture = (page, answer) => {
 test('a state whose control windows are not all read is left out, marked partial', async t => {
   const { page } = await openPage(t)
   await page.goto(await servePage(t, html(HOVER_PAGE)))
-  onStateCapture(page, (nth, read) => (nth === 1 ? read() : new Promise(() => {})))
-  const { components, partial } = await createBrand.extract(page, { timeout: 3000 })
+  onStateCapture(page, (nth, read) => (nth === 1 ? read() : never()))
+  const { components, partial } = await createBrand.extract(page, { timeout: 3500 })
   t.true(partial)
   t.is(components.button.primary.hover, undefined)
   t.deepEqual(await pageLeftovers(page), PAGE_RESTORED)
@@ -657,11 +661,27 @@ test('a state whose control windows are not all read is left out, marked partial
 test('base control windows read before the share ran out still judge their controls', async t => {
   const { page } = await openPage(t)
   await page.goto(await servePage(t, html(COVERED_AT_REST_PAGE)))
-  onStateCapture(page, (nth, read) => (nth === 1 ? read() : new Promise(() => {})))
-  const { components, partial } = await createBrand.extract(page, { timeout: 3000 })
+  onStateCapture(page, (nth, read) => (nth === 1 ? read() : never()))
+  const { components, partial } = await createBrand.extract(page, { timeout: 3500 })
   t.true(partial)
   t.is(components.button.primary.background, '#000000')
 })
+
+const slowStylesheetText = (page, until, onDue = () => {}) => {
+  const recorded = sessionHooks.get(page)
+  sessionHooks.set(page, session => {
+    const wrapped = recorded(session)
+    const send = wrapped.send
+    wrapped.send = async (method, params) => {
+      if (method === 'CSS.getStyleSheetText') {
+        await new Promise(resolve => setTimeout(resolve, until - Date.now()))
+        await onDue()
+      }
+      return send(method, params)
+    }
+    return wrapped
+  })
+}
 
 test('a control window that answers after the share ran out judges no control', async t => {
   const { page } = await openPage(t)
@@ -674,51 +694,14 @@ test('a control window that answers after the share ran out judges no control', 
         answerLate = () => resolve(read())
       })
   )
-  const recorded = sessionHooks.get(page)
-  const shareEndsAt = Date.now() + 3100
-  sessionHooks.set(page, session => {
-    const wrapped = recorded(session)
-    const send = wrapped.send
-    wrapped.send = async (method, params) => {
-      if (method === 'CSS.getStyleSheetText') {
-        await new Promise(resolve => setTimeout(resolve, shareEndsAt - Date.now()))
-        answerLate?.()
-        await new Promise(resolve => setTimeout(resolve, 100))
-      }
-      return send(method, params)
-    }
-    return wrapped
+  slowStylesheetText(page, Date.now() + 3100, async () => {
+    answerLate?.()
+    await new Promise(resolve => setTimeout(resolve, 100))
   })
   const { components, partial } = await createBrand.extract(page, { timeout: 3500 })
   t.true(partial)
   t.is(components.button.primary.background, '#533AFD')
 })
-
-const slowStylesheetText = (page, until) => {
-  const recorded = sessionHooks.get(page)
-  sessionHooks.set(page, session => {
-    const wrapped = recorded(session)
-    const send = wrapped.send
-    wrapped.send = async (method, params) => {
-      if (method === 'CSS.getStyleSheetText') {
-        await new Promise(resolve => setTimeout(resolve, until - Date.now()))
-      }
-      return send(method, params)
-    }
-    return wrapped
-  })
-}
-
-const onEvaluate = (t, page, intercept) => {
-  const isolated = page.mainFrame().isolatedRealm()
-  const evaluate = isolated.evaluate
-  isolated.evaluate = function (script, ...args) {
-    return intercept(String(script), () => evaluate.call(this, script, ...args))
-  }
-  t.teardown(() => {
-    isolated.evaluate = evaluate
-  })
-}
 
 test('a control window placed after the share ran out is never captured', async t => {
   const { page } = await openPage(t)
@@ -727,7 +710,7 @@ test('a control window placed after the share ran out is never captured', async 
   const shareEndsAt = Date.now() + 3100
   slowStylesheetText(page, shareEndsAt + 200)
   let placedAt
-  onEvaluate(t, page, async (script, evaluate) => {
+  onRealm(t, page, 'evaluate', async (script, evaluate) => {
     if (!script.includes(String(probeCandidates))) return evaluate()
     await new Promise(resolve => setTimeout(resolve, shareEndsAt - Date.now()))
     const placed = await evaluate()
@@ -751,17 +734,17 @@ test('states released past the share settle before the page is read again', asyn
     const send = session.send
     session.send = async (method, params = {}) => {
       if (method !== 'CSS.forcePseudoState') return send(method, params)
-      if (params.forcedPseudoClasses.includes('focus')) return new Promise(() => {})
+      if (params.forcedPseudoClasses.includes('focus')) return never()
       const response = await send(method, params)
       if (!params.forcedPseudoClasses.length) {
         reads.push('release')
-        await new Promise(resolve => setTimeout(resolve, 80))
+        await new Promise(resolve => setTimeout(resolve, 30))
       }
       return response
     }
     return session
   })
-  onEvaluate(t, page, (script, evaluate) => {
+  onRealm(t, page, 'evaluate', (script, evaluate) => {
     if (script.includes(String(finishForcedTransitions))) reads.push('settle')
     if (script.includes(String(measureScreen))) reads.push('measure')
     return evaluate()
