@@ -6,7 +6,7 @@ const debugStep = createDebug('browserless:brand:step')
 
 const MAX_URL_LENGTH = 200
 const QUERY_OR_FRAGMENT = /[?#]/
-const USERINFO = /^([a-z][a-z\d+.-]*:\/\/)[^/]*@/i
+const USERINFO = /^((?:[a-z][a-z\d+.-]*:)*\/\/)[^/\\]*@/i
 
 const toLogUrl = url =>
   url.split(QUERY_OR_FRAGMENT, 1)[0].replace(USERINFO, '$1').slice(0, MAX_URL_LENGTH)
