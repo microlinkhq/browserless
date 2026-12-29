@@ -91,14 +91,17 @@ Every other option goes to the page load, as in a screenshot. Read a page that i
 
 ### Step timings
 
-Run with `DEBUG=browserless:brand` to find where a read spends its time. Each step logs one line when it ends, with `failed=true` when it rejected, and a read that hits `timeout` logs the steps still running and how long each has been:
+Two namespaces tell where a read spends its time:
+
+- `DEBUG=browserless:brand` logs one line when a read hits `timeout`, with the steps still running and how long each has been.
+- `DEBUG=browserless:brand:step` logs one line per step when it ends, with `failed=true` when it threw or rejected. That is around 45 lines per read, so a wildcard such as `browserless:*` turns it on too; add `-browserless:brand:step` to keep only the timeout line.
 
 ```
-browserless:brand step id=4 name=collect duration=7ms
+browserless:brand:step id=4 name=collect duration=7ms
 browserless:brand timeout id=5 url=http://127.0.0.1:52114/ timeout=3000 pending=readForcedStates:2.6s,readStates:2.6s
 ```
 
-`id` ties the lines of one extraction together. `pending` lists steps in the order they started, so a step comes before the ones it runs. With the namespace off nothing is timed or tracked.
+`id` ties the lines of one extraction together. `pending` lists steps in the order they started, so a step comes before the ones it runs. With both namespaces off nothing is timed or tracked. The timeout line cuts `url` at 200 characters.
 
 | Step | What it waits for |
 | --- | --- |

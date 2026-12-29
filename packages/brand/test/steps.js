@@ -2,6 +2,8 @@
 
 process.env.DEBUG_COLORS = 'false'
 
+const { readFileSync } = require('fs')
+const path = require('path')
 const debug = require('debug')
 const sessionModule = require('../src/session')
 const { getBrowserContext } = require('@browserless/test/create')({
@@ -11,6 +13,7 @@ const { getBrowserContext } = require('@browserless/test/create')({
 const { default: test } = require('ava')
 
 const createBrand = require('..')
+const createSteps = require('../src/steps')
 const { EXTRACT_TIMEOUT, serveFixture, servePage, LOREM } = require('./_fixture')
 
 const sessionHooks = new WeakMap()
@@ -46,8 +49,8 @@ const logged = async fn => {
   const { write } = process.stderr
   process.stderr.write = (chunk, ...args) => {
     const line = String(chunk).trim()
-    if (!line.startsWith('browserless:brand ')) return write.call(process.stderr, chunk, ...args)
-    lines.push(line.slice('browserless:brand '.length))
+    if (!line.startsWith('browserless:brand')) return write.call(process.stderr, chunk, ...args)
+    lines.push(line)
     return true
   }
   try {
@@ -71,13 +74,19 @@ const withDebug = async (namespaces, fn) => {
   }
 }
 
-const STEP_LINE = /^step id=\d+ name=(\w+) duration=[\d.]+(ms|s)( failed=true)?$/
+const STEP_LINE = /^browserless:brand:step id=\d+ name=(\w+) duration=[\d.]+(ms|s)( failed=true)?$/
+const TIMEOUT_PREFIX = 'browserless:brand timeout '
+const ALL = 'browserless:brand,browserless:brand:step'
+
+const timeoutLines = lines => lines.filter(line => line.startsWith(TIMEOUT_PREFIX))
 
 const stepNames = lines =>
-  lines.filter(line => line.startsWith('step ')).map(line => line.match(STEP_LINE)?.[1] ?? line)
+  lines
+    .filter(line => line.startsWith('browserless:brand:step '))
+    .map(line => line.match(STEP_LINE)?.[1] ?? line)
 
 const pendingSteps = lines => {
-  const [line, ...others] = lines.filter(line => line.startsWith('timeout '))
+  const [line, ...others] = timeoutLines(lines)
   if (!line || others.length) return lines
   return line
     .match(/ pending="?([^" ]+)"?$/)[1]
@@ -87,7 +96,7 @@ const pendingSteps = lines => {
 
 test.serial('every step of a read is logged with its duration', async t => {
   const page = await openPage(t, await serveFixture(t))
-  const { error, lines } = await withDebug('browserless:brand', () =>
+  const { error, lines } = await withDebug(ALL, () =>
     createBrand.extract(page, { timeout: EXTRACT_TIMEOUT })
   )
   t.is(error, undefined)
@@ -139,8 +148,8 @@ test.serial('a protocol call that never answers is named when the read times out
   t.is(error.code, 'EBRWSRTIMEOUT')
   t.deepEqual(pendingSteps(lines), ['readForcedStates', 'readStates'])
   t.regex(
-    lines.find(line => line.startsWith('timeout ')),
-    /^timeout id=\d+ url=http:\/\/\S+ timeout=3000 /
+    timeoutLines(lines)[0],
+    /^browserless:brand timeout id=\d+ url=http:\/\/\S+ timeout=3000 /
   )
 })
 
@@ -188,4 +197,138 @@ test.serial('nothing is logged while the namespace is off', async t => {
   )
   t.is(error.code, 'EBRWSRTIMEOUT')
   t.deepEqual(lines, [])
+})
+
+const DELAY_MS = 20
+
+const sleep = () => new Promise(resolve => setTimeout(resolve, DELAY_MS))
+
+const parse = lines =>
+  lines.map(line => line.replace(/id=\d+ /, '').replace(/(duration=|:)[\d.]+m?s/g, '$1_'))
+
+test.serial('the default namespace gets the timeout line and no step lines', async t => {
+  const page = await openPage(t, await servePage(t, BUTTON_PAGE))
+  hangOn(page, 'CSS.forcePseudoState')
+  const { error, lines } = await withDebug('browserless:brand', () =>
+    createBrand.extract(page, { timeout: 3000 })
+  )
+  t.is(error.code, 'EBRWSRTIMEOUT')
+  t.is(lines.length, 1)
+  t.is(timeoutLines(lines).length, 1)
+})
+
+test.serial('a step logs its outcome and returns what the work returned', async t => {
+  const failure = new Error('nope')
+  const { value, lines } = await withDebug(ALL, async () => {
+    const steps = createSteps()
+    return [
+      await steps.track('resolves', async () => 1),
+      await steps.track('rejects', () => Promise.reject(failure)).catch(error => error),
+      await steps
+        .track('throwsBeforeReturning', () => {
+          throw failure
+        })
+        .catch(error => error),
+      steps.time('returns', () => 2),
+      t.throws(() =>
+        steps.time('throws', () => {
+          throw failure
+        })
+      ),
+      steps.timedOut('about:blank', 1)
+    ]
+  })
+  t.deepEqual(value, [1, failure, failure, 2, failure, undefined])
+  t.deepEqual(parse(lines), [
+    'browserless:brand:step name=resolves duration=_',
+    'browserless:brand:step name=rejects duration=_ failed=true',
+    'browserless:brand:step name=throwsBeforeReturning duration=_ failed=true',
+    'browserless:brand:step name=returns duration=_',
+    'browserless:brand:step name=throws duration=_ failed=true',
+    'browserless:brand timeout url=about:blank timeout=1 pending=none'
+  ])
+})
+
+test.serial('pending keeps the parallel steps still running, in start order', async t => {
+  const { lines } = await withDebug('browserless:brand', async () => {
+    const steps = createSteps()
+    steps.track('outer', () => new Promise(() => {}))
+    steps.track('first', sleep)
+    const rejected = steps.track('second', () => Promise.reject(new Error('nope')))
+    steps.track('third', () => new Promise(() => {}))
+    await rejected.catch(() => {})
+    steps.timedOut('about:blank', 1)
+    await sleep()
+    await sleep()
+    steps.timedOut('about:blank', 2)
+    steps.restart()
+    steps.timedOut('about:blank', 3)
+  })
+  t.deepEqual(parse(lines), [
+    'browserless:brand timeout url=about:blank timeout=1 pending=outer:_,first:_,third:_',
+    'browserless:brand timeout url=about:blank timeout=2 pending=outer:_,third:_',
+    'browserless:brand timeout url=about:blank timeout=3 pending=none'
+  ])
+})
+
+test.serial('the step namespace alone logs steps and no timeout line', async t => {
+  const { lines } = await withDebug('browserless:brand:step', async () => {
+    const steps = createSteps()
+    await steps.track('resolves', async () => 1)
+    steps.time('returns', () => 2)
+    steps.timedOut('about:blank', 1)
+  })
+  t.deepEqual(parse(lines), [
+    'browserless:brand:step name=resolves duration=_',
+    'browserless:brand:step name=returns duration=_'
+  ])
+})
+
+test.serial('a long url is cut in the timeout line', async t => {
+  const url = `data:text/html,${'a'.repeat(1000)}`
+  const { lines } = await withDebug('browserless:brand', async () => createSteps().timedOut(url, 1))
+  t.true(lines[0].includes(` url=${url.slice(0, 200)} timeout=1 `))
+})
+
+test.serial('with both namespaces off the work is handed back untouched', async t => {
+  const pending = Promise.resolve(1)
+  const failure = new Error('nope')
+  const { value, lines } = await withDebug('browserless:screenshot', async () => {
+    const steps = createSteps()
+    t.is(
+      steps.track('resolves', () => pending),
+      pending
+    )
+    t.throws(
+      () =>
+        steps.track('throws', () => {
+          throw failure
+        }),
+      { is: failure }
+    )
+    const value = steps.time('returns', () => 2)
+    steps.timedOut('about:blank', 1)
+    return value
+  })
+  t.is(value, 2)
+  t.deepEqual(lines, [])
+})
+
+test('the README lists every step the source names', t => {
+  const read = file => readFileSync(path.join(__dirname, '..', file), 'utf8')
+  const named = new Set(
+    [...read('src/index.js').matchAll(/(?:steps\.(?:track|time)|capture)\(\s*'(\w+)'/g)].map(
+      ([, name]) => name
+    )
+  )
+  const table = read('README.md').split('### Step timings')[1].split('\n## ')[0]
+  const listed = new Set(
+    table
+      .split('\n')
+      .filter(line => line.startsWith('| `'))
+      .flatMap(line => [...line.matchAll(/`(\w+)`/g)].map(([, name]) => name))
+  )
+  listed.delete('DOM')
+  listed.delete('CSS')
+  t.deepEqual([...listed].sort(), [...named].sort())
 })
