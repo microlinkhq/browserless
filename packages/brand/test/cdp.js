@@ -292,6 +292,41 @@ test('a state is reported as read only once it has settled in time', async t => 
   t.deepEqual(read, [['hover', 'hover fills']])
 })
 
+test('a release that never answers ends with the time left to read', async t => {
+  const session = recordingSession()
+  const send = session.send
+  session.send = (method, params) =>
+    method === 'CSS.forcePseudoState' && !params.forcedPseudoClasses.length
+      ? never()
+      : send(method, params)
+  let ranOut = 0
+  const states = await answerWithin(
+    readStates(session, {
+      backendNodeIds: [1],
+      readCandidates: async () => [{ background: '#FFFFFF' }],
+      timeLeft: 100,
+      onRanOut: () => ranOut++
+    }),
+    2000
+  )
+  t.deepEqual(states, {})
+  t.is(ranOut, 1)
+})
+
+test.serial('time that already ran out is waited for without a timer warning', async t => {
+  const warnings = []
+  const onWarning = warning => warnings.push(warning.name)
+  process.on('warning', onWarning)
+  t.teardown(() => process.off('warning', onWarning))
+  await readStates(recordingSession(), {
+    backendNodeIds: [1],
+    readCandidates: never,
+    timeLeft: -50
+  })
+  await new Promise(resolve => setImmediate(resolve))
+  t.deepEqual(warnings, [])
+})
+
 const activeTimers = () =>
   process.getActiveResourcesInfo().filter(resource => resource === 'Timeout').length
 
