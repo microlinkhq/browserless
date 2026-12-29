@@ -256,6 +256,23 @@ test('a run gathers and reports while the audit of another one is running', asyn
   t.deepEqual(phases(await report), ['lh:runner:gather', 'lh:runner:audit'])
 })
 
+test('two runs on workers gather one page at a time', async t => {
+  const url = await servePage(t)
+  const { default: Log } = await import('lighthouse/core/lib/lighthouse-logger.js')
+  const phases = []
+  const track = ([event, message]) => {
+    if (message === 'Gather phase') phases.push(event)
+  }
+  Log.events.on('status', track)
+  Log.events.on('statusEnd', track)
+  t.teardown(() => {
+    Log.events.off('status', track)
+    Log.events.off('statusEnd', track)
+  })
+  await Promise.all([runPlain(t, url), runPlain(t, url)])
+  t.deepEqual(phases, ['status', 'statusEnd', 'status', 'statusEnd'])
+})
+
 const abandonments = {
   'an ended call': ({ call }) => call.abort(),
   'a closed page': ({ page }) => page.close()
