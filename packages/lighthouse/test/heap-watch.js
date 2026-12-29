@@ -5,6 +5,8 @@ const { default: test } = require('ava')
 const { totalmem } = require('os')
 const path = require('path')
 
+const { watchHeap } = require('../src/heap-watch')
+
 const MB = 2 ** 20
 
 const FIXTURE = path.join(__dirname, 'fixtures/heap-policy.js')
@@ -135,4 +137,24 @@ test('a --max-old-space-size of 0 leaves the heap limit alone', t => {
     }).effectiveMb,
     1024
   )
+})
+
+test('a heap check in flight when the watch stops does nothing', async t => {
+  let checks = 0
+  const asked = Promise.withResolvers()
+  const worker = {
+    resourceLimits: { maxYoungGenerationSizeMb: 96 },
+    getHeapStatistics: () => {
+      checks++
+      const heap = Promise.withResolvers()
+      asked.resolve(heap.resolve)
+      return heap.promise
+    }
+  }
+  const stop = watchHeap(worker, 128, () => t.fail('exceeded after stop'))
+  const reply = await asked.promise
+  stop()
+  reply({ heap_size_limit: 1248 * MB, used_heap_size: 0 })
+  await new Promise(resolve => setTimeout(resolve, 150))
+  t.is(checks, 1)
 })
