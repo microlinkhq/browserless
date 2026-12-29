@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [17.10.1](https://github.com/microlinkhq/browserless/compare/v17.10.0...v17.10.1) (2026-12-29)
+
+### Bug Fixes
+
+* **brand:** keep credentials out of the timeout line url ([#1209](https://github.com/microlinkhq/browserless/issues/1209)) ([f31113c](https://github.com/microlinkhq/browserless/commit/f31113cc0b86d4f323c77e59241cc1cc70ed2e54))
+
 ## [17.10.0](https://github.com/microlinkhq/browserless/compare/v17.9.0...v17.10.0) (2026-12-29)
 
 ### Features
