@@ -37,7 +37,7 @@ jobs:
       - run: sh .github/workflows/install.sh
       - run: pnpm lint
   test:
-    name: Test ${{ matrix.package.name }}
+    name: Test ${{ matrix.package.job }}
     needs: matrix
     runs-on: ubuntu-latest
     strategy:
@@ -83,14 +83,14 @@ jobs:
         env:
           DEBUG: browserless:ai
           PERF_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}
-        run: xvfb-run -a pnpm --filter "${{ matrix.package.filter }}" exec c8 pnpm test
+        run: xvfb-run -a pnpm --filter "${{ matrix.package.filter }}" exec c8 pnpm run "${{ matrix.package.script }}"
       - name: Coverage
         run: pnpm --filter "${{ matrix.package.filter }}" exec c8 report --reporter=lcov --report-dir=coverage
       - name: Upload
         continue-on-error: true
         uses: coverallsapp/github-action@main
         with:
-          flag-name: ${{ matrix.package.name }}
+          flag-name: ${{ matrix.package.job }}
           parallel: true
           file: $(pnpm --filter "${{ matrix.package.filter }}" exec pwd)/coverage/lcov.info
           fail-on-error: false
