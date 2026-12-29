@@ -405,7 +405,34 @@ test('the heap limit stays below the --max-old-space-size of the process', async
     child.once('exit', code => resolve({ code: `exited with ${code}` }))
   })
   t.is(outcome.code, 'ERR_WORKER_OUT_OF_MEMORY')
-  t.regex(outcome.message, /^The audit worker needs more than/)
+  t.is(outcome.message, 'The audit worker needs more than 128 MB of heap')
+})
+
+test('a worker is stopped at its limit, or earlier when its heap cap leaves too little room', async t => {
+  const saved = await saveArtifacts(t)
+  const { getHeapStatistics } = Worker.prototype
+  t.teardown(() => (Worker.prototype.getHeapStatistics = getHeapStatistics))
+  const cases = [
+    { capMb: 2560, heapLimitMb: 1536, stopAtMb: 1536 },
+    { capMb: 3000, heapLimitMb: 2500, stopAtMb: 1976 },
+    { capMb: 1500, heapLimitMb: 1024, stopAtMb: 750 }
+  ]
+  for (const { capMb, heapLimitMb, stopAtMb } of cases) {
+    Worker.prototype.getHeapStatistics = async function () {
+      const heapCapMb = capMb + this.resourceLimits.maxYoungGenerationSizeMb
+      return { heap_size_limit: heapCapMb * 2 ** 20, used_heap_size: (stopAtMb + 1) * 2 ** 20 }
+    }
+    const error = await t.throwsAsync(
+      runLighthouse({
+        url: 'http://127.0.0.1',
+        page: fakePage(),
+        auditWorker: { heapLimitMb },
+        config: withSettings(COMMANDED_CONFIG, { auditMode: saved }),
+        signal: new AbortController().signal
+      })
+    )
+    t.is(error.message, `The audit worker needs more than ${stopAtMb} MB of heap`)
+  }
 })
 
 test('an invalid heapLimitMb rejects before a worker starts', async t => {

@@ -111,8 +111,9 @@ const getHeapLimitMb = ({ heapLimitMb = AUDIT_HEAP_LIMIT_MB }) => {
 
 // `--max-old-space-size` overrides `resourceLimits`, so the room above the
 // limit is measured from the cap the worker really has.
-const getStopAtMb = ({ heap_size_limit: heapCap }, limitMb) => {
-  const capMb = Math.floor(heapCap / MB)
+const getStopAtMb = (worker, heap, limitMb) => {
+  const { maxYoungGenerationSizeMb } = worker.resourceLimits
+  const capMb = Math.floor(heap.heap_size_limit / MB - maxYoungGenerationSizeMb)
   return Math.min(limitMb, Math.max(capMb - HEAP_HEADROOM_MB, Math.floor(capMb / 2)))
 }
 
@@ -120,7 +121,7 @@ const watchHeap = (worker, limitMb, onExceeded) => {
   const timer = setInterval(async () => {
     const heap = await worker.getHeapStatistics().catch(() => {})
     if (!heap) return
-    const stopAtMb = getStopAtMb(heap, limitMb)
+    const stopAtMb = getStopAtMb(worker, heap, limitMb)
     if (heap.used_heap_size > stopAtMb * MB) onExceeded(stopAtMb)
   }, HEAP_CHECK_MS)
   return () => clearInterval(timer)
