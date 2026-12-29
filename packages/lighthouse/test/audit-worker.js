@@ -221,11 +221,14 @@ const interceptMessages = (t, intercept = message => message) => {
   const { postMessage } = Worker.prototype
   Worker.prototype.postMessage = function (message) {
     messages.push(message)
-    return postMessage.call(this, intercept(message))
+    const delivered = intercept(message)
+    if (delivered) postMessage.call(this, delivered)
   }
   t.teardown(() => (Worker.prototype.postMessage = postMessage))
   return messages
 }
+
+const neverDeliver = () => {}
 
 const failToSendTheTrace = message => {
   if (message.task === 'analyzeTrace') throw new Error('not cloneable')
@@ -275,7 +278,7 @@ test('the trace is copied to the worker once', async t => {
 
 test('a worker that dies while it analyzes the trace rejects its run with that error', async t => {
   stubHeapStatistics(t, overHeapLimit)
-  const messages = interceptMessages(t)
+  const messages = interceptMessages(t, neverDeliver)
   const workers = trackWorkers(t)
   const error = await t.throwsAsync(reportOnWorker(t, await servePage(t)))
   t.is(error.code, 'ERR_WORKER_OUT_OF_MEMORY')
@@ -311,6 +314,7 @@ test('a page that is already closed starts no worker', async t => {
 
 test('a worker over its limit is stopped without waiting for the run to end', async t => {
   stubHeapStatistics(t, overHeapLimit)
+  interceptMessages(t, neverDeliver)
   const workers = trackWorkers(t)
   await t.throwsAsync(startThread(t).analyzeTrace(EMPTY_TRACE_INPUT), {
     code: 'ERR_WORKER_OUT_OF_MEMORY'
