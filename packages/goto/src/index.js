@@ -737,15 +737,13 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
       const isNetworkIdleSkipped = lateResponse && waitUntilAuto === waitUntilNetworkIdle
 
       if (isWaitUntilAuto && !isNetworkIdleSkipped) {
-        const idleBudget = postLoadInBudget
-          ? baseTimeout - (flattenShadowDOM ? actionTimeout : 0)
-          : idleWaitInBudget
-            ? baseTimeout
-            : undefined
-        const idleTimeout =
-          idleBudget === undefined
-            ? gotoTimeout
-            : Math.min(gotoTimeout, Math.max(1, timeLeft(idleBudget, navigationStartedAt)))
+        const flattenReserve = postLoadInBudget && flattenShadowDOM ? actionTimeout : 0
+        const idleBudget =
+          postLoadInBudget || idleWaitInBudget ? baseTimeout - flattenReserve : Infinity
+        const idleTimeout = Math.min(
+          gotoTimeout,
+          Math.max(1, timeLeft(idleBudget, navigationStartedAt))
+        )
         await waitUntilAuto(page, { response, timeout: idleTimeout })
       }
 

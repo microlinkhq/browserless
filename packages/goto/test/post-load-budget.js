@@ -178,22 +178,32 @@ test('`postLoadInBudget` counts the wait the caller asked for and reports a skip
 const stepsPage = `<html><body style="margin:0"><button onclick="document.body.dataset.clicked = 'true'">go</button>
 <div style="height:4000px"></div><footer>end</footer>${shadowHost}</body></html>`
 
+const replaceMethod = (t, target, method, wrap) => {
+  const original = target[method]
+  t.teardown(() => {
+    target[method] = original
+  })
+  target[method] = wrap(original)
+}
+
 const spyOnConsentSteps = t => {
   const calls = []
-  const spy = (target, method) => {
-    const original = target[method]
-    t.teardown(() => {
-      target[method] = original
-    })
-    target[method] = (page, ...args) => {
+  const spy = (target, method) =>
+    replaceMethod(t, target, method, original => (page, ...args) => {
       calls.push({ page, method })
       return original(page, ...args)
-    }
-  }
+    })
   spy(adblock, 'runAutoConsent')
   spy(adblock, 'waitForConsent')
   spy(dismiss, 'run')
   return page => calls.filter(call => call.page === page).map(call => call.method)
+}
+
+const openPage = async t => {
+  const browserless = await getBrowserContext(t)
+  const page = await browserless.page()
+  t.teardown(() => page.close())
+  return page
 }
 
 const spendBudgetOnNavigation = (t, page) => {
@@ -212,9 +222,7 @@ const spendBudgetOnNavigation = (t, page) => {
 
 const postLoadStepsRun = async (t, goto, { onPage = () => {}, ...opts }) => {
   const consentStepsOf = spyOnConsentSteps(t)
-  const browserless = await getBrowserContext(t)
-  const page = await browserless.page()
-  t.teardown(() => page.close())
+  const page = await openPage(t)
   onPage(page)
 
   await goto(page, {
@@ -230,23 +238,18 @@ const postLoadStepsRun = async (t, goto, { onPage = () => {}, ...opts }) => {
     ...opts
   })
 
-  const observed = await page.evaluate(
-    text => ({
-      animations: [...document.querySelectorAll('style')].some(style =>
-        style.textContent.includes(text)
-      ),
-      mediaType: window.matchMedia('print').matches,
-      modules: window.moduleRan === true,
-      scripts: window.scriptRan === true,
-      styles: window.getComputedStyle(document.body).getPropertyValue('--styled') === 'true',
-      click: document.body.dataset.clicked === 'true',
-      scroll: window.scrollY > 0
-    }),
-    DISABLED_ANIMATIONS
-  )
+  const observed = await page.evaluate(() => ({
+    mediaType: window.matchMedia('print').matches,
+    modules: window.moduleRan === true,
+    scripts: window.scriptRan === true,
+    styles: window.getComputedStyle(document.body).getPropertyValue('--styled') === 'true',
+    click: document.body.dataset.clicked === 'true',
+    scroll: window.scrollY > 0
+  }))
 
   return {
     ...observed,
+    animations: (await countDisabledAnimations(page)) > 0,
     flattenShadowDOM: (await page.content()).includes(SHADOW_TEXT),
     consent: consentStepsOf(page).sort()
   }
@@ -296,15 +299,15 @@ test.serial('`postLoadInBudget` skips every post-load step with no budget left',
 test.serial(
   '`postLoadInBudget` caps a hung step at the action timeout while budget is left',
   async t => {
-    const { run } = dismiss
-    t.teardown(() => {
-      dismiss.run = run
-    })
-    const browserless = await getBrowserContext(t)
-    const page = await browserless.page()
-    t.teardown(() => page.close())
-    dismiss.run = (target, ...args) =>
-      target === page ? new Promise(() => {}) : run(target, ...args)
+    const page = await openPage(t)
+    replaceMethod(
+      t,
+      dismiss,
+      'run',
+      run =>
+        (target, ...args) =>
+          target === page ? new Promise(() => {}) : run(target, ...args)
+    )
     const startedAt = performance.now()
 
     await createGoto({ timeout: TIMEOUT })(page, {
