@@ -101,7 +101,7 @@ browserless:brand:step id=4 name=collect duration=7ms
 browserless:brand timeout id=5 url=http://127.0.0.1:52114/ timeout=3000 pending=readForcedStates:2.6s,readStates:2.6s
 ```
 
-`id` ties the lines of one extraction together. `pending` lists steps in the order they started, so a step comes before the ones it runs. With both namespaces off nothing is timed or tracked. The timeout line cuts `url` at 200 characters.
+`id` ties the lines of one extraction together. `pending` lists steps in the order they started, so a step comes before the ones it runs. With both namespaces off nothing is timed or tracked. The timeout line writes `url` without its userinfo, query and fragment, which can carry credentials, and cuts it at 200 characters.
 
 | Step | What it waits for |
 | --- | --- |

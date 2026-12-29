@@ -281,11 +281,44 @@ test.serial('a long url is cut in the timeout line', async t => {
   t.true(lines[0].includes(` url=${url.slice(0, 200)} timeout=1 `))
 })
 
+test.serial('the timeout line drops the parts of a url that carry secrets', async t => {
+  const userinfo = `user:${'secret'.repeat(40)}`
+  const cases = [
+    [
+      `https://${userinfo}@example.com/@user/a?token=abc#access_token=abc`,
+      'https://example.com/@user/a'
+    ],
+    ['wss://user:secret@example.com/b#access_token=abc?x=1', 'wss://example.com/b'],
+    ['https://a@b@example.com/c@d', 'https://example.com/c@d'],
+    ['HTTPS://user:secret@example.com/d', 'HTTPS://example.com/d'],
+    [
+      'view-source:web+2.0://user:secret@example.com/e?token=abc',
+      'view-source:web+2.0://example.com/e'
+    ],
+    ['//user:secret@example.com/f?token=abc', '//example.com/f'],
+    ['https://@example.com/g', 'https://example.com/g'],
+    ['https://example.com?email=a@b', 'https://example.com'],
+    ['https://example.com#a@b', 'https://example.com'],
+    ['https://example.com\\@user', 'https://example.com\\\\@user'],
+    ['https://user:pass@evil.com\\@real.com', 'https://evil.com\\\\@real.com'],
+    ['https://example.com/proxy/http://a@b', 'https://example.com/proxy/http://a@b'],
+    ['1://a@b', '1://a@b']
+  ]
+  const { lines } = await withDebug('browserless:brand', async () => {
+    const steps = createSteps()
+    cases.forEach(([url], index) => steps.timedOut(url, index + 1))
+  })
+  t.deepEqual(
+    lines.map(line => line.match(/ url=(\S+) timeout=/)[1]),
+    cases.map(([, expected]) => expected)
+  )
+})
+
 test.serial('with both namespaces off nothing is timed or formatted', async t => {
   const { timeSpan } = createDebug
   createDebug.timeSpan = () => t.fail('timed a step while off')
   t.teardown(() => (createDebug.timeSpan = timeSpan))
-  const url = { slice: () => t.fail('formatted the url while off') }
+  const url = new Proxy({}, { get: () => t.fail('formatted the url while off') })
   const pending = Promise.resolve(1)
   const failure = new Error('nope')
   const { value, lines } = await withDebug('browserless:screenshot', async () => {
