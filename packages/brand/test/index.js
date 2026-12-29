@@ -20,7 +20,7 @@ const { default: test } = require('ava')
 const createBrand = require('..')
 const { extractComplete, serveFixture, servePage, serveRoutes, LOREM } = require('./_fixture')
 const { findScrollingLayers } = require('../src/page/scrolling-layers')
-const { candidateBoxes } = require('../src/page/screen')
+const { candidateBoxes, probeCandidates } = require('../src/page/screen')
 
 const WITH_CLOCK = process.env.BRAND_CLOCK !== 'off'
 const clockTest = WITH_CLOCK ? test : test.skip
@@ -615,6 +615,108 @@ test('a forced state that never answers keeps the states read before it, marked 
   const { components, partial } = await createBrand.extract(page, { timeout: 6000 })
   t.true(partial)
   t.deepEqual(components.button.primary.hover, { background: '#4434D4' })
+})
+
+const COVERED_AT_REST_PAGE = `<style>
+    .cover { position: relative; display: inline-block }
+    .cover i { position: absolute; inset: 0; background: #000000; pointer-events: none }
+    .cta { background: #533AFD }
+    .far { margin-top: 3000px; background: #533AFD }
+    .cta:hover, .far:hover { background: #4434D4 }
+  </style>
+  <div class="cover"><a class="button cta" href="/x">Start now</a><i></i></div>
+  <div><a class="button far" href="/y">Read more</a></div>`
+
+const STATE_CAPTURE_SCALE = 0.5
+
+const onStateCapture = (page, answer) => {
+  let captures = 0
+  sessionHooks.set(page, session => {
+    const send = session.send
+    session.send = (method, params = {}) => {
+      const read = () => send(method, params)
+      return method === 'Page.captureScreenshot' && params.clip.scale === STATE_CAPTURE_SCALE
+        ? answer(++captures, read)
+        : read()
+    }
+    return session
+  })
+}
+
+test('a state whose control windows are not all read is left out, marked partial', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  onStateCapture(page, (nth, read) => (nth === 1 ? read() : new Promise(() => {})))
+  const { components, partial } = await createBrand.extract(page, { timeout: 3000 })
+  t.true(partial)
+  t.is(components.button.primary.hover, undefined)
+  t.deepEqual(await pageLeftovers(page), PAGE_RESTORED)
+})
+
+test('base control windows read before the share ran out still judge their controls', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, html(COVERED_AT_REST_PAGE)))
+  onStateCapture(page, (nth, read) => (nth === 1 ? read() : new Promise(() => {})))
+  const { components, partial } = await createBrand.extract(page, { timeout: 3000 })
+  t.true(partial)
+  t.is(components.button.primary.background, '#000000')
+})
+
+test('a control window that answers after the share ran out judges no control', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, html(COVERED_AT_REST_PAGE)))
+  let answerLate
+  onStateCapture(
+    page,
+    (nth, read) =>
+      new Promise(resolve => {
+        answerLate = () => resolve(read())
+      })
+  )
+  const recorded = sessionHooks.get(page)
+  const shareEndsAt = Date.now() + 3100
+  sessionHooks.set(page, session => {
+    const wrapped = recorded(session)
+    const send = wrapped.send
+    wrapped.send = async (method, params) => {
+      if (method === 'CSS.getStyleSheetText') {
+        await new Promise(resolve => setTimeout(resolve, shareEndsAt - Date.now()))
+        answerLate?.()
+        await new Promise(resolve => setTimeout(resolve, 100))
+      }
+      return send(method, params)
+    }
+    return wrapped
+  })
+  const { components, partial } = await createBrand.extract(page, { timeout: 3500 })
+  t.true(partial)
+  t.is(components.button.primary.background, '#533AFD')
+})
+
+test('a control window placed after the share ran out is never captured', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  const calls = recordProtocol(page)
+  const isolated = page.mainFrame().isolatedRealm()
+  const evaluate = isolated.evaluate
+  isolated.evaluate = async function (script, ...args) {
+    if (String(script).includes(String(probeCandidates))) {
+      await new Promise(resolve => setTimeout(resolve, 3000))
+    }
+    return evaluate.call(this, script, ...args)
+  }
+  t.teardown(() => {
+    isolated.evaluate = evaluate
+  })
+  const { partial } = await createBrand.extract(page, { timeout: 3000 })
+  await new Promise(resolve => setTimeout(resolve, 1500))
+  t.true(partial)
+  t.false(
+    calls.some(
+      ({ method, params }) =>
+        method === 'Page.captureScreenshot' && params.clip.scale === STATE_CAPTURE_SCALE
+    )
+  )
 })
 
 test('a session cut short while a state is forced, after screenshots stopped answering, forces no further state', async t => {

@@ -13,7 +13,7 @@ const pTimeout = require('p-timeout').default
 const derive = require('./derive')
 const EMPTY_RAW = require('./derive/empty-raw')
 const { MAX_TALLY_ENTRIES, MAX_FAMILY_LENGTH, MAX_FONT_FACES } = require('./limits')
-const { enableDomains, readStylesheets, readStates, FORCED_STATES } = require('./cdp')
+const { enableDomains, readStylesheets, readStates, BASE_STATE, FORCED_STATES } = require('./cdp')
 const collect = require('./page/collect')
 const readyClipImages = require('./page/ready-clip-images')
 const { renderDeferred, stopRenderingDeferred } = require('./page/deferred')
@@ -37,6 +37,7 @@ const TEARDOWN_TIMEOUT = 2000
 const SCREENS_DEADLINE_SHARE = 0.35
 const DOMAINS_DEADLINE_SHARE = 0.75
 const FILLS_DEADLINE_SHARE = 0.85
+const RELEASE_DEADLINE_SHARE = 0.87
 const FINISH_DEADLINE_SHARE = 0.9
 const LOADED_DEADLINE_SHARE = 0.5
 const LOAD_GRACE_MS = 1000
@@ -394,23 +395,25 @@ const run = async (
     ? steps.track('readStylesheets', () => unlessCutShort(readStylesheets(session, headers), []))
     : Promise.resolve([])
 
-  const fills = {}
-  const readShownFills = async windows => {
-    const shown = {}
+  const fills = { [BASE_STATE]: {} }
+  const fillsRanOut = () => {
+    const ranOut = pastShare(FILLS_DEADLINE_SHARE)
+    if (ranOut) incomplete = true
+    return ranOut
+  }
+  const readShownFills = async (windows, shown) => {
     for (const { top, candidates } of windows) {
-      if (pastShare(FILLS_DEADLINE_SHARE)) {
-        incomplete = true
-        break
-      }
+      if (fillsRanOut()) break
       const { scrollY, points } = await steps.track('probeCandidates', () =>
         scrollTo(probeCandidates, { top })
       )
+      if (fillsRanOut()) break
       const image = await capture('captureState', STATE_SCALE, {
         scrollY,
         width: viewport.width,
         height: viewport.height
       })
-      if (!image) break
+      if (!image || fillsRanOut()) break
       Object.assign(shown, readFills(image, STATE_SCALE, points, candidates))
     }
     return shown
@@ -421,7 +424,6 @@ const run = async (
         untilShare(() => candidateBackendIds(page, options.candidatesKey), FILLS_DEADLINE_SHARE, [])
       )
     )
-    if (!backendNodeIds.length) return {}
     const boxes = await step(
       steps.track('candidateBoxes', () =>
         untilShare(() => readDocument(candidateBoxes), FILLS_DEADLINE_SHARE, [])
@@ -437,11 +439,16 @@ const run = async (
           steps.track('recordTransitions', () => evaluateMarked(recordRunningTransitions)),
         finishTransitions: () =>
           steps.track('finishTransitions', () => evaluateMarked(finishForcedTransitions)),
-        onSettled: async state => {
-          fills[state] = await steps.track('readShownFills', () => readShownFills(windows))
+        onSettled: state =>
+          steps.track('readShownFills', () =>
+            readShownFills(windows, state === BASE_STATE ? fills[BASE_STATE] : {})
+          ),
+        onRead: (state, shown) => {
+          fills[state] = shown
         },
         isStopped: () => cutShort,
         timeLeft: deadlineAt(FILLS_DEADLINE_SHARE) - Date.now(),
+        releaseTimeLeft: deadlineAt(RELEASE_DEADLINE_SHARE) - Date.now(),
         onRanOut: () => {
           incomplete = true
         }
