@@ -1,7 +1,7 @@
 'use strict'
 
 const { getBrowserContext, runServer } = require('@browserless/test')
-const { mkdtemp, rm } = require('fs/promises')
+const { mkdtemp, readFile, rm } = require('fs/promises')
 const { BroadcastChannel, Worker } = require('worker_threads')
 const { createRequire } = require('module')
 const { default: test } = require('ava')
@@ -13,6 +13,7 @@ const path = require('path')
 
 const errors = require('@browserless/errors')
 
+const { createAuditThread } = require('../src/audit-thread')
 const runLighthouse = require('../src/lighthouse')
 const createLighthouse = require('..')
 
@@ -111,6 +112,125 @@ test('the report of a page that fails to load is the same as in process', async 
   const [json] = await auditOnAndOff(t, await serveError(t))
   t.is(json.runtimeError.code, 'ERRORED_DOCUMENT_REQUEST')
   t.regex(json.runtimeError.message, /Status code: 500/)
+})
+
+const MOVING_PAGE = `<!doctype html>
+<html lang="en">
+  <head>
+    <title>moving</title>
+    <style>
+      @keyframes grow { to { width: 300px } }
+      #animated { animation: grow 1s infinite; width: 10px }
+    </style>
+  </head>
+  <body>
+    <h1 id="largest">The largest text of the page</h1>
+    <div id="animated">animated</div>
+    <p id="shifted">shifted</p>
+    <script>
+      setTimeout(() => {
+        const banner = document.createElement('div')
+        banner.style.height = '400px'
+        document.body.prepend(banner)
+      }, 200)
+    </script>
+  </body>
+</html>`
+
+const serveMovingPage = t =>
+  runServer(t, ({ res }) => {
+    res.setHeader('content-type', 'text/html')
+    res.end(MOVING_PAGE)
+  })
+
+const gatherTraceElements = async (t, url, opts) => {
+  const gatherMode = await mkdtemp(path.join(tmpdir(), 'lighthouse-'))
+  t.teardown(() => rm(gatherMode, { recursive: true }))
+  await lighthouse(t, opts)(url, {
+    gatherMode,
+    auditMode: gatherMode,
+    onlyCategories: ['performance']
+  })
+  const { TraceElements } = JSON.parse(await readFile(path.join(gatherMode, 'artifacts.json')))
+  return TraceElements.map(({ traceEventType, node, animations }) =>
+    JSON.stringify({
+      traceEventType,
+      selector: node.selector,
+      animations: animations?.map(({ animationId, ...animation }) => animation)
+    })
+  ).sort()
+}
+
+test('the elements of the trace are the same as in process', async t => {
+  const url = await serveMovingPage(t)
+  const off = await gatherTraceElements(t, url)
+  const on = await gatherTraceElements(t, url, { auditWorker: true })
+  t.deepEqual(on, off)
+  const found = on.map(element => JSON.parse(element).traceEventType)
+  t.deepEqual([...new Set(found)], ['animation', 'layout-shift', 'trace-engine'])
+})
+
+test('the trace is analyzed once, on the worker', async t => {
+  const { TraceEngineResult } = await import('lighthouse/core/computed/trace-engine-result.js')
+  const compute = TraceEngineResult.compute_
+  const analyzed = []
+  TraceEngineResult.compute_ = (input, context) => {
+    analyzed.push(input.settings.channel)
+    return compute.call(TraceEngineResult, input, context)
+  }
+  t.teardown(() => (TraceEngineResult.compute_ = compute))
+  const url = await servePage(t)
+  const run = async (channel, opts) => {
+    const { timing } = await lighthouse(t, opts)(url, {
+      onlyCategories: ['performance'],
+      flags: { channel }
+    })
+    return timing.entries.filter(({ name }) => name === 'lh:computed:TraceEngineResult').length
+  }
+
+  await run('in-process')
+  t.is(await run('on-worker', { auditWorker: true }), 1)
+  t.is(analyzed.filter(channel => channel === 'in-process').length, 1)
+  t.false(analyzed.includes('on-worker'))
+})
+
+test('a trace that cannot be analyzed fails with the error of Lighthouse', async t => {
+  const thread = createAuditThread({
+    config: PLAIN_CONFIG,
+    page: fakePage(),
+    signal: new AbortController().signal,
+    heapLimitMb: 1024
+  })
+  t.teardown(() => thread.end())
+  const error = await t.throwsAsync(
+    thread.analyzeTrace({
+      trace: { traceEvents: [] },
+      SourceMaps: [],
+      settings: {},
+      HostDPR: 1
+    })
+  )
+  t.is(error.name, 'LighthouseError')
+  t.is(error.code, 'NO_TRACING_STARTED')
+  t.truthy(error.friendlyMessage)
+})
+
+test('a call that ends while its trace is analyzed stops the worker', async t => {
+  const workers = trackWorkers(t)
+  const call = new AbortController()
+  process.once('worker', () => call.abort())
+  const error = await t.throwsAsync(
+    runLighthouse({
+      url: await servePage(t),
+      page: await openPage(t),
+      auditWorker: true,
+      config: withSettings(PLAIN_CONFIG, { onlyAudits: ['largest-contentful-paint'] }),
+      signal: call.signal
+    })
+  )
+  t.is(error.code, 'EBRWSRCONTEXTCONNRESET')
+  t.is(workers.length, 1)
+  await workers[0].exited
 })
 
 test('the timing keeps both phases on one clock', async t => {
@@ -457,12 +577,9 @@ test('an invalid heapLimitMb rejects before a worker starts', async t => {
 test('a failed audit reaches the host when unhandled rejections are ignored', async t => {
   const worker = new Worker(path.join(__dirname, '../src/audit-worker.js'), {
     execArgv: ['--unhandled-rejections=none'],
-    workerData: {
-      artifacts: {},
-      artifactErrors: '{}',
-      config: { extends: 'missing', settings: { output: 'json' } }
-    }
+    workerData: { config: { extends: 'missing', settings: { output: 'json' } } }
   })
+  worker.postMessage({ task: 'audit', input: { artifacts: {}, artifactErrors: '{}' } })
   const error = await new Promise(resolve => {
     worker.once('error', resolve)
     worker.once('exit', () => resolve(undefined))

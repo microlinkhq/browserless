@@ -78,15 +78,15 @@ With [`auditWorker`](#keeping-the-main-thread-free), only the part that needs th
 
 ### Keeping the main thread free
 
-A Lighthouse run first gathers data from the page, then computes the report from it. The second phase is synchronous and can block the main thread for seconds on a heavy page. Pass `auditWorker` in the second argument of `createLighthouse` to compute the report on a [worker thread](https://nodejs.org/api/worker_threads.html):
+A Lighthouse run first gathers data from the page, then computes the report from it. It analyzes the trace in the first phase, to know which elements to describe, and uses that analysis again in the second. Both steps are synchronous and can block the main thread for seconds on a heavy page. Pass `auditWorker` in the second argument of `createLighthouse` to run them on a [worker thread](https://nodejs.org/api/worker_threads.html):
 
 ```js
 const lighthouse = createLighthouse(getBrowserless, { auditWorker: true })
 ```
 
-It is off by default. The report is the same, except that `timing` can list a few more `lh:computed:` entries: the worker repeats some steps the first phase had cached.
+It is off by default. The report is the same, except for a few `lh:computed:` entries of `timing`.
 
-Each run starts its own worker, which ends with the report, so no memory is held between runs. A run takes about half a second longer, more on heavy pages. The main thread still copies the gathered data to the worker, a few ms per MB.
+Each run starts its own worker, which ends with the report, so no memory is held between runs. A run takes about half a second longer, more on heavy pages. The main thread still receives the trace from the browser and copies the gathered data to the worker, a few ms per MB.
 
 When the call times out or its page closes, the worker is stopped. When the worker crashes, only its call rejects, with the error of the worker. When it runs out of memory, its call rejects with the code `ERR_WORKER_OUT_OF_MEMORY`.
 
