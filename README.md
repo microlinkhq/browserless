@@ -768,6 +768,13 @@ type:`function`
 
 Associates a handler for every request in the page. The handler must resolve every request it gets, with a priority so [abortTypes](#aborttypes) and [adblock](#adblock) still apply, and skip requests already resolved. See [request interception](https://github.com/microlinkhq/browserless/tree/master/packages/goto#request-interception).
 
+##### postLoadInBudget
+
+type: `boolean`<br/>
+default: `false`
+
+When it's `true`, the steps after the navigation end with the navigation budget: each gets what is left of it, a step with nothing left is skipped, and the network idle wait of `waitUntil: 'auto'` leaves `flattenShadowDOM` its time. See [post-load budget](https://github.com/microlinkhq/browserless/tree/master/packages/goto#post-load-budget).
+
 ##### scripts
 
 type: `string` | `string[]`</br>
