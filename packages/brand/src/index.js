@@ -27,6 +27,7 @@ const { samplePaint, awaitsReveal } = require('./pixels/sample')
 const { planWindows, readFills, applyFills } = require('./pixels/fills')
 const { mergeRevealed } = require('./derive/merge-revealed')
 const protocol = require('./session')
+const createSteps = require('./steps')
 const { installClock, createClock } = require('./clock')
 
 const CANDIDATES_KEY = '__browserlessBrandCandidates'
@@ -128,7 +129,7 @@ const captureArea = async (session, scale, { scrollY, width, height }) => {
 const loaderOf = page => page.mainFrame()._loaderId
 
 const run = async (
-  { page, connect, cleanups, isAbandoned, isSwapped, deadlineAt, onMarked },
+  { page, connect, cleanups, steps, isAbandoned, isSwapped, deadlineAt, onMarked },
   { groups, logoColors }
 ) => {
   const candidatesKey = nextCandidatesKey()
@@ -175,9 +176,11 @@ const run = async (
       await step(delay(PAUSE_STEP_MS))
     }
   }
-  const isParsed = await markOnceReadable()
-  await step(evaluate(renderDeferred))
-  const home = await step(evaluate(() => ({ top: window.scrollY, left: window.scrollX })))
+  const isParsed = await steps.track('markReadable', markOnceReadable)
+  await step(steps.track('renderDeferred', () => evaluate(renderDeferred)))
+  const home = await step(
+    steps.track('readScroll', () => evaluate(() => ({ top: window.scrollY, left: window.scrollX })))
+  )
   cleanups.push(() =>
     realm(page).evaluate(forgetScrollingLayers, {
       ...options,
@@ -185,13 +188,15 @@ const run = async (
       waitsForRest: !isAbandoned()
     })
   )
-  await step(readDocument(findScrollingLayers))
-  await step(readDocument(readyClipImages))
-  const raw = (await step(readDocument(collect))) ?? EMPTY_RAW
+  await step(steps.track('findScrollingLayers', () => readDocument(findScrollingLayers)))
+  await step(steps.track('readyClipImages', () => readDocument(readyClipImages)))
+  const raw = (await step(steps.track('collect', () => readDocument(collect)))) ?? EMPTY_RAW
   let incomplete = !isParsed
   const sampled = ({ screens = [], late = [], lateScrollY = 0 }) =>
     raw.document
-      ? samplePaint({ layers: raw.layers, document: raw.document, screens, late, lateScrollY })
+      ? steps.time('samplePaint', () =>
+        samplePaint({ layers: raw.layers, document: raw.document, screens, late, lateScrollY })
+      )
       : { paint: [], revealedRoots: [], unmaskedRoots: [] }
   const deriveFrom = ({
     paint = sampled({}).paint,
@@ -207,7 +212,9 @@ const run = async (
       Object.keys(FORCED_STATES)
     )
     return {
-      ...derive(shown.raw, { stylesheets, states: shown.states, groups, logoColors }),
+      ...steps.time('derive', () =>
+        derive(shown.raw, { stylesheets, states: shown.states, groups, logoColors })
+      ),
       partial: incomplete
     }
   }
@@ -215,15 +222,15 @@ const run = async (
   if (!withColors && !withStylesheets && !withComponents) return deriveFrom({})
   const frameId = page.mainFrame()._id
   let cutShort = false
-  const session = await step(
+  const openSession = () =>
     connect({
       budget: MAX_SESSION_BYTES,
       onExceeded: () => {
         cutShort = true
         incomplete = true
       }
-    }).catch(() => null)
-  )
+    })
+  const session = await step(steps.track('connect', openSession).catch(() => null))
   if (!session) {
     incomplete = true
     return deriveFrom({})
@@ -258,9 +265,9 @@ const run = async (
   page.on('framenavigatednewdocument', onNavigated)
   cleanups.push(() => page.off('framenavigatednewdocument', onNavigated))
   let capturing = true
-  const capture = async (scale, area) => {
+  const capture = async (name, scale, area) => {
     if (!capturing) return null
-    const image = await step(
+    const captureWithin = () =>
       Promise.race([
         pTimeout(captureArea(session, scale, area), {
           milliseconds: CAPTURE_TIMEOUT,
@@ -268,7 +275,7 @@ const run = async (
         }),
         navigated
       ])
-    )
+    const image = await step(steps.track(name, captureWithin))
     if (!image) {
       capturing = false
       incomplete = true
@@ -282,10 +289,12 @@ const run = async (
   const wiped = indicesWith('wiped')
   const dormant = indicesWith('dormant')
   const roots = indicesWith('root')
-  const measure = extra => scrollTo(measureScreen, { ...extra, masked, wiped })
+  const measure = extra =>
+    steps.track('measureScreen', () => scrollTo(measureScreen, { ...extra, masked, wiped }))
   const clock = createClock(page, { present: dormant.length > 0 })
   cleanups.push(clock.resume)
-  await step(clock.start())
+  const advanceClock = () => step(steps.track('clockAdvance', clock.advance))
+  await step(steps.track('clockStart', clock.start))
 
   const indicesOf = screen => (screen ? screen.rects.map(([index]) => index) : [])
   const measureAfterJump = async (top, previous) => {
@@ -294,7 +303,7 @@ const run = async (
       track: indicesOf(previous),
       readsScreen: false
     })
-    await step(clock.advance())
+    await advanceClock()
     const screen = await measure({ top, settled: true })
     return { ...screen, before, tracked }
   }
@@ -314,7 +323,7 @@ const run = async (
       if (previous && (screen.before !== previous.scrollY || screen.scrollY <= previous.scrollY)) {
         break
       }
-      const image = await capture(SCREEN_SCALE, screen)
+      const image = await capture('captureScreen', SCREEN_SCALE, screen)
       if (!image) break
       screens.push({ ...screen, image, scale: SCREEN_SCALE })
       if (screen.scrollY + screen.height >= raw.document.height) break
@@ -335,40 +344,41 @@ const run = async (
   }
   const finish = async ({ screens, ...parts }) => {
     if (!screens.length) return deriveFrom(parts)
-    if (clock.isPresent() && !pastShare(FINISH_DEADLINE_SHARE)) await step(clock.advance())
+    if (clock.isPresent() && !pastShare(FINISH_DEADLINE_SHARE)) await advanceClock()
     if (!clock.isPresent() && awaitsReveal({ layers: raw.layers, screens })) {
-      await pause(screensEndedAt + LATE_REVEAL_MS - Date.now())
+      await steps.track('lateReveal', () => pause(screensEndedAt + LATE_REVEAL_MS - Date.now()))
     }
-    const { tracked: late, before: lateScrollY } = await step(
+    const measureLate = () =>
       untilShare(() => measure({ top: null, track: dormant }), FINISH_DEADLINE_SHARE, {
         tracked: [],
         before: 0
       })
+    const { tracked: late, before: lateScrollY } = await step(
+      steps.track('lateMeasure', measureLate)
     )
     const { paint, revealedRoots, unmaskedRoots } = sampled({ screens, late, lateScrollY })
+    const readRevealed = () =>
+      readDocument(readyClipImages).then(() =>
+        readDocument(collect, {
+          scope: 'revealed',
+          revealed: revealedRoots,
+          unmasked: unmaskedRoots,
+          roots
+        })
+      )
     const revealed = revealedRoots.length
       ? await step(
-        untilShare(
-          () =>
-            readDocument(readyClipImages).then(() =>
-              readDocument(collect, {
-                scope: 'revealed',
-                revealed: revealedRoots,
-                unmasked: unmaskedRoots,
-                roots
-              })
-            ),
-          FINISH_DEADLINE_SHARE,
-          null
-        )
+        steps.track('readRevealed', () => untilShare(readRevealed, FINISH_DEADLINE_SHARE, null))
       )
       : null
     return deriveFrom({ ...parts, paint, revealed })
   }
-  const screens = withColors ? await step(unlessCutShort(captureScreens(), [])) : []
+  const screens = withColors
+    ? await step(steps.track('captureScreens', () => unlessCutShort(captureScreens(), [])))
+    : []
   screensEndedAt = Date.now()
   if (!withStylesheets && !withComponents) return finish({ screens })
-  await step(clock.resume())
+  await step(steps.track('clockResume', clock.resume))
 
   const enabled = settleWithin(
     enableDomains(session, frameId),
@@ -379,9 +389,9 @@ const run = async (
       session.detach()
     }
   )
-  const headers = await step(unlessCutShort(enabled, []))
+  const headers = await step(steps.track('enableDomains', () => unlessCutShort(enabled, [])))
   const stylesheetsRead = withStylesheets
-    ? unlessCutShort(readStylesheets(session, headers), [])
+    ? steps.track('readStylesheets', () => unlessCutShort(readStylesheets(session, headers), []))
     : Promise.resolve([])
 
   const fills = {}
@@ -392,8 +402,10 @@ const run = async (
         incomplete = true
         break
       }
-      const { scrollY, points } = await scrollTo(probeCandidates, { top })
-      const image = await capture(STATE_SCALE, {
+      const { scrollY, points } = await steps.track('probeCandidates', () =>
+        scrollTo(probeCandidates, { top })
+      )
+      const image = await capture('captureState', STATE_SCALE, {
         scrollY,
         width: viewport.width,
         height: viewport.height
@@ -404,25 +416,31 @@ const run = async (
     return shown
   }
   const readForcedStates = async () => {
-    const backendNodeIds = await step(candidateBackendIds(page, options.candidatesKey))
-    const windows = planWindows(
-      await step(readDocument(candidateBoxes)),
-      viewport.height,
-      MAX_STATE_WINDOWS
+    const backendNodeIds = await step(
+      steps.track('candidateBackendIds', () => candidateBackendIds(page, options.candidatesKey))
     )
-    return readStates(session, {
-      backendNodeIds,
-      readCandidates: () => readDocument(readCandidateStates),
-      recordTransitions: () => evaluateMarked(recordRunningTransitions),
-      finishTransitions: () => evaluateMarked(finishForcedTransitions),
-      onSettled: async state => {
-        fills[state] = await readShownFills(windows)
-      },
-      isStopped: () => cutShort
-    })
+    const boxes = await step(steps.track('candidateBoxes', () => readDocument(candidateBoxes)))
+    const windows = planWindows(boxes, viewport.height, MAX_STATE_WINDOWS)
+    const forceStates = () =>
+      readStates(session, {
+        backendNodeIds,
+        readCandidates: () =>
+          steps.track('readCandidates', () => readDocument(readCandidateStates)),
+        recordTransitions: () =>
+          steps.track('recordTransitions', () => evaluateMarked(recordRunningTransitions)),
+        finishTransitions: () =>
+          steps.track('finishTransitions', () => evaluateMarked(finishForcedTransitions)),
+        onSettled: async state => {
+          fills[state] = await steps.track('readShownFills', () => readShownFills(windows))
+        },
+        isStopped: () => cutShort
+      })
+    return steps.track('readStates', forceStates)
   }
   const states =
-    withComponents && !cutShort ? await step(unlessCutShort(readForcedStates(), {})) : {}
+    withComponents && !cutShort
+      ? await step(steps.track('readForcedStates', () => unlessCutShort(readForcedStates(), {})))
+      : {}
   const stylesheets = await step(stylesheetsRead)
   return finish({ screens, fills, states, stylesheets })
 }
@@ -476,6 +494,7 @@ const extract = async (
     return sessionReady
   }
   const crash = onceCrashed(page)
+  const steps = createSteps()
   const startedAt = Date.now()
   const deadlineAt = share => startedAt + timeout * share
   const teardown = () =>
@@ -485,10 +504,14 @@ const extract = async (
     ])
   const isSwapping = () =>
     !abandoned && isDetached(page) && !page.isClosed() && page.browser().connected
+  const waitForSwap = async () => {
+    while (isSwapping()) await delay(SWAP_POLL_MS)
+  }
   const readNewestDocument = async () => {
     while (true) {
       const swap = onceSwapped(page)
       cleanups.push(swap.stop)
+      steps.restart()
       let loaderId
       let result
       try {
@@ -498,6 +521,7 @@ const extract = async (
               page,
               connect,
               cleanups,
+              steps,
               isAbandoned: () => abandoned,
               isSwapped: swap.happened,
               deadlineAt,
@@ -511,8 +535,8 @@ const extract = async (
         ])
       } catch (error) {
         if (error.code !== CONTEXT_LOST) throw error
-        await finishWithin(teardown())
-        while (isSwapping()) await delay(SWAP_POLL_MS)
+        await steps.track('documentTeardown', () => finishWithin(teardown()))
+        await steps.track('documentSwap', waitForSwap)
         if (abandoned || isDetached(page)) throw error
         continue
       }
@@ -525,6 +549,7 @@ const extract = async (
     const result = await pTimeout(running, {
       milliseconds: timeout,
       fallback: () => {
+        steps.timedOut(page.url(), timeout)
         abandoned = true
         throw browserTimeout({ timeout })
       }

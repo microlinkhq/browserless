@@ -89,6 +89,33 @@ Options:
 
 Every other option goes to the page load, as in a screenshot. Read a page that is already loaded with `brand.extract(page, { groups, logoColors, timeout, onDocument })`. Call `await createBrand.installClock(page)` before loading it so script reveals land before each screen; it returns a function that removes the clock, which you call once the read is done, or the clock stays on for every later navigation of that page (`clock: true` calls it on its own). Without it, script reveals are read as each screen shows them.
 
+### Step timings
+
+Two namespaces tell where a read spends its time:
+
+- `DEBUG=browserless:brand` logs one line when a read hits `timeout`, with the steps still running and how long each has been.
+- `DEBUG=browserless:brand:step` logs one line per step when it ends, with `failed=true` when it threw or rejected. That is around 45 lines per read, so a wildcard such as `browserless:*` turns it on too; add `-browserless:brand:step` to keep only the timeout line.
+
+```
+browserless:brand:step id=4 name=collect duration=7ms
+browserless:brand timeout id=5 url=http://127.0.0.1:52114/ timeout=3000 pending=readForcedStates:2.6s,readStates:2.6s
+```
+
+`id` ties the lines of one extraction together. `pending` lists steps in the order they started, so a step comes before the ones it runs. With both namespaces off nothing is timed or tracked. The timeout line cuts `url` at 200 characters.
+
+| Step | What it waits for |
+| --- | --- |
+| `markReadable` | a document parsed enough to read |
+| `renderDeferred`, `readScroll`, `findScrollingLayers`, `readyClipImages`, `collect` | the reads of the page itself |
+| `connect` | the DevTools session |
+| `clockStart`, `clockAdvance`, `clockResume` | brand's page clock |
+| `captureScreens` | every screen, each a `measureScreen` and a `captureScreen` |
+| `enableDomains`, `readStylesheets` | the `DOM` and `CSS` domains and the sheets they report |
+| `readForcedStates` | `candidateBackendIds`, `candidateBoxes` and `readStates`, which runs `recordTransitions`, `finishTransitions`, `readCandidates` and, per state, `readShownFills` (`probeCandidates`, `captureState`) |
+| `lateReveal`, `lateMeasure`, `readRevealed` | content that shows up after the screens |
+| `documentTeardown`, `documentSwap` | a replaced document, before the read starts over |
+| `samplePaint`, `derive` | work in Node, which blocks the event loop while it runs |
+
 ## License
 
 **@browserless/brand** © [Microlink](https://microlink.io), released under the [MIT](https://github.com/microlinkhq/browserless/blob/master/LICENSE.md) License.<br>
