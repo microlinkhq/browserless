@@ -9,8 +9,6 @@ const path = require('path')
 
 const debug = createRequire(require.resolve('lighthouse/core/index.cjs'))('debug')
 
-const { HEAP_HEADROOM_MB, watchHeap } = require('./heap-watch')
-
 // Lighthouse keeps phase timing marks in one process-wide map that every run
 // clears when a phase ends, so two runs at once break the later one with
 // `no known mark: lh:…`. Runs take turns; a mark lost to a torn-down context
@@ -96,17 +94,36 @@ const AUDIT_WORKER = path.join(__dirname, 'audit-worker.js')
 
 const AUDIT_HEAP_LIMIT_MB = 1024
 
-const MAX_HEAP_LIMIT_MB = 2 ** 32
+const HEAP_CHECK_MS = 100
+
+// A thread that allocates past `resourceLimits` before Node.js can stop it
+// aborts the whole process, so the host stops the worker well below them.
+const HEAP_HEADROOM_MB = 1024
+
+const MB = 2 ** 20
 
 const getHeapLimitMb = ({ heapLimitMb = AUDIT_HEAP_LIMIT_MB }) => {
-  if (!Number.isFinite(heapLimitMb) || heapLimitMb <= 0 || heapLimitMb > MAX_HEAP_LIMIT_MB) {
-    throw new TypeError(
-      `\`heapLimitMb\` must be a positive number up to ${MAX_HEAP_LIMIT_MB}, got ${String(
-        heapLimitMb
-      )}`
-    )
+  if (!Number.isFinite(heapLimitMb) || heapLimitMb <= 0) {
+    throw new TypeError(`\`heapLimitMb\` must be a positive number, got ${String(heapLimitMb)}`)
   }
   return heapLimitMb
+}
+
+// `--max-old-space-size` overrides `resourceLimits`, so the room above the
+// limit is measured from the cap the worker really has.
+const getStopAtMb = ({ heap_size_limit: heapCap }, limitMb) => {
+  const capMb = Math.floor(heapCap / MB)
+  return Math.min(limitMb, Math.max(capMb - HEAP_HEADROOM_MB, Math.floor(capMb / 2)))
+}
+
+const watchHeap = (worker, limitMb, onExceeded) => {
+  const timer = setInterval(async () => {
+    const heap = await worker.getHeapStatistics().catch(() => {})
+    if (!heap) return
+    const stopAtMb = getStopAtMb(heap, limitMb)
+    if (heap.used_heap_size > stopAtMb * MB) onExceeded(stopAtMb)
+  }, HEAP_CHECK_MS)
+  return () => clearInterval(timer)
 }
 
 const outOfMemory = limitMb =>
