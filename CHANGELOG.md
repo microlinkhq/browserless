@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [17.12.1](https://github.com/microlinkhq/browserless/compare/v17.12.0...v17.12.1) (2026-12-29)
+
+### Performance Improvements
+
+* **lighthouse:** analyze the trace on the audit worker ([#1213](https://github.com/microlinkhq/browserless/issues/1213)) ([b07fb78](https://github.com/microlinkhq/browserless/commit/b07fb780d031384fdad1e837a272f5065223b4ba))
+
 ## [17.12.0](https://github.com/microlinkhq/browserless/compare/v17.11.0...v17.12.0) (2026-12-29)
 
 ### Features
