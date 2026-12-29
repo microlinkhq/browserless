@@ -132,7 +132,7 @@ const { response } = await goto(page, { url, timeout: 9500, keepLateResponse: tr
 ```
 
 - Each step gets the action timeout or what is left of the budget, counted from the start of the navigation, whichever is less.
-- A step with nothing left is skipped and never started, so the page has no abandoned work queued ahead of the caller's reads. A skipped `flattenShadowDOM` sets `error` to a `TimeoutError` when nothing set it before, as a timed out one does.
+- A step with nothing left is skipped and never started, so it queues no work ahead of the caller's reads. A step that started and then timed out can still be running in the page. A skipped `flattenShadowDOM` sets `error` to a `TimeoutError` when nothing set it before, as a timed-out one does.
 - The network idle wait of `waitUntil: 'auto'` ends with the budget, as with [`idleWaitInBudget`](#idle-wait-budget), less the action timeout when `flattenShadowDOM` is set, so the flattening that follows it still runs.
 - `waitForSelector`, `waitForFunction` and `waitForTimeout` keep their own timeouts. The time they take counts against the budget.
 
