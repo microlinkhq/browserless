@@ -20,6 +20,7 @@ const { default: test } = require('ava')
 const createBrand = require('..')
 const { extractComplete, serveFixture, servePage, serveRoutes, LOREM } = require('./_fixture')
 const { findScrollingLayers } = require('../src/page/scrolling-layers')
+const { candidateBoxes } = require('../src/page/screen')
 
 const WITH_CLOCK = process.env.BRAND_CLOCK !== 'off'
 const clockTest = WITH_CLOCK ? test : test.skip
@@ -556,18 +557,64 @@ test('a deadline that fires mid extraction stops it and still restores the page'
   t.false(candidates)
 })
 
-test('a deadline that fires while a state is forced forces no further state', async t => {
+test('a deadline that fires while a state is forced answers partial and forces no further state', async t => {
   const { page } = await openPage(t)
   await page.goto(await servePage(t, html(HOVER_PAGE)))
   const calls = recordProtocol(page, { slow: { method: 'CSS.forcePseudoState', ms: 4000 } })
-  await t.throwsAsync(createBrand.extract(page, { timeout: 3000 }), { code: 'EBRWSRTIMEOUT' })
-  const rejectedAt = Date.now()
+  const { partial } = await createBrand.extract(page, { timeout: 3000 })
+  const answeredAt = Date.now()
+  t.true(partial)
   await new Promise(resolve => setTimeout(resolve, 6000))
-  t.true(forcing(calls).some(({ at }) => at < rejectedAt))
+  t.true(forcing(calls).some(({ at }) => at < answeredAt))
   t.deepEqual(
-    forcing(calls).filter(({ at }) => at > rejectedAt),
+    forcing(calls).filter(({ at }) => at > answeredAt),
     []
   )
+})
+
+const hangInRealm = (t, page, method, isHung) => {
+  const isolated = page.mainFrame().isolatedRealm()
+  const original = isolated[method]
+  isolated[method] = function (...args) {
+    return isHung(...args) ? new Promise(() => {}) : original.apply(this, args)
+  }
+  t.teardown(() => {
+    isolated[method] = original
+  })
+}
+
+test('state candidates that are never listed leave the read partial, inside its deadline', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  hangInRealm(t, page, 'evaluateHandle', () => true)
+  const { components, partial } = await createBrand.extract(page, { timeout: 6000 })
+  t.true(partial)
+  t.is(components.button.primary.hover, undefined)
+})
+
+test('state candidates that are never placed leave the read partial, inside its deadline', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  hangInRealm(t, page, 'evaluate', script => String(script).includes(String(candidateBoxes)))
+  const { components, partial } = await createBrand.extract(page, { timeout: 6000 })
+  t.true(partial)
+  t.is(components.button.primary.hover, undefined)
+})
+
+test('a forced state that never answers keeps the states read before it, marked partial', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  sessionHooks.set(page, session => {
+    const send = session.send
+    session.send = (method, params = {}) =>
+      method === 'CSS.forcePseudoState' && params.forcedPseudoClasses.includes('focus')
+        ? new Promise(() => {})
+        : send(method, params)
+    return session
+  })
+  const { components, partial } = await createBrand.extract(page, { timeout: 6000 })
+  t.true(partial)
+  t.deepEqual(components.button.primary.hover, { background: '#4434D4' })
 })
 
 test('a session cut short while a state is forced, after screenshots stopped answering, forces no further state', async t => {
@@ -1476,11 +1523,12 @@ test('a light-dark variable resolves to the scheme the page renders in', async t
   t.is(dark.colors.variables['--color-text-primary'], '#FFFFFF')
 })
 
-test('a protocol call that never answers is cut by the deadline and the session still closes', async t => {
+test('a protocol call that never answers is cut by its share of the deadline and the session still closes', async t => {
   const { page } = await openPage(t)
   await page.goto(await servePage(t, html(HOVER_PAGE)))
   const calls = recordProtocol(page, { hanging: 'CSS.forcePseudoState' })
-  await t.throwsAsync(createBrand.extract(page, { timeout: 1000 }), { code: 'EBRWSRTIMEOUT' })
+  const { partial } = await createBrand.extract(page, { timeout: 1000 })
+  t.true(partial)
   await new Promise(resolve => setTimeout(resolve, 500))
   t.true(calls.session.detached)
   t.deepEqual(await pageLeftovers(page), PAGE_RESTORED)

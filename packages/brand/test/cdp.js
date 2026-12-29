@@ -194,6 +194,67 @@ test('forced states are released when reading them throws', async t => {
   t.is(releases.length, 1)
 })
 
+const never = () => new Promise(() => {})
+const answerWithin = (promise, milliseconds) =>
+  Promise.race([
+    promise,
+    new Promise(resolve => setTimeout(resolve, milliseconds, 'still reading'))
+  ])
+
+test('a state read that runs out of time answers the states read before it', async t => {
+  const session = recordingSession()
+  const reads = [[{ background: '#FFFFFF' }], [{ background: '#EEEEEE' }]]
+  let ranOut = 0
+  const states = await answerWithin(
+    readStates(session, {
+      backendNodeIds: [1],
+      readCandidates: () => (reads.length ? Promise.resolve(reads.shift()) : never()),
+      timeLeft: 200,
+      onRanOut: () => ranOut++
+    }),
+    2000
+  )
+  t.deepEqual(states, { 0: { hover: { background: '#EEEEEE' } } })
+  t.is(ranOut, 1)
+  const releases = session.sent.filter(
+    ({ method, params }) => method === 'CSS.forcePseudoState' && !params.forcedPseudoClasses.length
+  )
+  t.is(forced(session.sent).length, 2)
+  t.is(releases.length, 2)
+})
+
+test('a state read that runs out of time before the base is read answers no state', async t => {
+  let ranOut = 0
+  const states = await answerWithin(
+    readStates(recordingSession(), {
+      backendNodeIds: [1],
+      readCandidates: never,
+      timeLeft: 100,
+      onRanOut: () => ranOut++
+    }),
+    2000
+  )
+  t.deepEqual(states, {})
+  t.is(ranOut, 1)
+})
+
+test('a state read that ends in time never reports running out', async t => {
+  let ranOut = 0
+  const reads = [
+    [{ background: '#FFFFFF' }],
+    [{ background: '#EEEEEE' }],
+    [{ background: '#FFFFFF' }]
+  ]
+  const states = await readStates(recordingSession(), {
+    backendNodeIds: [1],
+    readCandidates: async () => reads.shift(),
+    timeLeft: 2000,
+    onRanOut: () => ranOut++
+  })
+  t.deepEqual(states, { 0: { hover: { background: '#EEEEEE' } } })
+  t.is(ranOut, 0)
+})
+
 test('a stylesheet whose text outgrows its reported length is cut to the budget', async t => {
   const session = { send: async () => ({ text: 'a'.repeat(MAX_STYLESHEET_BYTES + 100) }) }
   const sheets = await readStylesheets(session, [{ styleSheetId: 'a', length: 10, sourceURL: '' }])

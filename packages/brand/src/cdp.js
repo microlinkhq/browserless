@@ -149,6 +149,20 @@ const diffStates = (base, forcedByState, unreadable = new Set()) => {
   return states
 }
 
+const RAN_OUT = Symbol('brand states ran out of time')
+
+const createRunOut = milliseconds => {
+  let timer
+  const ranOut = new Promise((resolve, reject) => {
+    if (milliseconds !== Infinity) timer = setTimeout(reject, Math.max(0, milliseconds), RAN_OUT)
+  })
+  ranOut.catch(() => {})
+  return {
+    within: promise => Promise.race([promise, ranOut]),
+    stop: () => clearTimeout(timer)
+  }
+}
+
 const readStates = async (
   session,
   {
@@ -157,32 +171,43 @@ const readStates = async (
     recordTransitions = async () => {},
     finishTransitions = async () => {},
     onSettled = async () => {},
-    isStopped = () => false
+    isStopped = () => false,
+    timeLeft = Infinity,
+    onRanOut = () => {}
   }
 ) => {
   if (!backendNodeIds.length) return {}
   if (isStopped()) throw new Error('Brand extraction stopped')
-  const nodeIds = await toNodeIds(session, backendNodeIds)
-  const base = await readCandidates()
-  await onSettled(BASE_STATE)
+  const { within, stop } = createRunOut(timeLeft)
+  let base
   const forcedByState = {}
   const unreadable = new Set()
-  for (const [state, pseudoClasses] of Object.entries(FORCED_STATES)) {
-    if (isStopped()) throw new Error('Brand extraction stopped')
-    await recordTransitions()
-    try {
-      for (const candidate of await forceOn(session, nodeIds, pseudoClasses)) {
-        unreadable.add(candidate)
+  try {
+    const nodeIds = await within(toNodeIds(session, backendNodeIds))
+    base = await within(readCandidates())
+    await within(onSettled(BASE_STATE))
+    for (const [state, pseudoClasses] of Object.entries(FORCED_STATES)) {
+      if (isStopped()) throw new Error('Brand extraction stopped')
+      await within(recordTransitions())
+      try {
+        for (const candidate of await within(forceOn(session, nodeIds, pseudoClasses))) {
+          unreadable.add(candidate)
+        }
+        forcedByState[state] = await within(readCandidates())
+        await within(finishTransitions())
+        await within(onSettled(state))
+      } finally {
+        await within(forceOff(session, nodeIds))
+        await within(finishTransitions())
       }
-      forcedByState[state] = await readCandidates()
-      await finishTransitions()
-      await onSettled(state)
-    } finally {
-      await forceOff(session, nodeIds)
-      await finishTransitions()
     }
+  } catch (error) {
+    if (error !== RAN_OUT) throw error
+    onRanOut()
+  } finally {
+    stop()
   }
-  return diffStates(base, forcedByState, unreadable)
+  return base ? diffStates(base, forcedByState, unreadable) : {}
 }
 
 module.exports = {

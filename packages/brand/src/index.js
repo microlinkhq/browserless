@@ -417,9 +417,16 @@ const run = async (
   }
   const readForcedStates = async () => {
     const backendNodeIds = await step(
-      steps.track('candidateBackendIds', () => candidateBackendIds(page, options.candidatesKey))
+      steps.track('candidateBackendIds', () =>
+        untilShare(() => candidateBackendIds(page, options.candidatesKey), FILLS_DEADLINE_SHARE, [])
+      )
     )
-    const boxes = await step(steps.track('candidateBoxes', () => readDocument(candidateBoxes)))
+    if (!backendNodeIds.length) return {}
+    const boxes = await step(
+      steps.track('candidateBoxes', () =>
+        untilShare(() => readDocument(candidateBoxes), FILLS_DEADLINE_SHARE, [])
+      )
+    )
     const windows = planWindows(boxes, viewport.height, MAX_STATE_WINDOWS)
     const forceStates = () =>
       readStates(session, {
@@ -433,7 +440,11 @@ const run = async (
         onSettled: async state => {
           fills[state] = await steps.track('readShownFills', () => readShownFills(windows))
         },
-        isStopped: () => cutShort
+        isStopped: () => cutShort,
+        timeLeft: deadlineAt(FILLS_DEADLINE_SHARE) - Date.now(),
+        onRanOut: () => {
+          incomplete = true
+        }
       })
     return steps.track('readStates', forceStates)
   }
