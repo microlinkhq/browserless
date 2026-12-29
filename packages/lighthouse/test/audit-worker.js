@@ -2,10 +2,10 @@
 
 const { getBrowserContext, runServer } = require('@browserless/test')
 const { mkdtemp, rm } = require('fs/promises')
-const { BroadcastChannel } = require('worker_threads')
+const { BroadcastChannel, Worker } = require('worker_threads')
 const { createRequire } = require('module')
 const { default: test } = require('ava')
-const { getEventListeners } = require('events')
+const { EventEmitter, getEventListeners } = require('events')
 const { tmpdir } = require('os')
 const path = require('path')
 
@@ -40,7 +40,10 @@ const openPage = async t => (await getBrowserContext(t)).page()
 const trackWorkers = t => {
   const workers = []
   const track = worker =>
-    workers.push({ exited: new Promise(resolve => worker.once('exit', resolve)) })
+    workers.push({
+      heapLimitMb: worker.resourceLimits.maxOldGenerationSizeMb,
+      exited: new Promise(resolve => worker.once('exit', resolve))
+    })
   process.on('worker', track)
   t.teardown(() => process.off('worker', track))
   return workers
@@ -139,6 +142,7 @@ test('the worker ends with its report and the host keeps its debug namespaces', 
     onlyAudits: ['document-title']
   })
   t.is(workers.length, 1)
+  t.is(workers[0].heapLimitMb, 2048)
   await workers[0].exited
   t.true(debug('host').enabled)
   t.false(debug('LH:status').enabled)
@@ -164,16 +168,40 @@ const openChannel = t => {
   }
 }
 
-const startCommanded = async (t, { url, auditWorker = true }) => {
+const fakePage = () => Object.assign(new EventEmitter(), { isClosed: () => false })
+
+const withSettings = (config, settings) => ({
+  ...config,
+  settings: { ...config.settings, ...settings }
+})
+
+const withSaved = (config, auditMode) => withSettings(config, { auditMode })
+
+let savedArtifacts
+
+test.after.always(() => savedArtifacts && rm(savedArtifacts, { recursive: true }))
+
+const saveArtifacts = async t => {
+  if (savedArtifacts) return savedArtifacts
+  savedArtifacts = await mkdtemp(path.join(tmpdir(), 'lighthouse-'))
+  const { navigationGather } = await import('lighthouse/core/gather/navigation-runner.js')
+  await navigationGather(await openPage(t), await servePage(t), {
+    config: withSettings(COMMANDED_CONFIG, { gatherMode: savedArtifacts })
+  })
+  return savedArtifacts
+}
+
+const startCommanded = async (t, { url, auditWorker = true, flags, saved }) => {
   const channel = openChannel(t)
-  const page = await openPage(t)
+  const page = saved ? fakePage() : await openPage(t)
   const call = new AbortController()
   const running = channel.next()
   const report = runLighthouse({
     url,
     page,
+    flags,
     auditWorker,
-    config: COMMANDED_CONFIG,
+    config: saved ? withSaved(COMMANDED_CONFIG, saved) : COMMANDED_CONFIG,
     signal: call.signal
   })
   await Promise.race([
@@ -294,3 +322,98 @@ for (const [title, { command, auditWorker, expected }] of Object.entries(failure
     t.is((await other).audits['document-title'].score, 1)
   })
 }
+
+test('a worker that throws a primitive or a native error rejects with an Error', async t => {
+  const saved = await saveArtifacts(t)
+  for (const thrown of [null, 'crashed']) {
+    const { channel, report } = await startCommanded(t, { saved })
+    const rejected = t.throwsAsync(report, { instanceOf: Error, message: String(thrown) })
+    channel.send({ name: 'crash', thrown })
+    await rejected
+  }
+  const { channel, report } = await startCommanded(t, { saved })
+  const rejected = t.throwsAsync(report, { instanceOf: Error })
+  channel.send({ name: 'crashNatively' })
+  t.regex((await rejected).stack, /AbortError: crashed/)
+})
+
+test('the worker logs at the level of the run', async t => {
+  const saved = await saveArtifacts(t)
+  const levels = [
+    [undefined, '-LH:*, LH:*:error'],
+    [{}, '-LH:*, LH:*:error'],
+    [{ logLevel: 'silent' }, '-LH:*']
+  ]
+  for (const [flags, namespaces] of levels) {
+    const { channel, report } = await startCommanded(t, { saved, flags })
+    const logged = channel.next()
+    channel.send({ name: 'logging' })
+    t.is(await logged, namespaces)
+    await report
+  }
+})
+
+test('a run on saved artifacts leaves no timing marks or heap checks behind', async t => {
+  const saved = await saveArtifacts(t)
+  const { default: Log } = await import('lighthouse/core/lib/lighthouse-logger.js')
+  const { setInterval: realSetInterval, clearInterval: realClearInterval } = global
+  const heapChecks = new Set()
+  t.teardown(() =>
+    Object.assign(global, { setInterval: realSetInterval, clearInterval: realClearInterval })
+  )
+  let started = 0
+  global.setInterval = (fn, ms) => {
+    const timer = realSetInterval(fn, ms)
+    if (ms === 100) {
+      started++
+      heapChecks.add(timer)
+    }
+    return timer
+  }
+  global.clearInterval = timer => {
+    heapChecks.delete(timer)
+    realClearInterval(timer)
+  }
+  const workers = trackWorkers(t)
+  const { channel, report } = await startCommanded(t, { saved })
+  channel.send({ name: 'report' })
+  await report
+  await workers[0].exited
+  t.is(started, 1)
+  t.is(heapChecks.size, 0)
+  t.deepEqual(Log.getTimeEntries(), [])
+})
+
+test('an invalid heapLimitMb rejects before a worker starts', async t => {
+  const workers = trackWorkers(t)
+  for (const heapLimitMb of [0, -2000, NaN, Infinity, '128', null]) {
+    const run = runLighthouse({
+      url: 'http://127.0.0.1',
+      page: fakePage(),
+      auditWorker: { heapLimitMb },
+      config: withSaved(PLAIN_CONFIG, '/missing'),
+      signal: new AbortController().signal
+    })
+    await t.throwsAsync(run, {
+      instanceOf: TypeError,
+      message: /heapLimitMb/
+    })
+  }
+  t.is(workers.length, 0)
+})
+
+test('a failed audit reaches the host when unhandled rejections are ignored', async t => {
+  const worker = new Worker(path.join(__dirname, '../src/audit-worker.js'), {
+    execArgv: ['--unhandled-rejections=none'],
+    workerData: {
+      artifacts: {},
+      artifactErrors: '{}',
+      config: { extends: 'missing', settings: { output: 'json' } }
+    }
+  })
+  const error = await new Promise(resolve => {
+    worker.once('error', resolve)
+    worker.once('exit', () => resolve(undefined))
+  })
+  t.regex(error?.message, /only valid extension method/)
+})

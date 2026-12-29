@@ -28,4 +28,8 @@ const audit = async () => {
   parentPort.postMessage(config.settings.output === 'json' ? { lhr } : { report })
 }
 
-audit()
+audit().catch(error =>
+  process.nextTick(() => {
+    throw error
+  })
+)

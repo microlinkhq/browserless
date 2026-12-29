@@ -78,7 +78,7 @@ With [`auditWorker`](#keeping-the-main-thread-free), only the part that needs th
 
 ### Keeping the main thread free
 
-A Lighthouse run first gathers data from the page, then computes the report from it. The second phase is synchronous and can block the main thread for seconds on a heavy page. Pass `auditWorker` as the second argument of `createLighthouse` to compute the report on a [worker thread](https://nodejs.org/api/worker_threads.html):
+A Lighthouse run first gathers data from the page, then computes the report from it. The second phase is synchronous and can block the main thread for seconds on a heavy page. Pass `auditWorker` in the second argument of `createLighthouse` to compute the report on a [worker thread](https://nodejs.org/api/worker_threads.html):
 
 ```js
 const lighthouse = createLighthouse(getBrowserless, { auditWorker: true })
@@ -88,9 +88,9 @@ It is off by default. The report is the same, except that `timing` can list a fe
 
 Each run starts its own worker, which ends with the report, so no memory is held between runs. A run takes about half a second longer, more on heavy pages. The main thread still copies the gathered data to the worker, 1 to 3 ms per MB.
 
-When the call times out or its page closes, the worker is stopped. When the worker crashes or runs out of memory, only its call rejects, with the error of the worker (`ERR_WORKER_OUT_OF_MEMORY` for memory).
+When the call times out or its page closes, the worker is stopped. When the worker crashes, only its call rejects, with the error of the worker. When it runs out of memory, its call rejects with the code `ERR_WORKER_OUT_OF_MEMORY`.
 
-A worker is stopped when it uses more than 1024 MB of heap. Pass `heapLimitMb` instead of `true` to change it:
+A worker is stopped when it uses more than 1024 MB of heap. Pass an object with `heapLimitMb`, a positive number, instead of `true` to change it:
 
 ```js
 const lighthouse = createLighthouse(getBrowserless, {

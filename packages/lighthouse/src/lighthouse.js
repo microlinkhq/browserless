@@ -100,6 +100,13 @@ const HEAP_CHECK_MS = 100
 // aborts the whole process, so the host stops the worker well below them.
 const HEAP_HEADROOM_MB = 1024
 
+const getHeapLimitMb = ({ heapLimitMb = AUDIT_HEAP_LIMIT_MB }) => {
+  if (!Number.isFinite(heapLimitMb) || heapLimitMb <= 0) {
+    throw new TypeError(`\`heapLimitMb\` must be a positive number, got ${String(heapLimitMb)}`)
+  }
+  return heapLimitMb
+}
+
 const watchHeap = (worker, limitMb, onExceeded) => {
   const timer = setInterval(async () => {
     const heap = await worker.getHeapStatistics().catch(() => {})
@@ -124,12 +131,13 @@ const splitErrors = async artifacts => {
   }
 }
 
-const toNativeError = error =>
-  types.isNativeError(error)
-    ? error
-    : Object.defineProperties(new Error(), Object.getOwnPropertyDescriptors(error))
+const toNativeError = error => {
+  if (types.isNativeError(error)) return error
+  if (error === null || typeof error !== 'object') return new Error(String(error))
+  return Object.defineProperties(new Error(), Object.getOwnPropertyDescriptors(error))
+}
 
-const auditOnWorker = ({ heapLimitMb = AUDIT_HEAP_LIMIT_MB, page, signal, ...input }) =>
+const auditOnWorker = ({ heapLimitMb, page, signal, ...input }) =>
   new Promise((resolve, reject) => {
     if (isAbandoned(page, signal)) throw errors.contextDisconnected()
     const worker = new Worker(AUDIT_WORKER, {
@@ -166,11 +174,19 @@ const gatherThenAuditOnWorker = async ({ url, config, flags, page, signal, heapL
   return auditOnWorker({ ...input, page, signal, heapLimitMb })
 }
 
-module.exports = async ({ url, config, flags, page, signal, auditWorker = false }) => {
+module.exports = async ({ url, config, flags, page, signal, auditWorker }) => {
   const Log = await patchLogger()
   try {
     const { lhr, report } = auditWorker
-      ? await gatherThenAuditOnWorker({ url, config, flags, page, signal, ...auditWorker, Log })
+      ? await gatherThenAuditOnWorker({
+        url,
+        config,
+        flags,
+        page,
+        signal,
+        heapLimitMb: getHeapLimitMb(auditWorker),
+        Log
+      })
       : await takeTurn(Log, page, signal, () => lighthouse(url, flags, config, page))
     return config.settings.output === 'json' ? lhr : report
   } catch (error) {

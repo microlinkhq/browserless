@@ -1,5 +1,8 @@
 import { BroadcastChannel } from 'worker_threads'
+import { createRequire } from 'module'
 import { Audit } from 'lighthouse'
+
+const debug = createRequire(import.meta.resolve('lighthouse'))('debug')
 
 const cpuUsed = () => {
   const { user, system } = process.threadCpuUsage()
@@ -20,9 +23,16 @@ const commands = {
     const hoard = []
     while (true) hoard.push(Array.from({ length: 1000 }, () => ({})))
   },
-  crash: () => {
+  logging: (_, channel) => channel.postMessage(debug.namespaces),
+  crash: ({ thrown = Object.assign(new Error('crashed'), { code: 'ECRASHED' }) }) => {
     setImmediate(() => {
-      throw Object.assign(new Error('crashed'), { code: 'ECRASHED' })
+      throw thrown
+    })
+    return new Promise(() => {})
+  },
+  crashNatively: () => {
+    setImmediate(() => {
+      throw new DOMException('crashed', 'AbortError')
     })
     return new Promise(() => {})
   },
