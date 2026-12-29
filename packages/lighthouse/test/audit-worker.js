@@ -199,10 +199,10 @@ test('the trace is analyzed once, on the worker', async t => {
   t.false(analyzed.includes('on-worker'))
 })
 
-const startThread = t => {
+const startThread = (t, page = fakePage()) => {
   const thread = createAuditThread({
     config: PLAIN_CONFIG,
-    page: fakePage(),
+    page,
     signal: new AbortController().signal,
     heapLimitMb: 1024
   })
@@ -303,6 +303,16 @@ test('a call that ends while its trace is analyzed stops the worker', async t =>
   )
   t.is(workers.length, 1)
   await workers[0].exited
+})
+
+test('a page that is already closed starts no worker', async t => {
+  const workers = trackWorkers(t)
+  const closed = Object.assign(fakePage(), { isClosed: () => true })
+  await t.throwsAsync(startThread(t, closed).analyzeTrace(EMPTY_TRACE_INPUT), {
+    code: 'EBRWSRCONTEXTCONNRESET'
+  })
+  await delay(50)
+  t.is(workers.length, 0)
 })
 
 test('a worker over its limit is stopped without waiting for the run to end', async t => {
