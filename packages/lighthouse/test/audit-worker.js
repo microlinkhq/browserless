@@ -410,7 +410,7 @@ test('the heap limit stays below the --max-old-space-size of the process', async
 
 test('an invalid heapLimitMb rejects before a worker starts', async t => {
   const workers = trackWorkers(t)
-  for (const heapLimitMb of [0, -2000, NaN, Infinity, '128', null]) {
+  for (const heapLimitMb of [0, -2000, NaN, Infinity, 2 ** 44, '128', null]) {
     const run = runLighthouse({
       url: 'http://127.0.0.1',
       page: fakePage(),

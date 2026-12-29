@@ -6,9 +6,10 @@ const lighthouse = require('lighthouse/core/index.cjs')
 const { Worker } = require('worker_threads')
 const { types } = require('util')
 const path = require('path')
-const v8 = require('v8')
 
 const debug = createRequire(require.resolve('lighthouse/core/index.cjs'))('debug')
+
+const { HEAP_HEADROOM_MB, watchHeap } = require('./heap-watch')
 
 // Lighthouse keeps phase timing marks in one process-wide map that every run
 // clears when a phase ends, so two runs at once break the later one with
@@ -95,56 +96,17 @@ const AUDIT_WORKER = path.join(__dirname, 'audit-worker.js')
 
 const AUDIT_HEAP_LIMIT_MB = 1024
 
-const MB = 2 ** 20
-
-const HEAP_CHECK_MS = 100
-
-const MIN_HEAP_CHECK_MS = 5
-
-const HEAP_GROWTH_MB_PER_MS = 10
-
-// A thread that allocates past `resourceLimits` before Node.js can stop it
-// aborts the whole process, so the host stops the worker well below them.
-const HEAP_HEADROOM_MB = 1024
+const MAX_HEAP_LIMIT_MB = 2 ** 43 - HEAP_HEADROOM_MB
 
 const getHeapLimitMb = ({ heapLimitMb = AUDIT_HEAP_LIMIT_MB }) => {
-  if (!Number.isFinite(heapLimitMb) || heapLimitMb <= 0) {
-    throw new TypeError(`\`heapLimitMb\` must be a positive number, got ${String(heapLimitMb)}`)
+  if (!Number.isFinite(heapLimitMb) || heapLimitMb <= 0 || heapLimitMb > MAX_HEAP_LIMIT_MB) {
+    throw new TypeError(
+      `\`heapLimitMb\` must be a positive number up to ${MAX_HEAP_LIMIT_MB}, got ${String(
+        heapLimitMb
+      )}`
+    )
   }
   return heapLimitMb
-}
-
-const getHeapCeilingMb = (worker, heap) => {
-  if (heap.heap_size_limit !== v8.getHeapStatistics().heap_size_limit) return Infinity
-  return heap.heap_size_limit / MB - worker.resourceLimits.maxYoungGenerationSizeMb
-}
-
-const watchHeap = (worker, limitMb, onExceeded) => {
-  let stopped = false
-  let timer
-  let effectiveMb
-  let delay = MIN_HEAP_CHECK_MS
-  const check = async () => {
-    const heap = await worker.getHeapStatistics().catch(() => {})
-    if (stopped) return
-    if (heap) {
-      if (effectiveMb === undefined) {
-        const ceilingMb = getHeapCeilingMb(worker, heap)
-        effectiveMb = Math.min(limitMb, ceilingMb - Math.min(HEAP_HEADROOM_MB, ceilingMb / 2))
-        delay = Math.min(
-          HEAP_CHECK_MS,
-          Math.max(MIN_HEAP_CHECK_MS, (ceilingMb - effectiveMb) / HEAP_GROWTH_MB_PER_MS)
-        )
-      }
-      if (heap.used_heap_size > effectiveMb * MB) return onExceeded(effectiveMb)
-    }
-    timer = setTimeout(check, delay)
-  }
-  timer = setTimeout(check, delay)
-  return () => {
-    stopped = true
-    clearTimeout(timer)
-  }
 }
 
 const outOfMemory = limitMb =>
