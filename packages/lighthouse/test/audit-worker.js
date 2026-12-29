@@ -28,11 +28,13 @@ const PAGE = `<!doctype html>
   <body><main><h1>Lighthouse fixture</h1><p>A page served from localhost.</p></main></body>
 </html>`
 
-const servePage = t =>
+const serveHtml = (t, html) =>
   runServer(t, ({ res }) => {
     res.setHeader('content-type', 'text/html')
-    res.end(PAGE)
+    res.end(html)
   })
+
+const servePage = t => serveHtml(t, PAGE)
 
 const serveError = t =>
   runServer(t, ({ res }) => {
@@ -142,12 +144,6 @@ const MOVING_PAGE = `<!doctype html>
   </body>
 </html>`
 
-const serveMovingPage = t =>
-  runServer(t, ({ res }) => {
-    res.setHeader('content-type', 'text/html')
-    res.end(MOVING_PAGE)
-  })
-
 const gatherTraceElements = async (t, url, opts) => {
   const gatherMode = await mkdtemp(path.join(tmpdir(), 'lighthouse-'))
   t.teardown(() => rm(gatherMode, { recursive: true }))
@@ -167,7 +163,7 @@ const gatherTraceElements = async (t, url, opts) => {
 }
 
 test('the elements of the trace are the same as in process', async t => {
-  const url = await serveMovingPage(t)
+  const url = await serveHtml(t, MOVING_PAGE)
   const off = await gatherTraceElements(t, url)
   const on = await gatherTraceElements(t, url, { auditWorker: true })
   t.deepEqual(on, off)
@@ -281,9 +277,7 @@ test('a worker that dies while it analyzes the trace rejects its run with that e
   stubHeapStatistics(t, overHeapLimit)
   const messages = interceptMessages(t)
   const workers = trackWorkers(t)
-  const error = await t.throwsAsync(
-    reportOnWorker(t, await servePage(t), { auditWorker: { heapLimitMb: 1024 } })
-  )
+  const error = await t.throwsAsync(reportOnWorker(t, await servePage(t)))
   t.is(error.code, 'ERR_WORKER_OUT_OF_MEMORY')
   t.is(messages[0].task, 'analyzeTrace')
   t.is(workers.length, 1)

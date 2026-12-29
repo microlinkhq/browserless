@@ -1,8 +1,7 @@
 'use strict'
 
 // Lighthouse analyzes the whole trace while it holds the page, only to know
-// which elements to describe. This gatherer takes that analysis from
-// `analyzeTrace` and lets the one of Lighthouse describe the elements.
+// which elements to describe.
 const createTraceElements = async analyzeTrace => {
   const { default: TraceElements } = await import(
     'lighthouse/core/gather/gatherers/trace-elements.js'

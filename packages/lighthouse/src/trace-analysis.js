@@ -8,15 +8,17 @@ const pickShift = ({ args }) => {
 // What `TraceElements` reads of each computed artifact, and nothing else: the
 // whole of them would take longer to copy than to compute.
 const computeForTraceElements = async ({ trace, SourceMaps, settings, HostDPR }, computedCache) => {
-  const [{ TraceEngineResult }, { ProcessedTrace }, { CumulativeLayoutShift }, TraceElements] =
-    await Promise.all([
-      import('lighthouse/core/computed/trace-engine-result.js'),
-      import('lighthouse/core/computed/processed-trace.js'),
-      import('lighthouse/core/computed/metrics/cumulative-layout-shift.js'),
-      import('lighthouse/core/gather/gatherers/trace-elements.js').then(
-        ({ default: gatherer }) => gatherer
-      )
-    ])
+  const [
+    { TraceEngineResult },
+    { ProcessedTrace },
+    { CumulativeLayoutShift },
+    { default: TraceElements }
+  ] = await Promise.all([
+    import('lighthouse/core/computed/trace-engine-result.js'),
+    import('lighthouse/core/computed/processed-trace.js'),
+    import('lighthouse/core/computed/metrics/cumulative-layout-shift.js'),
+    import('lighthouse/core/gather/gatherers/trace-elements.js')
+  ])
   const context = { settings, computedCache }
 
   const engine = await TraceEngineResult.request({ trace, settings, SourceMaps, HostDPR }, context)
