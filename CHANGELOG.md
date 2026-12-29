@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [17.11.0](https://github.com/microlinkhq/browserless/compare/v17.10.1...v17.11.0) (2026-12-29)
+
+### Features
+
+* **goto:** end the post-load steps with the navigation budget ([#1210](https://github.com/microlinkhq/browserless/issues/1210)) ([a2884a7](https://github.com/microlinkhq/browserless/commit/a2884a7a6645537b22be66abe339b139f66e727a))
+
 ## [17.10.1](https://github.com/microlinkhq/browserless/compare/v17.10.0...v17.10.1) (2026-12-29)
 
 ### Bug Fixes
