@@ -74,6 +74,32 @@ Lighthouse shares its timing marks across the whole process, so only one audit r
 
 A call that times out while waiting never starts. An audit that is already running when its call times out, or its page closes, holds the next one until it settles, for 5 seconds at most.
 
+With [`auditWorker`](#keeping-the-main-thread-free), only the part that needs the page takes a turn: the next call starts while the report of the previous one is still being computed.
+
+### Keeping the main thread free
+
+A Lighthouse run first gathers data from the page, then computes the report from it. The second phase is synchronous and can block the main thread for seconds on a heavy page. Pass `auditWorker` in the second argument of `createLighthouse` to compute the report on a [worker thread](https://nodejs.org/api/worker_threads.html):
+
+```js
+const lighthouse = createLighthouse(getBrowserless, { auditWorker: true })
+```
+
+It is off by default. The report is the same, except that `timing` can list a few more `lh:computed:` entries: the worker repeats some steps the first phase had cached.
+
+Each run starts its own worker, which ends with the report, so no memory is held between runs. A run takes about half a second longer, more on heavy pages. The main thread still copies the gathered data to the worker, a few ms per MB.
+
+When the call times out or its page closes, the worker is stopped. When the worker crashes, only its call rejects, with the error of the worker. When it runs out of memory, its call rejects with the code `ERR_WORKER_OUT_OF_MEMORY`.
+
+A worker is stopped when it uses more than 1024 MB of heap. Pass an object with `heapLimitMb`, a positive number, instead of `true` to change it:
+
+```js
+const lighthouse = createLighthouse(getBrowserless, {
+  auditWorker: { heapLimitMb: 2048 }
+})
+```
+
+The heap counts garbage that V8 has not collected yet, so leave some room above what an audit needs. When the process runs with a `--max-old-space-size` below `heapLimitMb` plus 1024 MB, the worker is stopped earlier: 1024 MB below that size or at half of it, whichever is higher. With a size of 64 MB, a worker that fills its heap can still abort the process.
+
 ### Output formats
 
 ```js

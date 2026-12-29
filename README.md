@@ -1094,9 +1094,9 @@ const report = await lighthouse(url, {
 
 The preset must be one Lighthouse ships, such as `desktop`, `lr-desktop` or `lr-mobile`. An unknown name rejects with a `TypeError` that lists the valid presets, before a browser is started.
 
-Additionally, you can setup:
+To compute the report on a [worker thread](https://nodejs.org/api/worker_threads.html) instead of the main one, use `createLighthouse(getBrowserless, { auditWorker: true })`. See [`@browserless/lighthouse`](https://github.com/microlinkhq/browserless/tree/master/packages/lighthouse#keeping-the-main-thread-free).
 
-The lighthouse execution runs as a [worker thread](https://nodejs.org/api/worker_threads.html), any [worker#options](https://nodejs.org/api/worker_threads.html#new-workerfilename-options) are supported.
+Additionally, you can setup:
 
 ##### logLevel
 

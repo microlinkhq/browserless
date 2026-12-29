@@ -10,7 +10,7 @@ const runTeardown = async teardown => {
 }
 
 module.exports =
-  getBrowserless =>
+  (getBrowserless, { auditWorker } = {}) =>
     async (url, { output = 'json', timeout, flags, ...opts } = {}) => {
       const config = await getConfig({ ...opts, output })
       let teardown
@@ -18,7 +18,8 @@ module.exports =
 
       const call = new AbortController()
 
-      const fn = page => () => lighthouse({ flags, config, page, url, signal: call.signal })
+      const fn = page => () =>
+        lighthouse({ flags, config, page, url, signal: call.signal, auditWorker })
 
       try {
         return await browserless.withPage(fn, { timeout })()
