@@ -709,13 +709,12 @@ test('a control window placed after the share ran out is never captured', async 
     isolated.evaluate = evaluate
   })
   const { partial } = await createBrand.extract(page, { timeout: 3000 })
+  const answeredAt = Date.now()
   await new Promise(resolve => setTimeout(resolve, 1500))
   t.true(partial)
-  t.false(
-    calls.some(
-      ({ method, params }) =>
-        method === 'Page.captureScreenshot' && params.clip.scale === STATE_CAPTURE_SCALE
-    )
+  t.deepEqual(
+    calls.filter(({ method, at }) => method === 'Page.getLayoutMetrics' && at > answeredAt),
+    []
   )
 })
 

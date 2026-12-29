@@ -151,11 +151,12 @@ const diffStates = (base, forcedByState, unreadable = new Set()) => {
 
 const RAN_OUT = Symbol('brand states ran out of time')
 
-const createRunOut = milliseconds => {
-  const deadline = Date.now() + milliseconds
+const createRunOut = deadline => {
   let timer
   const ranOut = new Promise((resolve, reject) => {
-    if (milliseconds !== Infinity) timer = setTimeout(reject, Math.max(0, milliseconds), RAN_OUT)
+    if (deadline !== Infinity) {
+      timer = setTimeout(reject, Math.max(0, deadline - Date.now()), RAN_OUT)
+    }
   })
   return {
     within: async promise => {
@@ -177,15 +178,15 @@ const readStates = async (
     onSettled = async () => {},
     onRead = () => {},
     isStopped = () => false,
-    timeLeft = Infinity,
-    releaseTimeLeft = timeLeft,
+    deadline = Infinity,
+    releaseDeadline = deadline,
     onRanOut = () => {}
   }
 ) => {
   if (!backendNodeIds.length) return {}
   if (isStopped()) throw new Error('Brand extraction stopped')
-  const reading = createRunOut(timeLeft)
-  const releasing = createRunOut(releaseTimeLeft)
+  const reading = createRunOut(deadline)
+  const releasing = createRunOut(releaseDeadline)
   const { within } = reading
   let base
   const forcedByState = {}

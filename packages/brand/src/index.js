@@ -396,24 +396,19 @@ const run = async (
     : Promise.resolve([])
 
   const fills = { [BASE_STATE]: {} }
-  const fillsRanOut = () => {
-    const ranOut = pastShare(FILLS_DEADLINE_SHARE)
-    if (ranOut) incomplete = true
-    return ranOut
-  }
   const readShownFills = async (windows, shown) => {
     for (const { top, candidates } of windows) {
-      if (fillsRanOut()) break
+      if (pastShare(FILLS_DEADLINE_SHARE)) break
       const { scrollY, points } = await steps.track('probeCandidates', () =>
         scrollTo(probeCandidates, { top })
       )
-      if (fillsRanOut()) break
+      if (pastShare(FILLS_DEADLINE_SHARE)) break
       const image = await capture('captureState', STATE_SCALE, {
         scrollY,
         width: viewport.width,
         height: viewport.height
       })
-      if (!image || fillsRanOut()) break
+      if (!image || pastShare(FILLS_DEADLINE_SHARE)) break
       Object.assign(shown, readFills(image, STATE_SCALE, points, candidates))
     }
     return shown
@@ -447,8 +442,8 @@ const run = async (
           fills[state] = shown
         },
         isStopped: () => cutShort,
-        timeLeft: deadlineAt(FILLS_DEADLINE_SHARE) - Date.now(),
-        releaseTimeLeft: deadlineAt(RELEASE_DEADLINE_SHARE) - Date.now(),
+        deadline: deadlineAt(FILLS_DEADLINE_SHARE),
+        releaseDeadline: deadlineAt(RELEASE_DEADLINE_SHARE),
         onRanOut: () => {
           incomplete = true
         }

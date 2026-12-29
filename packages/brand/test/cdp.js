@@ -209,7 +209,7 @@ test('a state read that runs out of time answers the states read before it', asy
     readStates(session, {
       backendNodeIds: [1],
       readCandidates: () => (reads.length ? Promise.resolve(reads.shift()) : never()),
-      timeLeft: 200,
+      deadline: Date.now() + 200,
       onRanOut: () => ranOut++
     }),
     2000
@@ -229,7 +229,7 @@ test('a state read that runs out of time before the base is read answers no stat
     readStates(recordingSession(), {
       backendNodeIds: [1],
       readCandidates: never,
-      timeLeft: 100,
+      deadline: Date.now() + 100,
       onRanOut: () => ranOut++
     }),
     2000
@@ -248,7 +248,7 @@ test('a state read that ends in time never reports running out', async t => {
   const states = await readStates(recordingSession(), {
     backendNodeIds: [1],
     readCandidates: async () => reads.shift(),
-    timeLeft: 2000,
+    deadline: Date.now() + 2000,
     onRanOut: () => ranOut++
   })
   t.deepEqual(states, { 0: { hover: { background: '#EEEEEE' } } })
@@ -264,7 +264,7 @@ test('an answer that arrives after the time left is not read', async t => {
       while (Date.now() < busyUntil);
       return [{ background: '#FFFFFF' }]
     },
-    timeLeft: 100,
+    deadline: Date.now() + 100,
     onRanOut: () => ranOut++
   })
   t.deepEqual(states, {})
@@ -284,7 +284,7 @@ test('a state is reported as read only once it has settled in time', async t => 
       readCandidates: async () => reads.shift(),
       onSettled: state => (state === 'focus' ? never() : Promise.resolve(`${state} fills`)),
       onRead: (state, settled) => read.push([state, settled]),
-      timeLeft: 200
+      deadline: Date.now() + 200
     }),
     2000
   )
@@ -304,7 +304,7 @@ test('a release that never answers ends with the time left to read', async t => 
     readStates(session, {
       backendNodeIds: [1],
       readCandidates: async () => [{ background: '#FFFFFF' }],
-      timeLeft: 100,
+      deadline: Date.now() + 100,
       onRanOut: () => ranOut++
     }),
     2000
@@ -321,7 +321,7 @@ test.serial('time that already ran out is waited for without a timer warning', a
   await readStates(recordingSession(), {
     backendNodeIds: [1],
     readCandidates: never,
-    timeLeft: -50
+    deadline: Date.now() - 50
   })
   await new Promise(resolve => setImmediate(resolve))
   t.deepEqual(warnings, [])
@@ -335,7 +335,7 @@ test.serial('no timer is left running once the states are read or the read fails
   await readStates(recordingSession(), {
     backendNodeIds: [1],
     readCandidates: async () => [{ background: '#FFFFFF' }],
-    timeLeft: 60000
+    deadline: Date.now() + 60000
   })
   t.is(activeTimers(), before)
   await t.throwsAsync(
@@ -344,7 +344,7 @@ test.serial('no timer is left running once the states are read or the read fails
       readCandidates: async () => {
         throw new Error('gone')
       },
-      timeLeft: 60000
+      deadline: Date.now() + 60000
     }),
     { message: 'gone' }
   )
