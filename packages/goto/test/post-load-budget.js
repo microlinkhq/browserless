@@ -164,6 +164,16 @@ test('`postLoadInBudget` leaves the shadow DOM flattening its action timeout', a
   t.true(withoutFlatten <= left, `${withoutFlatten}`)
 })
 
+test('`idleWaitInBudget` alone leaves the shadow DOM flattening nothing', async t => {
+  const idleTimeout = await idleTimeoutOf(t, {
+    postLoadInBudget: false,
+    idleWaitInBudget: true,
+    flattenShadowDOM: true
+  })
+
+  t.true(idleTimeout > BUDGET - CALLER_WAIT - ACTION_TIMEOUT, `${idleTimeout}`)
+})
+
 test('`postLoadInBudget` counts the wait the caller asked for and reports a skipped flattening', async t => {
   const { error, html } = await navigate(t, '', {
     html: `<html><body><h1>inline</h1>${shadowHost}</body></html>`,
