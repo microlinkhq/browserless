@@ -746,6 +746,7 @@ test('a control window placed after the share ran out is never captured', async 
 test('states released past the share settle before the page is read again', async t => {
   const { page } = await openPage(t)
   await page.goto(await servePage(t, html(HOVER_PAGE)))
+  const reads = []
   sessionHooks.set(page, session => {
     const send = session.send
     session.send = async (method, params = {}) => {
@@ -753,21 +754,21 @@ test('states released past the share settle before the page is read again', asyn
       if (params.forcedPseudoClasses.includes('focus')) return new Promise(() => {})
       const response = await send(method, params)
       if (!params.forcedPseudoClasses.length) {
+        reads.push('release')
         await new Promise(resolve => setTimeout(resolve, 80))
       }
       return response
     }
     return session
   })
-  const reads = []
   onEvaluate(t, page, (script, evaluate) => {
     if (script.includes(String(finishForcedTransitions))) reads.push('settle')
     if (script.includes(String(measureScreen))) reads.push('measure')
     return evaluate()
   })
   await createBrand.extract(page, { timeout: 6000 })
-  t.true(reads.includes('settle'))
-  t.true(reads.lastIndexOf('settle') < reads.lastIndexOf('measure'))
+  const released = reads.slice(reads.lastIndexOf('release'), reads.lastIndexOf('measure'))
+  t.true(released.includes('settle'))
 })
 
 test('a session cut short while a state is forced, after screenshots stopped answering, forces no further state', async t => {
