@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [17.10.0](https://github.com/microlinkhq/browserless/compare/v17.9.0...v17.10.0) (2026-12-29)
+
+### Features
+
+* **brand:** log step timings and the steps a timeout cut short ([#1208](https://github.com/microlinkhq/browserless/issues/1208)) ([3b95f18](https://github.com/microlinkhq/browserless/commit/3b95f18eed7df8d0eb9279910880b71d7f6eaf77))
+
 ## [17.9.0](https://github.com/microlinkhq/browserless/compare/v17.8.0...v17.9.0) (2026-12-28)
 
 **Note:** Version bump only for package @browserless/brand
