@@ -4,6 +4,8 @@ const { runServer, getBrowserContext } = require('@browserless/test')
 const { TimeoutError } = require('p-timeout')
 const { default: test } = require('ava')
 
+const adblock = require('../src/adblock')
+const dismiss = require('../src/dismiss')
 const createGoto = require('..')
 
 const TIMEOUT = 9000
@@ -166,4 +168,139 @@ test('`postLoadInBudget` counts the wait the caller asked for and reports a skip
 
   t.true(error instanceof TimeoutError)
   t.false(html.includes(SHADOW_TEXT))
+})
+
+const stepsPage = `<html><body style="margin:0"><button onclick="document.body.dataset.clicked = 'true'">go</button>
+<div style="height:4000px"></div><footer>end</footer>${shadowHost}</body></html>`
+
+const spyOnConsentSteps = t => {
+  const calls = []
+  const spy = (target, method) => {
+    const original = target[method]
+    t.teardown(() => {
+      target[method] = original
+    })
+    target[method] = (page, ...args) => {
+      calls.push({ page, method })
+      return original(page, ...args)
+    }
+  }
+  spy(adblock, 'runAutoConsent')
+  spy(adblock, 'waitForConsent')
+  spy(dismiss, 'run')
+  return page => calls.filter(call => call.page === page).map(call => call.method)
+}
+
+const spendBudgetOnNavigation = (t, page) => {
+  const now = performance.now.bind(performance)
+  const setContent = page.setContent.bind(page)
+  let spent = 0
+  t.teardown(() => {
+    delete performance.now
+  })
+  performance.now = () => now() + spent
+  page.setContent = (...args) => {
+    spent = BUDGET
+    return setContent(...args)
+  }
+}
+
+const postLoadStepsRun = async (t, goto, { onPage = () => {}, ...opts }) => {
+  const consentStepsOf = spyOnConsentSteps(t)
+  const browserless = await getBrowserContext(t)
+  const page = await browserless.page()
+  t.teardown(() => page.close())
+  onPage(page)
+
+  await goto(page, {
+    url: 'about:blank',
+    html: stepsPage,
+    mediaType: 'print',
+    modules: 'window.moduleRan = true',
+    scripts: 'window.scriptRan = true',
+    styles: 'body { --styled: true }',
+    click: 'button',
+    scroll: 'footer',
+    flattenShadowDOM: true,
+    ...opts
+  })
+
+  const observed = await page.evaluate(
+    text => ({
+      animations: [...document.querySelectorAll('style')].some(style =>
+        style.textContent.includes(text)
+      ),
+      mediaType: window.matchMedia('print').matches,
+      modules: window.moduleRan === true,
+      scripts: window.scriptRan === true,
+      styles: window.getComputedStyle(document.body).getPropertyValue('--styled') === 'true',
+      click: document.body.dataset.clicked === 'true',
+      scroll: window.scrollY > 0
+    }),
+    DISABLED_ANIMATIONS
+  )
+
+  return {
+    ...observed,
+    flattenShadowDOM: (await page.content()).includes(SHADOW_TEXT),
+    consent: consentStepsOf(page).sort()
+  }
+}
+
+const EVERY_STEP = {
+  animations: true,
+  mediaType: true,
+  modules: true,
+  scripts: true,
+  styles: true,
+  click: true,
+  scroll: true,
+  flattenShadowDOM: true,
+  consent: ['run', 'runAutoConsent', 'waitForConsent']
+}
+
+const NO_STEP = {
+  animations: false,
+  mediaType: false,
+  modules: false,
+  scripts: false,
+  styles: false,
+  click: false,
+  scroll: false,
+  flattenShadowDOM: false,
+  consent: []
+}
+
+test.serial('`postLoadInBudget` runs every post-load step while budget is left', async t => {
+  const steps = await postLoadStepsRun(t, createGoto({ timeout: ROOMY_TIMEOUT }), {
+    postLoadInBudget: true
+  })
+
+  t.deepEqual(steps, EVERY_STEP)
+})
+
+test.serial('`postLoadInBudget` skips every post-load step with no budget left', async t => {
+  const steps = await postLoadStepsRun(t, createGoto({ timeout: TIMEOUT }), {
+    postLoadInBudget: true,
+    onPage: page => spendBudgetOnNavigation(t, page)
+  })
+
+  t.deepEqual(steps, NO_STEP)
+})
+
+for (const postLoadInBudget of [false, true]) {
+  test.serial(
+    `every post-load step runs without a timeout to budget, \`postLoadInBudget: ${postLoadInBudget}\``,
+    async t => {
+      const steps = await postLoadStepsRun(t, createGoto({}), { postLoadInBudget })
+
+      t.deepEqual(steps, EVERY_STEP)
+    }
+  )
+}
+
+test('`inject` rejects, rather than throws, on a value it cannot inject', async t => {
+  const injection = createGoto.inject({}, { scripts: 1 })
+
+  await t.throwsAsync(injection, { instanceOf: TypeError })
 })

@@ -361,7 +361,7 @@ const injectSteps = (page, { mediaType, animations, modules, scripts, styles }) 
     }
   ].filter(Boolean)
 
-const inject = (page, { timeout, ...opts }) =>
+const inject = async (page, { timeout, ...opts }) =>
   Promise.all(injectSteps(page, opts).map(({ fn, debug }) => run({ fn: fn(), timeout, debug })))
 
 const skipStep = props => {
@@ -675,15 +675,11 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
       })
       clearStopLoadingTimer()
 
-      const postLoadTimeout = postLoadInBudget
-        ? () => Math.min(actionTimeout, timeLeft(baseTimeout, navigationStartedAt))
-        : () => actionTimeout
-
       const runPostLoad = ({ fn, debug: props }) => {
-        const stepTimeout = postLoadTimeout()
-        return stepTimeout > 0
-          ? run({ fn: fn(), timeout: stepTimeout, debug: props })
-          : skipStep(props)
+        const left = postLoadInBudget ? timeLeft(baseTimeout, navigationStartedAt) : Infinity
+        return left <= 0
+          ? skipStep(props)
+          : run({ fn: fn(), timeout: Math.min(actionTimeout, left), debug: props })
       }
 
       const parsedResponse = stopTrackingParsedDocument()
