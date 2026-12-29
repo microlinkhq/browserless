@@ -281,11 +281,25 @@ test.serial('a long url is cut in the timeout line', async t => {
   t.true(lines[0].includes(` url=${url.slice(0, 200)} timeout=1 `))
 })
 
+test.serial('the timeout line drops the parts of a url that carry secrets', async t => {
+  const userinfo = `user:${'secret'.repeat(40)}`
+  const { lines } = await withDebug('browserless:brand', async () => {
+    const steps = createSteps()
+    steps.timedOut(`https://${userinfo}@example.com/@user/a?token=abc#access_token=abc`, 1)
+    steps.timedOut('wss://user:secret@example.com/b#access_token=abc?x=1', 2)
+    steps.timedOut('https://a@b@example.com/c@d', 3)
+  })
+  t.deepEqual(
+    lines.map(line => line.match(/ url=(\S+) timeout=/)[1]),
+    ['https://example.com/@user/a', 'wss://example.com/b', 'https://example.com/c@d']
+  )
+})
+
 test.serial('with both namespaces off nothing is timed or formatted', async t => {
   const { timeSpan } = createDebug
   createDebug.timeSpan = () => t.fail('timed a step while off')
   t.teardown(() => (createDebug.timeSpan = timeSpan))
-  const url = { slice: () => t.fail('formatted the url while off') }
+  const url = { split: () => t.fail('formatted the url while off') }
   const pending = Promise.resolve(1)
   const failure = new Error('nope')
   const { value, lines } = await withDebug('browserless:screenshot', async () => {
