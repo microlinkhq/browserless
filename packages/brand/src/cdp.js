@@ -211,9 +211,11 @@ const readStates = async (
         const settled = await within(onSettled(state))
         forcedByState[state] = forced
         onRead(state, settled)
-      } finally {
-        await releasing.within(release(nodeIds))
+      } catch (error) {
+        await releasing.within(release(nodeIds)).catch(() => {})
+        throw error
       }
+      await releasing.within(release(nodeIds))
     }
   } catch (error) {
     if (error !== RAN_OUT) throw error

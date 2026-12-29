@@ -327,6 +327,28 @@ test.serial('time that already ran out is waited for without a timer warning', a
   t.deepEqual(warnings, [])
 })
 
+test('a read that fails is reported even when releasing its state runs out of time', async t => {
+  const session = recordingSession()
+  const send = session.send
+  session.send = (method, params) =>
+    method === 'CSS.forcePseudoState' && !params.forcedPseudoClasses.length
+      ? never()
+      : send(method, params)
+  const reads = [[{ background: '#FFFFFF' }]]
+  let ranOut = 0
+  const reading = readStates(session, {
+    backendNodeIds: [1],
+    readCandidates: async () => {
+      if (reads.length) return reads.shift()
+      throw new Error('gone')
+    },
+    deadline: Date.now() + 100,
+    onRanOut: () => ranOut++
+  })
+  await t.throwsAsync(answerWithin(reading, 2000), { message: 'gone' })
+  t.is(ranOut, 0)
+})
+
 const activeTimers = () =>
   process.getActiveResourcesInfo().filter(resource => resource === 'Timeout').length
 
