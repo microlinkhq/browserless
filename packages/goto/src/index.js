@@ -5,7 +5,7 @@ const { setTimeout } = require('node:timers/promises')
 const createDevices = require('@browserless/devices')
 const toughCookie = require('tough-cookie')
 const pReflect = require('p-reflect').default
-const pTimeout = require('p-timeout').default
+const { default: pTimeout, TimeoutError } = require('p-timeout')
 const isUrl = require('is-url-http')
 
 const { DEFAULT_INTERCEPT_RESOLUTION_PRIORITY, CDPSessionEvent } = require('puppeteer')
@@ -249,7 +249,7 @@ const stopLoadingOnTimeout = (page, timeout) => {
 
 const noParsedDocument = () => undefined
 
-const timeLeft = (budget, since) => Math.max(1, Math.round(budget - (performance.now() - since)))
+const timeLeft = (budget, since) => Math.round(budget - (performance.now() - since))
 
 const parseCookies = (url, str) => {
   let parsedURL
@@ -339,62 +339,38 @@ const disableAnimations = `
   }
 `.trim()
 
-const inject = async (page, { timeout, mediaType, animations, modules, scripts, styles }) => {
-  const postPromises = []
+const injectSteps = (page, { mediaType, animations, modules, scripts, styles }) =>
+  [
+    mediaType && { fn: () => page.emulateMediaType(mediaType), debug: { mediaType } },
+    animations === false && {
+      fn: () => insertInlineStyle(page, disableAnimations),
+      debug: 'disableAnimations'
+    },
+    modules && {
+      fn: () =>
+        Promise.all(castArray(modules).map(value => injectScript(page, value, { type: 'module' }))),
+      debug: 'modules'
+    },
+    scripts && {
+      fn: () => Promise.all(castArray(scripts).map(value => injectScript(page, value))),
+      debug: 'scripts'
+    },
+    styles && {
+      fn: () => Promise.all(castArray(styles).map(style => injectStyle(page, style))),
+      debug: 'styles'
+    }
+  ].filter(Boolean)
 
-  if (mediaType) {
-    postPromises.push(
-      run({
-        fn: page.emulateMediaType(mediaType),
-        timeout,
-        debug: { mediaType }
-      })
-    )
+const inject = (page, { timeout, ...opts }) =>
+  Promise.all(injectSteps(page, opts).map(({ fn, debug }) => run({ fn: fn(), timeout, debug })))
+
+const skipStep = props => {
+  debug(props, { skipped: 'budget' })
+  return {
+    isFulfilled: false,
+    isRejected: true,
+    reason: new TimeoutError('No navigation budget left')
   }
-
-  if (animations === false) {
-    postPromises.push(
-      run({
-        fn: insertInlineStyle(page, disableAnimations),
-        timeout,
-        debug: 'disableAnimations'
-      })
-    )
-  }
-
-  if (modules) {
-    postPromises.push(
-      run({
-        fn: Promise.all(
-          castArray(modules).map(value => injectScript(page, value, { type: 'module' }))
-        ),
-        timeout,
-        debug: 'modules'
-      })
-    )
-  }
-
-  if (scripts) {
-    postPromises.push(
-      run({
-        fn: Promise.all(castArray(scripts).map(value => injectScript(page, value))),
-        timeout,
-        debug: 'scripts'
-      })
-    )
-  }
-
-  if (styles) {
-    postPromises.push(
-      run({
-        fn: Promise.all(castArray(styles).map(style => injectStyle(page, style))),
-        timeout,
-        debug: 'styles'
-      })
-    )
-  }
-
-  return Promise.all(postPromises)
 }
 
 module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ...deviceOpts }) => {
@@ -450,6 +426,7 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
       mediaType,
       modules,
       notifications = false,
+      postLoadInBudget = false,
       scripts,
       scroll,
       stubStylesheets = false,
@@ -698,6 +675,17 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
       })
       clearStopLoadingTimer()
 
+      const postLoadTimeout = postLoadInBudget
+        ? () => Math.min(actionTimeout, timeLeft(baseTimeout, navigationStartedAt))
+        : () => actionTimeout
+
+      const runPostLoad = ({ fn, debug: props }) => {
+        const stepTimeout = postLoadTimeout()
+        return stepTimeout > 0
+          ? run({ fn: fn(), timeout: stepTimeout, debug: props })
+          : skipStep(props)
+      }
+
       const parsedResponse = stopTrackingParsedDocument()
       const lateResponse = response ? undefined : parsedResponse
       if (lateResponse) {
@@ -707,22 +695,10 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
 
       if (withAdblock) {
         await Promise.all([
-          run({
-            fn: adblock.runAutoConsent(page),
-            timeout: actionTimeout,
-            debug: 'autoconsent:run'
-          }),
-          run({
-            fn: dismiss.run(page),
-            timeout: actionTimeout,
-            debug: 'dismiss:run'
-          })
+          runPostLoad({ fn: () => adblock.runAutoConsent(page), debug: 'autoconsent:run' }),
+          runPostLoad({ fn: () => dismiss.run(page), debug: 'dismiss:run' })
         ])
-        await run({
-          fn: adblock.waitForConsent(page),
-          timeout: actionTimeout,
-          debug: 'autoconsent:close'
-        })
+        await runPostLoad({ fn: () => adblock.waitForConsent(page), debug: 'autoconsent:close' })
       }
 
       if (waitForSelector) {
@@ -745,29 +721,19 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
         await setTimeout(waitForTimeout)
       }
 
-      await inject(page, {
-        timeout: actionTimeout,
-        mediaType,
-        animations,
-        modules,
-        scripts,
-        styles
-      })
+      await Promise.all(
+        injectSteps(page, { mediaType, animations, modules, scripts, styles }).map(runPostLoad)
+      )
 
       if (click) {
         for (const selector of castArray(click)) {
-          await run({
-            fn: clickSelector(page, selector),
-            timeout: actionTimeout,
-            debug: { click: selector }
-          })
+          await runPostLoad({ fn: () => clickSelector(page, selector), debug: { click: selector } })
         }
       }
 
       if (scroll) {
-        await run({
-          fn: page.$eval(scroll, el => el.scrollIntoView()),
-          timeout: actionTimeout,
+        await runPostLoad({
+          fn: () => page.$eval(scroll, el => el.scrollIntoView()),
           debug: { scroll }
         })
       }
@@ -775,16 +741,21 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
       const isNetworkIdleSkipped = lateResponse && waitUntilAuto === waitUntilNetworkIdle
 
       if (isWaitUntilAuto && !isNetworkIdleSkipped) {
-        const idleTimeout = idleWaitInBudget
-          ? Math.min(gotoTimeout, timeLeft(baseTimeout, navigationStartedAt))
-          : gotoTimeout
+        const idleBudget = postLoadInBudget
+          ? baseTimeout - (flattenShadowDOM ? actionTimeout : 0)
+          : idleWaitInBudget
+            ? baseTimeout
+            : undefined
+        const idleTimeout =
+          idleBudget === undefined
+            ? gotoTimeout
+            : Math.min(gotoTimeout, Math.max(1, timeLeft(idleBudget, navigationStartedAt)))
         await waitUntilAuto(page, { response, timeout: idleTimeout })
       }
 
       if (flattenShadowDOM) {
-        const { isRejected, reason: flattenError } = await run({
-          fn: page.mainFrame().isolatedRealm().evaluate(inPageFlattenShadowDOM),
-          timeout: actionTimeout,
+        const { isRejected, reason: flattenError } = await runPostLoad({
+          fn: () => page.mainFrame().isolatedRealm().evaluate(inPageFlattenShadowDOM),
           debug: 'flattenShadowDOM'
         })
 

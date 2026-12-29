@@ -72,6 +72,7 @@ const { response, device, error } = await goto(page, {
 | `idleWaitInBudget` | `boolean` | `false` | Give the network idle wait of `waitUntil: 'auto'` only what is left of the navigation budget. See [Idle wait budget](#idle-wait-budget) |
 | `keepLateResponse` | `boolean` | `false` | Return the main document's response when the navigation doesn't finish in time. See [Late load](#late-load) |
 | `notifications` | `boolean` | `false` | Allow the notifications permission prompt |
+| `postLoadInBudget` | `boolean` | `false` | End the steps after the navigation with the navigation budget. See [Post-load budget](#post-load-budget) |
 | `animations` | `boolean` | `false` | Enable CSS animations |
 | `colorScheme` | `string` | — | `'light'` or `'dark'` preference |
 | `flattenShadowDOM` | `boolean` | `false` (`true` for `html()`) | Serialize open shadow DOM into HTML (mutates the page DOM; closed shadow roots are skipped) |
@@ -106,7 +107,7 @@ await goto(page, { url: 'https://example.com', waitUntil: ['load', 'domcontentlo
 
 Auto mode waits for `load`, then for the network to settle the way Puppeteer's `networkidle2` does: at most 2 requests in flight for 500 ms. The part of that window the page was already quiet for before the wait started is credited, so a page that settled early does not pay the full window.
 
-Pass `waitUntilAuto` to replace that last step. `goto` calls it as `waitUntilAuto(page, { response, timeout })`, where `response` is the navigation response and `timeout` is the navigation timeout `page.goto` got, a fixed budget rather than the time left unless you pass [`idleWaitInBudget`](#idle-wait-budget). It returns a promise settled with `p-reflect`'s shape, `{ isFulfilled, isRejected, ... }`, as the default does. The default, exposed as `goto.waitUntilAuto`, also takes `credit: false` to ask for the full window with no credit.
+Pass `waitUntilAuto` to replace that last step. `goto` calls it as `waitUntilAuto(page, { response, timeout })`, where `response` is the navigation response and `timeout` is the navigation timeout `page.goto` got, a fixed budget rather than the time left unless you pass [`idleWaitInBudget`](#idle-wait-budget) or [`postLoadInBudget`](#post-load-budget). It returns a promise settled with `p-reflect`'s shape, `{ isFulfilled, isRejected, ... }`, as the default does. The default, exposed as `goto.waitUntilAuto`, also takes `credit: false` to ask for the full window with no credit.
 
 ### Idle wait budget
 
@@ -119,6 +120,23 @@ const { response } = await goto(page, { url, timeout: 9500, idleWaitInBudget: tr
 ```
 
 The wait gets the time left of the budget, counted from the start of the navigation, so the time spent in between, such as in `waitForSelector` or `waitForTimeout`, counts too. It never gets more than it gets without the option, and with nothing left it gets 1 ms. A `waitUntilAuto` of your own receives the same value as `timeout`. `@browserless/pdf` passes one and sizes its viewport settle from that value, never below the action timeout, so a PDF of a slow page settles for less with the option on. `@browserless/screenshot` passes one too, but its screenshots settle for the action timeout whatever the value.
+
+### Post-load budget
+
+After the navigation, `goto` runs its own steps: consent and overlay dismissal with `adblock`, the style of `animations: false`, the injections of `mediaType`, `modules`, `scripts` and `styles`, `click`, `scroll` and `flattenShadowDOM`. Each gets the action timeout, 1/11 of the navigation budget. On a page whose main thread is busy, every step waits for it and spends its whole timeout, so after a late `load` they run past the navigation budget into the time a caller keeps for reading the page.
+
+Pass `postLoadInBudget: true` to end those steps with the navigation budget:
+
+```js
+const { response } = await goto(page, { url, timeout: 9500, keepLateResponse: true, postLoadInBudget: true })
+```
+
+- Each step gets the action timeout or what is left of the budget, counted from the start of the navigation, whichever is less.
+- A step with nothing left is skipped and never started, so the page has no abandoned work queued ahead of the caller's reads. A skipped `flattenShadowDOM` sets `error` to a `TimeoutError` when nothing set it before, as a timed out one does.
+- The network idle wait of `waitUntil: 'auto'` ends with the budget, as with [`idleWaitInBudget`](#idle-wait-budget), less the action timeout when `flattenShadowDOM` is set, so the flattening that follows it still runs.
+- `waitForSelector`, `waitForFunction` and `waitForTimeout` keep their own timeouts. The time they take counts against the budget.
+
+A page that answers in time and has an idle main thread runs every step as without the option.
 
 ### Late load
 
