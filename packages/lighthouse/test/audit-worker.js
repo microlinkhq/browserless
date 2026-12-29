@@ -199,7 +199,7 @@ test('the trace is analyzed once, on the worker', async t => {
   t.false(analyzed.includes('on-worker'))
 })
 
-test('a trace that cannot be analyzed fails with the error of Lighthouse', async t => {
+const startThread = t => {
   const thread = createAuditThread({
     config: PLAIN_CONFIG,
     page: fakePage(),
@@ -207,14 +207,37 @@ test('a trace that cannot be analyzed fails with the error of Lighthouse', async
     heapLimitMb: 1024
   })
   t.teardown(() => thread.end())
-  const error = await t.throwsAsync(
-    thread.analyzeTrace({
-      trace: { traceEvents: [] },
-      SourceMaps: [],
-      settings: {},
-      HostDPR: 1
-    })
-  )
+  return thread
+}
+
+const EMPTY_TRACE_INPUT = { trace: { traceEvents: [] }, SourceMaps: [], settings: {}, HostDPR: 1 }
+
+const overHeapLimit = async () => ({ heap_size_limit: 2 ** 32, used_heap_size: 2 ** 31 })
+
+const stubHeapStatistics = (t, getHeapStatistics) => {
+  const original = Worker.prototype.getHeapStatistics
+  Worker.prototype.getHeapStatistics = getHeapStatistics
+  t.teardown(() => (Worker.prototype.getHeapStatistics = original))
+}
+
+const interceptMessages = (t, intercept = message => message) => {
+  const messages = []
+  const { postMessage } = Worker.prototype
+  Worker.prototype.postMessage = function (message) {
+    messages.push(message)
+    return postMessage.call(this, intercept(message))
+  }
+  t.teardown(() => (Worker.prototype.postMessage = postMessage))
+  return messages
+}
+
+const failToSendTheTrace = message => {
+  if (message.task === 'analyzeTrace') throw new Error('not cloneable')
+  return message
+}
+
+test('a trace that cannot be analyzed fails with the error of Lighthouse', async t => {
+  const error = await t.throwsAsync(startThread(t).analyzeTrace(EMPTY_TRACE_INPUT))
   t.is(error.name, 'LighthouseError')
   t.is(error.code, 'NO_TRACING_STARTED')
   t.truthy(error.friendlyMessage)
@@ -237,19 +260,8 @@ const reportOnWorker = async (t, url, opts) =>
     ...opts
   })
 
-const trackMessages = t => {
-  const messages = []
-  const { postMessage } = Worker.prototype
-  Worker.prototype.postMessage = function (message) {
-    messages.push(message)
-    return postMessage.call(this, message)
-  }
-  t.teardown(() => (Worker.prototype.postMessage = postMessage))
-  return messages
-}
-
 test('the trace is copied to the worker once', async t => {
-  const messages = trackMessages(t)
+  const messages = interceptMessages(t)
   const report = await reportOnWorker(t, await servePage(t))
   t.is(report.audits[ANALYZED_AUDIT].errorMessage, undefined)
   t.deepEqual(
@@ -266,13 +278,8 @@ test('the trace is copied to the worker once', async t => {
 })
 
 test('a worker that dies while it analyzes the trace rejects its run with that error', async t => {
-  const { getHeapStatistics } = Worker.prototype
-  Worker.prototype.getHeapStatistics = async () => ({
-    heap_size_limit: 2 ** 32,
-    used_heap_size: 2 ** 31
-  })
-  t.teardown(() => (Worker.prototype.getHeapStatistics = getHeapStatistics))
-  const messages = trackMessages(t)
+  stubHeapStatistics(t, overHeapLimit)
+  const messages = interceptMessages(t)
   const workers = trackWorkers(t)
   const error = await t.throwsAsync(
     reportOnWorker(t, await servePage(t), { auditWorker: { heapLimitMb: 1024 } })
@@ -285,7 +292,7 @@ test('a worker that dies while it analyzes the trace rejects its run with that e
 
 test('a call that ends while its trace is analyzed stops the worker', async t => {
   const workers = trackWorkers(t)
-  const messages = trackMessages(t)
+  const messages = interceptMessages(t)
   const call = new AbortController()
   process.once('worker', () => call.abort())
   const error = await t.throwsAsync(reportOnWorker(t, await servePage(t), { signal: call.signal }))
@@ -298,40 +305,8 @@ test('a call that ends while its trace is analyzed stops the worker', async t =>
   await workers[0].exited
 })
 
-const startThread = t => {
-  const thread = createAuditThread({
-    config: PLAIN_CONFIG,
-    page: fakePage(),
-    signal: new AbortController().signal,
-    heapLimitMb: 1024
-  })
-  t.teardown(() => thread.end())
-  return thread
-}
-
-const EMPTY_TRACE_INPUT = { trace: { traceEvents: [] }, SourceMaps: [], settings: {}, HostDPR: 1 }
-
-const stubHeapStatistics = (t, getHeapStatistics) => {
-  const original = Worker.prototype.getHeapStatistics
-  Worker.prototype.getHeapStatistics = getHeapStatistics
-  t.teardown(() => (Worker.prototype.getHeapStatistics = original))
-}
-
-const interceptMessages = (t, intercept) => {
-  const { postMessage } = Worker.prototype
-  Worker.prototype.postMessage = function (message) {
-    return postMessage.call(this, intercept(message))
-  }
-  t.teardown(() => (Worker.prototype.postMessage = postMessage))
-}
-
-const failToSendTheTrace = message => {
-  if (message.task === 'analyzeTrace') throw new Error('not cloneable')
-  return message
-}
-
 test('a worker over its limit is stopped without waiting for the run to end', async t => {
-  stubHeapStatistics(t, async () => ({ heap_size_limit: 2 ** 32, used_heap_size: 2 ** 31 }))
+  stubHeapStatistics(t, overHeapLimit)
   const workers = trackWorkers(t)
   await t.throwsAsync(startThread(t).analyzeTrace(EMPTY_TRACE_INPUT), {
     code: 'ERR_WORKER_OUT_OF_MEMORY'
@@ -352,11 +327,7 @@ test('a trace that cannot be sent leaves no unhandled rejection', async t => {
 })
 
 test('a trace that could not be sent to be analyzed is sent to be audited', async t => {
-  const sent = []
-  interceptMessages(t, message => {
-    sent.push(message)
-    return failToSendTheTrace(message)
-  })
+  const sent = interceptMessages(t, failToSendTheTrace)
   await reportOnWorker(t, await servePage(t))
   const audit = sent.find(({ task }) => task === 'audit')
   t.true('Trace' in audit.input.artifacts)
@@ -641,11 +612,11 @@ for (const [title, abandon] of Object.entries(abandonments)) {
 }
 
 const gatheredConfigs = {
-  'that analyzes no trace': () => PLAIN_CONFIG,
-  'that analyzes its trace': () => ANALYZED_CONFIG
+  'that analyzes no trace': PLAIN_CONFIG,
+  'that analyzes its trace': ANALYZED_CONFIG
 }
 
-for (const [title, getGatheredConfig] of Object.entries(gatheredConfigs)) {
+for (const [title, config] of Object.entries(gatheredConfigs)) {
   test(`a call ${title} and ends while its page is gathered starts no worker`, async t => {
     const workers = trackWorkers(t)
     const call = new AbortController()
@@ -659,7 +630,7 @@ for (const [title, getGatheredConfig] of Object.entries(gatheredConfigs)) {
         url,
         page: await openPage(t),
         auditWorker: true,
-        config: getGatheredConfig(),
+        config,
         signal: call.signal
       })
     )
