@@ -20,7 +20,8 @@ const { default: test } = require('ava')
 const createBrand = require('..')
 const { extractComplete, serveFixture, servePage, serveRoutes, LOREM } = require('./_fixture')
 const { findScrollingLayers } = require('../src/page/scrolling-layers')
-const { candidateBoxes, probeCandidates } = require('../src/page/screen')
+const { candidateBoxes, probeCandidates, measureScreen } = require('../src/page/screen')
+const { finishForcedTransitions } = require('../src/page/transitions')
 
 const WITH_CLOCK = process.env.BRAND_CLOCK !== 'off'
 const clockTest = WITH_CLOCK ? test : test.skip
@@ -693,29 +694,80 @@ test('a control window that answers after the share ran out judges no control', 
   t.is(components.button.primary.background, '#533AFD')
 })
 
-test('a control window placed after the share ran out is never captured', async t => {
-  const { page } = await openPage(t)
-  await page.goto(await servePage(t, html(HOVER_PAGE)))
-  const calls = recordProtocol(page)
+const slowStylesheetText = (page, until) => {
+  const recorded = sessionHooks.get(page)
+  sessionHooks.set(page, session => {
+    const wrapped = recorded(session)
+    const send = wrapped.send
+    wrapped.send = async (method, params) => {
+      if (method === 'CSS.getStyleSheetText') {
+        await new Promise(resolve => setTimeout(resolve, until - Date.now()))
+      }
+      return send(method, params)
+    }
+    return wrapped
+  })
+}
+
+const onEvaluate = (t, page, intercept) => {
   const isolated = page.mainFrame().isolatedRealm()
   const evaluate = isolated.evaluate
-  isolated.evaluate = async function (script, ...args) {
-    if (String(script).includes(String(probeCandidates))) {
-      await new Promise(resolve => setTimeout(resolve, 3000))
-    }
-    return evaluate.call(this, script, ...args)
+  isolated.evaluate = function (script, ...args) {
+    return intercept(String(script), () => evaluate.call(this, script, ...args))
   }
   t.teardown(() => {
     isolated.evaluate = evaluate
   })
-  const { partial } = await createBrand.extract(page, { timeout: 3000 })
-  const answeredAt = Date.now()
-  await new Promise(resolve => setTimeout(resolve, 1500))
+}
+
+test('a control window placed after the share ran out is never captured', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  const calls = recordProtocol(page)
+  const shareEndsAt = Date.now() + 3100
+  slowStylesheetText(page, shareEndsAt + 200)
+  let placedAt
+  onEvaluate(t, page, async (script, evaluate) => {
+    if (!script.includes(String(probeCandidates))) return evaluate()
+    await new Promise(resolve => setTimeout(resolve, shareEndsAt - Date.now()))
+    const placed = await evaluate()
+    placedAt = Date.now()
+    return placed
+  })
+  const { partial } = await createBrand.extract(page, { timeout: 3500 })
   t.true(partial)
+  t.truthy(placedAt)
   t.deepEqual(
-    calls.filter(({ method, at }) => method === 'Page.getLayoutMetrics' && at > answeredAt),
+    calls.filter(({ method, at }) => method === 'Page.getLayoutMetrics' && at >= placedAt),
     []
   )
+})
+
+test('states released past the share settle before the page is read again', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  sessionHooks.set(page, session => {
+    const send = session.send
+    session.send = async (method, params = {}) => {
+      if (method !== 'CSS.forcePseudoState') return send(method, params)
+      if (params.forcedPseudoClasses.includes('focus')) return new Promise(() => {})
+      const response = await send(method, params)
+      if (!params.forcedPseudoClasses.length) {
+        await new Promise(resolve => setTimeout(resolve, 80))
+      }
+      return response
+    }
+    return session
+  })
+  const reads = []
+  onEvaluate(t, page, (script, evaluate) => {
+    if (script.includes(String(finishForcedTransitions))) reads.push('settle')
+    if (script.includes(String(measureScreen))) reads.push('measure')
+    return evaluate()
+  })
+  await createBrand.extract(page, { timeout: 6000 })
+  t.true(reads.includes('settle'))
+  t.true(reads.lastIndexOf('settle') < reads.lastIndexOf('measure'))
 })
 
 test('a session cut short while a state is forced, after screenshots stopped answering, forces no further state', async t => {
