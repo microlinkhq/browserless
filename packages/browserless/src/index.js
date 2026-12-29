@@ -38,21 +38,50 @@ const isUnresponsiveBrowser = error =>
     error.message.includes('timed out') &&
     error.message.includes('protocolTimeout'))
 
-const WINDOW_TURN_TIMEOUT = 1000
+const WINDOW_TURN_POLL = 25
 
 const windowTurns = new WeakMap()
 
-const openWindow = (browserContext, throwIfOver) => {
+const delay = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds))
+
+/** Pages of an empty context share one Chrome window if they open together. */
+const holdUntilContextHasPage = (browserContext, opening) =>
+  new Promise(resolve => {
+    const finish = () => {
+      clearInterval(timer)
+      resolve()
+    }
+    const timer = setInterval(() => {
+      try {
+        if (browserContext.targets().length > 0) finish()
+      } catch {
+        finish()
+      }
+    }, WINDOW_TURN_POLL)
+    opening.then(finish, finish)
+  })
+
+const waitForTurn = async (browserContext, turn, throwIfOver) => {
+  while (windowTurns.get(browserContext) === turn) {
+    throwIfOver()
+    await Promise.race([turn, delay(WINDOW_TURN_POLL)])
+  }
+}
+
+const openWindow = async (browserContext, throwIfOver) => {
   throwIfOver()
   const open = () => browserContext.newPage({ type: 'window' })
   if (browserContext.targets().length > 0) return open()
   const turn = windowTurns.get(browserContext)
-  if (turn) return turn.then(() => openWindow(browserContext, throwIfOver))
+  if (turn) {
+    await waitForTurn(browserContext, turn, throwIfOver)
+    return openWindow(browserContext, throwIfOver)
+  }
   const opening = open()
-  const settled = pReflect(withTimeout(opening, WINDOW_TURN_TIMEOUT))
+  const held = holdUntilContextHasPage(browserContext, opening)
   windowTurns.set(
     browserContext,
-    settled.then(() => windowTurns.delete(browserContext))
+    held.then(() => windowTurns.delete(browserContext))
   )
   return opening
 }
