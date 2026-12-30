@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [17.13.0](https://github.com/microlinkhq/browserless/compare/v17.12.2...v17.13.0) (2026-12-30)
+
+### Features
+
+* **goto:** add waitOutsideBudget ([#1216](https://github.com/microlinkhq/browserless/issues/1216)) ([81a58b1](https://github.com/microlinkhq/browserless/commit/81a58b15c96028de762c6f07e8d85ecd0014d302))
+
 ## [17.12.2](https://github.com/microlinkhq/browserless/compare/v17.12.1...v17.12.2) (2026-12-29)
 
 **Note:** Version bump only for package @browserless/goto
