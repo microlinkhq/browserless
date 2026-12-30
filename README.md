@@ -325,11 +325,15 @@ Closes a browser started in launch mode. In connect mode, it only disconnects an
 
 A call whose function has not returned yet rejects with an `AbortError` instead of retrying. An error that would not have been retried reaches the caller unchanged. Afterwards, `.page()` and `.context()` reject with `EBRWSRCONTEXTCONNRESET`.
 
+Browserless does not listen for signals, so close the browser when your process gets one, and wait for it. Otherwise Chrome can keep running after Node.js ends.
+
 ```js
-const { onExit } = require('signal-exit')
-// automatically teardown resources after
-// `process.exit` is called
-onExit(() => { browser.close() })
+const shutdown = async () => {
+  await browser.close()
+  process.exit()
+}
+
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(signal, shutdown)
 ```
 
 ## Built-in
@@ -1056,10 +1060,8 @@ The [`@browserless/lighthouse`](https://npm.im/@browserless/lighthouse) package 
 const createLighthouse = require('@browserless/lighthouse')
 const createBrowser = require('browserless')
 const { writeFile } = require('fs/promises')
-const { onExit } = require('signal-exit')
 
 const browser = createBrowser()
-onExit(() => { browser.close() })
 
 const lighthouse = createLighthouse(async teardown => {
   const browserless = await browser.createContext()
@@ -1069,6 +1071,7 @@ const lighthouse = createLighthouse(async teardown => {
 
 const report = await lighthouse('https://microlink.io')
 await writeFile('report.json', JSON.stringify(report, null, 2))
+await browser.close()
 ```
 
 The report will be generated for the provided URL. This extends the `lighthouse:default` settings. These settings are similar to the Google Chrome Audits reports on Developer Tools.
