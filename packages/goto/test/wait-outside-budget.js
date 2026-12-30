@@ -27,7 +27,17 @@ const FAST_PAGE = '<html><body><h1>fast</h1></body></html>'
 const SCRIPT = 'document.body.dataset.scripted = "true"'
 const SCRIPTED = 'data-scripted="true"'
 
-const navigate = async (t, body, { hangAuthenticate = false, ...opts } = {}) => {
+const HUNG_SETUP_STEP = {
+  authenticate: { username: 'user', password: 'pass' },
+  onPage: page => {
+    page.authenticate = () => new Promise(() => {})
+  }
+}
+
+const blockEventLoop = milliseconds =>
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds)
+
+const navigate = async (t, body, { onPage = () => {}, ...opts } = {}) => {
   const pending = []
   t.teardown(() => pending.forEach(res => res.destroy()))
   const url = await runServer(t, ({ req, res }) => {
@@ -39,7 +49,7 @@ const navigate = async (t, body, { hangAuthenticate = false, ...opts } = {}) => 
 
   return browserless.withPage(
     (page, goto) => async () => {
-      if (hangAuthenticate) page.authenticate = () => new Promise(() => {})
+      onPage(page)
       let idleTimeout
       const startedAt = performance.now()
       const { response } = await goto(page, {
@@ -51,7 +61,6 @@ const navigate = async (t, body, { hangAuthenticate = false, ...opts } = {}) => 
         waitUntilAuto: async (page, { timeout }) => {
           idleTimeout = timeout
         },
-        ...(hangAuthenticate && { authenticate: { username: 'user', password: 'pass' } }),
         ...opts
       })
       const elapsed = performance.now() - startedAt
@@ -85,7 +94,7 @@ test('`waitOutsideBudget` gives a late `load` the time left without the wait', a
 test('`waitOutsideBudget` gives a setup step the time left without the wait', async t => {
   const { status, elapsed } = await navigate(t, undefined, {
     url: REFUSED_URL,
-    hangAuthenticate: true,
+    ...HUNG_SETUP_STEP,
     timeout: LONG_TIMEOUT,
     waitForTimeout: LONG_WAIT,
     waitOutsideBudget: true
@@ -114,6 +123,18 @@ test('`waitOutsideBudget` leaves the network idle wait its time', async t => {
 
   t.true(idleTimeout > 1, `${idleTimeout}`)
   t.true(idleTimeout <= NAVIGATION_TIMEOUT, `${idleTimeout}`)
+})
+
+test('`waitOutsideBudget` leaves the network idle wait its time when the wait ends late', async t => {
+  const { elapsed, idleTimeout } = await navigate(t, FAST_PAGE, {
+    onPage: page =>
+      page.once('load', () => setTimeout(blockEventLoop, WAIT / 2, WAIT / 2 + BUDGET)),
+    idleWaitInBudget: true,
+    waitOutsideBudget: true
+  })
+
+  t.true(elapsed >= WAIT + BUDGET, `${elapsed}`)
+  t.true(idleTimeout > 1, `${idleTimeout}`)
 })
 
 test('`waitOutsideBudget` skips the wait when no document came, and adds no time for it', async t => {
@@ -162,7 +183,7 @@ test('`waitOutsideBudget` does not set aside a wait as long as the `timeout`', a
 
 test('`waitOutsideBudget` still bounds a setup step when the wait takes almost all the `timeout`', async t => {
   const { elapsed } = await navigate(t, FAST_PAGE, {
-    hangAuthenticate: true,
+    ...HUNG_SETUP_STEP,
     timeout: SHORT_WAIT + 3,
     waitForTimeout: SHORT_WAIT,
     waitOutsideBudget: true
