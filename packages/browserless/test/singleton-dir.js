@@ -104,21 +104,22 @@ for (const [how, stop] of [
 }
 
 for (const [when, launch] of [
-  ['with its browser open', 'await driver.spawn(opts)'],
-  ['during a launch', 'driver.spawn({ ...opts, puppeteer: neverSettles })']
+  ['with its browser open', 'await driver.spawn(withOfflineArgs({ userDataDir }))'],
+  ['during a launch', 'driver.spawn(withOfflineArgs({ userDataDir, puppeteer: neverSettles }))']
 ]) {
   test(`a process that exits ${when} leaves no temp folder`, async t => {
-    const socketLink = path.join(createRoot(t), 'SingletonSocket')
+    const userDataDir = createRoot(t)
     const script = `
       const { readlinkSync, rmSync } = require('fs')
-      const socketLink = ${JSON.stringify(socketLink)}
+      const userDataDir = ${JSON.stringify(userDataDir)}
+      const socketLink = userDataDir + '/SingletonSocket'
       process.on('exit', () => rmSync(socketLink, { force: true }))
       const { withOfflineArgs } = require('@browserless/test/offline')
       const { setTimeout: delay } = require('timers/promises')
       const puppeteer = require('puppeteer')
       const driver = require('./src/driver')
       const neverSettles = {
-        launch: opts => puppeteer.launch(opts) && new Promise(() => {})
+        launch: opts => puppeteer.launch(withOfflineArgs(opts)) && new Promise(() => {})
       }
       const readSocket = async () => {
         for (let waited = 0; waited < ${WAIT_LIMIT}; waited += 5) {
@@ -127,7 +128,6 @@ for (const [when, launch] of [
         process.exit(1)
       }
       const run = async () => {
-        const opts = withOfflineArgs({ userDataDir: require('path').dirname(socketLink) })
         ${launch}
         process.stdout.write(await readSocket(), () => process.exit(0))
       }
