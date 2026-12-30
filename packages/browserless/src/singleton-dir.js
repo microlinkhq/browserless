@@ -3,6 +3,7 @@
 const { readlinkSync, rmdirSync, unlinkSync } = require('fs')
 const { channel } = require('diagnostics_channel')
 const { AsyncLocalStorage } = require('async_hooks')
+const { errorMonitor } = require('events')
 const path = require('path')
 
 const USER_DATA_DIR_FLAG = '--user-data-dir='
@@ -42,14 +43,16 @@ const remove = child => {
 }
 
 // Puppeteer deletes the profile, and the links in it, from its own exit
-// listeners, so both listeners here go first.
+// listener, so this one goes first.
 process.prependListener('exit', () => [...singletonDirs.keys()].forEach(remove))
 
-const track = child =>
-  child.once('spawn', () => {
-    singletonDirs.set(child)
-    child.prependOnceListener('exit', () => remove(child))
+const track = child => {
+  singletonDirs.set(child)
+  child.once('exit', () => remove(child))
+  child.once(errorMonitor, () => {
+    if (child.pid === undefined) singletonDirs.delete(child)
   })
+}
 
 // A launch that times out never exposes its process, so the process is taken
 // from Node.js when it is created.
@@ -66,8 +69,4 @@ channel('child_process').subscribe(({ process: child }) => {
  * while quitting has already deleted the links to it, and again on exit,
  * because a launch can time out before Chrome creates them.
  */
-module.exports = launch => {
-  const launched = launching.run(true, launch)
-  launched.then(locateAll, locateAll)
-  return launched
-}
+module.exports = launch => launching.run(true, launch).finally(locateAll)

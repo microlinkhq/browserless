@@ -143,6 +143,63 @@ for (const [when, launch] of [
   })
 }
 
+test('a process that exits in the same tick as the launch leaves no temp folder', t => {
+  const profile = createRoot(t)
+  const dir = path.join(createRoot(t), 'chrome')
+  const script = `
+    const withSingletonDirCleanup = require('./src/singleton-dir')
+    const { spawn } = require('child_process')
+    const { existsSync } = require('fs')
+    withSingletonDirCleanup(() => {
+      const child = spawn(process.execPath, process.argv.slice(1))
+      process.on('exit', () => child.kill('SIGKILL'))
+      const deadline = Date.now() + ${WAIT_LIMIT}
+      while (!existsSync(${JSON.stringify(profile)} + '/SingletonSocket') && Date.now() < deadline);
+      process.exit(existsSync(${JSON.stringify(dir)}) ? 0 : 1)
+    })
+  `
+  const fakeChromeArgs = [
+    '-e',
+    FAKE_CHROME,
+    '--',
+    profile,
+    dir,
+    'self',
+    'SingletonSocket,SingletonCookie',
+    `--user-data-dir=${profile}`
+  ]
+  const { status } = spawnSync(process.execPath, ['-e', script, '--', ...fakeChromeArgs], {
+    cwd: path.join(__dirname, '..')
+  })
+
+  t.is(status, 0)
+  t.false(existsSync(dir))
+})
+
+test('a failed launch that nobody handles is still reported', t => {
+  const script = `
+    const puppeteer = { launch: async () => { throw new Error('launch failed') } }
+    require('./src/driver').spawn({ puppeteer })
+  `
+  const { status, stderr } = spawnSync(process.execPath, ['-e', script], {
+    cwd: path.join(__dirname, '..'),
+    encoding: 'utf8'
+  })
+
+  t.is(status, 1)
+  t.regex(stderr, /launch failed/)
+})
+
+test('a browser that cannot be killed is still followed', async t => {
+  const { child, dir, kill } = await startFakeChrome(t)
+  child.once('error', () => {})
+  child.emit('error', new Error('kill EPERM'))
+
+  await kill()
+
+  t.false(existsSync(dir))
+})
+
 test('a launch that times out leaves no temp folder', async t => {
   const userDataDir = createRoot(t)
   const socketLink = path.join(userDataDir, 'SingletonSocket')
