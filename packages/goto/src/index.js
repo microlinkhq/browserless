@@ -437,15 +437,20 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
       waitForFunction,
       waitForSelector,
       waitForTimeout,
+      waitOutsideBudget = false,
       waitUntil = 'auto',
       waitUntilAuto = waitUntilNetworkIdle,
       onPageRequest,
       ...args
     }
   ) => {
-    const baseTimeout = timeouts.base(timeout || globalTimeout)
-    const actionTimeout = timeouts.navigationStep(timeout || globalTimeout)
-    const gotoTimeout = timeouts.goto(baseTimeout)
+    const totalTimeout = timeout || globalTimeout
+    const isWaitReserved = waitOutsideBudget && waitForTimeout > 0 && waitForTimeout < totalTimeout
+    const reservedWait = isWaitReserved ? waitForTimeout : 0
+    const stepsTimeout = totalTimeout - reservedWait
+    const baseTimeout = timeouts.base(stepsTimeout)
+    const actionTimeout = Math.max(1, timeouts.navigationStep(stepsTimeout))
+    const gotoTimeout = Math.max(1, timeouts.goto(baseTimeout))
 
     const isWaitUntilAuto = waitUntil === 'auto'
     if (isWaitUntilAuto) waitUntil = 'load'
@@ -675,8 +680,11 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
       })
       clearStopLoadingTimer()
 
+      let timeOutsideBudget = 0
+      const budgetLeft = budget => timeLeft(budget + timeOutsideBudget, navigationStartedAt)
+
       const runPostLoad = ({ fn, debug: props }) => {
-        const left = postLoadInBudget ? timeLeft(baseTimeout, navigationStartedAt) : Infinity
+        const left = postLoadInBudget ? budgetLeft(baseTimeout) : Infinity
         return left <= 0
           ? skipStep(props)
           : run({ fn: fn(), timeout: Math.min(actionTimeout, left), debug: props })
@@ -713,8 +721,11 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
         })
       }
 
-      if (waitForTimeout) {
+      const hasNoDocument = response === undefined && !html
+      if (waitForTimeout && !(reservedWait && hasNoDocument)) {
+        const waitStartedAt = performance.now()
         await setTimeout(waitForTimeout)
+        if (reservedWait) timeOutsideBudget = performance.now() - waitStartedAt
       }
 
       await Promise.all(
@@ -740,10 +751,7 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
         const flattenReserve = postLoadInBudget && flattenShadowDOM ? actionTimeout : 0
         const idleBudget =
           postLoadInBudget || idleWaitInBudget ? baseTimeout - flattenReserve : Infinity
-        const idleTimeout = Math.min(
-          gotoTimeout,
-          Math.max(1, timeLeft(idleBudget, navigationStartedAt))
-        )
+        const idleTimeout = Math.min(gotoTimeout, Math.max(1, budgetLeft(idleBudget)))
         await waitUntilAuto(page, { response, timeout: idleTimeout })
       }
 
