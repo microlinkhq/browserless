@@ -9,10 +9,14 @@ const createRunOut = deadline => {
       timer = setTimeout(reject, Math.max(0, deadline - Date.now()), RAN_OUT)
     }
   })
+  const check = () => {
+    if (Date.now() >= deadline) throw RAN_OUT
+  }
   return {
+    check,
     within: async promise => {
       const value = await Promise.race([promise, ranOut])
-      if (Date.now() >= deadline) throw RAN_OUT
+      check()
       return value
     },
     stop: () => clearTimeout(timer)

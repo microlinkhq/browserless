@@ -300,19 +300,19 @@ const run = async (
   await step(steps.track('clockStart', clock.start))
 
   const indicesOf = screen => (screen ? screen.rects.map(([index]) => index) : [])
-  const measureAfterJump = async (top, previous) => {
-    const { before, tracked } = await measure({
-      top,
-      track: indicesOf(previous),
-      readsScreen: false
-    })
+  const measureAfterJump = async (top, previous, { within, check }) => {
+    const { before, tracked } = await within(
+      measure({ top, track: indicesOf(previous), readsScreen: false })
+    )
     await advanceClock()
-    const screen = await measure({ top, settled: true })
+    check()
+    const screen = await within(measure({ top, settled: true }))
     return { ...screen, before, tracked }
   }
   const captureScreens = async () => {
     const screens = []
-    const { within, stop } = createRunOut(deadlineAt(SCREENS_END_DEADLINE_SHARE))
+    const runOut = createRunOut(deadlineAt(SCREENS_END_DEADLINE_SHARE))
+    const { within, stop } = runOut
     try {
       for (let index = 0; index < MAX_SCREENS && raw.document; index++) {
         if (pastShare(SCREENS_DEADLINE_SHARE)) {
@@ -321,11 +321,9 @@ const run = async (
         }
         const previous = screens.at(-1)
         const top = index * viewport.height
-        const screen = await within(
-          clock.isPresent()
-            ? measureAfterJump(top, previous)
-            : measure({ top, track: indicesOf(previous) })
-        )
+        const screen = clock.isPresent()
+          ? await measureAfterJump(top, previous, runOut)
+          : await within(measure({ top, track: indicesOf(previous) }))
         if (previous) {
           Object.assign(previous, { after: screen.tracked, afterScrollY: screen.before })
         }

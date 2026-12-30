@@ -432,6 +432,54 @@ test('a stylesheet whose text outgrows its reported length is cut to the budget'
   t.is(sheets[0].text.length, MAX_STYLESHEET_BYTES)
 })
 
+const sheetHeaders = [
+  { styleSheetId: 'a', length: 1, sourceURL: 'a', ownerNode: 1 },
+  { styleSheetId: 'b', length: 1, sourceURL: 'b' }
+]
+
+test('owner media that is never answered keeps no stylesheet, and says the read ran out', async t => {
+  const session = {
+    send: async method =>
+      method === 'DOM.describeNode' ? new Promise(() => {}) : { text: 'body {}' }
+  }
+  let ranOut = 0
+  const sheets = await readStylesheets(session, sheetHeaders, {
+    deadline: Date.now() + 50,
+    onRanOut: () => ranOut++
+  })
+  t.deepEqual(sheets, [])
+  t.is(ranOut, 1)
+})
+
+test('a stylesheet Chrome refuses to give is left out without saying the read ran out', async t => {
+  const session = {
+    send: async (method, params) => {
+      if (method === 'DOM.describeNode') return { node: {} }
+      if (params.styleSheetId === 'a') throw new Error('No style sheet with given id found')
+      return { text: params.styleSheetId }
+    }
+  }
+  let ranOut = 0
+  const sheets = await readStylesheets(session, sheetHeaders, {
+    deadline: Date.now() + 60000,
+    onRanOut: () => ranOut++
+  })
+  t.deepEqual(
+    sheets.map(({ text }) => text),
+    ['b']
+  )
+  t.is(ranOut, 0)
+})
+
+test('a failure to read the owner media is not taken for running out of time', async t => {
+  const session = {
+    send: () => {
+      throw new Error('gone')
+    }
+  }
+  await t.throwsAsync(readStylesheets(session, sheetHeaders), { message: 'gone' })
+})
+
 test('a stylesheet is read with the media its owner element sets, and an ownerless one is marked imported', async t => {
   const owners = {
     1: ['rel', 'stylesheet', 'href', 'media.css', 'media', 'print'],
