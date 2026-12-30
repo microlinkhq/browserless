@@ -63,7 +63,8 @@ const startFakeChrome = async (
     owner = 'self',
     flags = profile => [`--user-data-dir=${profile}`],
     run = withSingletonDirCleanup,
-    settle = () => {}
+    settle = () => {},
+    isReady = child => once(child.stdout, 'data')
   } = {}
 ) => {
   const profile = createRoot(t)
@@ -75,7 +76,7 @@ const startFakeChrome = async (
     child = spawn(process.execPath, ['-e', FAKE_CHROME, '--', ...args])
     child.once('exit', deleteProfile)
     t.teardown(() => child.kill('SIGKILL'))
-    await once(child.stdout, 'data')
+    await isReady(child)
     settle()
   }).catch(() => {})
   const kill = async () => {
@@ -83,7 +84,7 @@ const startFakeChrome = async (
     child.kill('SIGKILL')
     await exited
   }
-  return { dir, kill, deleteProfile }
+  return { child, dir, kill, deleteProfile }
 }
 
 for (const [how, stop] of [
@@ -102,26 +103,45 @@ for (const [how, stop] of [
   })
 }
 
-test('a process that exits with its browser open leaves no temp folder', async t => {
-  const script = `
-    const { withOfflineArgs } = require('@browserless/test/offline')
-    const { readlinkSync, rmSync } = require('fs')
-    let profile
-    process.on('exit', () => rmSync(profile, { recursive: true, force: true }))
-    const driver = require('./src/driver')
-    driver.spawn(withOfflineArgs()).then(browser => {
-      profile = browser.process().spawnargs.find(arg => arg.startsWith('--user-data-dir=')).split('=')[1]
-      process.stdout.write(readlinkSync(profile + '/SingletonSocket'), () => process.exit(0))
+for (const [when, launch] of [
+  ['with its browser open', 'await driver.spawn(opts)'],
+  ['during a launch', 'driver.spawn({ ...opts, puppeteer: neverSettles })']
+]) {
+  test(`a process that exits ${when} leaves no temp folder`, async t => {
+    const socketLink = path.join(createRoot(t), 'SingletonSocket')
+    const script = `
+      const { readlinkSync, rmSync } = require('fs')
+      const socketLink = ${JSON.stringify(socketLink)}
+      process.on('exit', () => rmSync(socketLink, { force: true }))
+      const { withOfflineArgs } = require('@browserless/test/offline')
+      const { setTimeout: delay } = require('timers/promises')
+      const puppeteer = require('puppeteer')
+      const driver = require('./src/driver')
+      const neverSettles = {
+        launch: opts => puppeteer.launch(opts) && new Promise(() => {})
+      }
+      const readSocket = async () => {
+        for (let waited = 0; waited < ${WAIT_LIMIT}; waited += 5) {
+          try { return readlinkSync(socketLink) } catch { await delay(5) }
+        }
+        process.exit(1)
+      }
+      const run = async () => {
+        const opts = withOfflineArgs({ userDataDir: require('path').dirname(socketLink) })
+        ${launch}
+        process.stdout.write(await readSocket(), () => process.exit(0))
+      }
+      run()
+    `
+    const { stdout } = spawnSync(process.execPath, ['-e', script], {
+      cwd: path.join(__dirname, '..'),
+      encoding: 'utf8'
     })
-  `
-  const { stdout } = spawnSync(process.execPath, ['-e', script], {
-    cwd: path.join(__dirname, '..'),
-    encoding: 'utf8'
-  })
 
-  t.is(path.basename(stdout), 'SingletonSocket')
-  t.true(await isGone(path.dirname(stdout)))
-})
+    t.is(path.basename(stdout), 'SingletonSocket')
+    t.true(await isGone(path.dirname(stdout)))
+  })
+}
 
 test('a launch that times out leaves no temp folder', async t => {
   const userDataDir = createRoot(t)
@@ -165,6 +185,15 @@ for (const [outcome, settle] of [
     t.false(existsSync(dir))
   })
 }
+
+test('a browser that creates its folder after the launch settles leaves no temp folder', async t => {
+  const { child, dir, kill } = await startFakeChrome(t, { isReady: () => {} })
+  await once(child.stdout, 'data')
+
+  await kill()
+
+  t.false(existsSync(dir))
+})
 
 test('a folder that holds anything else is kept', async t => {
   const { dir, kill } = await startFakeChrome(t, { files: ['SingletonSocket', 'notes.txt'] })
