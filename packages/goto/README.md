@@ -90,6 +90,7 @@ const { response, device, error } = await goto(page, {
 | `waitForSelector` | `string` | — | Wait for selector to appear |
 | `waitForFunction` | `string` | — | Wait for function to return truthy |
 | `waitForTimeout` | `number` | — | Wait for specified milliseconds |
+| `waitOutsideBudget` | `boolean` | `false` | Set `waitForTimeout` aside from `timeout` before the other steps share it. See [Wait outside the budget](#wait-outside-the-budget) |
 | `onPageRequest` | `function` | — | Request handler that resolves every intercepted request on the page. See [Request interception](#request-interception) |
 
 ### Smart waiting with `waitUntil: 'auto'`
@@ -137,6 +138,20 @@ const { response } = await goto(page, { url, timeout: 9500, keepLateResponse: tr
 - `waitForSelector`, `waitForFunction` and `waitForTimeout` keep their own timeouts. The time they take counts against the budget.
 
 A page that answers in time and has an idle main thread runs every step as without the option.
+
+### Wait outside the budget
+
+`goto` divides `timeout` between the navigation and the steps after it without looking at `waitForTimeout`. A caller that gives a longer `timeout` to fit a long wait also gives a longer one to a page whose `load` never comes, and the two together can outlast it.
+
+Pass `waitOutsideBudget: true`, with a `timeout` that includes the wait, to set it aside first:
+
+```js
+const { response } = await goto(page, { url, timeout: 19500, waitForTimeout: 10000, waitOutsideBudget: true })
+```
+
+- Every other step gets the time it would get with `timeout: 9500` and no wait. The time spent in `waitForTimeout` counts against no budget.
+- A navigation that gives no response skips the wait, since there is no document to wait for. With `keepLateResponse`, a document that arrived late has one.
+- A wait as long as `timeout` or longer is not set aside, and runs as without the option.
 
 ### Late load
 

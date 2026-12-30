@@ -864,6 +864,13 @@ type:`number`
 
 Waits a quantity time in milliseconds.
 
+##### waitOutsideBudget
+
+type: `boolean`<br/>
+default: `false`
+
+When it's `true`, [waitForTimeout](#waitfortimeout) is set aside from the `timeout` before the navigation and the other steps share it, and it's skipped when the navigation gave no response. See [wait outside the budget](https://github.com/microlinkhq/browserless/tree/master/packages/goto#wait-outside-the-budget).
+
 ##### waitUntil
 
 type: `string` | `string[]`<br/>
