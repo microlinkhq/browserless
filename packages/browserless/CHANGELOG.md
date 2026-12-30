@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [17.13.1](https://github.com/microlinkhq/browserless/compare/v17.13.0...v17.13.1) (2026-12-30)
+
+### Bug Fixes
+
+* **browserless:** remove Chrome's temp folder when it is killed ([#1217](https://github.com/microlinkhq/browserless/issues/1217)) ([a631331](https://github.com/microlinkhq/browserless/commit/a63133146106f9fb3b1f71fe1df672798805c977))
+
 ## [17.13.0](https://github.com/microlinkhq/browserless/compare/v17.12.2...v17.13.0) (2026-12-30)
 
 **Note:** Version bump only for package browserless
