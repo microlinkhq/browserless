@@ -4238,6 +4238,7 @@ clockTest(
     const { page } = await openPage(t)
     await page.goto(await servePage(t, html(DORMANT_PAGE)))
     const events = []
+    const releaseJumpAt = Date.now() + 1300
     onRealm(t, page, 'evaluate', (script, evaluate) => {
       if (script.includes('"settled":true')) events.push('settled')
       return evaluate()
@@ -4247,7 +4248,7 @@ clockTest(
       if (name !== 'jump' || events.includes('jump')) return evaluate()
       events.push('jump')
       const result = await evaluate()
-      await new Promise(resolve => setTimeout(resolve, 1200))
+      await new Promise(resolve => setTimeout(resolve, releaseJumpAt - Date.now()))
       events.push('jumped')
       return result
     })
