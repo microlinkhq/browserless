@@ -1,5 +1,6 @@
 'use strict'
 
+const withSingletonDirCleanup = require('./singleton-dir')
 const killProcessGroup = require('kill-process-group')
 const debug = require('debug-logfmt')('browserless')
 const requireOneOf = require('require-one-of')
@@ -60,13 +61,15 @@ const spawn = ({
   waitForInitialPage = false,
   ...launchOpts
 } = {}) =>
-  puppeteer[mode]({
-    args,
-    headless,
-    ignoreDefaultArgs,
-    waitForInitialPage,
-    ...launchOpts
-  })
+  withSingletonDirCleanup(() =>
+    puppeteer[mode]({
+      args,
+      headless,
+      ignoreDefaultArgs,
+      waitForInitialPage,
+      ...launchOpts
+    })
+  )
 
 const getPid = subprocess => {
   if ('pid' in subprocess) return subprocess.pid
