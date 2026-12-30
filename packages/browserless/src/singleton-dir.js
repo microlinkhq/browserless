@@ -4,6 +4,7 @@ const { readlinkSync, rmdirSync, unlinkSync } = require('fs')
 const { channel } = require('diagnostics_channel')
 const { AsyncLocalStorage } = require('async_hooks')
 const { errorMonitor } = require('events')
+const { hostname } = require('os')
 const path = require('path')
 
 const USER_DATA_DIR_FLAG = '--user-data-dir='
@@ -23,7 +24,7 @@ const readSingletonDir = ({ pid, spawnargs }) =>
     const flag = spawnargs.findLast(arg => arg.startsWith(USER_DATA_DIR_FLAG))
     const userDataDir = flag.slice(USER_DATA_DIR_FLAG.length)
     const owner = readlinkSync(path.join(userDataDir, 'SingletonLock'))
-    if (!owner.endsWith(`-${pid}`)) return
+    if (owner !== `${hostname()}-${pid}`) return
     return path.dirname(readlinkSync(path.join(userDataDir, 'SingletonSocket')))
   })
 

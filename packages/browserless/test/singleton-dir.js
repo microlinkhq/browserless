@@ -41,10 +41,16 @@ const isGone = dir => waitFor(() => !existsSync(dir))
 
 const FAKE_CHROME = `
   const { mkdirSync, symlinkSync, writeFileSync } = require('fs')
+  const { hostname } = require('os')
   const [profile, dir, owner, files] = process.argv.slice(1)
+  const owners = {
+    self: hostname() + '-' + process.pid,
+    'another process': hostname() + '-9' + process.pid,
+    'another host': 'other-' + hostname() + '-' + process.pid
+  }
   mkdirSync(dir)
   for (const file of files.split(',')) writeFileSync(dir + '/' + file, '')
-  symlinkSync('host-' + (owner === 'self' ? '' : '9') + process.pid, profile + '/SingletonLock')
+  symlinkSync(owners[owner], profile + '/SingletonLock')
   symlinkSync(dir + '/SingletonSocket', profile + '/SingletonSocket')
   process.stdout.write('ready')
   setInterval(() => {}, 1000)
@@ -267,13 +273,15 @@ test('a folder that holds anything else is kept', async t => {
   t.true(existsSync(path.join(dir, 'notes.txt')))
 })
 
-test('the folder of another browser on the same profile is kept', async t => {
-  const { dir, kill } = await startFakeChrome(t, { owner: 'other' })
+for (const owner of ['another process', 'another host']) {
+  test(`the folder of a browser from ${owner} on the same profile is kept`, async t => {
+    const { dir, kill } = await startFakeChrome(t, { owner })
 
-  await kill()
+    await kill()
 
-  t.true(existsSync(path.join(dir, 'SingletonSocket')))
-})
+    t.true(existsSync(path.join(dir, 'SingletonSocket')))
+  })
+}
 
 test('the last profile wins when it is given twice, as in Chrome', async t => {
   const { dir, kill } = await startFakeChrome(t, {
