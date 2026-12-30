@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [17.13.2](https://github.com/microlinkhq/browserless/compare/v17.13.1...v17.13.2) (2026-12-30)
+
+### Bug Fixes
+
+* **brand:** bound the screens and stylesheets reads by their share of the deadline ([#1218](https://github.com/microlinkhq/browserless/issues/1218)) ([de9c4e7](https://github.com/microlinkhq/browserless/commit/de9c4e771c427aba5ca4d5d2083ca1d7f7a1f030))
+
 ## [17.13.1](https://github.com/microlinkhq/browserless/compare/v17.13.0...v17.13.1) (2026-12-30)
 
 ### Bug Fixes
