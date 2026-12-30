@@ -4012,6 +4012,15 @@ for (const [name, css] of Object.entries(HIDDEN_LAYERS)) {
   })
 }
 
+test('the only screen of a page is judged on pixels by the measure after its capture', async t => {
+  const ghost = ghostPage(HIDDEN_LAYERS['clip-path path']).replace('height:2000px', 'height:0')
+  const { colors } = await extract(t, await servePage(t, ghost))
+  t.false(
+    colors.palette.some(({ hex }) => hex === '#E6007A'),
+    JSON.stringify(colors.palette)
+  )
+})
+
 test('a layer hidden on a page that fits one screen is not a color of the page', async t => {
   const { colors } = await extract(
     t,
