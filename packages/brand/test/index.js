@@ -4013,8 +4013,14 @@ for (const [name, css] of Object.entries(HIDDEN_LAYERS)) {
 }
 
 test('the only screen of a page is judged on pixels by the measure after its capture', async t => {
-  const ghost = ghostPage(HIDDEN_LAYERS['clip-path path']).replace('height:2000px', 'height:0')
-  const { colors } = await extract(t, await servePage(t, ghost))
+  const { colors } = await extract(
+    t,
+    await servePage(
+      t,
+      `<!doctype html><body style="margin:0;background:#FFFFFF"><style>${GHOST_BASE} ${HIDDEN_LAYERS['clip-path path']} .ghost { height: 400px }</style>
+      <div class="ghost-wrap"><div class="ghost"></div></div><a class="button" style="display:inline-block;padding:12px 24px;background:#533AFD;color:#FFFFFF">Start</a></body>`
+    )
+  )
   t.false(
     colors.palette.some(({ hex }) => hex === '#E6007A'),
     JSON.stringify(colors.palette)
