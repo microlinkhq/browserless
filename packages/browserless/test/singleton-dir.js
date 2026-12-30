@@ -62,25 +62,28 @@ const startFakeChrome = async (
     files = ['SingletonSocket', 'SingletonCookie'],
     owner = 'self',
     flags = profile => [`--user-data-dir=${profile}`],
-    run = withSingletonDirCleanup
+    run = withSingletonDirCleanup,
+    settle = () => {}
   } = {}
 ) => {
   const profile = createRoot(t)
   const dir = path.join(createRoot(t), 'chrome')
   const args = [profile, dir, owner, files.join(','), ...flags(profile)]
-  const child = run(() => {
-    const child = spawn(process.execPath, ['-e', FAKE_CHROME, '--', ...args])
-    child.once('exit', () => rmSync(profile, { recursive: true }))
-    return child
-  })
-  t.teardown(() => child.kill('SIGKILL'))
-  await once(child.stdout, 'data')
+  const deleteProfile = () => rmSync(profile, { recursive: true, force: true })
+  let child
+  await run(async () => {
+    child = spawn(process.execPath, ['-e', FAKE_CHROME, '--', ...args])
+    child.once('exit', deleteProfile)
+    t.teardown(() => child.kill('SIGKILL'))
+    await once(child.stdout, 'data')
+    settle()
+  }).catch(() => {})
   const kill = async () => {
     const exited = once(child, 'exit')
     child.kill('SIGKILL')
     await exited
   }
-  return { dir, kill }
+  return { dir, kill, deleteProfile }
 }
 
 for (const [how, stop] of [
@@ -144,6 +147,25 @@ test('the folder stays while its browser runs', async t => {
   t.false(existsSync(dir))
 })
 
+for (const [outcome, settle] of [
+  ['succeeded', () => {}],
+  [
+    'failed',
+    () => {
+      throw new Error('launch failed')
+    }
+  ]
+]) {
+  test(`a browser that hangs while quitting leaves no temp folder after a launch that ${outcome}`, async t => {
+    const { dir, kill, deleteProfile } = await startFakeChrome(t, { settle })
+
+    deleteProfile()
+    await kill()
+
+    t.false(existsSync(dir))
+  })
+}
+
 test('a folder that holds anything else is kept', async t => {
   const { dir, kill } = await startFakeChrome(t, { files: ['SingletonSocket', 'notes.txt'] })
 
@@ -192,8 +214,11 @@ for (const [how, command, event] of [
 ]) {
   test(`a process that ${how} is not held in memory`, async t => {
     const startAndForget = async () => {
-      const child = withSingletonDirCleanup(() => spawn(command, ['-e', '']))
-      await once(child, event)
+      let child
+      await withSingletonDirCleanup(async () => {
+        child = spawn(command, ['-e', ''])
+        await once(child, event)
+      })
       return new WeakRef(child)
     }
     const ref = await startAndForget()
@@ -213,5 +238,5 @@ test('spawn throws at once when puppeteer cannot start', t => {
       throw new TypeError('not installed')
     }
   }
-  t.throws(() => driver.spawn({ puppeteer }), { message: 'not installed' })
+  t.throws(() => driver.spawn(withOfflineArgs({ puppeteer })), { message: 'not installed' })
 })
