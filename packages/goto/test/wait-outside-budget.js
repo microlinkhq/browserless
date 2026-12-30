@@ -171,15 +171,14 @@ test('`waitOutsideBudget` still bounds a setup step when the wait takes almost a
   t.true(elapsed < UNBOUNDED, `${elapsed}`)
 })
 
-test('`waitOutsideBudget` still bounds the navigation when the wait takes almost all the `timeout`', async t => {
-  const { elapsed } = await navigate(t, undefined, {
-    html: LATE_PAGE,
+test('`waitOutsideBudget` still bounds the idle wait when the wait takes almost all the `timeout`', async t => {
+  const { idleTimeout } = await navigate(t, FAST_PAGE, {
     timeout: SHORT_WAIT + 0.5,
     waitForTimeout: SHORT_WAIT,
     waitOutsideBudget: true
   })
 
-  t.true(elapsed < UNBOUNDED, `${elapsed}`)
+  t.is(idleTimeout, 1)
 })
 
 for (const waitForTimeout of [undefined, -WAIT]) {
