@@ -667,21 +667,7 @@ test('base control windows read before the share ran out still judge their contr
   t.is(components.button.primary.background, '#000000')
 })
 
-const slowStylesheetText = (page, until, onDue = () => {}) => {
-  const recorded = sessionHooks.get(page)
-  sessionHooks.set(page, session => {
-    const wrapped = recorded(session)
-    const send = wrapped.send
-    wrapped.send = async (method, params) => {
-      if (method === 'CSS.getStyleSheetText') {
-        await new Promise(resolve => setTimeout(resolve, until - Date.now()))
-        await onDue()
-      }
-      return send(method, params)
-    }
-    return wrapped
-  })
-}
+const nextTurn = () => new Promise(resolve => setImmediate(resolve))
 
 test('a control window that answers after the share ran out judges no control', async t => {
   const { page } = await openPage(t)
@@ -691,15 +677,23 @@ test('a control window that answers after the share ran out judges no control', 
     page,
     (nth, read) =>
       new Promise(resolve => {
-        answerLate = () => resolve(read())
+        answerLate = () => {
+          const image = read()
+          resolve(image)
+          return image
+        }
       })
   )
-  slowStylesheetText(page, Date.now() + 3100, async () => {
-    answerLate?.()
-    await new Promise(resolve => setTimeout(resolve, 100))
+  onRealm(t, page, 'evaluate', async (script, evaluate) => {
+    if (answerLate && script.includes(String(measureScreen))) {
+      await answerLate()
+      await new Promise(resolve => setTimeout(resolve, 100))
+    }
+    return evaluate()
   })
   const { components, partial } = await createBrand.extract(page, { timeout: 3500 })
   t.true(partial)
+  t.truthy(answerLate)
   t.is(components.button.primary.background, '#533AFD')
 })
 
@@ -708,13 +702,23 @@ test('a control window placed after the share ran out is never captured', async 
   await page.goto(await servePage(t, html(HOVER_PAGE)))
   const calls = recordProtocol(page)
   const shareEndsAt = Date.now() + 3100
-  slowStylesheetText(page, shareEndsAt + 200)
   let placedAt
+  let onPlaced
+  const placing = new Promise(resolve => {
+    onPlaced = resolve
+  })
+  let probing = false
   onRealm(t, page, 'evaluate', async (script, evaluate) => {
+    if (probing && script.includes(String(measureScreen))) {
+      await placing
+      await nextTurn()
+    }
     if (!script.includes(String(probeCandidates))) return evaluate()
+    probing = true
     await new Promise(resolve => setTimeout(resolve, shareEndsAt - Date.now()))
     const placed = await evaluate()
     placedAt = Date.now()
+    onPlaced()
     return placed
   })
   const { partial } = await createBrand.extract(page, { timeout: 3500 })
@@ -4119,6 +4123,61 @@ test('a screenshot that never answers leaves the declared colors and a partial r
   t.true(Date.now() - started < 6000, String(Date.now() - started))
   t.true(partial)
   t.is(colors.primary, '#533AFD')
+  t.is(components.button.primary.hover.background, '#4434D4')
+})
+
+const SCREEN_CAPTURE_SCALE = 0.25
+
+const countScreenCaptures = page => {
+  const captures = { count: 0 }
+  sessionHooks.set(page, session => {
+    const send = session.send
+    session.send = (method, params = {}) => {
+      if (method === 'Page.captureScreenshot' && params.clip.scale === SCREEN_CAPTURE_SCALE) {
+        captures.count++
+      }
+      return send(method, params)
+    }
+    return session
+  })
+  return captures
+}
+
+test('a screen measure that never answers keeps the screens read before it, marked partial, in time', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, ghostPage(HIDDEN_LAYERS['clip-path path'])))
+  const captures = countScreenCaptures(page)
+  onRealm(t, page, 'evaluate', (script, evaluate) =>
+    script.includes(String(measureScreen)) && captures.count > 1 ? never() : evaluate()
+  )
+  const { colors, components, partial } = await createBrand.extract(page, { timeout: 6000 })
+  t.true(partial)
+  t.is(captures.count, 2)
+  t.is(colors.background, '#FFFFFF')
+  t.false(
+    colors.palette.some(({ hex }) => hex === '#E6007A'),
+    JSON.stringify(colors.palette)
+  )
+  t.is(components.button.primary.hover.background, '#4434D4')
+})
+
+test('a stylesheet that never answers is left out alone, marked partial, in time', async t => {
+  const { page } = await openPage(t)
+  const sheets = `<style>@media (min-width: 768px) { .cta { padding: 8px } }</style>
+    <style>@media (min-width: 1440px) { .cta { padding: 16px } }</style>`
+  await page.goto(await servePage(t, html(`${sheets}${HOVER_PAGE}`)))
+  sessionHooks.set(page, session => {
+    const send = session.send
+    session.send = async (method, params = {}) => {
+      const response = await send(method, params)
+      const isWide = method === 'CSS.getStyleSheetText' && response.text.includes('1440px')
+      return isWide ? never() : response
+    }
+    return session
+  })
+  const { layout, components, partial } = await createBrand.extract(page, { timeout: 6000 })
+  t.true(partial)
+  t.deepEqual(layout.breakpoints, [768])
   t.is(components.button.primary.hover.background, '#4434D4')
 })
 

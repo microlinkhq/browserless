@@ -27,6 +27,7 @@ const { samplePaint, awaitsReveal } = require('./pixels/sample')
 const { planWindows, readFills, applyFills } = require('./pixels/fills')
 const { mergeRevealed } = require('./derive/merge-revealed')
 const protocol = require('./session')
+const { RAN_OUT, createRunOut } = require('./run-out')
 const createSteps = require('./steps')
 const { installClock, createClock } = require('./clock')
 
@@ -35,6 +36,7 @@ const DEFAULT_TIMEOUT = 10000
 const CLEANUP_TIMEOUT = 1200
 const TEARDOWN_TIMEOUT = 2000
 const SCREENS_DEADLINE_SHARE = 0.35
+const SCREENS_END_DEADLINE_SHARE = 0.5
 const DOMAINS_DEADLINE_SHARE = 0.75
 const FILLS_DEADLINE_SHARE = 0.85
 const RELEASE_DEADLINE_SHARE = 0.87
@@ -310,29 +312,44 @@ const run = async (
   }
   const captureScreens = async () => {
     const screens = []
-    for (let index = 0; index < MAX_SCREENS && raw.document; index++) {
-      if (pastShare(SCREENS_DEADLINE_SHARE)) {
-        incomplete = true
-        break
+    const { within, stop } = createRunOut(deadlineAt(SCREENS_END_DEADLINE_SHARE))
+    try {
+      for (let index = 0; index < MAX_SCREENS && raw.document; index++) {
+        if (pastShare(SCREENS_DEADLINE_SHARE)) {
+          incomplete = true
+          break
+        }
+        const previous = screens.at(-1)
+        const top = index * viewport.height
+        const screen = await within(
+          clock.isPresent()
+            ? measureAfterJump(top, previous)
+            : measure({ top, track: indicesOf(previous) })
+        )
+        if (previous) {
+          Object.assign(previous, { after: screen.tracked, afterScrollY: screen.before })
+        }
+        if (
+          previous &&
+          (screen.before !== previous.scrollY || screen.scrollY <= previous.scrollY)
+        ) {
+          break
+        }
+        const image = await within(capture('captureScreen', SCREEN_SCALE, screen))
+        if (!image) break
+        screens.push({ ...screen, image, scale: SCREEN_SCALE })
+        if (screen.scrollY + screen.height >= raw.document.height) break
       }
-      const previous = screens.at(-1)
-      const top = index * viewport.height
-      const screen = clock.isPresent()
-        ? await measureAfterJump(top, previous)
-        : await measure({ top, track: indicesOf(previous) })
-      if (previous) Object.assign(previous, { after: screen.tracked, afterScrollY: screen.before })
-      if (previous && (screen.before !== previous.scrollY || screen.scrollY <= previous.scrollY)) {
-        break
+      const last = screens.at(-1)
+      if (last && !last.after) {
+        const { tracked, before } = await within(measure({ top: null, track: indicesOf(last) }))
+        Object.assign(last, { after: tracked, afterScrollY: before })
       }
-      const image = await capture('captureScreen', SCREEN_SCALE, screen)
-      if (!image) break
-      screens.push({ ...screen, image, scale: SCREEN_SCALE })
-      if (screen.scrollY + screen.height >= raw.document.height) break
-    }
-    const last = screens.at(-1)
-    if (last && !last.after) {
-      const { tracked, before } = await measure({ top: null, track: indicesOf(last) })
-      Object.assign(last, { after: tracked, afterScrollY: before })
+    } catch (error) {
+      if (error !== RAN_OUT) throw error
+      incomplete = true
+    } finally {
+      stop()
     }
     return screens
   }
@@ -392,7 +409,17 @@ const run = async (
   )
   const headers = await step(steps.track('enableDomains', () => unlessCutShort(enabled, [])))
   const stylesheetsRead = withStylesheets
-    ? steps.track('readStylesheets', () => unlessCutShort(readStylesheets(session, headers), []))
+    ? steps.track('readStylesheets', () =>
+      unlessCutShort(
+        readStylesheets(session, headers, {
+          deadline: deadlineAt(FILLS_DEADLINE_SHARE),
+          onRanOut: () => {
+            incomplete = true
+          }
+        }),
+        []
+      )
+    )
     : Promise.resolve([])
 
   const fills = { [BASE_STATE]: {} }
