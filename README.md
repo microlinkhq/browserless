@@ -869,7 +869,7 @@ Waits a quantity time in milliseconds.
 type: `boolean`<br/>
 default: `false`
 
-When it's `true`, [waitForTimeout](#waitfortimeout) is set aside from the `timeout` before the navigation and the other steps share it, and it's skipped when the navigation gave no response. See [wait outside the budget](https://github.com/microlinkhq/browserless/tree/master/packages/goto#wait-outside-the-budget).
+When it's `true`, [waitForTimeout](#waitfortimeout) is set aside from the `timeout` before the navigation and the other steps share it, and it's skipped when the navigation fails or doesn't finish in time, so there is no response. See [wait outside the budget](https://github.com/microlinkhq/browserless/tree/master/packages/goto#wait-outside-the-budget).
 
 ##### waitUntil
 

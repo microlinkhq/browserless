@@ -445,11 +445,12 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
     }
   ) => {
     const totalTimeout = timeout || globalTimeout
-    const isWaitReserved = waitOutsideBudget && waitForTimeout < totalTimeout
-    const stepsTimeout = isWaitReserved ? totalTimeout - waitForTimeout : totalTimeout
+    const isWaitReserved = waitOutsideBudget && waitForTimeout > 0 && waitForTimeout < totalTimeout
+    const reservedWait = isWaitReserved ? waitForTimeout : 0
+    const stepsTimeout = totalTimeout - reservedWait
     const baseTimeout = timeouts.base(stepsTimeout)
-    const actionTimeout = timeouts.navigationStep(stepsTimeout)
-    const gotoTimeout = timeouts.goto(baseTimeout)
+    const actionTimeout = Math.max(1, timeouts.navigationStep(stepsTimeout))
+    const gotoTimeout = Math.max(1, timeouts.goto(baseTimeout))
 
     const isWaitUntilAuto = waitUntil === 'auto'
     if (isWaitUntilAuto) waitUntil = 'load'
@@ -679,8 +680,8 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
       })
       clearStopLoadingTimer()
 
-      let reservedWait = 0
-      const budgetLeft = budget => timeLeft(budget + reservedWait, navigationStartedAt)
+      let timeOutsideBudget = 0
+      const budgetLeft = budget => timeLeft(budget + timeOutsideBudget, navigationStartedAt)
 
       const runPostLoad = ({ fn, debug: props }) => {
         const left = postLoadInBudget ? budgetLeft(baseTimeout) : Infinity
@@ -720,10 +721,10 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
         })
       }
 
-      const hasNoDocument = !response && !html
-      if (waitForTimeout && !(isWaitReserved && hasNoDocument)) {
+      const isNavigationFailed = response === undefined && !html
+      if (waitForTimeout && !(reservedWait && isNavigationFailed)) {
         await setTimeout(waitForTimeout)
-        if (isWaitReserved) reservedWait = waitForTimeout
+        timeOutsideBudget = reservedWait
       }
 
       await Promise.all(

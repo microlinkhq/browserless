@@ -120,7 +120,7 @@ Pass `idleWaitInBudget: true` to end that wait with the navigation budget:
 const { response } = await goto(page, { url, timeout: 9500, idleWaitInBudget: true })
 ```
 
-The wait gets the time left of the budget, counted from the start of the navigation, so the time spent in between, such as in `waitForSelector` or `waitForTimeout`, counts too. It never gets more than it gets without the option, and with nothing left it gets 1 ms. A `waitUntilAuto` of your own receives the same value as `timeout`. `@browserless/pdf` passes one and sizes its viewport settle from that value, never below the action timeout, so a PDF of a slow page settles for less with the option on. `@browserless/screenshot` passes one too, but its screenshots settle for the action timeout whatever the value.
+The wait gets the time left of the budget, counted from the start of the navigation, so the time spent in between, such as in `waitForSelector` or `waitForTimeout`, counts too, except a wait set aside with [`waitOutsideBudget`](#wait-outside-the-budget). It never gets more than it gets without the option, and with nothing left it gets 1 ms. A `waitUntilAuto` of your own receives the same value as `timeout`. `@browserless/pdf` passes one and sizes its viewport settle from that value, never below the action timeout, so a PDF of a slow page settles for less with the option on. `@browserless/screenshot` passes one too, but its screenshots settle for the action timeout whatever the value.
 
 ### Post-load budget
 
@@ -135,7 +135,7 @@ const { response } = await goto(page, { url, timeout: 9500, keepLateResponse: tr
 - Each step gets the action timeout or what is left of the budget, counted from the start of the navigation, whichever is less.
 - A step with nothing left is skipped and never started, so it queues no work ahead of the caller's reads. A step that started and then timed out can still be running in the page. A skipped `flattenShadowDOM` sets `error` to a `TimeoutError` when nothing set it before, as a timed-out one does.
 - The network idle wait of `waitUntil: 'auto'` ends with the budget, as with [`idleWaitInBudget`](#idle-wait-budget), less the action timeout when `flattenShadowDOM` is set, so the flattening that follows it still runs.
-- `waitForSelector`, `waitForFunction` and `waitForTimeout` keep their own timeouts. The time they take counts against the budget.
+- `waitForSelector`, `waitForFunction` and `waitForTimeout` keep their own timeouts. The time they take counts against the budget, except a wait set aside with [`waitOutsideBudget`](#wait-outside-the-budget).
 
 A page that answers in time and has an idle main thread runs every step as without the option.
 
@@ -149,9 +149,10 @@ Pass `waitOutsideBudget: true`, with a `timeout` that includes the wait, to set 
 const { response } = await goto(page, { url, timeout: 19500, waitForTimeout: 10000, waitOutsideBudget: true })
 ```
 
-- Every other step gets the time it would get with `timeout: 9500` and no wait. The time spent in `waitForTimeout` counts against no budget.
-- A navigation that gives no response skips the wait, since there is no document to wait for. With `keepLateResponse`, a document that arrived late has one.
+- Every other step of `goto` gets the time it would get with `timeout: 9500` and no wait. The time spent in `waitForTimeout` counts against no budget.
+- A navigation that fails or doesn't finish in time, so `response` is `undefined`, skips the wait. With `keepLateResponse`, a document that arrived late has a response, so it keeps the wait. So does a navigation that succeeds with a `null` response, such as one to a hash of the same page.
 - A wait as long as `timeout` or longer is not set aside, and runs as without the option.
+- What `@browserless/screenshot` and `@browserless/pdf` do outside `goto` still takes its timeouts from the whole `timeout`.
 
 ### Late load
 

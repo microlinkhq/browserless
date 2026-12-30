@@ -9,16 +9,25 @@ const STEPS_TIMEOUT = 6000
 const WAIT = 4000
 const TIMEOUT = STEPS_TIMEOUT + WAIT
 const { timeouts } = createGoto({ timeout: STEPS_TIMEOUT })
-const NAVIGATION_TIMEOUT = timeouts.goto(timeouts.base(STEPS_TIMEOUT))
+const BUDGET = timeouts.base(STEPS_TIMEOUT)
+const NAVIGATION_TIMEOUT = timeouts.goto(BUDGET)
 const LONGER_NAVIGATION_TIMEOUT = timeouts.goto(timeouts.base(TIMEOUT))
 const ROOMY_TIMEOUT = 30000
 
+const LONG_WAIT = 60000
+const LONG_TIMEOUT = STEPS_TIMEOUT + LONG_WAIT
+const LONGER_ACTION_TIMEOUT = timeouts.navigationStep(LONG_TIMEOUT)
+
+const SHORT_WAIT = 1000
+const UNBOUNDED = 10000
+
+const REFUSED_URL = 'http://127.0.0.1:1/'
 const LATE_PAGE = '<html><body><h1>late</h1><img src="/never-loads.png"></body></html>'
 const FAST_PAGE = '<html><body><h1>fast</h1></body></html>'
 const SCRIPT = 'document.body.dataset.scripted = "true"'
 const SCRIPTED = 'data-scripted="true"'
 
-const navigate = async (t, body, opts) => {
+const navigate = async (t, body, { hangAuthenticate = false, ...opts } = {}) => {
   const pending = []
   t.teardown(() => pending.forEach(res => res.destroy()))
   const url = await runServer(t, ({ req, res }) => {
@@ -30,6 +39,8 @@ const navigate = async (t, body, opts) => {
 
   return browserless.withPage(
     (page, goto) => async () => {
+      if (hangAuthenticate) page.authenticate = () => new Promise(() => {})
+      let idleTimeout
       const startedAt = performance.now()
       const { response } = await goto(page, {
         url,
@@ -37,10 +48,20 @@ const navigate = async (t, body, opts) => {
         keepLateResponse: true,
         timeout: TIMEOUT,
         waitForTimeout: WAIT,
+        waitUntilAuto: async (page, { timeout }) => {
+          idleTimeout = timeout
+        },
+        ...(hangAuthenticate && { authenticate: { username: 'user', password: 'pass' } }),
         ...opts
       })
       const elapsed = performance.now() - startedAt
-      return { status: response?.status(), elapsed, html: await page.content() }
+      return {
+        response,
+        status: response?.status(),
+        elapsed,
+        idleTimeout,
+        html: await page.content()
+      }
     },
     { timeout: ROOMY_TIMEOUT }
   )()
@@ -61,6 +82,19 @@ test('`waitOutsideBudget` gives a late `load` the time left without the wait', a
   t.true(elapsed < LONGER_NAVIGATION_TIMEOUT + WAIT, `${elapsed}`)
 })
 
+test('`waitOutsideBudget` gives a setup step the time left without the wait', async t => {
+  const { status, elapsed } = await navigate(t, undefined, {
+    url: REFUSED_URL,
+    hangAuthenticate: true,
+    timeout: LONG_TIMEOUT,
+    waitForTimeout: LONG_WAIT,
+    waitOutsideBudget: true
+  })
+
+  t.is(status, undefined)
+  t.true(elapsed < LONGER_ACTION_TIMEOUT, `${elapsed}`)
+})
+
 test('`waitOutsideBudget` counts the wait against no budget', async t => {
   const { elapsed, html } = await navigate(t, FAST_PAGE, {
     postLoadInBudget: true,
@@ -73,24 +107,24 @@ test('`waitOutsideBudget` counts the wait against no budget', async t => {
 })
 
 test('`waitOutsideBudget` leaves the network idle wait its time', async t => {
-  let idleTimeout
-  await navigate(t, FAST_PAGE, {
+  const { idleTimeout } = await navigate(t, FAST_PAGE, {
     idleWaitInBudget: true,
-    waitOutsideBudget: true,
-    waitUntilAuto: async (page, { timeout }) => {
-      idleTimeout = timeout
-    }
+    waitOutsideBudget: true
   })
 
   t.true(idleTimeout > 1, `${idleTimeout}`)
   t.true(idleTimeout <= NAVIGATION_TIMEOUT, `${idleTimeout}`)
 })
 
-test('`waitOutsideBudget` skips the wait when no document came', async t => {
-  const { status, elapsed } = await navigate(t, undefined, { waitOutsideBudget: true })
+test('`waitOutsideBudget` skips the wait when no document came, and adds no time for it', async t => {
+  const { status, elapsed, idleTimeout } = await navigate(t, undefined, {
+    idleWaitInBudget: true,
+    waitOutsideBudget: true
+  })
 
   t.is(status, undefined)
   t.true(elapsed < NAVIGATION_TIMEOUT + WAIT, `${elapsed}`)
+  t.true(idleTimeout <= BUDGET - NAVIGATION_TIMEOUT, `${idleTimeout}`)
 })
 
 test('a page with no document still waits by default', async t => {
@@ -106,6 +140,16 @@ test('`waitOutsideBudget` waits on an inline document', async t => {
   t.true(elapsed >= WAIT, `${elapsed}`)
 })
 
+test('`waitOutsideBudget` waits on a navigation that succeeds with no response', async t => {
+  const { response, elapsed } = await navigate(t, undefined, {
+    url: 'about:blank',
+    waitOutsideBudget: true
+  })
+
+  t.is(response, null)
+  t.true(elapsed >= WAIT, `${elapsed}`)
+})
+
 test('`waitOutsideBudget` does not set aside a wait as long as the `timeout`', async t => {
   const { status, elapsed } = await navigate(t, FAST_PAGE, {
     timeout: WAIT,
@@ -116,15 +160,35 @@ test('`waitOutsideBudget` does not set aside a wait as long as the `timeout`', a
   t.true(elapsed >= WAIT, `${elapsed}`)
 })
 
-test('`waitOutsideBudget` without a wait changes no timeout', async t => {
-  let idleTimeout
-  await navigate(t, FAST_PAGE, {
-    waitForTimeout: undefined,
-    waitOutsideBudget: true,
-    waitUntilAuto: async (page, { timeout }) => {
-      idleTimeout = timeout
-    }
+test('`waitOutsideBudget` still bounds a setup step when the wait takes almost all the `timeout`', async t => {
+  const { elapsed } = await navigate(t, FAST_PAGE, {
+    hangAuthenticate: true,
+    timeout: SHORT_WAIT + 3,
+    waitForTimeout: SHORT_WAIT,
+    waitOutsideBudget: true
   })
 
-  t.is(idleTimeout, LONGER_NAVIGATION_TIMEOUT)
+  t.true(elapsed < UNBOUNDED, `${elapsed}`)
 })
+
+test('`waitOutsideBudget` still bounds the navigation when the wait takes almost all the `timeout`', async t => {
+  const { elapsed } = await navigate(t, undefined, {
+    html: LATE_PAGE,
+    timeout: SHORT_WAIT + 0.5,
+    waitForTimeout: SHORT_WAIT,
+    waitOutsideBudget: true
+  })
+
+  t.true(elapsed < UNBOUNDED, `${elapsed}`)
+})
+
+for (const waitForTimeout of [undefined, -WAIT]) {
+  test(`\`waitOutsideBudget\` with \`waitForTimeout: ${waitForTimeout}\` changes no timeout`, async t => {
+    const { idleTimeout } = await navigate(t, FAST_PAGE, {
+      waitForTimeout,
+      waitOutsideBudget: true
+    })
+
+    t.is(idleTimeout, LONGER_NAVIGATION_TIMEOUT)
+  })
+}
