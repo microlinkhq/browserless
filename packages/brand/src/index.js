@@ -300,10 +300,13 @@ const run = async (
   await step(steps.track('clockStart', clock.start))
 
   const indicesOf = screen => (screen ? screen.rects.map(([index]) => index) : [])
+  const recordAfter = (screen, { tracked, before }) =>
+    screen && Object.assign(screen, { after: tracked, afterScrollY: before })
   const measureAfterJump = async (top, previous, { within, check }) => {
     const { before, tracked } = await within(
       measure({ top, track: indicesOf(previous), readsScreen: false })
     )
+    recordAfter(previous, { tracked, before })
     await advanceClock()
     check()
     const screen = await within(measure({ top, settled: true }))
@@ -324,9 +327,7 @@ const run = async (
         const screen = clock.isPresent()
           ? await measureAfterJump(top, previous, runOut)
           : await within(measure({ top, track: indicesOf(previous) }))
-        if (previous) {
-          Object.assign(previous, { after: screen.tracked, afterScrollY: screen.before })
-        }
+        recordAfter(previous, screen)
         if (
           previous &&
           (screen.before !== previous.scrollY || screen.scrollY <= previous.scrollY)
@@ -340,8 +341,7 @@ const run = async (
       }
       const last = screens.at(-1)
       if (last && !last.after) {
-        const { tracked, before } = await within(measure({ top: null, track: indicesOf(last) }))
-        Object.assign(last, { after: tracked, afterScrollY: before })
+        recordAfter(last, await within(measure({ top: null, track: indicesOf(last) })))
       }
     } catch (error) {
       if (error !== RAN_OUT) throw error

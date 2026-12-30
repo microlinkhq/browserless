@@ -4264,6 +4264,29 @@ clockTest(
   }
 )
 
+clockTest(
+  'a screen measured again before the screens ran out is still judged on pixels',
+  async t => {
+    const { page } = await openPage(t)
+    const ghost = ghostPage(HIDDEN_LAYERS['clip-path path'])
+    await page.goto(
+      await servePage(
+        t,
+        `${ghost}<div class="aos-init" style="opacity:0;height:200px;background:#A855F7">Later</div>`
+      )
+    )
+    const captures = countScreenCaptures(page)
+    hangFirstMeasure(t, page, script => captures.count > 0 && script.includes('"settled":true'))
+    const { colors, partial } = await createBrand.extract(page, { timeout: 6000 })
+    t.true(partial)
+    t.is(captures.count, 1)
+    t.false(
+      colors.palette.some(({ hex }) => hex === '#E6007A'),
+      JSON.stringify(colors.palette)
+    )
+  }
+)
+
 test('a screen capture still unanswered when the screens run out of time is not waited for', async t => {
   const { page } = await openPage(t)
   await page.goto(await servePage(t, html(HOVER_PAGE)))
@@ -4283,7 +4306,7 @@ test('a screen capture still unanswered when the screens run out of time is not 
   })
   const { partial } = await createBrand.extract(page, { timeout: 4000 })
   t.true(partial)
-  t.true(enabledAt - hungAt < 3000, String(enabledAt - hungAt))
+  t.true(enabledAt - hungAt < 2500, String(enabledAt - hungAt))
 })
 
 test('a screen measure that fails is not taken for a screen that ran out of time', async t => {
