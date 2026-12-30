@@ -100,7 +100,6 @@ const readStylesheets = async (
   { deadline = Infinity, onRanOut = () => {} } = {}
 ) => {
   const { within, stop } = createRunOut(deadline)
-  let ranOut = false
   const readSheet = ({ styleSheetId, sourceURL, ownerNode, isConstructed, media }) =>
     within(session.send('CSS.getStyleSheetText', { styleSheetId })).then(
       ({ text }) => ({
@@ -110,14 +109,13 @@ const readStylesheets = async (
         imported: !ownerNode && !isConstructed
       }),
       error => {
-        if (error === RAN_OUT) ranOut = true
+        if (error === RAN_OUT) onRanOut()
         return null
       }
     )
   try {
     const kept = withinBudget(await within(withOwnerMedia(session, headers)))
     const sheets = await Promise.all(kept.map(readSheet))
-    if (ranOut) onRanOut()
     return sheets.filter(Boolean)
   } catch (error) {
     if (error !== RAN_OUT) throw error
