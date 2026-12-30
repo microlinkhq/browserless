@@ -4126,6 +4126,15 @@ test('a screenshot that never answers leaves the declared colors and a partial r
   t.is(components.button.primary.hover.background, '#4434D4')
 })
 
+const hangFirstMeasure = (t, page, isDue) => {
+  let hung = false
+  onRealm(t, page, 'evaluate', (script, evaluate) => {
+    if (hung || !script.includes(String(measureScreen)) || !isDue(script)) return evaluate()
+    hung = true
+    return never()
+  })
+}
+
 const SCREEN_CAPTURE_SCALE = 0.25
 
 const countScreenCaptures = page => {
@@ -4147,9 +4156,7 @@ test('a screen measure that never answers keeps the screens read before it, mark
   const { page } = await openPage(t)
   await page.goto(await servePage(t, ghostPage(HIDDEN_LAYERS['clip-path path'])))
   const captures = countScreenCaptures(page)
-  onRealm(t, page, 'evaluate', (script, evaluate) =>
-    script.includes(String(measureScreen)) && captures.count > 1 ? never() : evaluate()
-  )
+  hangFirstMeasure(t, page, () => captures.count > 1)
   const { colors, components, partial } = await createBrand.extract(page, { timeout: 6000 })
   t.true(partial)
   t.is(captures.count, 2)
@@ -4236,21 +4243,10 @@ clockTest(
   }
 )
 
-const hangFirstMeasure = (t, page, marker) => {
-  let hung = false
-  onRealm(t, page, 'evaluate', (script, evaluate) => {
-    if (hung || !script.includes(String(measureScreen)) || !script.includes(marker)) {
-      return evaluate()
-    }
-    hung = true
-    return never()
-  })
-}
-
 test('an after-capture measure that never answers leaves the read partial, in time', async t => {
   const { page } = await openPage(t)
   await page.goto(await servePage(t, html(HOVER_PAGE)))
-  hangFirstMeasure(t, page, '"top":null')
+  hangFirstMeasure(t, page, script => script.includes('"top":null'))
   const { components, partial } = await createBrand.extract(page, { timeout: 6000 })
   t.true(partial)
   t.is(components.button.primary.hover.background, '#4434D4')
@@ -4261,7 +4257,7 @@ clockTest(
   async t => {
     const { page } = await openPage(t)
     await page.goto(await servePage(t, html(DORMANT_PAGE)))
-    hangFirstMeasure(t, page, '"settled":true')
+    hangFirstMeasure(t, page, script => script.includes('"settled":true'))
     const { components, partial } = await createBrand.extract(page, { timeout: 6000 })
     t.true(partial)
     t.is(components.button.primary.hover.background, '#4434D4')
@@ -4276,7 +4272,7 @@ test('a screen capture still unanswered when the screens run out of time is not 
   sessionHooks.set(page, session => {
     const send = session.send
     session.send = (method, params = {}) => {
-      if (method === 'CSS.enable') enabledAt = Date.now()
+      if (method === 'DOM.enable') enabledAt = Date.now()
       if (method === 'Page.captureScreenshot' && params.clip.scale === SCREEN_CAPTURE_SCALE) {
         hungAt = Date.now()
         return never()
