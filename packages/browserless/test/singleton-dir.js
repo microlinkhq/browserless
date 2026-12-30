@@ -176,25 +176,32 @@ test('a process that exits in the same tick as the launch leaves no temp folder'
   t.false(existsSync(dir))
 })
 
-test('a failed launch that nobody handles is still reported', t => {
-  const script = `
-    const puppeteer = { launch: async () => { throw new Error('launch failed') } }
-    require('./src/driver').spawn({ puppeteer })
-  `
-  const { status, stderr } = spawnSync(process.execPath, ['-e', script], {
-    cwd: path.join(__dirname, '..'),
-    encoding: 'utf8'
+for (const [what, launch, message] of [
+  ['failed launch', "async () => { throw new Error('launch failed') }", /launch failed/],
+  [
+    'process that fails to start',
+    "async () => { require('child_process').spawn('/does/not/exist') }",
+    /ENOENT/
+  ]
+]) {
+  test(`a ${what} that nobody handles is still reported`, t => {
+    const script = `require('./src/singleton-dir')(${launch})`
+    const { status, stderr } = spawnSync(process.execPath, ['-e', script], {
+      cwd: path.join(__dirname, '..'),
+      encoding: 'utf8'
+    })
+
+    t.is(status, 1)
+    t.regex(stderr, message)
   })
+}
 
-  t.is(status, 1)
-  t.regex(stderr, /launch failed/)
-})
-
-test('a browser that cannot be killed is still followed', async t => {
-  const { child, dir, kill } = await startFakeChrome(t)
+test('a browser that could not be killed at first leaves no temp folder', async t => {
+  const { child, dir, kill, deleteProfile } = await startFakeChrome(t)
   child.once('error', () => {})
   child.emit('error', new Error('kill EPERM'))
 
+  deleteProfile()
   await kill()
 
   t.false(existsSync(dir))
