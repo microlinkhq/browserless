@@ -1,6 +1,7 @@
 'use strict'
 
 const { isPrintOnlyMedia } = require('./derive/stylesheets')
+const { RAN_OUT, createRunOut } = require('./run-out')
 
 const MAX_STYLESHEETS = 300
 const MAX_STYLESHEET_BYTES = 2 * 1024 * 1024
@@ -93,22 +94,36 @@ const withOwnerMedia = async (session, headers) => {
   return described.map((header, index) => ({ ...header, media: media[index] }))
 }
 
-const readStylesheets = async (session, headers) => {
-  const kept = withinBudget(await withOwnerMedia(session, headers))
-  const sheets = await Promise.all(
-    kept.map(({ styleSheetId, sourceURL, ownerNode, isConstructed, media }) =>
-      session
-        .send('CSS.getStyleSheetText', { styleSheetId })
-        .then(({ text }) => ({
-          text: text.slice(0, MAX_STYLESHEET_BYTES),
-          url: sourceURL,
-          media,
-          imported: !ownerNode && !isConstructed
-        }))
-        .catch(() => null)
+const readStylesheets = async (
+  session,
+  headers,
+  { deadline = Infinity, onRanOut = () => {} } = {}
+) => {
+  const { within, stop } = createRunOut(deadline)
+  const readSheet = ({ styleSheetId, sourceURL, ownerNode, isConstructed, media }) =>
+    within(session.send('CSS.getStyleSheetText', { styleSheetId })).then(
+      ({ text }) => ({
+        text: text.slice(0, MAX_STYLESHEET_BYTES),
+        url: sourceURL,
+        media,
+        imported: !ownerNode && !isConstructed
+      }),
+      error => {
+        if (error === RAN_OUT) onRanOut()
+        return null
+      }
     )
-  )
-  return sheets.filter(Boolean)
+  try {
+    const kept = withinBudget(await within(withOwnerMedia(session, headers)))
+    const sheets = await Promise.all(kept.map(readSheet))
+    return sheets.filter(Boolean)
+  } catch (error) {
+    if (error !== RAN_OUT) throw error
+    onRanOut()
+    return []
+  } finally {
+    stop()
+  }
 }
 
 const toNodeIds = async (session, backendNodeIds) => {
@@ -147,25 +162,6 @@ const diffStates = (base, forcedByState, unreadable = new Set()) => {
     })
   }
   return states
-}
-
-const RAN_OUT = Symbol('brand states ran out of time')
-
-const createRunOut = deadline => {
-  let timer
-  const ranOut = new Promise((resolve, reject) => {
-    if (deadline !== Infinity) {
-      timer = setTimeout(reject, Math.max(0, deadline - Date.now()), RAN_OUT)
-    }
-  })
-  return {
-    within: async promise => {
-      const value = await Promise.race([promise, ranOut])
-      if (Date.now() >= deadline) throw RAN_OUT
-      return value
-    },
-    stop: () => clearTimeout(timer)
-  }
 }
 
 const readStates = async (

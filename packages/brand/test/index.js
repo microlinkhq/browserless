@@ -667,21 +667,7 @@ test('base control windows read before the share ran out still judge their contr
   t.is(components.button.primary.background, '#000000')
 })
 
-const slowStylesheetText = (page, until, onDue = () => {}) => {
-  const recorded = sessionHooks.get(page)
-  sessionHooks.set(page, session => {
-    const wrapped = recorded(session)
-    const send = wrapped.send
-    wrapped.send = async (method, params) => {
-      if (method === 'CSS.getStyleSheetText') {
-        await new Promise(resolve => setTimeout(resolve, until - Date.now()))
-        await onDue()
-      }
-      return send(method, params)
-    }
-    return wrapped
-  })
-}
+const nextTurn = () => new Promise(resolve => setImmediate(resolve))
 
 test('a control window that answers after the share ran out judges no control', async t => {
   const { page } = await openPage(t)
@@ -691,15 +677,23 @@ test('a control window that answers after the share ran out judges no control', 
     page,
     (nth, read) =>
       new Promise(resolve => {
-        answerLate = () => resolve(read())
+        answerLate = () => {
+          const image = read()
+          resolve(image)
+          return image
+        }
       })
   )
-  slowStylesheetText(page, Date.now() + 3100, async () => {
-    answerLate?.()
-    await new Promise(resolve => setTimeout(resolve, 100))
+  onRealm(t, page, 'evaluate', async (script, evaluate) => {
+    if (answerLate && script.includes(String(measureScreen))) {
+      await answerLate()
+      await new Promise(resolve => setTimeout(resolve, 100))
+    }
+    return evaluate()
   })
   const { components, partial } = await createBrand.extract(page, { timeout: 3500 })
   t.true(partial)
+  t.truthy(answerLate)
   t.is(components.button.primary.background, '#533AFD')
 })
 
@@ -708,13 +702,23 @@ test('a control window placed after the share ran out is never captured', async 
   await page.goto(await servePage(t, html(HOVER_PAGE)))
   const calls = recordProtocol(page)
   const shareEndsAt = Date.now() + 3100
-  slowStylesheetText(page, shareEndsAt + 200)
   let placedAt
+  let onPlaced
+  const placing = new Promise(resolve => {
+    onPlaced = resolve
+  })
+  let probing = false
   onRealm(t, page, 'evaluate', async (script, evaluate) => {
+    if (probing && script.includes(String(measureScreen))) {
+      await placing
+      await nextTurn()
+    }
     if (!script.includes(String(probeCandidates))) return evaluate()
+    probing = true
     await new Promise(resolve => setTimeout(resolve, shareEndsAt - Date.now()))
     const placed = await evaluate()
     placedAt = Date.now()
+    onPlaced()
     return placed
   })
   const { partial } = await createBrand.extract(page, { timeout: 3500 })
@@ -4008,6 +4012,21 @@ for (const [name, css] of Object.entries(HIDDEN_LAYERS)) {
   })
 }
 
+test('the only screen of a page is judged on pixels by the measure after its capture', async t => {
+  const { colors } = await extract(
+    t,
+    await servePage(
+      t,
+      `<!doctype html><body style="margin:0;background:#FFFFFF"><style>${GHOST_BASE} ${HIDDEN_LAYERS['clip-path path']} .ghost { height: 400px }</style>
+      <div class="ghost-wrap"><div class="ghost"></div></div><a class="button" style="display:inline-block;padding:12px 24px;background:#533AFD;color:#FFFFFF">Start</a></body>`
+    )
+  )
+  t.false(
+    colors.palette.some(({ hex }) => hex === '#E6007A'),
+    JSON.stringify(colors.palette)
+  )
+})
+
 test('a layer hidden on a page that fits one screen is not a color of the page', async t => {
   const { colors } = await extract(
     t,
@@ -4119,6 +4138,219 @@ test('a screenshot that never answers leaves the declared colors and a partial r
   t.true(Date.now() - started < 6000, String(Date.now() - started))
   t.true(partial)
   t.is(colors.primary, '#533AFD')
+  t.is(components.button.primary.hover.background, '#4434D4')
+})
+
+const hangFirstMeasure = (t, page, isDue) => {
+  let hung = false
+  onRealm(t, page, 'evaluate', (script, evaluate) => {
+    if (hung || !script.includes(String(measureScreen)) || !isDue(script)) return evaluate()
+    hung = true
+    return never()
+  })
+}
+
+const SCREEN_CAPTURE_SCALE = 0.25
+
+const countScreenCaptures = page => {
+  const captures = { count: 0 }
+  sessionHooks.set(page, session => {
+    const send = session.send
+    session.send = (method, params = {}) => {
+      if (method === 'Page.captureScreenshot' && params.clip.scale === SCREEN_CAPTURE_SCALE) {
+        captures.count++
+      }
+      return send(method, params)
+    }
+    return session
+  })
+  return captures
+}
+
+test('a screen measure that never answers keeps the screens read before it, marked partial, in time', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, ghostPage(HIDDEN_LAYERS['clip-path path'])))
+  const captures = countScreenCaptures(page)
+  hangFirstMeasure(t, page, () => captures.count > 1)
+  const { colors, components, partial } = await createBrand.extract(page, { timeout: 6000 })
+  t.true(partial)
+  t.is(captures.count, 2)
+  t.is(colors.background, '#FFFFFF')
+  t.false(
+    colors.palette.some(({ hex }) => hex === '#E6007A'),
+    JSON.stringify(colors.palette)
+  )
+  t.is(components.button.primary.hover.background, '#4434D4')
+})
+
+const DORMANT_PAGE = `${HOVER_PAGE}<div style="height:2000px"></div>
+  <div class="aos-init" style="opacity:0;height:200px;background:#A855F7">Later</div>`
+
+const onClock = (t, page, intercept) => {
+  const frame = page.mainFrame()
+  const { evaluate } = frame
+  frame.evaluate = function (fn, ...args) {
+    return intercept(fn.name, () => evaluate.call(this, fn, ...args))
+  }
+  t.teardown(() => {
+    frame.evaluate = evaluate
+  })
+}
+
+const PAST_SCREENS_END_MS = 3500
+
+const answerPastScreensEnd = async read => {
+  const value = await read()
+  await new Promise(resolve => setTimeout(resolve, PAST_SCREENS_END_MS))
+  return value
+}
+
+clockTest(
+  'a screen read dropped before its clock jump neither jumps nor scrolls later',
+  async t => {
+    const { page } = await openPage(t)
+    await page.goto(await servePage(t, html(DORMANT_PAGE)))
+    const reads = []
+    let held
+    onRealm(t, page, 'evaluate', (script, evaluate) => {
+      if (!script.includes(String(measureScreen))) return evaluate()
+      if (script.includes('"settled":true')) reads.push('settled')
+      if (held || !script.includes('"readsScreen":false')) return evaluate()
+      held = answerPastScreensEnd(evaluate)
+      return held
+    })
+    onClock(t, page, (name, evaluate) => {
+      if (name === 'jump') reads.push('jump')
+      return evaluate()
+    })
+    const { partial } = await createBrand.extract(page, { timeout: 6000 })
+    t.true(partial)
+    t.truthy(held)
+    await held
+    await new Promise(resolve => setTimeout(resolve, 1000))
+    t.deepEqual(reads, [])
+  }
+)
+
+clockTest(
+  'a clock jump still running when the screens run out ends before the clock resumes',
+  async t => {
+    const { page } = await openPage(t)
+    await page.goto(await servePage(t, html(DORMANT_PAGE)))
+    const events = []
+    const releaseJumpAt = Date.now() + 1300
+    onRealm(t, page, 'evaluate', (script, evaluate) => {
+      if (script.includes('"settled":true')) events.push('settled')
+      return evaluate()
+    })
+    onClock(t, page, async (name, evaluate) => {
+      if (name === 'resumeIn') events.push('resume')
+      if (name !== 'jump' || events.includes('jump')) return evaluate()
+      events.push('jump')
+      const result = await evaluate()
+      await new Promise(resolve => setTimeout(resolve, releaseJumpAt - Date.now()))
+      events.push('jumped')
+      return result
+    })
+    const { partial } = await createBrand.extract(page, { timeout: 2400 })
+    t.true(partial)
+    t.deepEqual(events.slice(0, 3), ['jump', 'jumped', 'resume'])
+    t.false(events.includes('settled'))
+  }
+)
+
+test('an after-capture measure that never answers leaves the read partial, in time', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  hangFirstMeasure(t, page, script => script.includes('"top":null'))
+  const { components, partial } = await createBrand.extract(page, { timeout: 6000 })
+  t.true(partial)
+  t.is(components.button.primary.hover.background, '#4434D4')
+})
+
+clockTest(
+  'a settled screen measure that never answers leaves the read partial, in time',
+  async t => {
+    const { page } = await openPage(t)
+    await page.goto(await servePage(t, html(DORMANT_PAGE)))
+    hangFirstMeasure(t, page, script => script.includes('"settled":true'))
+    const { components, partial } = await createBrand.extract(page, { timeout: 6000 })
+    t.true(partial)
+    t.is(components.button.primary.hover.background, '#4434D4')
+  }
+)
+
+clockTest(
+  'a screen measured again before the screens ran out is still judged on pixels',
+  async t => {
+    const { page } = await openPage(t)
+    const ghost = ghostPage(HIDDEN_LAYERS['clip-path path'])
+    await page.goto(
+      await servePage(
+        t,
+        `${ghost}<div class="aos-init" style="opacity:0;height:200px;background:#A855F7">Later</div>`
+      )
+    )
+    const captures = countScreenCaptures(page)
+    hangFirstMeasure(t, page, script => captures.count > 0 && script.includes('"settled":true'))
+    const { colors, partial } = await createBrand.extract(page, { timeout: 6000 })
+    t.true(partial)
+    t.is(captures.count, 1)
+    t.false(
+      colors.palette.some(({ hex }) => hex === '#E6007A'),
+      JSON.stringify(colors.palette)
+    )
+  }
+)
+
+test('a screen capture still unanswered when the screens run out of time is not waited for', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  let hungAt
+  let enabledAt
+  sessionHooks.set(page, session => {
+    const send = session.send
+    session.send = (method, params = {}) => {
+      if (method === 'DOM.enable') enabledAt = Date.now()
+      if (method === 'Page.captureScreenshot' && params.clip.scale === SCREEN_CAPTURE_SCALE) {
+        hungAt = Date.now()
+        return never()
+      }
+      return send(method, params)
+    }
+    return session
+  })
+  const { partial } = await createBrand.extract(page, { timeout: 4000 })
+  t.true(partial)
+  t.true(enabledAt - hungAt < 2500, String(enabledAt - hungAt))
+})
+
+test('a screen measure that fails is not taken for a screen that ran out of time', async t => {
+  const { page } = await openPage(t)
+  await page.goto(await servePage(t, html(HOVER_PAGE)))
+  onRealm(t, page, 'evaluate', (script, evaluate) =>
+    script.includes(String(measureScreen)) ? Promise.reject(new Error('boom')) : evaluate()
+  )
+  await t.throwsAsync(createBrand.extract(page), { message: 'boom' })
+})
+
+test('a stylesheet that never answers is left out alone, marked partial, in time', async t => {
+  const { page } = await openPage(t)
+  const sheets = `<style>@media (min-width: 768px) { .cta { padding: 8px } }</style>
+    <style>@media (min-width: 1440px) { .cta { padding: 16px } }</style>`
+  await page.goto(await servePage(t, html(`${sheets}${HOVER_PAGE}`)))
+  sessionHooks.set(page, session => {
+    const send = session.send
+    session.send = async (method, params = {}) => {
+      const response = await send(method, params)
+      const isWide = method === 'CSS.getStyleSheetText' && response.text.includes('1440px')
+      return isWide ? never() : response
+    }
+    return session
+  })
+  const { layout, components, partial } = await createBrand.extract(page, { timeout: 6000 })
+  t.true(partial)
+  t.deepEqual(layout.breakpoints, [768])
   t.is(components.button.primary.hover.background, '#4434D4')
 })
 
