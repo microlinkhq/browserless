@@ -721,8 +721,8 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
         })
       }
 
-      const isNavigationFailed = response === undefined && !html
-      if (waitForTimeout && !(reservedWait && isNavigationFailed)) {
+      const hasNoDocument = response === undefined && !html
+      if (waitForTimeout && !(reservedWait && hasNoDocument)) {
         const waitStartedAt = performance.now()
         await setTimeout(waitForTimeout)
         if (reservedWait) timeOutsideBudget = performance.now() - waitStartedAt

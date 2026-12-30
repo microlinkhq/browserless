@@ -150,7 +150,8 @@ const { response } = await goto(page, { url, timeout: 19500, waitForTimeout: 100
 ```
 
 - Every other step of `goto` gets the time it would get with `timeout: 9500` and no wait. The time spent in `waitForTimeout` counts against no budget.
-- A navigation that fails or doesn't finish in time, so `response` is `undefined`, skips the wait. With `keepLateResponse`, a document that arrived late has a response, so it keeps the wait. So does a navigation that succeeds with a `null` response, such as one to a hash of the same page.
+- A navigation to a `url` that fails or doesn't finish in time, so `response` is `undefined`, skips the wait. With `keepLateResponse`, a document that arrived late has a response, so it keeps the wait. So does a navigation that succeeds with a `null` response, such as one to a hash of the same page.
+- An `html` document keeps the wait even when its `load` never comes, since the page already holds it.
 - A wait as long as `timeout` or longer is not set aside, and runs as without the option.
 - What `@browserless/screenshot` and `@browserless/pdf` do outside `goto` still takes its timeouts from the whole `timeout`.
 

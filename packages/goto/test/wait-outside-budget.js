@@ -22,7 +22,8 @@ const SHORT_WAIT = 1000
 const UNBOUNDED = 10000
 
 const REFUSED_URL = 'http://127.0.0.1:1/'
-const LATE_PAGE = '<html><body><h1>late</h1><img src="/never-loads.png"></body></html>'
+const NEVER_LOADS = '/never-loads.png'
+const LATE_PAGE = `<html><body><h1>late</h1><img src="${NEVER_LOADS}"></body></html>`
 const FAST_PAGE = '<html><body><h1>fast</h1></body></html>'
 const SCRIPT = 'document.body.dataset.scripted = "true"'
 const SCRIPTED = 'data-scripted="true"'
@@ -37,7 +38,7 @@ const HUNG_SETUP_STEP = {
 const blockEventLoop = milliseconds =>
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds)
 
-const navigate = async (t, body, { onPage = () => {}, ...opts } = {}) => {
+const navigate = async (t, body, { onPage = () => {}, html, ...opts } = {}) => {
   const pending = []
   t.teardown(() => pending.forEach(res => res.destroy()))
   const url = await runServer(t, ({ req, res }) => {
@@ -54,6 +55,7 @@ const navigate = async (t, body, { onPage = () => {}, ...opts } = {}) => {
       const startedAt = performance.now()
       const { response } = await goto(page, {
         url,
+        html: html?.replace(NEVER_LOADS, new URL(NEVER_LOADS, url)),
         adblock: false,
         keepLateResponse: true,
         timeout: TIMEOUT,
@@ -159,6 +161,12 @@ test('`waitOutsideBudget` waits on an inline document', async t => {
   const { elapsed } = await navigate(t, undefined, { html: FAST_PAGE, waitOutsideBudget: true })
 
   t.true(elapsed >= WAIT, `${elapsed}`)
+})
+
+test('`waitOutsideBudget` waits on an inline document with a late `load`', async t => {
+  const { elapsed } = await navigate(t, undefined, { html: LATE_PAGE, waitOutsideBudget: true })
+
+  t.true(elapsed >= NAVIGATION_TIMEOUT + WAIT, `${elapsed}`)
 })
 
 test('`waitOutsideBudget` waits on a navigation that succeeds with no response', async t => {
