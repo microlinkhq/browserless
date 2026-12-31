@@ -17,7 +17,8 @@ const {
 const TEST_RULES = [
   '###browserless-test-ad',
   '##.browserless-test-ad',
-  '||framed-ad.localhost^$subdocument'
+  '||framed-ad.localhost^$subdocument',
+  '||first-party.localhost^$subdocument,third-party'
 ]
 
 let testEngine
@@ -1673,11 +1674,12 @@ test('`hideBlockedFrames` hides a blocked iframe its page still talks to', async
   t.deepEqual(await run(), { attempts: 11, framePresent: true })
 })
 
-const getBlockedFramesUrl = async t => {
+const getBlockedFramesUrl = async (t, { csp } = {}) => {
   const adRequests = []
   const url = new URL(
     await runServer(t, ({ req, res }) => {
       res.setHeader('content-type', 'text/html')
+      if (csp) res.setHeader('content-security-policy', csp)
       const { host } = req.headers
       const port = host.split(':')[1]
       if (host.startsWith('framed-ad.localhost')) {
@@ -1783,6 +1785,20 @@ test('`hideBlockedFrames` hides blocked iframes without requesting them', async 
   t.deepEqual(adRequests, ['/pixel'])
 })
 
+test('`hideBlockedFrames` hides blocked iframes on a page whose CSP forbids styles', async t => {
+  const browserless = await getBrowserContext(t)
+  const { url } = await getBlockedFramesUrl(t, { csp: "style-src 'none'" })
+
+  const run = browserless.withPage((page, goto) => async () => {
+    await goto(page, { url, hideBlockedFrames: true })
+    return waitForFrameDisplays(page, ['static'], 'none')
+  })
+
+  const { displays, expected } = await run()
+
+  t.deepEqual(displays, expected)
+})
+
 test('`hideBlockedFrames` only applies to the goto that asks for it', async t => {
   const browserless = await getBrowserContext(t)
   const hiding = await getBlockedFramesUrl(t)
@@ -1844,7 +1860,7 @@ test('the frame document hook leaves handled and frameless requests to the engin
       abort: (...args) => aborted.push(args),
       frame: () => frame
     })
-    const childOf = parent => ({ page: () => page, parentFrame: () => parent })
+    const childOf = parent => ({ url: () => url, page: () => page, parentFrame: () => parent })
     const detachedParent = {
       url: () => '',
       parentFrame: () => ({ url: () => url, parentFrame: () => null }),
@@ -1855,14 +1871,38 @@ test('the frame document hook leaves handled and frameless requests to the engin
     testEngine.onRequest(request({ frame: null }))
     const skipped = aborted.length
 
+    const sameSiteParent = {
+      ...detachedParent,
+      parentFrame: () => ({
+        url: () => 'http://first-party.localhost/',
+        parentFrame: () => null
+      })
+    }
+    testEngine.onRequest({
+      ...request({ frame: childOf(sameSiteParent) }),
+      url: () => 'http://first-party.localhost/frame'
+    })
+    const firstParty = aborted.length
+
+    let evaluations = 0
+    await testEngine.removeBlockedFrames({
+      page: () => page,
+      url: () => url,
+      parentFrame: () => null,
+      evaluate: async () => {
+        evaluations += 1
+        return []
+      }
+    })
+
     testEngine.setRequestInterceptionPriority(7)
     testEngine.onRequest(request({ frame: childOf(detachedParent) }))
     testEngine.priority = undefined
     await new Promise(resolve => setImmediate(resolve))
-    return skipped
+    return { skipped, firstParty, evaluations }
   })
 
-  t.is(await run(), 0)
+  t.deepEqual(await run(), { skipped: 0, firstParty: 0, evaluations: 1 })
   t.deepEqual(aborted, [['blockedbyclient', 7]])
 })
 
