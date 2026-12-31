@@ -20,9 +20,12 @@ const TEST_RULES = [
   '||framed-ad.localhost^$subdocument'
 ]
 
+let testEngine
+
 const { deserialize } = PuppeteerBlocker
 PuppeteerBlocker.deserialize = function (...args) {
   const engine = deserialize.apply(this, args)
+  testEngine = engine
   engine.updateFromDiff({ added: TEST_RULES })
   return engine
 }
@@ -1668,6 +1671,199 @@ test('`hideBlockedFrames` hides a blocked iframe its page still talks to', async
   })
 
   t.deepEqual(await run(), { attempts: 11, framePresent: true })
+})
+
+const getBlockedFramesUrl = async t => {
+  const adRequests = []
+  const url = new URL(
+    await runServer(t, ({ req, res }) => {
+      res.setHeader('content-type', 'text/html')
+      const { host } = req.headers
+      const port = host.split(':')[1]
+      if (host.startsWith('framed-ad.localhost')) {
+        adRequests.push(req.url)
+        return res.end('<html><body>ad</body></html>')
+      }
+      if (req.url === '/allowed') {
+        return res.end(`<html><body><img src="http://framed-ad.localhost:${port}/pixel">`)
+      }
+      const ad = `http://framed-ad.localhost:${port}`
+      res.end(`<!DOCTYPE html><html><body>
+        <script>document.head.remove()</script>
+        <iframe id="static" src="${ad}/static"></iframe>
+        <iframe id="restyled" src="${ad}/restyled"></iframe>
+        <iframe id="lazy" loading="lazy" style="margin-top: 20000px" src="${ad}/lazy"></iframe>
+        <iframe id="linked" href="${ad}/linked"></iframe>
+        <iframe id="empty" src=""></iframe>
+        <iframe id="allowed" src="/allowed"></iframe>
+        <div id="host"></div>
+        <script>
+          const add = (id, parent = document.body) =>
+            parent.appendChild(Object.assign(document.createElement('iframe'), { id }))
+          const shadow = document.getElementById('host').attachShadow({ mode: 'open' })
+          window.addLateFrames = () => {
+            add('late').src = '${ad}/late'
+            const deferred = add('deferred')
+            setTimeout(() => { deferred.src = '${ad}/deferred' }, 100)
+            add('shadowed', shadow).src = '${ad}/shadowed'
+          }
+          window.findFrame = id => document.getElementById(id) || shadow.getElementById(id)
+        </script></body></html>`)
+    })
+  )
+  url.hostname = 'ghostery.localhost'
+  return { url: url.toString(), adRequests }
+}
+
+const EARLY_FRAMES = ['static', 'restyled', 'lazy', 'linked']
+
+const LATE_FRAMES = ['late', 'deferred', 'shadowed']
+
+const getFrameDisplays = (page, ids) =>
+  page.evaluate(
+    ids =>
+      Object.fromEntries(
+        ids.map(id => {
+          const frame = window.findFrame(id)
+          return [id, frame ? window.getComputedStyle(frame).display : 'removed']
+        })
+      ),
+    ids
+  )
+
+const waitForFrameDisplays = async (page, ids, display) => {
+  const expected = Object.fromEntries(ids.map(id => [id, display]))
+  for (let attempts = 0; attempts < 50; attempts++) {
+    const displays = await getFrameDisplays(page, ids)
+    if (ids.every(id => displays[id] === display)) break
+    await new Promise(resolve => setTimeout(resolve, 100))
+  }
+  return { displays: await getFrameDisplays(page, ids), expected }
+}
+
+test('`hideBlockedFrames` hides blocked iframes without requesting them', async t => {
+  const browserless = await getBrowserContext(t)
+  const { url, adRequests } = await getBlockedFramesUrl(t)
+
+  const run = browserless.withPage((page, goto) => async () => {
+    await goto(page, { url, hideBlockedFrames: true })
+    const early = await waitForFrameDisplays(page, EARLY_FRAMES, 'none')
+    await page.evaluate(() => window.addLateFrames())
+    const late = await waitForFrameDisplays(page, LATE_FRAMES, 'none')
+    await page.evaluate(
+      ids => {
+        for (const id of ids) window.findFrame(id).setAttribute('style', 'display: block')
+      },
+      ['restyled', 'shadowed']
+    )
+    return {
+      early,
+      late,
+      restyled: await getFrameDisplays(page, ['restyled', 'shadowed']),
+      allowed: await getFrameDisplays(page, ['allowed', 'empty']),
+      styles: await page.evaluate(() => ({
+        page: document.querySelectorAll('style[data-browserless-blocked-frame]').length,
+        shadow: document
+          .getElementById('host')
+          .shadowRoot.querySelectorAll('style[data-browserless-blocked-frame]').length,
+        allowedFrame: document
+          .getElementById('allowed')
+          .contentDocument.querySelectorAll('style[data-browserless-blocked-frame]').length
+      }))
+    }
+  })
+
+  const { early, late, restyled, allowed, styles } = await run()
+
+  t.deepEqual(early.displays, early.expected)
+  t.deepEqual(late.displays, late.expected)
+  t.deepEqual(restyled, { restyled: 'none', shadowed: 'none' })
+  t.deepEqual(allowed, { allowed: 'inline', empty: 'inline' })
+  t.deepEqual(styles, { page: 1, shadow: 1, allowedFrame: 0 })
+  t.deepEqual(adRequests, ['/pixel'])
+})
+
+test('`hideBlockedFrames` only applies to the goto that asks for it', async t => {
+  const browserless = await getBrowserContext(t)
+  const hiding = await getBlockedFramesUrl(t)
+  const removing = await getBlockedFramesUrl(t)
+
+  const visit =
+    (page, goto, { url }, hideBlockedFrames, display) =>
+      async () => {
+        await goto(page, { url, hideBlockedFrames })
+        return (await waitForFrameDisplays(page, ['static'], display)).displays.static
+      }
+
+  const hidingPage = browserless.withPage((page, goto) => async () => {
+    const first = await visit(page, goto, hiding, true, 'none')()
+    const second = await visit(page, goto, removing, false, 'removed')()
+    return [first, second]
+  })
+  const otherPage = browserless.withPage((page, goto) =>
+    visit(page, goto, removing, false, 'removed')
+  )
+
+  const [reused, concurrent] = await Promise.all([hidingPage(), otherPage()])
+
+  t.deepEqual(reused, ['none', 'removed'])
+  t.is(concurrent, 'removed')
+  t.false(hiding.adRequests.includes('/static'))
+  t.is(removing.adRequests.filter(path => path === '/static').length, 2)
+})
+
+test('`hideBlockedFrames` still navigates to a blocked address', async t => {
+  const browserless = await getBrowserContext(t)
+  const { url, adRequests } = await getBlockedFramesUrl(t)
+
+  const run = browserless.withPage((page, goto) => async () => {
+    await goto(page, { url: url.replace('ghostery', 'framed-ad'), hideBlockedFrames: true })
+    return page.evaluate(() => document.body.textContent)
+  })
+
+  t.is(await run(), 'ad')
+  t.true(adRequests.includes('/'))
+})
+
+test('the frame document hook leaves handled and frameless requests to the engine', async t => {
+  const browserless = await getBrowserContext(t)
+  const url = await getUrl(t)
+  const aborted = []
+  let page
+
+  const run = browserless.withPage((currentPage, goto) => async () => {
+    page = currentPage
+    await goto(page, { url, hideBlockedFrames: true })
+
+    const request = ({ handled = false, frame }) => ({
+      url: () => 'http://framed-ad.localhost/frame',
+      resourceType: () => 'document',
+      isInterceptResolutionHandled: () => handled,
+      continueRequestOverrides: () => ({}),
+      continue: () => {},
+      abort: (...args) => aborted.push(args),
+      frame: () => frame
+    })
+    const childOf = parent => ({ page: () => page, parentFrame: () => parent })
+    const detachedParent = {
+      url: () => '',
+      parentFrame: () => ({ url: () => url, parentFrame: () => null }),
+      _client: () => ({ send: () => Promise.reject(new Error('Target closed')) })
+    }
+
+    testEngine.onRequest(request({ handled: true, frame: childOf(detachedParent) }))
+    testEngine.onRequest(request({ frame: null }))
+    const skipped = aborted.length
+
+    testEngine.setRequestInterceptionPriority(7)
+    testEngine.onRequest(request({ frame: childOf(detachedParent) }))
+    testEngine.priority = undefined
+    await new Promise(resolve => setImmediate(resolve))
+    return skipped
+  })
+
+  t.is(await run(), 0)
+  t.deepEqual(aborted, [['blockedbyclient', 7]])
 })
 
 const ghosteryScansStayIsolated = async (t, hideBlockedFrames) => {

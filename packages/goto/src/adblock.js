@@ -29,16 +29,28 @@ const withIsolatedEvaluate = frame =>
     }
   })
 
+const HIDDEN_FRAME_ATTRIBUTE = 'data-browserless-blocked-frame'
+
 const FRAME_SOURCES = () =>
   Array.from(
     document.querySelectorAll('iframe[src],iframe[href]'),
     frame => frame.getAttribute('src') || frame.getAttribute('href')
   ).filter(Boolean)
 
-const HIDE_FRAMES = sources => {
-  for (const frame of document.querySelectorAll('iframe[src],iframe[href]')) {
-    if (sources.includes(frame.getAttribute('src') || frame.getAttribute('href'))) {
-      frame.style.setProperty('display', 'none', 'important')
+const HIDE_FRAMES = (attribute, sources, ...requested) => {
+  const scanned = Array.from(document.querySelectorAll('iframe[src],iframe[href]')).filter(frame =>
+    sources.includes(frame.getAttribute('src') || frame.getAttribute('href'))
+  )
+  for (const frame of requested.concat(scanned)) {
+    frame.setAttribute(attribute, '')
+    frame.style.setProperty('display', 'none', 'important')
+    const root = frame.getRootNode()
+    if (!root.querySelector(`style[${attribute}]`)) {
+      const style = document.createElement('style')
+      style.setAttribute(attribute, '')
+      style.textContent = `[${attribute}]:not(style){display:none!important}`
+      const parent = root === document ? document.head || document.documentElement : root
+      parent.appendChild(style)
     }
   }
 }
@@ -51,27 +63,55 @@ const topLevelUrl = frame => {
   return ''
 }
 
+const matchesAsSubFrame = (engine, url, sourceUrl) =>
+  engine.match(Request.fromRawDetails({ url, sourceUrl, type: 'sub_frame' })).match
+
 const collapseBlockedFrames = async (engine, frame) => {
-  if (frame.detached) return
   const sourceUrl = topLevelUrl(frame)
-  const blocked = (await frame.evaluate(FRAME_SOURCES)).filter(
-    url => engine.match(Request.fromRawDetails({ url, sourceUrl, type: 'sub_frame' })).match
+  const blocked = (await frame.evaluate(FRAME_SOURCES)).filter(url =>
+    matchesAsSubFrame(engine, url, sourceUrl)
   )
-  if (blocked.length > 0 && !frame.detached) await frame.evaluate(HIDE_FRAMES, blocked)
+  if (blocked.length > 0) {
+    await frame.evaluate(HIDE_FRAMES, HIDDEN_FRAME_ATTRIBUTE, blocked)
+  }
+}
+
+const hideFrameElement = async frame => {
+  const parent = frame.parentFrame()
+  const { backendNodeId } = await parent._client().send('DOM.getFrameOwner', { frameId: frame._id })
+  const realm = parent.isolatedRealm()
+  const element = await realm.adoptBackendNode(backendNodeId)
+  await realm.evaluate(HIDE_FRAMES, HIDDEN_FRAME_ATTRIBUTE, [], element)
 }
 
 const pagesHidingBlockedFrames = new WeakSet()
+
+const isBlockedFrameDocument = (engine, request) => {
+  if (request.isInterceptResolutionHandled() || request.resourceType() !== 'document') return false
+  const frame = request.frame()
+  const parent = frame?.parentFrame()
+  return (
+    Boolean(parent) &&
+    pagesHidingBlockedFrames.has(frame.page()) &&
+    matchesAsSubFrame(engine, request.url(), topLevelUrl(parent))
+  )
+}
 
 let loadedEngine
 
 const getEngine = lazy(() =>
   loadEngine().then(engine => {
-    const { onFrameNavigated, removeBlockedFrames } = engine
+    const { onFrameNavigated, onRequest, removeBlockedFrames } = engine
     engine.onFrameNavigated = frame => onFrameNavigated(withIsolatedEvaluate(frame))
     engine.removeBlockedFrames = frame =>
       pagesHidingBlockedFrames.has(frame.page())
         ? collapseBlockedFrames(engine, frame)
         : removeBlockedFrames.call(engine, frame)
+    engine.onRequest = request => {
+      if (!isBlockedFrameDocument(engine, request)) return onRequest(request)
+      request.abort('blockedbyclient', engine.priority)
+      hideFrameElement(request.frame()).catch(() => {})
+    }
     engine.on('request-blocked', ({ url }) => debug('block', url))
     engine.on('request-redirected', ({ url }) => debug('redirect', url))
     loadedEngine = engine
