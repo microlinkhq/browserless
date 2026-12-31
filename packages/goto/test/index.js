@@ -568,6 +568,7 @@ test('onPageRequest that responds without a priority resolves requests before ab
 })
 
 const AD_SCRIPT_URL = 'https://securepubads.g.doubleclick.net/tag/js/gpt.js'
+const AD_IMAGE_URL = 'https://securepubads.g.doubleclick.net/pagead/img.gif'
 
 test('onPageRequest from the README skips requests adblock already resolved', async t => {
   const browserless = await getBrowserContext(t)
@@ -717,6 +718,171 @@ test('stubStylesheets never overrides a request `onPageRequest` aborts', async t
   })
   t.is(heading, 'error boundary')
   t.deepEqual(requests, [])
+})
+
+const TRANSPARENT_GIF = Buffer.from(
+  'R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7',
+  'base64'
+)
+
+const createTexturedScene = async (t, { crossOrigin = 'anonymous', src } = {}) => {
+  const requests = []
+
+  const imageOrigin = await runServer(t, ({ req, res }) => {
+    requests.push(req.url)
+    res.setHeader('access-control-allow-origin', '*')
+    res.setHeader('content-type', 'image/gif')
+    res.end(TRANSPARENT_GIF)
+  })
+
+  const imageUrl = src ?? new URL('/texture.gif', imageOrigin).href
+  const crossOriginLine =
+    crossOrigin === false ? '' : `texture.crossOrigin = ${JSON.stringify(crossOrigin)}`
+
+  const url = await runServer(t, ({ res }) => {
+    res.setHeader('content-type', 'text/html')
+    res.end(`<html><body><div id="root"><h1>scene</h1></div><script>
+      const root = document.getElementById('root')
+      const texture = new window.Image()
+      ${crossOriginLine}
+      texture.addEventListener('load', () => { root.dataset.texture = 'load' })
+      texture.addEventListener('error', () => {
+        root.innerHTML = ''
+        root.dataset.texture = 'error'
+      })
+      texture.src = '${imageUrl}'
+    </script></body></html>`)
+  })
+
+  return { url, imageUrl, requests }
+}
+
+const getScene = async (t, url, opts) => {
+  const browserless = await getBrowserContext(t)
+  const run = browserless.evaluate(async page => {
+    await page.waitForSelector('#root[data-texture]')
+    return page.$eval('#root', el => el.textContent)
+  })
+  return run(url, { abortTypes: ['image', 'stylesheet', 'font'], ...opts })
+}
+
+for (const adblock of [true, false]) {
+  test(`stubImages keeps a page that empties itself on an image error (adblock: ${adblock})`, async t => {
+    const { url, requests } = await createTexturedScene(t)
+    t.is(await getScene(t, url, { adblock, stubImages: true }), 'scene')
+    t.deepEqual(requests, [])
+  })
+}
+
+test('stubImages is disabled by default', async t => {
+  const { url, requests } = await createTexturedScene(t)
+  t.is(await getScene(t, url, { adblock: false }), '')
+  t.deepEqual(requests, [])
+})
+
+test('stubImages only applies to images in `abortTypes`', async t => {
+  const { url, requests } = await createTexturedScene(t)
+  const opts = { adblock: false, abortTypes: ['stylesheet'], stubImages: true }
+  t.is(await getScene(t, url, opts), 'scene')
+  t.deepEqual(requests, ['/texture.gif'])
+})
+
+test('stubImages still aborts other resource types', async t => {
+  const browserless = await getBrowserContext(t)
+  const requests = []
+  const url = await runServer(t, ({ req, res }) => {
+    if (req.url !== '/') {
+      if (req.url !== '/favicon.ico') requests.push(req.url)
+      return res.end()
+    }
+    res.setHeader('content-type', 'text/html')
+    res.end(`<html><body><script>
+      const settle = load => load.then(() => 'load', () => 'error')
+      const element = (tag, attributes) =>
+        settle(new Promise((resolve, reject) => {
+          const el = Object.assign(document.createElement(tag), attributes)
+          el.onload = el.onloadeddata = resolve
+          el.onerror = reject
+          document.body.appendChild(el)
+        }))
+      Promise.all([
+        element('link', { rel: 'stylesheet', href: '/style.css' }),
+        element('script', { src: '/script.js' }),
+        element('video', { src: '/video.mp4', preload: 'auto' }),
+        settle(new window.FontFace('probe', 'url(/font.woff2)').load()),
+        settle(window.fetch('/data.json'))
+      ]).then(outcomes => { document.body.dataset.outcomes = outcomes.join(' ') })
+    </script></body></html>`)
+  })
+  const run = browserless.evaluate(async page => {
+    await page.waitForSelector('body[data-outcomes]')
+    return page.$eval('body', el => el.dataset.outcomes)
+  })
+  const abortTypes = ['image', 'stylesheet', 'script', 'media', 'font', 'fetch']
+  const outcomes = await run(url, { adblock: false, abortTypes, stubImages: true })
+  t.is(outcomes, 'error error error error error')
+  t.deepEqual(requests, [])
+})
+
+test('stubImages never overrides a request `onPageRequest` aborts', async t => {
+  const { url, requests } = await createTexturedScene(t)
+  const onPageRequest = req =>
+    req.resourceType() === 'image' ? req.abort('failed', 0) : req.continue({}, 0)
+  t.is(await getScene(t, url, { adblock: false, onPageRequest, stubImages: true }), '')
+  t.deepEqual(requests, [])
+})
+
+test('stubImages does not stub an image adblock blocks', async t => {
+  const { url } = await createTexturedScene(t, { src: AD_IMAGE_URL })
+  t.is(await getScene(t, url, { adblock: true, stubImages: true }), '')
+})
+
+test('stubImages loads a cross-origin image requested with credentials', async t => {
+  const { url, requests } = await createTexturedScene(t, { crossOrigin: 'use-credentials' })
+  t.is(await getScene(t, url, { adblock: false, stubImages: true }), 'scene')
+  t.deepEqual(requests, [])
+})
+
+test('stubImages answers a no-cors image with a transparent 1x1 GIF', async t => {
+  const browserless = await getBrowserContext(t)
+  const { url, imageUrl, requests } = await createTexturedScene(t, { crossOrigin: false })
+  const run = browserless.withPage((page, goto) => async () => {
+    let image
+    page.on('response', response => {
+      if (response.url() === imageUrl) image = response
+    })
+    await goto(page, {
+      url,
+      adblock: false,
+      abortTypes: ['image'],
+      stubImages: true,
+      waitUntil: 'load'
+    })
+    const body = await image.buffer()
+    return {
+      headers: image.headers(),
+      bytes: body.length,
+      pixel: await page.evaluate(async src => {
+        const img = new window.Image()
+        img.src = src
+        await img.decode()
+        const canvas = document.createElement('canvas')
+        const context = canvas.getContext('2d')
+        context.drawImage(img, 0, 0)
+        return {
+          width: img.naturalWidth,
+          height: img.naturalHeight,
+          alpha: context.getImageData(0, 0, 1, 1).data[3]
+        }
+      }, `data:image/gif;base64,${Buffer.from(body).toString('base64')}`)
+    }
+  })
+  const result = await run()
+  t.deepEqual(requests, [])
+  t.is(result.headers['access-control-allow-origin'], '*')
+  t.is(result.headers['content-type'], 'image/gif')
+  t.is(result.bytes, 42)
+  t.deepEqual(result.pixel, { width: 1, height: 1, alpha: 0 })
 })
 
 const htmlServer = t =>

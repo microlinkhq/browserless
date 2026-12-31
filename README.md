@@ -816,6 +816,17 @@ type: `string`
 
 Scrolls to the DOM element matching the [CSS selector](https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_Selectors).
 
+##### stubImages
+
+type: `boolean`<br/>
+default: `false`
+
+Answers the images listed in [abortTypes](#aborttypes) with a 1x1 transparent GIF instead of aborting them. No image is downloaded, but the page gets a `load` event instead of an `error` one. Use it for pages that fail as a whole when an image does, such as WebGL scenes that load textures.
+
+The response carries CORS headers, so images requested with `crossorigin` load too.
+
+The stub is 1x1, so a layout that relies on the intrinsic size of an image collapses it. An image the [adblocker](#adblock) blocks is not stubbed: the adblocker resolves it its own way.
+
 ##### stubStylesheets
 
 type: `boolean`<br/>

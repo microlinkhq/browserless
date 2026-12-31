@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [17.15.0](https://github.com/microlinkhq/browserless/compare/v17.14.0...v17.15.0) (2026-12-31)
+
+### Features
+
+* **goto:** hide blocked iframes instead of removing them with hideBlockedFrames ([#1220](https://github.com/microlinkhq/browserless/issues/1220)) ([2ce2c91](https://github.com/microlinkhq/browserless/commit/2ce2c910ccb48efcba16cb65f4dd52bcc1d9d31b))
+
 ## [17.14.0](https://github.com/microlinkhq/browserless/compare/v17.13.3...v17.14.0) (2026-12-31)
 
 **Note:** Version bump only for package @browserless/goto
