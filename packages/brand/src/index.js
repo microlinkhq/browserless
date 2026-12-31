@@ -251,14 +251,13 @@ const run = async (
     const shoot = async () => {
       const session = await step(within(sessionOnce()))
       if (!session) return null
+      const fresh = await step(within(readDocument(readWordmark, WORDMARK_LIMITS)))
+      if (!fresh) return null
+      ;({ clip, ...read } = fresh)
+      if (!isCapturable(clip)) return null
       cleanups.push(recover)
-      const uncover = () => step(within(readDocument(uncoverWordmark, { clip, grid: COVER_GRID })))
-      if (!(await uncover())) {
-        const again = await step(within(readDocument(readWordmark, WORDMARK_LIMITS)))
-        if (!again) return null
-        ;({ clip, ...read } = again)
-        if (!isCapturable(clip) || !(await uncover())) return null
-      }
+      const uncover = readDocument(uncoverWordmark, { clip, grid: COVER_GRID })
+      if (!(await step(within(uncover)))) return null
       return step(within(captureWordmark(session, clip)))
     }
     const screenshot = await steps.track('captureWordmark', shoot).catch(() => null)

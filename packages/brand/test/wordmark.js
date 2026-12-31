@@ -11,6 +11,7 @@ const { getBrowserContext } = require('@browserless/test/create')({
 const sessionModule = require('../src/session')
 const createBrand = require('..')
 const { withinHalfOfLeft } = require('../src/run-out')
+const { uncoverWordmark } = require('../src/page/wordmark')
 
 const EXTRACT_TIMEOUT = 60000
 const SCREENSHOT_SCALE = 2
@@ -344,6 +345,9 @@ const COVERS = {
   },
   'an overlay with an inline pointer-events: none !important': {
     cover: '<div class="cover" style="pointer-events: none !important"></div>'
+  },
+  'an overlay with inline !important opacity and filter': {
+    cover: '<div class="cover" style="opacity: 1 !important; filter: blur(0px) !important"></div>'
   },
   'an overlay with inline transition longhands': {
     cover: '<div class="cover" style="transition-duration: 5s"></div>'
@@ -1043,3 +1047,45 @@ test('words wrapped onto two lines of a box that cuts the rest stay apart', asyn
   )
   t.is(wordmark.text, 'ab cd')
 })
+
+test('a link the page shifts before the screenshot is pictured where it is', async t => {
+  const target = await openPage(t, coveredPage({ cover: '', style: '' }))
+  sessionHooks.set(target, async session => {
+    await target.evaluate(() => {
+      document.querySelector('a').style.marginLeft = '200px'
+    })
+    return session
+  })
+  const { wordmark } = await screenshotOf(target)
+  await assertShowsRedLogo(t, wordmark.screenshot)
+})
+
+test('a link that left the page is not uncovered', async t => {
+  const target = await openPage(t, coveredPage())
+  const before = await pageStateOf(target)
+  const uncovered = await target.evaluate(
+    `globalThis['k:wordmark'] = { link: document.createElement('a'), belowLogo: () => () => false };
+    (${uncoverWordmark})({ candidatesKey: 'k', clip: { x: 0, y: 0, width: 10, height: 10 }, grid: 1 })`
+  )
+  t.false(uncovered)
+  t.deepEqual(await pageStateOf(target), before)
+})
+
+const CALC_INSETS = {
+  'leaves the logo in sight': ['inset(0px calc(50% - 4px))', 10],
+  'leaves nothing of the logo': ['inset(0px calc(50% + 4px))', 120],
+  'cannot be measured': ['inset(0px min(50%, 4px))', 10]
+}
+
+for (const [name, [clipPath, width]] of Object.entries(CALC_INSETS)) {
+  test(`a logo under an inset that ${name} is answered or passed over to match`, async t => {
+    const { wordmark } = await readWordmark(
+      t,
+      page({
+        body: `<header><a href="/"><img src="${HUBSPOT_LOGO}" width="10" height="10" style="clip-path: ${clipPath}">${RED_LOGO}</a></header>`
+      }),
+      { wordmark: true }
+    )
+    t.like(wordmark, { source: 'img', width })
+  })
+}

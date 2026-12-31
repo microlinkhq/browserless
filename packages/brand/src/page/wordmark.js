@@ -16,7 +16,9 @@ const readWordmark = ({
   const TRANSPARENT = 'rgba(0, 0, 0, 0)'
   const FILTERED_OUT = /\bopacity\(0\)/
   const EMPTY_CIRCLE = /^circle\(0(?:px|%)?[\s)]/
-  const INSET = /^inset\(([^)]*?)(?: round [^)]*)?\)/
+  const INSET = /^inset\((.*?)(?: round .*)?\)$/
+  const INSET_VALUE = /calc\([^()]*\)|\S+/g
+  const CALC_WRAPPER = /^calc\(|\)$/g
   const SVG_NAMESPACE = 'http://www.w3.org/2000/svg'
   const HEADERS = 'header, nav, [role=banner i]'
   const MIN_TEXT_PX = 2
@@ -107,18 +109,30 @@ const readWordmark = ({
     return { left, top, right, bottom, width: right - left, height: bottom - top }
   }
 
+  const lengthOf = (value, size) => {
+    let sign = 1
+    let total = 0
+    for (const term of value.replace(CALC_WRAPPER, '').split(' ')) {
+      if (term === '+' || term === '-') {
+        sign = term === '-' ? -1 : 1
+        continue
+      }
+      total += sign * (term.endsWith('%') ? (parseFloat(term) / 100) * size : parseFloat(term))
+    }
+    return total
+  }
+
   const clipToInset = (visible, box, clipPath) => {
-    const values = clipPath.match(INSET)?.[1].split(' ')
+    const values = clipPath.match(INSET)?.[1].match(INSET_VALUE)
     if (!values) return visible
     const [top, right = top, bottom = top, left = right] = values
-    const length = (value, size) =>
-      value.endsWith('%') ? (parseFloat(value) / 100) * size : parseFloat(value)
-    return intersect(visible, {
-      left: box.left + length(left, box.width),
-      top: box.top + length(top, box.height),
-      right: box.right - length(right, box.width),
-      bottom: box.bottom - length(bottom, box.height)
-    })
+    const clipped = {
+      left: box.left + lengthOf(left, box.width),
+      top: box.top + lengthOf(top, box.height),
+      right: box.right - lengthOf(right, box.width),
+      bottom: box.bottom - lengthOf(bottom, box.height)
+    }
+    return Object.values(clipped).every(Number.isFinite) ? intersect(visible, clipped) : visible
   }
 
   const holdsPositioned = style =>
@@ -365,7 +379,19 @@ const uncoverWordmark = ({ candidatesKey, clip, grid }) => {
     roots
   )
   covers.forEach(element => element.setAttribute(attribute, ''))
-  globalThis[`${candidatesKey}:wordmarkCover`] = { sheet, selector, attribute, covers, roots }
+  const hidden = { opacity: '0', filter: 'opacity(0)' }
+  const isImportant = (element, property) =>
+    element.style?.getPropertyPriority(property) === 'important'
+  const overridden = [...covers]
+    .filter(element => Object.keys(hidden).some(property => isImportant(element, property)))
+    .map(element => [element, element.getAttribute('style')])
+  for (const [element] of overridden) {
+    for (const [property, value] of Object.entries(hidden)) {
+      element.style.setProperty(property, value, 'important')
+    }
+  }
+  const cover = { sheet, selector, attribute, covers, roots, overridden }
+  globalThis[`${candidatesKey}:wordmarkCover`] = cover
   return true
 }
 
@@ -373,8 +399,9 @@ const recoverWordmark = ({ candidatesKey }) => {
   const cover = globalThis[`${candidatesKey}:wordmarkCover`]
   if (!cover) return
   delete globalThis[`${candidatesKey}:wordmarkCover`]
-  const { sheet, selector, attribute, covers, roots } = cover
+  const { sheet, selector, attribute, covers, roots, overridden } = cover
   sheet.replaceSync(`@layer { ${selector} { transition: none !important } }`)
+  for (const [element, style] of overridden) element.setAttribute('style', style)
   document.documentElement.getBoundingClientRect()
   for (const root of roots) {
     root.adoptedStyleSheets = root.adoptedStyleSheets.filter(other => other !== sheet)
