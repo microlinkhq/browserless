@@ -1703,7 +1703,12 @@ const getBlockedFramesUrl = async (t, { csp } = {}) => {
       const ad = `http://framed-ad.localhost:${port}`
       res.end(`<!DOCTYPE html><html><body>
         <script>addEventListener('message', ({ data }) => { window.nestedDisplay = data })</script>
-        <script>document.head.remove()</script>
+        <script>
+          document.head.remove()
+          const own = new CSSStyleSheet()
+          own.replaceSync('body { color: rgb(1, 2, 3) }')
+          document.adoptedStyleSheets = [new CSSStyleSheet(), own]
+        </script>
         <iframe id="static" src="${ad}/static"></iframe>
         <iframe id="forced" style="display: block !important" src="${ad}/forced"></iframe>
         <iframe id="both" src="about:blank" href="${ad}/linked"></iframe>
@@ -1791,6 +1796,7 @@ test('`hideBlockedFrames` hides blocked iframes without requesting them', async 
       late,
       restyled: await getFrameDisplays(page, ['restyled', 'shadowed']),
       allowed: await getFrameDisplays(page, ['allowed', 'empty']),
+      color: await page.evaluate(() => window.getComputedStyle(document.body).color),
       sheets: await page.evaluate(() => ({
         page: document.adoptedStyleSheets.length,
         shadow: document.getElementById('host').shadowRoot.adoptedStyleSheets.length,
@@ -1799,13 +1805,14 @@ test('`hideBlockedFrames` hides blocked iframes without requesting them', async 
     }
   })
 
-  const { early, late, restyled, allowed, sheets } = await run()
+  const { early, late, restyled, allowed, color, sheets } = await run()
 
   t.deepEqual(early.displays, early.expected)
   t.deepEqual(late.displays, late.expected)
   t.deepEqual(restyled, { restyled: 'none', shadowed: 'none' })
   t.deepEqual(allowed, { allowed: 'inline', empty: 'inline' })
-  t.deepEqual(sheets, { page: 1, shadow: 1, allowedFrame: 0 })
+  t.is(color, 'rgb(1, 2, 3)')
+  t.deepEqual(sheets, { page: 3, shadow: 1, allowedFrame: 0 })
   t.deepEqual(adRequests, ['/pixel'])
 })
 
