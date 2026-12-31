@@ -410,3 +410,231 @@ test('the wordmark comes with the design groups from the same page', async t => 
   t.like(wordmark, { source: 'background', text: 'Framer' })
   t.true(wordmark.screenshot.url.startsWith('data:image/png;base64,'))
 })
+
+const SMALL_SVG = '<svg width="20" height="20"><rect width="20" height="20"/></svg>'
+
+const HOME_LINKS = [
+  'href="/"',
+  'href="/?utm=1"',
+  'href="/#"',
+  'href="/home"',
+  'href="/homepage/"',
+  'href="/en"',
+  'href="/en-us/"',
+  'href="/index.html"',
+  'href="/en/index.php"',
+  'href="/index.htm"',
+  'href="/index.aspx"',
+  'href="/shop" aria-label="Go home"',
+  'href="/shop" title="Acme logo"',
+  'href="#" aria-label="Homepage"'
+]
+
+const OTHER_LINKS = [
+  'href="/docs"',
+  'href="/en-us/pricing"',
+  'href="#"',
+  'href=" #menu"',
+  'href="/#top"',
+  'href="https://other.example/"',
+  'href="http://["',
+  'href="javascript:void(0)"',
+  'href="/shop" aria-label="Homeware"'
+]
+
+for (const [attributes, expected] of [
+  ...HOME_LINKS.map(attributes => [attributes, 'svg']),
+  ...OTHER_LINKS.map(attributes => [attributes, undefined])
+]) {
+  test(`<a ${attributes}> ${expected ? 'is' : 'is not'} a home link`, async t => {
+    const { wordmark } = await readWordmark(
+      t,
+      page({ body: `<header><a ${attributes}>${SMALL_SVG}</a></header>` }),
+      { wordmark: true }
+    )
+    t.is(wordmark?.source, expected)
+  })
+}
+
+for (const [opening, closing] of [
+  ['<header>', '</header>'],
+  ['<nav>', '</nav>'],
+  ['<div role="banner">', '</div>'],
+  ['<div role="BANNER">', '</div>']
+]) {
+  test(`a home link in ${opening} comes before an earlier one outside it`, async t => {
+    const { wordmark } = await readWordmark(
+      t,
+      page({ body: `<a href="/">${SMALL_SVG}</a>${opening}<a href="/">${RED_LOGO}</a>${closing}` }),
+      { wordmark: true }
+    )
+    t.like(wordmark, { source: 'img' })
+  })
+}
+
+test('a home link below the top band and outside a header is not read', async t => {
+  const { wordmark } = await readWordmark(
+    t,
+    page({ body: `<div style="height: 200px"></div><a href="/">${RED_LOGO}</a>` }),
+    { wordmark: true }
+  )
+  t.is(wordmark, null)
+})
+
+const HIDDEN = {
+  'display: none': 'display: none',
+  'visibility: hidden': 'visibility: hidden',
+  'opacity: 0': 'opacity: 0',
+  'no width': 'width: 0',
+  'no height': 'height: 0',
+  'above the viewport': 'position: absolute; top: -500px',
+  'below the viewport': 'position: absolute; top: 5000px',
+  'left of the viewport': 'position: absolute; left: -500px',
+  'right of the viewport': 'position: absolute; left: 5000px'
+}
+
+for (const [name, style] of Object.entries(HIDDEN)) {
+  test(`a logo with ${name} is passed over`, async t => {
+    const { wordmark } = await readWordmark(
+      t,
+      page({
+        body: `<header><a href="/"><img src="${HUBSPOT_LOGO}" width="10" height="10" style="${style}">${RED_LOGO}</a></header>`
+      }),
+      { wordmark: true }
+    )
+    t.like(wordmark, { source: 'img', width: 120 })
+  })
+}
+
+const CUT_TEXT = {
+  'a box under 2px wide': 'display: block; overflow: hidden; width: 1px',
+  'a box under 2px high': 'display: block; overflow: hidden; height: 1px',
+  'a clip rectangle': 'position: absolute; width: 1px; height: 1px; clip: rect(0 0 0 0)',
+  'a clip path': 'display: block; width: 1px; height: 1px; clip-path: inset(50%)',
+  'a box with display: none': 'display: none',
+  'a box with opacity: 0': 'opacity: 0',
+  'a box with visibility: hidden': 'visibility: hidden',
+  'a boxless element with visibility: hidden': 'display: contents; visibility: hidden'
+}
+
+for (const [name, style] of Object.entries(CUT_TEXT)) {
+  test(`text in ${name} is not part of the wordmark`, async t => {
+    const { wordmark } = await readWordmark(
+      t,
+      page({
+        body: `<header><a href="/">${RED_LOGO}<span style="${style}">Acme</span></a></header>`
+      }),
+      { wordmark: true }
+    )
+    t.like(wordmark, { source: 'img', text: '' })
+  })
+}
+
+test('text under a box with display: contents is part of the wordmark', async t => {
+  const { wordmark } = await readWordmark(
+    t,
+    page({
+      body: `<header><a href="/">${RED_LOGO}<span style="display: contents; overflow: hidden">Acme</span></a></header>`
+    }),
+    { wordmark: true }
+  )
+  t.like(wordmark, { text: 'Acme' })
+})
+
+test('an img is answered with the source the browser picked', async t => {
+  const { wordmark } = await readWordmark(
+    t,
+    page({
+      body: `<header><a href="/"><img src="/logo.svg" srcset="${HUBSPOT_LOGO} 1x" width="100" height="30"></a></header>`
+    }),
+    { wordmark: true }
+  )
+  t.is(wordmark.url, HUBSPOT_LOGO)
+})
+
+test('an img with no source and the insides of an svg do not count as the logo', async t => {
+  const { wordmark } = await readWordmark(
+    t,
+    page({
+      body: `<header><a href="/"><img width="20" height="20" style="display: block"><svg width="0" height="0">${'<g></g>'.repeat(
+        100
+      )}</svg>${RED_LOGO}</a></header>`
+    }),
+    { wordmark: true }
+  )
+  t.like(wordmark, { source: 'img', width: 120 })
+})
+
+const OVERSIZED = 'x'.repeat(64 * 1024)
+
+for (const [name, logo] of Object.entries({
+  markup: `<svg width="20" height="20"><title>${OVERSIZED}</title></svg>`,
+  url: `<img width="20" height="20" src="data:image/svg+xml,${OVERSIZED}">`
+})) {
+  test(`${name} over 64KB is not answered`, async t => {
+    const { wordmark, partial } = await readWordmark(
+      t,
+      page({ body: `<header><a href="/">${logo}</a></header>` }),
+      { wordmark: true }
+    )
+    t.is(wordmark, null)
+    t.false(partial)
+  })
+}
+
+const BOXES = [
+  { width: 800, height: 300, captured: true },
+  { width: 801, height: 30, captured: false },
+  { width: 30, height: 301, captured: false }
+]
+
+for (const { width, height, captured } of BOXES) {
+  test(`a ${width}x${height} logo is ${captured ? '' : 'not '}screenshot`, async t => {
+    const { wordmark, partial } = await readWordmark(
+      t,
+      page({
+        body: `<header style="height: auto; padding: 0"><a href="/"><img src="${HUBSPOT_LOGO}" width="${width}" height="${height}" style="display: block"></a></header>`
+      }),
+      { wordmark: { screenshot: true } }
+    )
+    t.false(partial)
+    t.is(wordmark.screenshot !== null, captured)
+  })
+}
+
+for (const [name, style, width] of [
+  ['left', 'margin-left: -44px', 100],
+  ['right', 'position: absolute; right: -20px', 100]
+]) {
+  test(`the screenshot of a logo cut by the ${name} edge holds what the viewport shows`, async t => {
+    const { wordmark } = await readWordmark(
+      t,
+      page({
+        body: `<header><a href="/"><img src="${HUBSPOT_LOGO}" width="120" height="30" style="${style}"></a></header>`
+      }),
+      { wordmark: { screenshot: true } }
+    )
+    t.is(wordmark.screenshot.width, width * SCREENSHOT_SCALE)
+  })
+}
+
+for (const option of [{}, { screenshot: false }]) {
+  test(`wordmark: ${JSON.stringify(option)} reads it with no screenshot`, async t => {
+    const { wordmark } = await readWordmark(t, RAKUTEN, { wordmark: option })
+    t.like(wordmark, { source: 'background' })
+    t.false('screenshot' in wordmark)
+  })
+}
+
+test('a header the page renders again before the screenshot stays in it', async t => {
+  const target = await openPage(t, coveredPage({ cover: '', style: '' }))
+  sessionHooks.set(target, async session => {
+    await target.evaluate(() => {
+      const header = document.querySelector('header')
+      header.replaceWith(header.cloneNode(true))
+    })
+    return session
+  })
+  const { wordmark } = await screenshotOf(target)
+  t.deepEqual(await meanColorOf(wordmark.screenshot), RED)
+})

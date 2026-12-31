@@ -112,11 +112,14 @@ const readWordmark = ({
     return { left, top, right, bottom, width: right - left, height: bottom - top }
   }
 
+  const boxOf = element =>
+    window.getComputedStyle(element).display === 'contents' ? boxOf(element.parentElement) : element
+
   const shownRectsOf = (node, link) => {
     const parent = node.parentElement
-    if (!parent.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return []
+    if (!boxOf(parent).checkVisibility({ checkOpacity: true })) return []
     const styles = stylesUpTo(parent, link)
-    if (isInkless(styles)) return []
+    if (styles[0][1].visibility !== 'visible' || isInkless(styles)) return []
     const clipBoxes = clipBoxesOf(styles)
     const range = document.createRange()
     range.selectNodeContents(node)
