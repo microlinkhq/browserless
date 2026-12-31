@@ -1074,6 +1074,7 @@ test('a link that left the page is not uncovered', async t => {
 const CALC_INSETS = {
   'leaves the logo in sight': ['inset(0px calc(50% - 4px))', 10],
   'leaves nothing of the logo': ['inset(0px calc(50% + 4px))', 120],
+  'subtracts down to nothing': ['inset(0px calc(100% - 4px))', 120],
   'cannot be measured': ['inset(0px min(50%, 4px))', 10]
 }
 
