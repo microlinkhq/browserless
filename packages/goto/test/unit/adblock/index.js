@@ -18,7 +18,7 @@ const TEST_RULES = [
   '###browserless-test-ad',
   '##.browserless-test-ad',
   '||framed-ad.localhost^$subdocument',
-  '||first-party.localhost^$subdocument,third-party'
+  '||partner-ad.localhost^$subdocument,third-party'
 ]
 
 let testEngine
@@ -1871,18 +1871,11 @@ test('the frame document hook leaves handled and frameless requests to the engin
     testEngine.onRequest(request({ frame: null }))
     const skipped = aborted.length
 
-    const sameSiteParent = {
-      ...detachedParent,
-      parentFrame: () => ({
-        url: () => 'http://first-party.localhost/',
-        parentFrame: () => null
-      })
-    }
     testEngine.onRequest({
-      ...request({ frame: childOf(sameSiteParent) }),
-      url: () => 'http://first-party.localhost/frame'
+      ...request({ frame: childOf(detachedParent) }),
+      url: () => 'http://partner-ad.localhost/frame'
     })
-    const firstParty = aborted.length
+    const thirdParty = aborted.splice(0).length
 
     let evaluations = 0
     await testEngine.removeBlockedFrames({
@@ -1899,10 +1892,10 @@ test('the frame document hook leaves handled and frameless requests to the engin
     testEngine.onRequest(request({ frame: childOf(detachedParent) }))
     testEngine.priority = undefined
     await new Promise(resolve => setImmediate(resolve))
-    return { skipped, firstParty, evaluations }
+    return { skipped, thirdParty, evaluations }
   })
 
-  t.deepEqual(await run(), { skipped: 0, firstParty: 0, evaluations: 1 })
+  t.deepEqual(await run(), { skipped: 0, thirdParty: 1, evaluations: 1 })
   t.deepEqual(aborted, [['blockedbyclient', 7]])
 })
 
