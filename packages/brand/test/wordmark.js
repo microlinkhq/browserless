@@ -695,16 +695,18 @@ for (const [name, [wrapper, style]] of Object.entries(CLIPPED)) {
   })
 }
 
-test('a positioned logo that escapes a box hiding its overflow is read', async t => {
-  const { wordmark } = await readWordmark(
-    t,
-    page({
-      body: `<header><a href="/"><span style="display: block; width: 0; height: 0; overflow: hidden"><img src="${HUBSPOT_LOGO}" width="100" height="30" style="position: fixed; top: 0; left: 0"></span></a></header>`
-    }),
-    { wordmark: true }
-  )
-  t.like(wordmark, { source: 'img', width: 100 })
-})
+for (const position of ['absolute', 'fixed']) {
+  test(`a logo with position: ${position} that escapes a box hiding its overflow is read`, async t => {
+    const { wordmark } = await readWordmark(
+      t,
+      page({
+        body: `<header><a href="/"><span style="display: block; width: 0; height: 0; overflow: hidden"><img src="${HUBSPOT_LOGO}" width="100" height="30" style="position: ${position}; top: 0; left: 0"></span></a></header>`
+      }),
+      { wordmark: true }
+    )
+    t.like(wordmark, { source: 'img', width: 100 })
+  })
+}
 
 test('words split across elements are answered as the page shows them', async t => {
   const { wordmark } = await readWordmark(
