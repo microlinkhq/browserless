@@ -81,11 +81,33 @@ test('beforeScroll stops the scroll of a page that is not ready yet', async t =>
   const browserless = await getBrowserContext(t)
   const { url, images } = await serve(t, { height: 150000, background: '#fff' })
   const refusal = new Error('too tall to scroll')
+  let minDuration
 
   const error = await t.throwsAsync(
     screenshot(browserless, url, {
       timeout: TIMEOUT,
-      beforeScroll: async () => {
+      beforeScroll: async info => {
+        minDuration = info.minDuration
+        throw refusal
+      }
+    })
+  )
+
+  t.is(error, refusal)
+  t.true(minDuration > 5000, `the floor is the full scroll's, not the hydrate's (${minDuration}ms)`)
+  t.true(images.size < VIEWPORT_IMAGES, `the page was not scrolled (${images.size} images)`)
+})
+
+test('beforeScroll stops a fullPage screenshot that does not wait for the page', async t => {
+  const browserless = await getBrowserContext(t)
+  const { url, images } = await serve(t, { height: 150000 })
+  const refusal = new Error('too tall to scroll')
+
+  const error = await t.throwsAsync(
+    screenshot(browserless, url, {
+      timeout: TIMEOUT,
+      waitUntil: 'load',
+      beforeScroll: () => {
         throw refusal
       }
     })
@@ -93,6 +115,29 @@ test('beforeScroll stops the scroll of a page that is not ready yet', async t =>
 
   t.is(error, refusal)
   t.true(images.size < VIEWPORT_IMAGES, `the page was not scrolled (${images.size} images)`)
+})
+
+test('beforeScroll is told the height and the pace of a tall inner scroller', async t => {
+  const browserless = await getBrowserContext(t)
+  const url = await runServer(t, ({ res }) => {
+    res.setHeader('content-type', 'text/html')
+    res.end(
+      `<!doctype html><body style="margin:0;background:${STRIPES}"><div style="height:400px;overflow-y:auto"><div style="height:50000px;background:${STRIPES}"></div></div></body>`
+    )
+  })
+  let seen
+
+  await t.throwsAsync(
+    screenshot(browserless, url, {
+      timeout: TIMEOUT,
+      beforeScroll: info => {
+        seen = info
+        throw new Error('stop')
+      }
+    })
+  )
+
+  t.deepEqual(seen, { height: 50000, minDuration: Math.ceil(50000 / Math.floor(400 * 0.95)) * 50 })
 })
 
 test('a page with no time left for a scroll never calls beforeScroll', async t => {

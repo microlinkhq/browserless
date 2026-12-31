@@ -328,6 +328,7 @@ test('minScrollDuration charges one 50ms step for each 95% of the viewport', t =
   t.is(minScrollDuration({ height: 7600, viewport: 800 }, SCROLL_TIMEOUT), 500)
   t.is(minScrollDuration({ height: 7601, viewport: 800 }, SCROLL_TIMEOUT), 550)
   t.is(minScrollDuration({ height: 1900, viewport: 200 }, SCROLL_TIMEOUT), 500)
+  t.is(minScrollDuration({ height: 10, viewport: 1 }, SCROLL_TIMEOUT), 500)
 })
 
 test('minScrollDuration never passes the time the scroll is given', t => {
