@@ -401,11 +401,17 @@ test('a wordmark screenshot that never answers keeps the read and marks the resu
 
 test('the wordmark comes with the design groups from the same page', async t => {
   const target = await openPage(t, FRAMER)
+  let sessions = 0
+  sessionHooks.set(target, session => {
+    sessions++
+    return session
+  })
   const { wordmark, colors, partial } = await createBrand.extract(target, {
     timeout: EXTRACT_TIMEOUT,
     wordmark: { screenshot: true }
   })
   t.false(partial)
+  t.is(sessions, 1)
   t.is(colors.background, '#FFFFFF')
   t.like(wordmark, { source: 'background', text: 'Framer' })
   t.true(wordmark.screenshot.url.startsWith('data:image/png;base64,'))
@@ -522,7 +528,7 @@ for (const [name, style] of Object.entries(CUT_TEXT)) {
     const { wordmark } = await readWordmark(
       t,
       page({
-        body: `<header><a href="/">${RED_LOGO}<span style="${style}">Acme</span></a></header>`
+        body: `<header><a href="/" style="display: block; width: 400px; height: 60px">${RED_LOGO}<span style="${style}">Acme</span></a></header>`
       }),
       { wordmark: true }
     )
