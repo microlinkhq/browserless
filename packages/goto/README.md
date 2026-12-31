@@ -64,6 +64,7 @@ const { response, device, error } = await goto(page, {
 | `url` | `string` | — | Target URL to navigate to |
 | `html` | `string` | — | HTML content to render (instead of URL) |
 | `adblock` | `boolean` | `true` | Enable built-in ad blocker |
+| `hideBlockedFrames` | `boolean` | `false` | Hide the iframes the ad blocker blocks instead of removing them. See [Blocked iframes](#blocked-iframes) |
 | `waitUntil` | `string\|string[]` | `'auto'` | Navigation wait condition |
 | `timeout` | `number` | `30000` | Navigation timeout in ms |
 | `device` | `string` | `'Macbook Pro 13'` | Device to emulate; a desktop device supplies the viewport, while the platform token inside the user agent follows the host OS |
@@ -191,6 +192,16 @@ await goto(page, { url: 'https://example.com', adblock: false })
 
 // The adblocker can be disabled mid-session
 page.disableAdblock()
+```
+
+#### Blocked iframes
+
+The ad blocker removes from the page every iframe whose address it blocks. A page script that keeps a reference to such an iframe then finds its `contentWindow` set to `null`. Some consent managers message an iframe of their own like this, and retry when the message fails: a retry that throws can turn their retry count into a string, so the retries never end, the tab grows by gigabytes in seconds and stops answering.
+
+With `hideBlockedFrames: true`, those iframes stay in the page with `display: none`. They are just as invisible in a screenshot, and the page scripts that talk to them stop on their own retry limit:
+
+```js
+await goto(page, { url: 'https://example.com', hideBlockedFrames: true })
 ```
 
 The package also ships the filters the engine was built from. When your install resolves an adblocker version that cannot read the prebuilt engine, the first navigation parses those filters instead. That takes about a second, once per process, and downloads nothing.

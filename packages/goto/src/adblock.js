@@ -1,5 +1,6 @@
 'use strict'
 
+const { Request } = require('@ghostery/adblocker-puppeteer')
 const pTimeout = require('p-timeout').default
 const fs = require('fs/promises')
 const path = require('path')
@@ -28,12 +29,49 @@ const withIsolatedEvaluate = frame =>
     }
   })
 
+const FRAME_SOURCES = () =>
+  Array.from(
+    document.querySelectorAll('iframe[src],iframe[href]'),
+    frame => frame.getAttribute('src') || frame.getAttribute('href')
+  ).filter(Boolean)
+
+const HIDE_FRAMES = sources => {
+  for (const frame of document.querySelectorAll('iframe[src],iframe[href]')) {
+    if (sources.includes(frame.getAttribute('src') || frame.getAttribute('href'))) {
+      frame.style.setProperty('display', 'none', 'important')
+    }
+  }
+}
+
+const topLevelUrl = frame => {
+  for (let current = frame; current; current = current.parentFrame()) {
+    const url = current.url()
+    if (url) return url
+  }
+  return ''
+}
+
+const collapseBlockedFrames = async (engine, frame) => {
+  if (frame.detached) return
+  const sourceUrl = topLevelUrl(frame)
+  const blocked = (await frame.evaluate(FRAME_SOURCES)).filter(
+    url => engine.match(Request.fromRawDetails({ url, sourceUrl, type: 'sub_frame' })).match
+  )
+  if (blocked.length > 0 && !frame.detached) await frame.evaluate(HIDE_FRAMES, blocked)
+}
+
+const pagesHidingBlockedFrames = new WeakSet()
+
 let loadedEngine
 
 const getEngine = lazy(() =>
   loadEngine().then(engine => {
-    const { onFrameNavigated } = engine
+    const { onFrameNavigated, removeBlockedFrames } = engine
     engine.onFrameNavigated = frame => onFrameNavigated(withIsolatedEvaluate(frame))
+    engine.removeBlockedFrames = frame =>
+      pagesHidingBlockedFrames.has(frame.page())
+        ? collapseBlockedFrames(engine, frame)
+        : removeBlockedFrames.call(engine, frame)
     engine.on('request-blocked', ({ url }) => debug('block', url))
     engine.on('request-redirected', ({ url }) => debug('redirect', url))
     loadedEngine = engine
@@ -561,8 +599,16 @@ const runAutoConsent = async page => {
 
 const isBlockingInPage = page => loadedEngine?.isBlockingEnabled(page) === true
 
-const enableBlockingInPage = (page, timeout, onEnableFailed) => {
+const enableBlockingInPage = (
+  page,
+  timeout,
+  onEnableFailed,
+  { hideBlockedFrames = false } = {}
+) => {
   getAutoconsentRules().catch(() => {})
+
+  if (hideBlockedFrames) pagesHidingBlockedFrames.add(page)
+  else pagesHidingBlockedFrames.delete(page)
 
   page.disableAdblock = () =>
     getEngine()

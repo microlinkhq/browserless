@@ -419,6 +419,7 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
       colorScheme,
       flattenShadowDOM = false,
       headers: rawHeaders = {},
+      hideBlockedFrames = false,
       html,
       idleWaitInBudget = false,
       javascript = true,
@@ -532,8 +533,11 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
       }
 
       if (withAdblock) {
-        const { autoconsent, engine } = adblock.enableBlockingInPage(page, actionTimeout, () =>
-          releaseRequestInterception(page)
+        const { autoconsent, engine } = adblock.enableBlockingInPage(
+          page,
+          actionTimeout,
+          () => releaseRequestInterception(page),
+          { hideBlockedFrames }
         )
         prePromises.push(
           run({ fn: autoconsent, timeout: actionTimeout, debug: 'autoconsent:setup' }),
