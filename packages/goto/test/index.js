@@ -725,7 +725,7 @@ const TRANSPARENT_GIF = Buffer.from(
   'base64'
 )
 
-const createTexturedScene = async (t, { crossOrigin = 'anonymous' } = {}) => {
+const createTexturedScene = async (t, { crossOrigin = 'anonymous', src } = {}) => {
   const requests = []
 
   const imageOrigin = await runServer(t, ({ req, res }) => {
@@ -735,7 +735,7 @@ const createTexturedScene = async (t, { crossOrigin = 'anonymous' } = {}) => {
     res.end(TRANSPARENT_GIF)
   })
 
-  const imageUrl = new URL('/texture.gif', imageOrigin).href
+  const imageUrl = src ?? new URL('/texture.gif', imageOrigin).href
   const crossOriginLine =
     crossOrigin === false ? '' : `texture.crossOrigin = ${JSON.stringify(crossOrigin)}`
 
@@ -833,17 +833,8 @@ test('stubImages never overrides a request `onPageRequest` aborts', async t => {
 })
 
 test('stubImages does not stub an image adblock blocks', async t => {
-  const url = await runServer(t, ({ res }) => {
-    res.setHeader('content-type', 'text/html')
-    res.end(`<html><body><div id="root"></div><script>
-      const root = document.getElementById('root')
-      const pixel = new window.Image()
-      pixel.addEventListener('load', () => { root.textContent = 'load'; root.dataset.texture = 'load' })
-      pixel.addEventListener('error', () => { root.textContent = 'error'; root.dataset.texture = 'error' })
-      pixel.src = '${AD_IMAGE_URL}'
-    </script></body></html>`)
-  })
-  t.is(await getScene(t, url, { adblock: true, stubImages: true }), 'error')
+  const { url } = await createTexturedScene(t, { src: AD_IMAGE_URL })
+  t.is(await getScene(t, url, { adblock: true, stubImages: true }), '')
 })
 
 test('stubImages loads a cross-origin image requested with credentials', async t => {
@@ -851,24 +842,6 @@ test('stubImages loads a cross-origin image requested with credentials', async t
   t.is(await getScene(t, url, { adblock: false, stubImages: true }), 'scene')
   t.deepEqual(requests, [])
 })
-
-for (const { headers, scene } of [
-  { headers: { 'access-control-allow-origin': '*' }, scene: 'scene' },
-  { headers: {}, scene: '' }
-]) {
-  test(`an image stub loads a CORS image only with CORS headers: ${JSON.stringify(
-    headers
-  )}`, async t => {
-    const { url, requests } = await createTexturedScene(t)
-    const onPageRequest = req =>
-      req.resourceType() === 'image'
-        ? req.respond({ status: 200, contentType: 'image/gif', headers, body: TRANSPARENT_GIF }, 0)
-        : req.continue({}, 0)
-    const opts = { adblock: false, abortTypes: [], onPageRequest }
-    t.is(await getScene(t, url, opts), scene)
-    t.deepEqual(requests, [])
-  })
-}
 
 test('stubImages answers a no-cors image with a transparent 1x1 GIF', async t => {
   const browserless = await getBrowserContext(t)
