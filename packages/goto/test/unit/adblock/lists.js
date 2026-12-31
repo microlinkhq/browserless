@@ -10,7 +10,7 @@ const os = require('os')
 const path = require('path')
 
 const {
-  HAGEZI_MULTI_PRO_URL,
+  HAGEZI_MULTI_PRO_URLS,
   createFetch,
   fetch,
   fetchEngineSource,
@@ -63,7 +63,7 @@ test('builds the engine from every ghostery list, its resources, and third-party
   const fetchImpl = url => {
     urls.push(url)
     let body = ghostery
-    if (url === HAGEZI_MULTI_PRO_URL) body = '||tracker.example^'
+    if (HAGEZI_MULTI_PRO_URLS.includes(url)) body = '||tracker.example^'
     else if (url.endsWith('/ublock-origin/resources.json')) body = resources
     return Promise.resolve({ text: () => Promise.resolve(body) })
   }
@@ -73,7 +73,7 @@ test('builds the engine from every ghostery list, its resources, and third-party
     engine.match(Request.fromRawDetails({ url, sourceUrl, type })).match
   const resourcesUrl = urls.find(url => url.endsWith('/ublock-origin/resources.json'))
 
-  t.deepEqual([...urls].sort(), [...fullLists, HAGEZI_MULTI_PRO_URL, resourcesUrl].sort())
+  t.deepEqual([...urls].sort(), [...fullLists, HAGEZI_MULTI_PRO_URLS[0], resourcesUrl].sort())
   t.true(match('https://ads.example/a.js', 'https://news.example.org/', 'script'))
   t.false(match('https://ads.example/a.png', 'https://news.example.org/', 'image'))
   t.true(match('https://tracker.example/t.js', 'https://news.example.org/', 'script'))
@@ -93,15 +93,68 @@ const FIRST_ATTEMPT_FAILURES = {
   'dropped before the response': res => res.socket.destroy()
 }
 
+const WITHOUT_RULES = '[Adblock Plus]\n! Title: only a header\n\n  ! an indented comment\n'
+
 test('a list without rules is an error that names it', async t => {
-  const withoutRules = '[Adblock Plus]\n! Title: only a header\n\n  ! an indented comment\n'
-  for (const emptyUrl of [...fullLists, HAGEZI_MULTI_PRO_URL]) {
+  for (const emptyUrl of fullLists) {
     const fetchImpl = url =>
-      Promise.resolve({ text: async () => (url === emptyUrl ? withoutRules : '||ads.example^') })
+      Promise.resolve({ text: async () => (url === emptyUrl ? WITHOUT_RULES : '||ads.example^') })
     await t.throwsAsync(fetchEngineSource(fetchImpl), {
       message: `${emptyUrl} has no filter rules`
     })
   }
+})
+
+const UNUSABLE_SOURCES = {
+  'answers with an error': () => Promise.reject(new Error('Response code 404 (Not Found)')),
+  'breaks off the body': async () => ({ text: () => Promise.reject(new Error('aborted')) }),
+  'has no rules': async () => ({ text: async () => WITHOUT_RULES }),
+  'serves a web page': async () => ({ text: async () => '<!doctype html>\n<p>gone</p>' })
+}
+
+const fetchFromHagezi = async (unusable, answer) => {
+  const requested = []
+  const hageziFetchImpl = url => {
+    requested.push(url)
+    const index = HAGEZI_MULTI_PRO_URLS.indexOf(url)
+    if (index < unusable) return answer()
+    return Promise.resolve({ text: async () => `||source-${index}.example^` })
+  }
+  const fetchImpl = async () => ({ text: async () => '||ads.example^' })
+  const source = fetchEngineSource(fetchImpl, hageziFetchImpl)
+  return { source, requested }
+}
+
+test('hagezi is downloaded from the build mirror, then gitlab, then codeberg', t => {
+  t.deepEqual(
+    HAGEZI_MULTI_PRO_URLS.map(url => new URL(url).host),
+    ['hagezi-mirror.dnsbunker.org', 'gitlab.com', 'codeberg.org']
+  )
+})
+
+for (const [problem, answer] of Object.entries(UNUSABLE_SOURCES)) {
+  for (const unusable of [0, 1, 2]) {
+    test(`hagezi uses source ${unusable} when every one before it ${problem}`, async t => {
+      const { source, requested } = await fetchFromHagezi(unusable, answer)
+      const { filters } = await source
+      t.true(filters.endsWith(`\n||source-${unusable}.example^$third-party`))
+      t.deepEqual(requested, HAGEZI_MULTI_PRO_URLS.slice(0, unusable + 1))
+    })
+  }
+
+  test(`the build fails when every hagezi source ${problem}`, async t => {
+    const { source, requested } = await fetchFromHagezi(3, answer)
+    const error = await t.throwsAsync(source)
+    t.true(error.message.startsWith('every HaGeZi source failed'))
+    for (const url of HAGEZI_MULTI_PRO_URLS) t.true(error.message.includes(`\n${url}: `))
+    t.deepEqual(requested, HAGEZI_MULTI_PRO_URLS)
+  })
+}
+
+test('a download gives up after the retries it was given', async t => {
+  const server = await serveUnavailable(t, 7)
+  await t.throwsAsync((await createFetch({ backoff: 1, retries: 2 })(server.url)).text())
+  t.is(server.requests.length, 3)
 })
 
 for (const [failure, fail] of Object.entries(FIRST_ATTEMPT_FAILURES)) {
@@ -215,3 +268,19 @@ for (const list of ['ghostery', 'hagezi']) {
     t.deepEqual(fs.readdirSync(dir), [])
   })
 }
+
+test('the build succeeds while only the last hagezi host is up', t => {
+  const { status, stderr } = runBuild(t, { DOWN_HOSTS: 'hagezi-mirror.dnsbunker.org,gitlab.com' })
+  t.is(status, 0, stderr)
+  t.regex(stderr, /hagezi-mirror\.dnsbunker\.org is down/)
+  t.regex(stderr, /gitlab\.com is down/)
+})
+
+test('the build writes nothing when every hagezi host is down', t => {
+  const { dir, status, stderr } = runBuild(t, {
+    DOWN_HOSTS: 'hagezi-mirror.dnsbunker.org,gitlab.com,codeberg.org'
+  })
+  t.is(status, 1)
+  t.regex(stderr, /every HaGeZi source failed/)
+  t.deepEqual(fs.readdirSync(dir), [])
+})
