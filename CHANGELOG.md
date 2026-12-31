@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [17.14.0](https://github.com/microlinkhq/browserless/compare/v17.13.3...v17.14.0) (2026-12-31)
+
+### Features
+
+* **screenshot:** add beforeScroll to stop a full-page capture before it scrolls ([#1219](https://github.com/microlinkhq/browserless/issues/1219)) ([fe0648e](https://github.com/microlinkhq/browserless/commit/fe0648e3dc79bf4d1e207a2b7327460ac1084bae))
+
 ## [17.13.3](https://github.com/microlinkhq/browserless/compare/v17.13.2...v17.13.3) (2026-12-31)
 
 ### Bug Fixes
