@@ -1806,6 +1806,18 @@ test('`hideBlockedFrames` hides blocked iframes without requesting them', async 
         }
         return displays
       }),
+      rehiddenClone: await page.evaluate(async () => {
+        const clone = window.findFrame('forced').cloneNode()
+        clone.id = 'clone'
+        document.body.appendChild(clone)
+        let rehidden = 0
+        for (let attempts = 0; attempts < 50 && rehidden < 2; attempts++) {
+          clone.style.setProperty('display', 'block', 'important')
+          await new Promise(resolve => setTimeout(resolve, 100))
+          rehidden = window.getComputedStyle(clone).display === 'none' ? rehidden + 1 : 0
+        }
+        return rehidden
+      }),
       color: await page.evaluate(() => window.getComputedStyle(document.body).color),
       sheets: await page.evaluate(() => ({
         page: document.adoptedStyleSheets.length,
@@ -1815,13 +1827,14 @@ test('`hideBlockedFrames` hides blocked iframes without requesting them', async 
     }
   })
 
-  const { early, late, restyled, allowed, forced, color, sheets } = await run()
+  const { early, late, restyled, allowed, forced, rehiddenClone, color, sheets } = await run()
 
   t.deepEqual(early.displays, early.expected)
   t.deepEqual(late.displays, late.expected)
   t.deepEqual(restyled, { restyled: 'none', shadowed: 'none' })
   t.deepEqual(allowed, { allowed: 'inline', empty: 'inline' })
   t.deepEqual(forced, [...Array(10).fill('none'), 'block'])
+  t.is(rehiddenClone, 2)
   t.is(color, 'rgb(1, 2, 3)')
   t.deepEqual(sheets, { page: 3, shadow: 1, allowedFrame: 0 })
   t.deepEqual(adRequests, ['/pixel'])

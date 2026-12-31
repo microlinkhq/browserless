@@ -52,7 +52,10 @@ const HIDE_FRAMES = (attribute, sources, ...requested) => {
     }).observe(frame, { attributeFilter: ['style'] })
   }
   for (const frame of requested.concat(scanned)) {
-    if (!frame.hasAttribute(attribute)) keepHidden(frame)
+    if (!frame[attribute]) {
+      keepHidden(frame)
+      frame[attribute] = true
+    }
     frame.setAttribute(attribute, '')
     hide(frame)
     const root = frame.getRootNode()
