@@ -133,7 +133,7 @@ const delay = milliseconds => new Promise(resolve => setTimeout(resolve, millise
 const needsStylesheets = groups => groups.layout !== false || groups.typography !== false
 
 const isCapturable = ({ width, height }) =>
-  width > 0 && height > 0 && width <= MAX_WORDMARK_CLIP.width && height <= MAX_WORDMARK_CLIP.height
+  width <= MAX_WORDMARK_CLIP.width && height <= MAX_WORDMARK_CLIP.height
 
 const captureWordmark = async (session, clip) => {
   const { data } = await session.send('Page.captureScreenshot', {
@@ -148,8 +148,7 @@ const captureWordmark = async (session, clip) => {
   }
 }
 
-const wordmarkOptionOf = option =>
-  option ? { screenshot: option === true ? false : option.screenshot === true } : null
+const wordmarkOptionOf = option => (option ? { screenshot: option.screenshot === true } : null)
 
 const captureArea = async (session, scale, { scrollY, width, height }) => {
   const { cssLayoutViewport } = await session.send('Page.getLayoutMetrics')
@@ -231,10 +230,7 @@ const run = async (
     return opened
   }
   let sessionOpened
-  const sessionOnce = () => {
-    sessionOpened ??= connectSession()
-    return sessionOpened
-  }
+  const sessionOnce = () => (sessionOpened ??= connectSession())
   await step(steps.track('renderDeferred', () => evaluate(renderDeferred)))
   const home = await step(
     steps.track('readScroll', () => evaluate(() => ({ top: window.scrollY, left: window.scrollX })))
