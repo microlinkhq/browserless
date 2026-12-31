@@ -82,7 +82,7 @@ A WebP image cannot be wider or taller than 16383 pixels, and a JPEG cannot be w
 A `fullPage` capture scrolls the whole page, so content that loads on scroll is drawn. On a very tall page that scroll can take most of the time a capture has. `beforeScroll` is called after the page height is measured and before a scroll starts, with:
 
 - `height`: the height in pixels to be scrolled, of the document or of its tallest inner scroller.
-- `minDuration`: the least time in milliseconds a full scroll of that height can take. The scroll moves 95% of the viewport every 50ms, and never runs past its timeout.
+- `minDuration`: the least time in milliseconds a full scroll of that height can take. The scroll moves 95% of the viewport every 50ms, and never runs past its timeout. It holds while the page keeps that size: one that shrinks while it is scrolled can finish sooner.
 
 Throw from it, or return a rejected promise, to stop the capture: it rejects with that error. The capture waits for the function, so keep it quick. Without it, captures behave as before.
 
