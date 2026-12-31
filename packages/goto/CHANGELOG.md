@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [17.13.3](https://github.com/microlinkhq/browserless/compare/v17.13.2...v17.13.3) (2026-12-31)
+
+### Bug Fixes
+
+* **goto:** download HaGeZi from the author's mirrors, with fallback ([#1221](https://github.com/microlinkhq/browserless/issues/1221)) ([c2867fc](https://github.com/microlinkhq/browserless/commit/c2867fccbacc0f1178ea70ca10b05bad2c50ed74))
+
 ## [17.13.2](https://github.com/microlinkhq/browserless/compare/v17.13.1...v17.13.2) (2026-12-30)
 
 **Note:** Version bump only for package @browserless/goto
