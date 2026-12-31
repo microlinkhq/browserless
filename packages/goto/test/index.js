@@ -568,6 +568,7 @@ test('onPageRequest that responds without a priority resolves requests before ab
 })
 
 const AD_SCRIPT_URL = 'https://securepubads.g.doubleclick.net/tag/js/gpt.js'
+const AD_IMAGE_URL = 'https://securepubads.g.doubleclick.net/pagead/img.gif'
 
 test('onPageRequest from the README skips requests adblock already resolved', async t => {
   const browserless = await getBrowserContext(t)
@@ -790,6 +791,28 @@ test('stubImages still aborts other resource types', async t => {
   const { url, requests } = await createPreloadedRoute(t)
   t.is(await getHeading(t, url, { adblock: false, stubImages: true }), 'error boundary')
   t.deepEqual(requests, [])
+})
+
+test('stubImages never overrides a request `onPageRequest` aborts', async t => {
+  const { url, requests } = await createTexturedScene(t)
+  const onPageRequest = req =>
+    req.resourceType() === 'image' ? req.abort('failed', 0) : req.continue({}, 0)
+  t.is(await getScene(t, url, { adblock: false, onPageRequest, stubImages: true }), '')
+  t.deepEqual(requests, [])
+})
+
+test('stubImages does not stub an image adblock blocks', async t => {
+  const url = await runServer(t, ({ res }) => {
+    res.setHeader('content-type', 'text/html')
+    res.end(`<html><body><div id="root"></div><script>
+      const root = document.getElementById('root')
+      const pixel = new window.Image()
+      pixel.addEventListener('load', () => { root.textContent = 'load'; root.dataset.texture = 'load' })
+      pixel.addEventListener('error', () => { root.textContent = 'error'; root.dataset.texture = 'error' })
+      pixel.src = '${AD_IMAGE_URL}'
+    </script></body></html>`)
+  })
+  t.is(await getScene(t, url, { adblock: true, stubImages: true }), 'error')
 })
 
 test('stubImages loads a cross-origin image requested with credentials', async t => {

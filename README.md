@@ -825,6 +825,8 @@ Answers the images listed in [abortTypes](#aborttypes) with a 1x1 transparent GI
 
 The response carries CORS headers, so images requested with `crossorigin` load too.
 
+The stub is 1x1, so a layout that relies on the intrinsic size of an image collapses it. An image the [adblocker](#adblock) blocks is not stubbed: the adblocker resolves it its own way.
+
 ##### stubStylesheets
 
 type: `boolean`<br/>
