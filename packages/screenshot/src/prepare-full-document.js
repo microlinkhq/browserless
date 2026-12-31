@@ -7,6 +7,7 @@ const { evaluateIsolated, withPageHelpers } = require('./evaluate-isolated')
 const timeSpan = require('./time-span')
 
 const SCROLL_STEP_MS = 50
+const SCROLL_STEP_VIEWPORTS = 0.95
 const OVERFLOW_MIN_PX = 200
 const OVERFLOW_WAIT_MS = 1500
 const PRE_QUIET_MS = 50
@@ -45,14 +46,15 @@ const waitForOverflowHeight = (page, timeout = OVERFLOW_WAIT_MS) =>
           const height = scroll
             ? scroll.scrollHeight
             : (document.scrollingElement || document.documentElement).scrollHeight
+          const viewport = (scroll && scroll.clientHeight) || window.innerHeight
           const tall = height > window.innerHeight + minPx
           if (height === last && tall) {
-            if (++stable >= 2) return resolve(height)
+            if (++stable >= 2) return resolve({ height, viewport })
           } else {
             stable = 0
             last = height
           }
-          if (Date.now() - started >= timeout) return resolve(height)
+          if (Date.now() - started >= timeout) return resolve({ height, viewport })
           after(tall ? 100 : 150, tick)
         }
         tick()
@@ -145,10 +147,24 @@ const isCompleteScroll = scroll =>
   Number(scroll.pageHeight) > 0 &&
   scroll.scrolledPx + (scroll.viewport || 0) >= scroll.pageHeight
 
+const quietWindows = timeout => ({
+  preQuiet: Math.min(PRE_QUIET_MS, Math.floor(timeout / 20)),
+  postQuiet: Math.min(POST_QUIET_MS, Math.floor(timeout / 20))
+})
+
+const scrollBudgetOf = timeout => {
+  const { preQuiet, postQuiet } = quietWindows(timeout)
+  return Math.max(0, timeout - preQuiet - postQuiet)
+}
+
+const scrollStepOf = viewport => Math.max(1, Math.floor(viewport * SCROLL_STEP_VIEWPORTS))
+
+const minScrollDuration = ({ height, viewport }, timeout) =>
+  Math.min(scrollBudgetOf(timeout), Math.ceil(height / scrollStepOf(viewport)) * SCROLL_STEP_MS)
+
 const scrollFullPageToLoadContent = async (page, timeout) => {
-  const preQuiet = Math.min(PRE_QUIET_MS, Math.floor(timeout / 20))
-  const postQuiet = Math.min(POST_QUIET_MS, Math.floor(timeout / 20))
-  const scrollBudget = Math.max(0, timeout - preQuiet - postQuiet)
+  const { preQuiet, postQuiet } = quietWindows(timeout)
+  const scrollBudget = scrollBudgetOf(timeout)
   const duration = timeSpan()
 
   if (preQuiet > 0) {
@@ -157,7 +173,7 @@ const scrollFullPageToLoadContent = async (page, timeout) => {
 
   const scroll = await evaluateInPage(
     page,
-    function scrollDocument (scrollBudget, stepMs, minPx) {
+    function scrollDocument (scrollBudget, stepMs, stepViewports, minPx) {
       return new Promise(resolve => {
         const doc = () => document.scrollingElement || document.documentElement
         let root = null
@@ -195,7 +211,7 @@ const scrollFullPageToLoadContent = async (page, timeout) => {
 
         const scrollNext = () => {
           measure()
-          const step = Math.max(1, Math.floor(viewport * 0.95))
+          const step = Math.max(1, Math.floor(viewport * stepViewports))
           if (currentScrollPosition >= pageHeight || Date.now() - scrollStarted >= scrollBudget) {
             return finish()
           }
@@ -220,6 +236,7 @@ const scrollFullPageToLoadContent = async (page, timeout) => {
     },
     scrollBudget,
     SCROLL_STEP_MS,
+    SCROLL_STEP_VIEWPORTS,
     OVERFLOW_MIN_PX
   )
   debug('scrollFullPage', { ...scroll, duration: duration() })
@@ -243,29 +260,49 @@ const resolveScrollTimeout = (goto, timeout) => goto.timeouts.goto(timeout)
 const HYDRATE_MIN_BUDGET_MS = 1000
 const HYDRATE_MAX_SCROLL_MS = 5000
 
-const tryHydrateScroll = async (page, remaining) => {
-  if (remaining <= HYDRATE_MIN_BUDGET_MS) return { hydrated: false, info: {} }
-  const hydrate = await pReflect(
-    scrollFullPageToLoadContent(page, Math.min(remaining / 2, HYDRATE_MAX_SCROLL_MS))
+const measureOverflow = async (page, scrollTimeout) => {
+  const { value } = await pReflect(
+    waitForOverflowHeight(page, Math.min(OVERFLOW_WAIT_MS, Math.round(scrollTimeout / 8)))
   )
+  return value
+}
+
+const askBeforeScroll = async (beforeScroll, overflow, scrollTimeout) => {
+  if (!beforeScroll || !(overflow?.height > 0)) return
+  await beforeScroll({
+    height: overflow.height,
+    minDuration: minScrollDuration(overflow, scrollTimeout)
+  })
+}
+
+const tryHydrateScroll = async (page, remaining, { beforeScroll, scrollTimeout } = {}) => {
+  if (remaining <= HYDRATE_MIN_BUDGET_MS) return { hydrated: false, info: {} }
+  const hydrateTimeout = Math.min(remaining / 2, HYDRATE_MAX_SCROLL_MS)
+  if (beforeScroll) {
+    const overflow = await measureOverflow(page, hydrateTimeout)
+    await askBeforeScroll(beforeScroll, overflow, scrollTimeout)
+  }
+  const hydrate = await pReflect(scrollFullPageToLoadContent(page, hydrateTimeout))
   return {
     hydrated: !hydrate.isRejected && !!hydrate.value?.hydrated,
     info: hydrate.isRejected ? {} : hydrate.value
   }
 }
 
-const prepareFullDocument = async (page, { goto, timeout, scrolled = false } = {}) => {
+const prepareFullDocument = async (
+  page,
+  { goto, timeout, scrolled = false, beforeScroll } = {}
+) => {
   const scrollTimeout = resolveScrollTimeout(goto, timeout)
   const elapsed = timeSpan()
 
   if (!scrolled) {
-    const height = await pReflect(
-      waitForOverflowHeight(page, Math.min(OVERFLOW_WAIT_MS, Math.round(scrollTimeout / 8)))
-    )
+    const overflow = await measureOverflow(page, scrollTimeout)
     debug('prepareFullDocument:overflowHeight', {
-      height: height.isRejected ? null : height.value,
+      height: overflow?.height ?? null,
       duration: elapsed()
     })
+    await askBeforeScroll(beforeScroll, overflow, scrollTimeout)
 
     await pReflect(scrollFullPageToLoadContent(page, scrollTimeout))
     debug('prepareFullDocument:scroll', { duration: elapsed() })
@@ -296,6 +333,7 @@ const prepareFullDocument = async (page, { goto, timeout, scrolled = false } = {
 module.exports = {
   OVERFLOW_MIN_PX,
   findTallestOverflowScroller,
+  minScrollDuration,
   waitForDomStability,
   expandOverflow,
   scrollFullPageToLoadContent,

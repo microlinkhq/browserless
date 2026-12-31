@@ -181,7 +181,7 @@ A late response skips the network idle wait of `waitUntil: 'auto'`. The navigati
 
 ### Built-in Ad Blocker
 
-The package builds a [Ghostery ad-blocker](https://github.com/ghostery/adblocker) engine at publish time, shipped in the package, that blocks ads and trackers automatically. It combines Ghostery's full filter set (EasyList, EasyPrivacy, uBlock Origin filters, privacy and annoyance lists) with [HaGeZi Multi PRO](https://github.com/hagezi/dns-blocklists). HaGeZi rules apply to third-party requests only, so a listed company's own site keeps loading its resources:
+The package builds a [Ghostery ad-blocker](https://github.com/ghostery/adblocker) engine at publish time, shipped in the package, that blocks ads and trackers automatically. It combines Ghostery's full filter set (EasyList, EasyPrivacy, uBlock Origin filters, privacy and annoyance lists) with [HaGeZi Multi PRO](https://hagezi-mirror.dnsbunker.org). HaGeZi rules apply to third-party requests only, so a listed company's own site keeps loading its resources:
 
 ```js
 // Enabled by default

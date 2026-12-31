@@ -7,6 +7,7 @@ const { default: test } = require('ava')
 const createScreenshot = require('..')
 const { evaluateIsolated } = require('../src/evaluate-isolated')
 const {
+  minScrollDuration,
   prepareFullDocument,
   tryHydrateScroll,
   waitForDomStability
@@ -307,4 +308,167 @@ test('a timed-out hidden nudge cancels its pending animation frame', async t => 
   })
 
   t.is(await evaluateIsolated(page, () => window.scrollY), 1000)
+})
+
+const SCROLL_TIMEOUT = 60000
+const TALL = { height: 76000, viewport: 800 }
+
+const preparing = (pageFunctions, beforeScroll, opts) => {
+  const page = createPage({ pageFunctions })
+  const prepared = prepareFullDocument(page, {
+    goto: createGoto({ action: SCROLL_TIMEOUT }),
+    timeout: SCROLL_TIMEOUT,
+    beforeScroll,
+    ...opts
+  })
+  return { page, prepared }
+}
+
+test('minScrollDuration charges one 50ms step for each 95% of the viewport', t => {
+  t.is(minScrollDuration({ height: 7600, viewport: 800 }, SCROLL_TIMEOUT), 500)
+  t.is(minScrollDuration({ height: 7601, viewport: 800 }, SCROLL_TIMEOUT), 550)
+  t.is(minScrollDuration({ height: 1900, viewport: 200 }, SCROLL_TIMEOUT), 500)
+  t.is(minScrollDuration({ height: 10, viewport: 1 }, SCROLL_TIMEOUT), 500)
+})
+
+test('minScrollDuration never passes the time the scroll is given', t => {
+  t.is(minScrollDuration({ height: 10_000_000, viewport: 800 }, 10000), 9750)
+  t.is(minScrollDuration({ height: 10_000_000, viewport: 800 }, 100), 90)
+})
+
+test('beforeScroll gets the overflow height and the fastest scroll before the scroll starts', async t => {
+  const calls = []
+  const { page, prepared } = preparing({ measureOverflowHeight: () => TALL }, info =>
+    calls.push({ ...info, scrolled: page.evaluated.includes('scrollDocument') })
+  )
+
+  await prepared
+
+  t.deepEqual(calls, [{ height: 76000, minDuration: 5000, scrolled: false }])
+  t.true(page.evaluated.includes('scrollDocument'))
+})
+
+test('a beforeScroll that throws stops the prepare before the scroll', async t => {
+  const refusal = new Error('too tall')
+  const { page, prepared } = preparing({ measureOverflowHeight: () => TALL }, () => {
+    throw refusal
+  })
+
+  t.is(await t.throwsAsync(prepared), refusal)
+  t.false(page.evaluated.includes('scrollDocument'))
+})
+
+test('beforeScroll is not called when a hydrate scroll already ran', async t => {
+  let called = false
+  const { prepared } = preparing(
+    { measureOverflowHeight: () => TALL },
+    () => {
+      called = true
+    },
+    { scrolled: true }
+  )
+
+  await prepared
+
+  t.false(called)
+})
+
+test('beforeScroll is not called when the overflow height cannot be read', async t => {
+  let called = false
+  const { page, prepared } = preparing(
+    {
+      measureOverflowHeight: () => {
+        throw new Error(CONTEXT_DESTROYED)
+      }
+    },
+    () => {
+      called = true
+    }
+  )
+
+  await prepared
+
+  t.false(called)
+  t.true(page.evaluated.includes('scrollDocument'), 'the scroll runs as before')
+})
+
+test('an async beforeScroll that rejects stops the prepare before the scroll', async t => {
+  const refusal = new Error('too tall')
+  const { page, prepared } = preparing({ measureOverflowHeight: () => TALL }, async () => {
+    throw refusal
+  })
+
+  t.is(await t.throwsAsync(prepared), refusal)
+  t.false(page.evaluated.includes('scrollDocument'))
+})
+
+const HYDRATE_BUDGET = 2000
+
+const hydrating = (pageFunctions, beforeScroll, remaining = HYDRATE_BUDGET) => {
+  const page = createPage({ pageFunctions })
+  const hydrated = tryHydrateScroll(page, remaining, {
+    beforeScroll,
+    scrollTimeout: SCROLL_TIMEOUT
+  })
+  return { page, hydrated }
+}
+
+test('beforeScroll gets the full scroll floor before a hydrate scroll starts', async t => {
+  const calls = []
+  const { page, hydrated } = hydrating({ measureOverflowHeight: () => TALL }, info =>
+    calls.push({ ...info, scrolled: page.evaluated.includes('scrollDocument') })
+  )
+
+  await hydrated
+
+  t.deepEqual(calls, [{ height: 76000, minDuration: 5000, scrolled: false }])
+  t.true(page.evaluated.includes('scrollDocument'))
+})
+
+test('a beforeScroll that rejects stops the hydrate scroll', async t => {
+  const refusal = new Error('too tall')
+  const { page, hydrated } = hydrating({ measureOverflowHeight: () => TALL }, async () => {
+    throw refusal
+  })
+
+  t.is(await t.throwsAsync(hydrated), refusal)
+  t.false(page.evaluated.includes('scrollDocument'))
+})
+
+test('beforeScroll is not called when there is no budget for a hydrate scroll', async t => {
+  let called = false
+  const { hydrated } = hydrating(
+    { measureOverflowHeight: () => TALL },
+    () => {
+      called = true
+    },
+    1000
+  )
+
+  await hydrated
+
+  t.false(called)
+})
+
+test('a hydrate scroll measures nothing without beforeScroll', async t => {
+  const { page, hydrated } = hydrating({})
+
+  await hydrated
+
+  t.false(page.evaluated.includes('measureOverflowHeight'))
+  t.true(page.evaluated.includes('scrollDocument'))
+})
+
+test('beforeScroll is not called for a page with no height', async t => {
+  let called = false
+  const { prepared } = preparing(
+    { measureOverflowHeight: () => ({ height: 0, viewport: 800 }) },
+    () => {
+      called = true
+    }
+  )
+
+  await prepared
+
+  t.false(called)
 })
