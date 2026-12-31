@@ -23,4 +23,7 @@ const createRunOut = deadline => {
   }
 }
 
-module.exports = { RAN_OUT, createRunOut }
+const withinHalfOfLeft = (milliseconds, deadline) =>
+  Math.min(milliseconds, Math.max(0, deadline - Date.now()) / 2)
+
+module.exports = { RAN_OUT, createRunOut, withinHalfOfLeft }

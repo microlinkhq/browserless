@@ -10,6 +10,7 @@ const { getBrowserContext } = require('@browserless/test/create')({
 
 const sessionModule = require('../src/session')
 const createBrand = require('..')
+const { withinHalfOfLeft } = require('../src/run-out')
 
 const EXTRACT_TIMEOUT = 60000
 const SCREENSHOT_SCALE = 2
@@ -861,4 +862,22 @@ test('a restore that cannot run before a short deadline keeps the read', async t
   })
   t.true(partial)
   t.like(wordmark, { source: 'img', screenshot: null })
+})
+
+test('the restore never takes more than half of what is left of the deadline', t => {
+  t.is(withinHalfOfLeft(250, Infinity), 250)
+  t.is(withinHalfOfLeft(250, Date.now() + 60000), 250)
+  t.true(withinHalfOfLeft(250, Date.now() + 200) <= 100)
+  t.is(withinHalfOfLeft(250, Date.now() - 1), 0)
+})
+
+test('an inline link that hides its overflow does not cut its logo', async t => {
+  const { wordmark } = await readWordmark(
+    t,
+    page({
+      body: `<header style="height: auto"><div><a href="/" style="overflow: hidden"><img src="${HUBSPOT_LOGO}" width="200" height="60"></a></div></header>`
+    }),
+    { wordmark: { screenshot: true } }
+  )
+  t.like(wordmark.screenshot, { width: 400, height: 120 })
 })

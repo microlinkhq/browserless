@@ -28,7 +28,7 @@ const { samplePaint, awaitsReveal } = require('./pixels/sample')
 const { planWindows, readFills, applyFills } = require('./pixels/fills')
 const { mergeRevealed } = require('./derive/merge-revealed')
 const protocol = require('./session')
-const { RAN_OUT, createRunOut } = require('./run-out')
+const { RAN_OUT, createRunOut, withinHalfOfLeft } = require('./run-out')
 const createSteps = require('./steps')
 const { installClock, createClock } = require('./clock')
 
@@ -245,10 +245,7 @@ const run = async (
     const recover = () => evaluate(recoverWordmark)
     const restore = () =>
       pTimeout(readDocument(recoverWordmark), {
-        milliseconds: Math.min(
-          WORDMARK_RESTORE_TIMEOUT,
-          Math.max(0, deadlineAt(1) - Date.now()) / 2
-        ),
+        milliseconds: withinHalfOfLeft(WORDMARK_RESTORE_TIMEOUT, deadlineAt(1)),
         fallback: noop
       })
     const shoot = async () => {
