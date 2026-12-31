@@ -42,9 +42,19 @@ const HIDE_FRAMES = (attribute, sources, ...requested) => {
     [frame.getAttribute('src'), frame.getAttribute('href')].some(source => sources.includes(source))
   )
   const selector = `[${attribute}]`
+  const hide = frame => frame.style.setProperty('display', 'none', 'important')
+  const keepHidden = frame => {
+    let rehidesLeft = 10
+    new window.MutationObserver((_, observer) => {
+      if (frame.style.getPropertyValue('display') === 'none') return
+      hide(frame)
+      if (--rehidesLeft === 0) observer.disconnect()
+    }).observe(frame, { attributeFilter: ['style'] })
+  }
   for (const frame of requested.concat(scanned)) {
+    if (!frame.hasAttribute(attribute)) keepHidden(frame)
     frame.setAttribute(attribute, '')
-    frame.style.setProperty('display', 'none', 'important')
+    hide(frame)
     const root = frame.getRootNode()
     if (!root.adoptedStyleSheets.some(sheet => sheet.cssRules[0]?.selectorText === selector)) {
       const sheet = new window.CSSStyleSheet()
@@ -80,7 +90,11 @@ const hideFrameElement = async frame => {
   const { backendNodeId } = await parent._client().send('DOM.getFrameOwner', { frameId: frame._id })
   const realm = parent.isolatedRealm()
   const element = await realm.adoptBackendNode(backendNodeId)
-  await realm.evaluate(HIDE_FRAMES, HIDDEN_FRAME_ATTRIBUTE, [], element)
+  try {
+    await realm.evaluate(HIDE_FRAMES, HIDDEN_FRAME_ATTRIBUTE, [], element)
+  } finally {
+    await element.dispose()
+  }
 }
 
 const pagesHidingBlockedFrames = new WeakSet()

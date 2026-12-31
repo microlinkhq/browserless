@@ -1796,6 +1796,16 @@ test('`hideBlockedFrames` hides blocked iframes without requesting them', async 
       late,
       restyled: await getFrameDisplays(page, ['restyled', 'shadowed']),
       allowed: await getFrameDisplays(page, ['allowed', 'empty']),
+      forced: await page.evaluate(async () => {
+        const frame = window.findFrame('static')
+        const displays = []
+        for (let write = 0; write < 11; write++) {
+          frame.style.setProperty('display', 'block', 'important')
+          await new Promise(resolve => setTimeout(resolve, 0))
+          displays.push(window.getComputedStyle(frame).display)
+        }
+        return displays
+      }),
       color: await page.evaluate(() => window.getComputedStyle(document.body).color),
       sheets: await page.evaluate(() => ({
         page: document.adoptedStyleSheets.length,
@@ -1805,12 +1815,13 @@ test('`hideBlockedFrames` hides blocked iframes without requesting them', async 
     }
   })
 
-  const { early, late, restyled, allowed, color, sheets } = await run()
+  const { early, late, restyled, allowed, forced, color, sheets } = await run()
 
   t.deepEqual(early.displays, early.expected)
   t.deepEqual(late.displays, late.expected)
   t.deepEqual(restyled, { restyled: 'none', shadowed: 'none' })
   t.deepEqual(allowed, { allowed: 'inline', empty: 'inline' })
+  t.deepEqual(forced, [...Array(10).fill('none'), 'block'])
   t.is(color, 'rgb(1, 2, 3)')
   t.deepEqual(sheets, { page: 3, shadow: 1, allowedFrame: 0 })
   t.deepEqual(adRequests, ['/pixel'])
@@ -1875,6 +1886,35 @@ test('`hideBlockedFrames` still navigates to a blocked address', async t => {
 
   t.is(await run(), 'ad')
   t.true(adRequests.includes('/'))
+})
+
+test('the frame document hook releases the element handle it adopts', async t => {
+  const browserless = await getBrowserContext(t)
+  const url = await getUrl(t)
+
+  const run = browserless.withPage((page, goto) => async () => {
+    await goto(page, { url, hideBlockedFrames: true })
+    return new Promise(resolve => {
+      const parent = {
+        url: () => url,
+        parentFrame: () => null,
+        _client: () => ({ send: async () => ({ backendNodeId: 1 }) }),
+        isolatedRealm: () => ({
+          adoptBackendNode: async () => ({ dispose: async () => resolve('disposed') }),
+          evaluate: () => Promise.reject(new Error('Execution context was destroyed'))
+        })
+      }
+      testEngine.onRequest({
+        url: () => 'http://framed-ad.localhost/frame',
+        resourceType: () => 'document',
+        isInterceptResolutionHandled: () => false,
+        abort: () => {},
+        frame: () => ({ page: () => page, parentFrame: () => parent })
+      })
+    })
+  })
+
+  t.is(await run(), 'disposed')
 })
 
 test('the frame document hook leaves handled and frameless requests to the engine', async t => {
