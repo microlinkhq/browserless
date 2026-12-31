@@ -134,7 +134,7 @@ const readWordmark = ({
     /layout|paint|strict|content/.test(style.contain) ||
     /transform|perspective|filter|translate|rotate|scale/.test(style.willChange)
 
-  const visiblePart = (rect, element) => {
+  const clippedPart = (rect, element) => {
     let visible = rect
     let position = 'static'
     for (const node of flatPath(element)) {
@@ -151,7 +151,12 @@ const readWordmark = ({
       if (isClipping(style)) visible = intersect(visible, box)
       position = style.position
     }
-    return isTiny(visible) || !inViewport(visible) ? null : visible
+    return visible
+  }
+
+  const visiblePart = (rect, element) => {
+    const part = clippedPart(rect, element)
+    return part && !isTiny(part) && inViewport(part) ? part : null
   }
 
   const shownBoxOf = element =>
@@ -175,7 +180,10 @@ const readWordmark = ({
     Boolean(part) && part.width >= rect.width - 1 && part.height >= rect.height - 1
 
   const isMostlyShown = (rect, part) =>
-    Boolean(part) && part.width >= rect.width / 2 && part.height >= rect.height / 2
+    Boolean(part) &&
+    part.width >= rect.width / 2 &&
+    part.height >= rect.height / 2 &&
+    inViewport(part)
 
   const shownCharactersOf = (node, parent) => {
     const range = document.createRange()
@@ -186,7 +194,8 @@ const readWordmark = ({
       offset += character.length
       range.setEnd(node, offset)
       const [rect] = range.getClientRects()
-      if (rect && isMostlyShown(rect, visiblePart(rect, parent))) shown += character
+      const isSpace = !character.trim()
+      if (isSpace || (rect && isMostlyShown(rect, clippedPart(rect, parent)))) shown += character
     }
     return shown
   }

@@ -991,3 +991,44 @@ test('a header the page removes before the screenshot keeps the read and marks t
   t.true(partial)
   t.like(wordmark, { source: 'img', screenshot: null })
 })
+
+test('narrow characters and spaces stay in text that is cut', async t => {
+  const { wordmark } = await readWordmark(
+    t,
+    page({
+      body: `<header><a href="/">${RED_LOGO}<span style="display: block; width: 5ch; overflow: hidden; white-space: nowrap; font: 3px monospace">ab cd efgh</span></a></header>`
+    }),
+    { wordmark: true }
+  )
+  t.is(wordmark.text, 'ab cd')
+})
+
+const openRenderedAgain = async (t, header) => {
+  const target = await openPage(t, coveredPage({ cover: '', style: '' }))
+  sessionHooks.set(target, async session => {
+    await target.evaluate(html => {
+      document.querySelector('header').outerHTML = html
+    }, header)
+    return session
+  })
+  return screenshotOf(target)
+}
+
+test('a header rendered again with another logo answers that logo', async t => {
+  const { wordmark, partial } = await openRenderedAgain(
+    t,
+    `<header><a href="/"><img src="${HUBSPOT_LOGO}" width="100" height="30"></a></header>`
+  )
+  t.false(partial)
+  t.like(wordmark, { url: HUBSPOT_LOGO, width: 100, height: 30 })
+  t.like(wordmark.screenshot, { width: 200, height: 60 })
+})
+
+test('a header rendered again over the size limit is not partial', async t => {
+  const { wordmark, partial } = await openRenderedAgain(
+    t,
+    `<header style="height: auto; padding: 0"><a href="/"><img src="${HUBSPOT_LOGO}" width="801" height="30"></a></header>`
+  )
+  t.false(partial)
+  t.like(wordmark, { width: 801, screenshot: null })
+})

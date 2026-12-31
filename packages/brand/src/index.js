@@ -239,7 +239,7 @@ const run = async (
   const readRenderedWordmark = async ({ within }) => {
     const found = await step(within(readDocument(readWordmark, WORDMARK_LIMITS)))
     if (!found) return null
-    const { clip, ...read } = found
+    let { clip, ...read } = found
     if (!wordmarkOption.screenshot) return read
     if (!isCapturable(clip)) return { ...read, screenshot: null }
     const recover = () => evaluate(recoverWordmark)
@@ -252,16 +252,18 @@ const run = async (
       const session = await step(within(sessionOnce()))
       if (!session) return null
       cleanups.push(recover)
-      const uncover = area =>
-        step(within(readDocument(uncoverWordmark, { clip: area, grid: COVER_GRID })))
-      if (await uncover(clip)) return step(within(captureWordmark(session, clip)))
-      const again = await step(within(readDocument(readWordmark, WORDMARK_LIMITS)))
-      if (!again || !isCapturable(again.clip) || !(await uncover(again.clip))) return null
-      return step(within(captureWordmark(session, again.clip)))
+      const uncover = () => step(within(readDocument(uncoverWordmark, { clip, grid: COVER_GRID })))
+      if (!(await uncover())) {
+        const again = await step(within(readDocument(readWordmark, WORDMARK_LIMITS)))
+        if (!again) return null
+        ;({ clip, ...read } = again)
+        if (!isCapturable(clip) || !(await uncover())) return null
+      }
+      return step(within(captureWordmark(session, clip)))
     }
     const screenshot = await steps.track('captureWordmark', shoot).catch(() => null)
     await step(restore())
-    if (!screenshot) incomplete = true
+    if (!screenshot && isCapturable(clip)) incomplete = true
     return { ...read, screenshot }
   }
   const readWordmarkWithin = async () => {
