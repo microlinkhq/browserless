@@ -39,6 +39,18 @@ const emptyStylesheet = req => ({
   body: ''
 })
 
+const TRANSPARENT_GIF = Buffer.from(
+  'R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7',
+  'base64'
+)
+
+const emptyImage = req => ({
+  status: 200,
+  contentType: 'image/gif',
+  headers: corsHeaders(req.headers()),
+  body: TRANSPARENT_GIF
+})
+
 const truncate = (str, n = 80) => (str.length > n ? str.substr(0, n - 1) + '…' : str)
 
 const isEmpty = val => val == null || Object.keys(val).length === 0
@@ -430,6 +442,7 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
       postLoadInBudget = false,
       scripts,
       scroll,
+      stubImages = false,
       stubStylesheets = false,
       styles,
       timeout,
@@ -511,6 +524,10 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
           if (stubStylesheets && resourceType === 'stylesheet') {
             debug.stub({ url, resourceType })
             return req.respond(emptyStylesheet(req), DEFAULT_INTERCEPT_RESOLUTION_PRIORITY)
+          }
+          if (stubImages && resourceType === 'image') {
+            debug.stub({ url, resourceType })
+            return req.respond(emptyImage(req), DEFAULT_INTERCEPT_RESOLUTION_PRIORITY)
           }
 
           debug.abort({ url, resourceType })

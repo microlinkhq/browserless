@@ -87,6 +87,7 @@ const { response, device, error } = await goto(page, {
 | `click` | `string\|string[]` | — | CSS selectors to click |
 | `scroll` | `string` | — | CSS selector to scroll into view |
 | `abortTypes` | `string[]` | `[]` | Resource types to abort |
+| `stubImages` | `boolean` | `false` | Answer the images in `abortTypes` with a transparent pixel instead of aborting them |
 | `stubStylesheets` | `boolean` | `false` | Answer the stylesheets in `abortTypes` with an empty `200` instead of aborting them |
 | `waitForSelector` | `string` | — | Wait for selector to appear |
 | `waitForFunction` | `string` | — | Wait for function to return truthy |
