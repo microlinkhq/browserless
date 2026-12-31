@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [17.16.0](https://github.com/microlinkhq/browserless/compare/v17.15.0...v17.16.0) (2026-12-31)
+
+### Features
+
+* **goto:** stubImages answers aborted images with a transparent pixel ([#1223](https://github.com/microlinkhq/browserless/issues/1223)) ([8fafc8b](https://github.com/microlinkhq/browserless/commit/8fafc8bc64dc89fd6c36b8d0a8bdf467837ccaea))
+
 ## [17.15.0](https://github.com/microlinkhq/browserless/compare/v17.14.0...v17.15.0) (2026-12-31)
 
 ### Features
