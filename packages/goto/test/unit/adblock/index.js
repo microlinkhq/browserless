@@ -1750,12 +1750,13 @@ const getFrameDisplays = (page, ids) =>
 
 const waitForFrameDisplays = async (page, ids, display) => {
   const expected = Object.fromEntries(ids.map(id => [id, display]))
+  let displays
   for (let attempts = 0; attempts < 50; attempts++) {
-    const displays = await getFrameDisplays(page, ids)
+    displays = await getFrameDisplays(page, ids)
     if (ids.every(id => displays[id] === display)) break
     await new Promise(resolve => setTimeout(resolve, 100))
   }
-  return { displays: await getFrameDisplays(page, ids), expected }
+  return { displays, expected }
 }
 
 test('`hideBlockedFrames` hides blocked iframes without requesting them', async t => {
