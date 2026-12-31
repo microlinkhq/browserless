@@ -645,7 +645,7 @@ It owns request interception for the call: when the call ends, interception is t
 type: `boolean`<br/>
 default: `true`
 
-Enables the built-in [Ghostery adblocker](https://github.com/ghostery/adblocker), loaded with Ghostery's full filter set and [HaGeZi Multi PRO](https://github.com/hagezi/dns-blocklists), that aborts unnecessary third-party requests associated with ads and tracking services.
+Enables the built-in [Ghostery adblocker](https://github.com/ghostery/adblocker), loaded with Ghostery's full filter set and [HaGeZi Multi PRO](https://hagezi-mirror.dnsbunker.org), that aborts unnecessary third-party requests associated with ads and tracking services.
 
 ##### animations
 
