@@ -70,11 +70,30 @@ const buffer = await browserless.screenshot('https://example.com', {
 | `codeScheme`  | `string`   | `'atom-dark'`               | Prism.js theme for code highlighting                                          |
 | `waitUntil`   | `string`   | `'auto'`                    | When to consider navigation done                                              |
 | `isPageReady` | `function` | `({ isWhite }) => !isWhite` | Custom readiness predicate for retry loop                                     |
+| `beforeScroll` | `function` | —                          | Called before a `fullPage` capture scrolls the page; throw to stop it (see below) |
 | `overlay`     | `object`   | `{}`                        | Browser overlay options (`browser`, `background`, `gotOpts`, `margin`, `url`) |
 
 All [Puppeteer page.screenshot() options](https://pptr.dev/api/puppeteer.screenshotoptions) are supported.
 
 A WebP image cannot be wider or taller than 16383 pixels, and a JPEG cannot be wider or taller than 65535 pixels. The JPEG side drops to 65500 when the capture is decoded again before it is returned: with `overlay`, when `waitUntil: 'auto'`, the default, reads the capture itself to tell if the page is ready (any capture but a full page), and when a full page has cross-origin iframes below the viewport. A `'webp'` or `'jpeg'` capture whose output would pass that side, after `deviceScaleFactor` and any full-page scaling, fails at once with `EIMAGESIZE` instead of retrying a capture that cannot be encoded. PNG has no such guard. With `waitUntil: 'auto'` the check that reads the capture cannot take more than 268402689 pixels, so a larger viewport or clip also fails with `EIMAGESIZE`; another `waitUntil` returns it. An overlay that draws its canvas, one with a `browser` frame or without an image `background`, also fails with `EIMAGESIZE` when that canvas, the capture plus its margins and frame, passes 32767 pixels a side or 268402689 pixels in total, whatever the type. An image `background` with no frame has no canvas limit, but the capture itself cannot pass 268402689 pixels.
+
+### Stopping before the full-page scroll
+
+A `fullPage` capture scrolls the whole page once it is ready, so content that loads on scroll is drawn. On a very tall page that scroll can take most of the time a capture has. `beforeScroll` is called after the page height is measured and before the scroll starts, with:
+
+- `height`: the height in pixels that will be scrolled, of the document or of its tallest inner scroller.
+- `minDuration`: the least time in milliseconds the scroll can take. The scroll moves 95% of the viewport every 50ms, and never runs past its timeout.
+
+Throw from it to stop the capture before the scroll: the capture rejects with that error. It is not called when nothing will be scrolled: a page that never becomes ready, or one already scrolled while its readiness was checked. Without it, captures behave as before.
+
+```js
+const buffer = await browserless.screenshot(url, {
+  fullPage: true,
+  beforeScroll: ({ height, minDuration }) => {
+    if (minDuration > 10000) throw new Error(`a ${height}px page takes too long to scroll`)
+  }
+})
+```
 
 ### Browser Overlay
 

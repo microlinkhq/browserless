@@ -837,6 +837,7 @@ const createPrepare = goto => {
       probe = viewportProbe,
       readyTimeout = READY_BUDGETS.step,
       codeScheme,
+      beforeScroll,
       ...opts
     }
   ) => {
@@ -852,7 +853,9 @@ const createPrepare = goto => {
         { ...opts, codeScheme },
         { stepTimeout, themeTimeout }
       )
-      if (opts.fullPage) await prepareFullDocument(page, { goto, timeout: opts.timeout })
+      if (opts.fullPage) {
+        await prepareFullDocument(page, { goto, timeout: opts.timeout, beforeScroll })
+      }
       debug('prepare', { waitUntil, duration: duration() })
       return { response, captureOpts, isReady: true }
     }
@@ -891,7 +894,8 @@ const createPrepare = goto => {
       await prepareFullDocument(page, {
         goto,
         timeout: opts.timeout,
-        scrolled: prepared.scrolled && !opts.flattenShadowDOM
+        scrolled: prepared.scrolled && !opts.flattenShadowDOM,
+        beforeScroll
       })
     }
 
@@ -1053,6 +1057,7 @@ const createScreenshot = ({ goto, ...gotoOpts }) => {
         overlay: overlayOpts = SCREENSHOT_DEFAULT_OPTS.overlay,
         waitUntil = SCREENSHOT_DEFAULT_OPTS.waitUntil,
         isPageReady = SCREENSHOT_DEFAULT_OPTS.isPageReady,
+        beforeScroll,
         encoding,
         ...opts
       } = {}
@@ -1142,7 +1147,7 @@ const createScreenshot = ({ goto, ...gotoOpts }) => {
         result = await capture(
           page,
           url,
-          { ...opts, codeScheme, waitUntil, isPageReady },
+          { ...opts, codeScheme, waitUntil, isPageReady, beforeScroll },
           { render, claim }
         )
       } catch (error) {

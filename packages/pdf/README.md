@@ -82,6 +82,7 @@ The package applies these optimized defaults:
 | `footerTemplate` | `string` | — | HTML template for footer |
 | `displayHeaderFooter` | `boolean` | `false` | Display header and footer |
 | `preferCSSPageSize` | `boolean` | `false` | Give priority to CSS @page size |
+| `beforeScroll` | `function` | — | Called before the full document scroll with `{ height, minDuration }`; throw to stop the PDF before it scrolls. See [`@browserless/screenshot`](https://github.com/microlinkhq/browserless/tree/master/packages/screenshot#stopping-before-the-full-page-scroll) |
 
 All [Puppeteer page.pdf() options](https://pptr.dev/api/puppeteer.pdfoptions) are supported.
 
@@ -113,7 +114,7 @@ A PDF is prepared exactly like a full-page screenshot: both run `createCapture` 
 1. Navigates to the page and closes cookie banners
 2. Waits for the viewport to settle (loaders, skeletons, fading text, pending images)
 3. Waits for fonts and on-screen images, then captures a cheap viewport probe until `isPageReady` accepts it
-4. Once the page is ready, scrolls the full document so lazy content below the fold loads (`prepareFullDocument`). A page that `isPageReady` still rejects when the budget runs out is printed as it is, without the scroll
+4. Once the page is ready, scrolls the full document so lazy content below the fold loads (`prepareFullDocument`). `beforeScroll`, when given, runs first and can stop the PDF there. A page that `isPageReady` still rejects when the budget runs out is printed as it is, without the scroll
 5. Prints the PDF
 
 The default `isPageReady` accepts any probe that is not blank. A custom predicate can accept a blank probe, and that page is scrolled. Two budgets apply:
