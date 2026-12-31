@@ -19,15 +19,17 @@ const sessionHooks = new WeakMap()
 const openSession = sessionModule.openSession
 sessionModule.openSession = async (page, limits) => {
   const session = await openSession(page, limits)
-  return sessionHooks.get(page)?.(session) ?? session
+  return sessionHooks.get(page)?.(session, limits) ?? session
 }
 
-const neverAnswer = (page, method) =>
-  sessionHooks.set(page, session => {
+const answerWith = (page, method, answer) =>
+  sessionHooks.set(page, (session, limits) => {
     const send = session.send
-    session.send = (name, params) => (name === method ? new Promise(() => {}) : send(name, params))
+    session.send = (name, params) => (name === method ? answer(limits) : send(name, params))
     return session
   })
+
+const neverAnswer = (page, method) => answerWith(page, method, () => new Promise(() => {}))
 
 const svgDataUrl = svg => `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`
 
@@ -80,6 +82,37 @@ const readWordmark = async (t, html, options = {}) => {
   const target = await openPage(t, html)
   return createBrand.extract(target, { timeout: EXTRACT_TIMEOUT, groups: NO_GROUPS, ...options })
 }
+
+const meanColorOf = async ({ url }) => {
+  const png = Buffer.from(url.split(',')[1], 'base64')
+  const { channels } = await sharp(png).stats()
+  return channels.slice(0, 3).map(({ mean }) => Math.round(mean))
+}
+
+const RED = [191, 0, 0]
+const RED_LOGO = `<img src="${svgDataUrl(RAKUTEN_LOGO)}" width="120" height="36">`
+const DIM = 'position: fixed; inset: 0; background: rgba(0, 0, 0, 0.8)'
+
+const coveredPage = ({ cover = '<div class="cover"></div>', style = `.cover { ${DIM} }` } = {}) =>
+  page({
+    head: `<style>${style}</style>`,
+    body: `<header><a href="/">${RED_LOGO}</a></header>${cover}`
+  })
+
+const pageStateOf = target =>
+  target.evaluate(() => ({
+    cover: document.querySelector('.cover')?.getAttributeNames(),
+    style: document.querySelector('.cover')?.getAttribute('style'),
+    sheets: document.adoptedStyleSheets.length,
+    animations: document.getAnimations().length
+  }))
+
+const screenshotOf = target =>
+  createBrand.extract(target, {
+    timeout: EXTRACT_TIMEOUT,
+    groups: NO_GROUPS,
+    wordmark: { screenshot: true }
+  })
 
 const pixelsOf = async ({ url }) => {
   const png = Buffer.from(url.slice(url.indexOf(',') + 1), 'base64')
@@ -174,6 +207,74 @@ test('text hidden from sight is not part of the wordmark', async t => {
   t.like(wordmark, { source: 'background', text: '' })
 })
 
+test('text painted in no ink or cut off by its box is not part of the wordmark', async t => {
+  const { wordmark } = await readWordmark(
+    t,
+    page({
+      head: '<style>.ink { color: transparent } .cut { display: block; width: 50px; overflow: hidden; white-space: nowrap; text-indent: 100% }</style>',
+      body: `<header><a href="/">${RED_LOGO}<span class="ink">Secret</span><span class="cut">Kellum</span></a></header>`
+    }),
+    { wordmark: true }
+  )
+  t.like(wordmark, { source: 'img', text: '' })
+})
+
+test('gradient text painted through its background is part of the wordmark', async t => {
+  const { wordmark } = await readWordmark(
+    t,
+    page({
+      head: '<style>.gradient { color: transparent; background: linear-gradient(red, blue); background-clip: text }</style>',
+      body: `<header><a href="/">${RED_LOGO}<span class="gradient"><b>Acme</b></span></a></header>`
+    }),
+    { wordmark: true }
+  )
+  t.like(wordmark, { source: 'img', text: 'Acme' })
+})
+
+test('the text of a link that draws its logo as its own background is read', async t => {
+  const { wordmark } = await readWordmark(
+    t,
+    page({
+      head: '<style>.logo { padding-left: 40px; background: url(/logo.svg) no-repeat left / 32px }</style>',
+      body: '<header><a class="logo" href="/">Rakuten</a></header>'
+    }),
+    { wordmark: true }
+  )
+  t.like(wordmark, { source: 'background', text: 'Rakuten' })
+})
+
+test('a data: url with quotes and backslashes is answered as the page wrote it', async t => {
+  const { wordmark } = await readWordmark(
+    t,
+    page({
+      head: String.raw`<style>.logo { display: block; width: 40px; height: 40px; background-image: url('data:image/svg+xml;utf8,<svg id="a\\b"></svg>') }</style>`,
+      body: '<header><a class="logo" href="/"></a></header>'
+    }),
+    { wordmark: true }
+  )
+  t.is(wordmark.url, String.raw`data:image/svg+xml;utf8,<svg id="a\b"></svg>`)
+})
+
+test('a fragment link before the logo is not a home link', async t => {
+  const { wordmark } = await readWordmark(
+    t,
+    page({
+      body: `<header><a href="#"><svg width="20" height="20"></svg></a><a href="#menu"><svg width="20" height="20"></svg></a><a href="/">${RED_LOGO}</a></header>`
+    }),
+    { wordmark: true }
+  )
+  t.like(wordmark, { source: 'img', width: 120 })
+})
+
+test('an extraction with no deadline reads the wordmark', async t => {
+  const { wordmark, partial } = await readWordmark(t, RAKUTEN, {
+    wordmark: true,
+    timeout: Infinity
+  })
+  t.false(partial)
+  t.like(wordmark, { source: 'background' })
+})
+
 test('a hidden logo gives way to the one the page shows', async t => {
   const { wordmark } = await readWordmark(
     t,
@@ -210,38 +311,81 @@ test('a page with no home-link logo answers no wordmark', async t => {
   t.deepEqual(result, { partial: false, wordmark: null })
 })
 
-test('the screenshot shows the logo under an open modal, and the modal stays open', async t => {
-  const target = await openPage(
-    t,
-    page({
-      head: '<style>.backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.8); transition: opacity 1s; z-index: 10 }</style>',
-      body: `<header><a href="/"><img src="${svgDataUrl(
-        RAKUTEN_LOGO
-      )}" width="120" height="36"></a></header><div class="backdrop" style="opacity: 1"></div>`
-    })
-  )
-  const { wordmark } = await createBrand.extract(target, {
-    timeout: EXTRACT_TIMEOUT,
-    groups: NO_GROUPS,
-    wordmark: { screenshot: true }
+const COVERS = {
+  'an open modal': {
+    style: `.cover { ${DIM}; transition: opacity 5s; z-index: 10 }`
+  },
+  'an overlay with pointer-events: none': {
+    style: `.cover { ${DIM}; pointer-events: none }`
+  },
+  'a modal dialog backdrop': {
+    cover:
+      '<dialog class="cover">Hi</dialog><script>document.querySelector("dialog").showModal()</script>',
+    style: 'dialog::backdrop { background: rgba(0, 0, 0, 0.8) }'
+  },
+  'an overlay with an inline !important opacity': {
+    cover: '<div class="cover" style="opacity: 1 !important"></div>'
+  },
+  'an overlay with an !important opacity rule': {
+    style: `body div.cover { ${DIM}; opacity: 1 !important }`
+  },
+  'an overlay with inline transition longhands': {
+    cover: '<div class="cover" style="transition-duration: 5s"></div>'
+  }
+}
+
+for (const [name, fixture] of Object.entries(COVERS)) {
+  test(`the screenshot shows the logo under ${name}, and leaves the page as it was`, async t => {
+    const target = await openPage(t, coveredPage(fixture))
+    const before = await pageStateOf(target)
+    const { wordmark } = await screenshotOf(target)
+    t.deepEqual(await meanColorOf(wordmark.screenshot), RED)
+    t.deepEqual(await pageStateOf(target), before)
   })
-  const png = Buffer.from(wordmark.screenshot.url.split(',')[1], 'base64')
-  const { channels } = await sharp(png).stats()
-  t.deepEqual(
-    channels.slice(0, 3).map(({ mean }) => Math.round(mean)),
-    [191, 0, 0]
-  )
-  t.deepEqual(
-    await target.evaluate(() => {
-      const { style } = document.querySelector('.backdrop')
-      return [style.opacity, style.getPropertyPriority('opacity'), style.transition]
-    }),
-    ['1', '', '']
-  )
+}
+
+test('overlapping extractions leave the page as it was', async t => {
+  const target = await openPage(t, coveredPage())
+  const before = await pageStateOf(target)
+  for (let round = 0; round < 3; round++) {
+    await Promise.all([screenshotOf(target), screenshotOf(target), screenshotOf(target)])
+    t.deepEqual(await pageStateOf(target), before)
+  }
+})
+
+const FAILED_SCREENSHOTS = {
+  'is refused by the browser': () =>
+    Promise.reject(new Error('Protocol error: Unable to capture screenshot')),
+  'spends the session budget': ({ onExceeded }) => {
+    onExceeded()
+    return Promise.reject(new Error('Brand session closed'))
+  }
+}
+
+for (const [name, answer] of Object.entries(FAILED_SCREENSHOTS)) {
+  test(`a wordmark screenshot that ${name} keeps the read and marks the result partial`, async t => {
+    const target = await openPage(t, coveredPage())
+    const before = await pageStateOf(target)
+    answerWith(target, 'Page.captureScreenshot', answer)
+    const { wordmark, partial } = await screenshotOf(target)
+    t.true(partial)
+    t.like(wordmark, { source: 'img', screenshot: null })
+    t.deepEqual(await pageStateOf(target), before)
+  })
+}
+
+test('a page closed during the wordmark screenshot fails the extraction', async t => {
+  const target = await openPage(t, coveredPage())
+  answerWith(target, 'Page.captureScreenshot', async () => {
+    await target.close()
+    throw new Error('Protocol error: Session closed')
+  })
+  await t.throwsAsync(screenshotOf(target), { code: 'EBRWSRCONTEXTCONNRESET' })
 })
 
 test('a wordmark screenshot that never answers keeps the read and marks the result partial', async t => {
-  const target = await openPage(t, FRAMER)
+  const target = await openPage(t, coveredPage())
+  const before = await pageStateOf(target)
   neverAnswer(target, 'Page.captureScreenshot')
   const startedAt = Date.now()
   const { wordmark, partial } = await createBrand.extract(target, {
@@ -250,8 +394,9 @@ test('a wordmark screenshot that never answers keeps the read and marks the resu
     wordmark: { screenshot: true }
   })
   t.true(partial)
-  t.like(wordmark, { source: 'background', text: 'Framer', screenshot: null })
+  t.like(wordmark, { source: 'img', screenshot: null })
   t.true(Date.now() - startedAt < 4000 * 0.5, `took ${Date.now() - startedAt}ms`)
+  t.deepEqual(await pageStateOf(target), before)
 })
 
 test('the wordmark comes with the design groups from the same page', async t => {

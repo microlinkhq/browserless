@@ -164,7 +164,7 @@ const captureArea = async (session, scale, { scrollY, width, height }) => {
 const loaderOf = page => page.mainFrame()._loaderId
 
 const run = async (
-  { page, connect, cleanups, steps, isAbandoned, isSwapped, deadlineAt, onMarked },
+  { page, connect, cleanups, steps, isAbandoned, isSwapped, deadlineAt, timeout, onMarked },
   { groups, logoColors, wordmark: wordmarkOption }
 ) => {
   const candidatesKey = nextCandidatesKey()
@@ -254,18 +254,18 @@ const run = async (
         await step(within(readDocument(uncoverWordmark, { clip, grid: COVER_GRID })))
         return await step(within(captureWordmark(session, clip)))
       } finally {
-        await recover().catch(noop)
+        await within(recover()).catch(noop)
       }
     }
-    const screenshot = await steps.track('captureWordmark', shoot).catch(error => {
-      if (error !== RAN_OUT) throw error
+    const screenshot = await steps.track('captureWordmark', shoot).catch(async error => {
+      if (error !== RAN_OUT) await step(within(evaluate(() => true)))
       return null
     })
     if (!screenshot) incomplete = true
     return { ...read, screenshot }
   }
   const readWordmarkWithin = async () => {
-    const runOut = createRunOut(Date.now() + deadlineAt(WORDMARK_SHARE) - deadlineAt(0))
+    const runOut = createRunOut(Date.now() + timeout * WORDMARK_SHARE)
     try {
       return await readRenderedWordmark(runOut)
     } catch (error) {
@@ -646,6 +646,7 @@ const extract = async (
               isAbandoned: () => abandoned,
               isSwapped: swap.happened,
               deadlineAt,
+              timeout,
               onMarked: marked => {
                 loaderId = marked
               }

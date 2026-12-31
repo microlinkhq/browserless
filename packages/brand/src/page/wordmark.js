@@ -11,7 +11,9 @@ const readWordmark = ({
   const HOME_PATH =
     /^\/(?:(?:home(?:page)?|[a-z]{2}(?:-[a-z]{2})?)\/?)?(?:index\.(?:html?|php|aspx?))?$/i
   const HOME_LABEL = /\b(?:home(?:page)?|logo)\b/i
-  const BACKGROUND_URL = /url\(\s*(["']?)(.*?)\1\s*\)/
+  const BACKGROUND_URL = /url\("((?:\\[\s\S]|[^"\\])*)"\)/
+  const CSS_ESCAPE = /\\(["\\])/g
+  const TRANSPARENT = 'rgba(0, 0, 0, 0)'
   const SVG_NAMESPACE = 'http://www.w3.org/2000/svg'
   const HEADER_LINKS = 'header a[href], nav a[href], [role=banner i] a[href]'
   const MIN_TEXT_PX = 2
@@ -20,6 +22,7 @@ const readWordmark = ({
   const isHomeLink = link => {
     const label = `${link.getAttribute('aria-label') ?? ''} ${link.getAttribute('title') ?? ''}`
     if (HOME_LABEL.test(label)) return true
+    if (link.getAttribute('href').trim().startsWith('#')) return false
     try {
       const target = new URL(link.href)
       return (
@@ -47,8 +50,10 @@ const readWordmark = ({
   const isBounded = value =>
     typeof value === 'string' && value.length > 0 && value.length <= maxSourceLength
 
-  const backgroundUrlOf = element =>
-    window.getComputedStyle(element).backgroundImage.match(BACKGROUND_URL)?.[2]
+  const backgroundUrlOf = element => {
+    const match = window.getComputedStyle(element).backgroundImage.match(BACKGROUND_URL)
+    return match && match[1].replace(CSS_ESCAPE, '$1')
+  }
 
   const sourceOf = element => {
     if (element.localName === 'img') {
@@ -82,29 +87,53 @@ const readWordmark = ({
   const isClipping = style =>
     style.overflow !== 'visible' || style.clip !== 'auto' || style.clipPath !== 'none'
 
-  const isClippedAway = (element, link) => {
+  const stylesUpTo = (element, link) => {
+    const styles = []
     for (let node = element; node && node !== link.parentElement; node = node.parentElement) {
-      if (isTiny(node.getBoundingClientRect()) && isClipping(window.getComputedStyle(node))) {
-        return true
-      }
+      styles.push([node, window.getComputedStyle(node)])
     }
-    return false
+    return styles
   }
 
-  const shownTextOf = (link, logo) => {
+  const isInkless = styles =>
+    styles[0][1].webkitTextFillColor === TRANSPARENT &&
+    !styles.some(([, style]) => style.backgroundClip.includes('text'))
+
+  const clipBoxesOf = styles =>
+    styles
+      .filter(([, style]) => style.display !== 'contents' && isClipping(style))
+      .map(([node]) => node.getBoundingClientRect())
+
+  const intersect = (rect, box) => {
+    const left = Math.max(rect.left, box.left)
+    const top = Math.max(rect.top, box.top)
+    const right = Math.min(rect.right, box.right)
+    const bottom = Math.min(rect.bottom, box.bottom)
+    return { left, top, right, bottom, width: right - left, height: bottom - top }
+  }
+
+  const shownRectsOf = (node, link) => {
+    const parent = node.parentElement
+    if (!parent.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return []
+    const styles = stylesUpTo(parent, link)
+    if (isInkless(styles)) return []
+    const clipBoxes = clipBoxesOf(styles)
+    const range = document.createRange()
+    range.selectNodeContents(node)
+    return [...range.getClientRects()]
+      .map(rect => clipBoxes.reduce(intersect, rect))
+      .filter(rect => !isTiny(rect) && inViewport(rect))
+  }
+
+  const shownTextOf = link => {
     const walker = document.createTreeWalker(link, window.NodeFilter.SHOW_TEXT)
     const words = []
     const rects = []
     let node = walker.nextNode()
     for (let seen = 0; node && seen < maxTextNodes; seen++, node = walker.nextNode()) {
-      const parent = node.parentElement
       const text = node.data.trim()
-      if (!text || !parent || logo.contains(parent) || parent.closest('svg')) continue
-      if (!parent.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) continue
-      if (isClippedAway(parent, link)) continue
-      const range = document.createRange()
-      range.selectNodeContents(node)
-      const shown = [...range.getClientRects()].filter(rect => !isTiny(rect) && inViewport(rect))
+      if (!text || !node.parentElement || node.parentElement.closest('svg')) continue
+      const shown = shownRectsOf(node, link)
       if (shown.length === 0) continue
       words.push(text)
       rects.push(...shown)
@@ -132,7 +161,7 @@ const readWordmark = ({
     if (!logo) return null
     const { element, ...found } = logo
     const box = element.getBoundingClientRect()
-    const { text, rects } = shownTextOf(link, element)
+    const { text, rects } = shownTextOf(link)
     return {
       ...found,
       width: round(box.width),
@@ -170,12 +199,22 @@ const readWordmark = ({
 
 const uncoverWordmark = ({ candidatesKey, clip, grid }) => {
   const link = globalThis[`${candidatesKey}:wordmark`]
-  if (!link?.isConnected) return 0
+  if (!link?.isConnected) return
   const isBelowLogo = element =>
     element === link || link.contains(element) || element.contains(link)
+  const adopt = css => {
+    const sheet = new window.CSSStyleSheet()
+    sheet.replaceSync(`@layer { ${css} }`)
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]
+    return sheet
+  }
+  const drop = sheet => {
+    document.adoptedStyleSheets = document.adoptedStyleSheets.filter(other => other !== sheet)
+  }
   const covers = new Set()
   const left = clip.x - window.scrollX
   const top = clip.y - window.scrollY
+  const hitTesting = adopt('*, *::before, *::after { pointer-events: auto !important }')
   for (let column = 0; column < grid; column++) {
     for (let row = 0; row < grid; row++) {
       const x = left + (clip.width * (column + 0.5)) / grid
@@ -186,30 +225,25 @@ const uncoverWordmark = ({ candidatesKey, clip, grid }) => {
       }
     }
   }
-  const saved = [...covers].map(element => {
-    const { style } = element
-    const kept = ['opacity', 'transition'].map(name => [
-      name,
-      style.getPropertyValue(name),
-      style.getPropertyPriority(name)
-    ])
-    style.setProperty('transition', 'none', 'important')
-    style.setProperty('opacity', '0', 'important')
-    return [element, kept]
-  })
-  globalThis[`${candidatesKey}:wordmarkCovers`] = saved
-  return saved.length
+  drop(hitTesting)
+  const attribute = `data-${candidatesKey.toLowerCase()}-cover`
+  const selector = `[${attribute}], [${attribute}]::backdrop`
+  const sheet = adopt(
+    `${selector} { opacity: 0 !important; filter: opacity(0) !important; transition: none !important }`
+  )
+  covers.forEach(element => element.setAttribute(attribute, ''))
+  globalThis[`${candidatesKey}:wordmarkCover`] = { sheet, selector, attribute, covers }
 }
 
 const recoverWordmark = ({ candidatesKey }) => {
-  const saved = globalThis[`${candidatesKey}:wordmarkCovers`] ?? []
-  delete globalThis[`${candidatesKey}:wordmarkCovers`]
-  for (const [element, kept] of saved) {
-    for (const [name, value, priority] of kept) {
-      if (value) element.style.setProperty(name, value, priority)
-      else element.style.removeProperty(name)
-    }
-  }
+  const cover = globalThis[`${candidatesKey}:wordmarkCover`]
+  if (!cover) return
+  delete globalThis[`${candidatesKey}:wordmarkCover`]
+  const { sheet, selector, attribute, covers } = cover
+  sheet.replaceSync(`@layer { ${selector} { transition: none !important } }`)
+  document.documentElement.getBoundingClientRect()
+  document.adoptedStyleSheets = document.adoptedStyleSheets.filter(other => other !== sheet)
+  covers.forEach(element => element.removeAttribute(attribute))
 }
 
 module.exports = { readWordmark, uncoverWordmark, recoverWordmark }
