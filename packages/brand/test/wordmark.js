@@ -644,3 +644,15 @@ test('a header the page renders again before the screenshot stays in it', async 
   const { wordmark } = await screenshotOf(target)
   t.deepEqual(await meanColorOf(wordmark.screenshot), RED)
 })
+
+test('a wordmark screenshot that spends the session budget still returns the design groups', async t => {
+  const target = await openPage(t, FRAMER)
+  answerWith(target, 'Page.captureScreenshot', FAILED_SCREENSHOTS['spends the session budget'])
+  const { wordmark, colors, partial } = await createBrand.extract(target, {
+    timeout: EXTRACT_TIMEOUT,
+    wordmark: { screenshot: true }
+  })
+  t.true(partial)
+  t.is(colors.background, '#FFFFFF')
+  t.like(wordmark, { text: 'Framer', screenshot: null })
+})
