@@ -788,8 +788,39 @@ test('stubImages only applies to images in `abortTypes`', async t => {
 })
 
 test('stubImages still aborts other resource types', async t => {
-  const { url, requests } = await createPreloadedRoute(t)
-  t.is(await getHeading(t, url, { adblock: false, stubImages: true }), 'error boundary')
+  const browserless = await getBrowserContext(t)
+  const requests = []
+  const url = await runServer(t, ({ req, res }) => {
+    if (req.url !== '/') {
+      if (req.url !== '/favicon.ico') requests.push(req.url)
+      return res.end()
+    }
+    res.setHeader('content-type', 'text/html')
+    res.end(`<html><body><script>
+      const settle = load => load.then(() => 'load', () => 'error')
+      const element = (tag, attributes) =>
+        settle(new Promise((resolve, reject) => {
+          const el = Object.assign(document.createElement(tag), attributes)
+          el.onload = el.onloadeddata = resolve
+          el.onerror = reject
+          document.body.appendChild(el)
+        }))
+      Promise.all([
+        element('link', { rel: 'stylesheet', href: '/style.css' }),
+        element('script', { src: '/script.js' }),
+        element('video', { src: '/video.mp4', preload: 'auto' }),
+        settle(new window.FontFace('probe', 'url(/font.woff2)').load()),
+        settle(window.fetch('/data.json'))
+      ]).then(outcomes => { document.body.dataset.outcomes = outcomes.join(' ') })
+    </script></body></html>`)
+  })
+  const run = browserless.evaluate(async page => {
+    await page.waitForSelector('body[data-outcomes]')
+    return page.$eval('body', el => el.dataset.outcomes)
+  })
+  const abortTypes = ['image', 'stylesheet', 'script', 'media', 'font', 'fetch']
+  const outcomes = await run(url, { adblock: false, abortTypes, stubImages: true })
+  t.is(outcomes, 'error error error error error')
   t.deepEqual(requests, [])
 })
 
