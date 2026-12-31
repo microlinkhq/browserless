@@ -116,7 +116,7 @@ const readWordmark = ({
       if (style.display === 'contents' || style.display === 'inline') continue
       const escapes =
         position === 'fixed' || (position === 'absolute' && style.position === 'static')
-      if (escapes) continue
+      if (escapes && style.transform === 'none') continue
       if (isClipping(style)) visible = intersect(visible, node.getBoundingClientRect())
       position = style.position
     }
@@ -210,9 +210,8 @@ const readWordmark = ({
 
   const isInTopBand = link => link.getBoundingClientRect().top < topBand
 
-  const isInHeader = link => [...flatPath(link)].slice(1).some(node => node.matches?.(HEADERS))
-
-  const isNested = link => [...flatPath(link)].slice(1).some(node => node.matches?.('a[href]'))
+  const isUnder = (element, selector) =>
+    [...flatPath(flatParent(element))].some(node => node.matches?.(selector))
 
   const homeLinks = function * () {
     const outsideHeaders = []
@@ -220,7 +219,7 @@ const readWordmark = ({
     for (const node of flatTree(document.documentElement, () => false)) {
       if (!node.matches?.('a[href]')) continue
       if (checked++ >= maxLinksChecked) break
-      if (!isInHeader(node)) outsideHeaders.push(node)
+      if (!isUnder(node, HEADERS)) outsideHeaders.push(node)
       else if (isHomeLink(node)) yield node
     }
     for (const link of outsideHeaders) {
@@ -229,7 +228,7 @@ const readWordmark = ({
   }
 
   for (const link of homeLinks()) {
-    if (isNested(link)) continue
+    if (isUnder(link, 'a[href]')) continue
     const read = readLink(link)
     if (!read) continue
     const ancestors = new Set(flatPath(link))

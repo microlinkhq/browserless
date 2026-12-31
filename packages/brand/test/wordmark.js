@@ -708,6 +708,17 @@ for (const position of ['absolute', 'fixed']) {
   })
 }
 
+test('a positioned logo cut by a transformed box hiding its overflow is passed over', async t => {
+  const { wordmark } = await readWordmark(
+    t,
+    page({
+      body: `<header><a href="/"><span style="display: block; width: 0; height: 0; overflow: hidden; transform: translateX(0px)"><img src="${HUBSPOT_LOGO}" width="100" height="30" style="position: absolute"></span>${RED_LOGO}</a></header>`
+    }),
+    { wordmark: true }
+  )
+  t.like(wordmark, { source: 'img', width: 120 })
+})
+
 test('words split across elements are answered as the page shows them', async t => {
   const { wordmark } = await readWordmark(
     t,
