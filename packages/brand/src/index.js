@@ -54,9 +54,10 @@ const CAPTURE_TIMEOUT = 3000
 const STATE_SCALE = 0.5
 const MAX_SESSION_BYTES = 16 * 1024 * 1024
 const WORDMARK_SHARE = 0.15
+const WORDMARK_RESTORE_TIMEOUT = 250
 const WORDMARK_SCALE = 2
 const WORDMARK_LIMITS = {
-  maxLinksChecked: 256,
+  maxLinksChecked: 512,
   maxLogoElements: 64,
   maxTextNodes: 64,
   maxSourceLength: 64 * 1024,
@@ -242,21 +243,20 @@ const run = async (
     if (!wordmarkOption.screenshot) return read
     if (!isCapturable(clip)) return { ...read, screenshot: null }
     const recover = () => evaluate(recoverWordmark)
+    const restore = () =>
+      pTimeout(readDocument(recoverWordmark), {
+        milliseconds: WORDMARK_RESTORE_TIMEOUT,
+        fallback: noop
+      })
     const shoot = async () => {
       const session = await step(within(sessionOnce()))
       if (!session) return null
       cleanups.push(recover)
-      try {
-        await step(within(readDocument(uncoverWordmark, { clip, grid: COVER_GRID })))
-        return await step(within(captureWordmark(session, clip)))
-      } finally {
-        await within(recover()).catch(noop)
-      }
+      await step(within(readDocument(uncoverWordmark, { clip, grid: COVER_GRID })))
+      return step(within(captureWordmark(session, clip)))
     }
-    const screenshot = await steps.track('captureWordmark', shoot).catch(async error => {
-      if (error !== RAN_OUT) await step(within(evaluate(() => true)))
-      return null
-    })
+    const screenshot = await steps.track('captureWordmark', shoot).catch(() => null)
+    await step(restore())
     if (!screenshot) incomplete = true
     return { ...read, screenshot }
   }

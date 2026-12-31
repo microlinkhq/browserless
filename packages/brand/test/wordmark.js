@@ -338,6 +338,12 @@ const COVERS = {
   'an overlay with an !important opacity rule': {
     style: `body div.cover { ${DIM}; opacity: 1 !important }`
   },
+  'an overlay with a pointer-events: none !important rule': {
+    style: `.cover { ${DIM}; pointer-events: none !important }`
+  },
+  'an overlay with an inline pointer-events: none !important': {
+    cover: '<div class="cover" style="pointer-events: none !important"></div>'
+  },
   'an overlay with inline transition longhands': {
     cover: '<div class="cover" style="transition-duration: 5s"></div>'
   }
@@ -582,18 +588,21 @@ test('an img with no source and the insides of an svg do not count as the logo',
 
 const OVERSIZED = 'x'.repeat(64 * 1024)
 
-for (const [name, logo] of Object.entries({
-  markup: `<svg width="20" height="20"><title>${OVERSIZED}</title></svg>`,
-  url: `<img width="20" height="20" src="data:image/svg+xml,${OVERSIZED}">`
+for (const [source, logo] of Object.entries({
+  svg: `<svg width="20" height="20"><title>${OVERSIZED}</title></svg>`,
+  img: `<img width="20" height="20" src="data:image/svg+xml,${OVERSIZED}">`
 })) {
-  test(`${name} over 64KB is not answered`, async t => {
+  test(`an ${source} logo over 64KB is screenshot without its ${
+    source === 'svg' ? 'markup' : 'url'
+  }`, async t => {
     const { wordmark, partial } = await readWordmark(
       t,
       page({ body: `<header><a href="/">${logo}</a></header>` }),
-      { wordmark: true }
+      { wordmark: { screenshot: true } }
     )
-    t.is(wordmark, null)
     t.false(partial)
+    t.deepEqual(Object.keys(wordmark).sort(), ['height', 'screenshot', 'source', 'text', 'width'])
+    t.like(wordmark, { source, screenshot: { width: 40, height: 40 } })
   })
 }
 
@@ -664,4 +673,116 @@ test('a wordmark screenshot that spends the session budget still returns the des
   t.true(partial)
   t.is(colors.background, '#FFFFFF')
   t.like(wordmark, { text: 'Framer', screenshot: null })
+})
+
+const CLIPPED = {
+  'an ancestor that hides its overflow': ['display: block; width: 0; overflow: hidden', ''],
+  'a clip path that leaves nothing': ['', 'clip-path: inset(50%)'],
+  'an empty circle as a clip path': ['', 'clip-path: circle(0px)'],
+  'a filter that makes it transparent': ['display: block; filter: opacity(0)', '']
+}
+
+for (const [name, [wrapper, style]] of Object.entries(CLIPPED)) {
+  test(`a logo under ${name} is passed over`, async t => {
+    const { wordmark } = await readWordmark(
+      t,
+      page({
+        body: `<header><a href="/"><span style="${wrapper}"><img src="${HUBSPOT_LOGO}" width="10" height="10" style="${style}"></span>${RED_LOGO}</a></header>`
+      }),
+      { wordmark: true }
+    )
+    t.like(wordmark, { source: 'img', width: 120 })
+  })
+}
+
+test('a positioned logo that escapes a box hiding its overflow is read', async t => {
+  const { wordmark } = await readWordmark(
+    t,
+    page({
+      body: `<header><a href="/"><span style="display: block; width: 0; height: 0; overflow: hidden"><img src="${HUBSPOT_LOGO}" width="100" height="30" style="position: fixed; top: 0; left: 0"></span></a></header>`
+    }),
+    { wordmark: true }
+  )
+  t.like(wordmark, { source: 'img', width: 100 })
+})
+
+test('words split across elements are answered as the page shows them', async t => {
+  const { wordmark } = await readWordmark(
+    t,
+    page({
+      body: `<header><a href="/">${RED_LOGO}<span>Fra<b>mer</b></span> <span>Site<i style="margin-left: 8px">Builder</i></span></a></header>`
+    }),
+    { wordmark: true }
+  )
+  t.is(wordmark.text, 'Framer Site Builder')
+})
+
+const ACME = '<span style="color: #111111">Acme</span>'
+
+const shadowPage = ({ body, roots }) =>
+  page({
+    body: `${body}<script>for (const [selector, html] of ${JSON.stringify(
+      roots
+    )}) document.querySelector(selector).attachShadow({ mode: 'open' }).innerHTML = html</script>`
+  })
+
+const SHADOW_PAGES = {
+  'a header inside a web component': shadowPage({
+    body: '<site-header></site-header>',
+    roots: [['site-header', `<header><a href="/">${RED_LOGO}${ACME}</a></header>`]]
+  }),
+  'a link component with a slotted logo': shadowPage({
+    body: `<header><home-link>${RED_LOGO}${ACME}</home-link></header>`,
+    roots: [['home-link', '<a href="/"><slot></slot></a>']]
+  }),
+  'a logo component inside the home link': shadowPage({
+    body: '<header><a href="/"><site-logo></site-logo></a></header>',
+    roots: [['site-logo', `${RED_LOGO}${ACME}`]]
+  }),
+  'a header component with its own overlay': shadowPage({
+    body: '<site-header></site-header>',
+    roots: [
+      [
+        'site-header',
+        `<style>.cover { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.8); pointer-events: none }</style><header><a href="/">${RED_LOGO}${ACME}</a></header><div class="cover"></div>`
+      ]
+    ]
+  })
+}
+
+for (const [name, html] of Object.entries(SHADOW_PAGES)) {
+  test(`the wordmark of ${name} is read and screenshot`, async t => {
+    const target = await openPage(t, html)
+    const { wordmark } = await screenshotOf(target)
+    t.like(wordmark, { source: 'img', width: 120, text: 'Acme' })
+    const { info, darkColumns } = await pixelsOf(wordmark.screenshot)
+    t.true(info.width > 120 * SCREENSHOT_SCALE)
+    t.true([...darkColumns].some(column => column > 120 * SCREENSHOT_SCALE))
+    const { data } = await sharp(Buffer.from(wordmark.screenshot.url.split(',')[1], 'base64'))
+      .extract({ left: 0, top: 0, width: 100, height: 40 })
+      .raw()
+      .toBuffer({ resolveWithObject: true })
+    t.true(data[0] > 180, `logo pixel ${data[0]}`)
+  })
+}
+
+test('a page that blocks its main thread during the screenshot is restored once it unblocks', async t => {
+  const target = await openPage(t, coveredPage())
+  const before = await pageStateOf(target)
+  await target.evaluate(() => {
+    const cover = document.querySelector('.cover')
+    new window.MutationObserver((records, observer) => {
+      observer.disconnect()
+      const until = Date.now() + 1500
+      while (Date.now() < until);
+    }).observe(cover, { attributes: true })
+  })
+  const { wordmark, partial } = await createBrand.extract(target, {
+    timeout: 4000,
+    groups: NO_GROUPS,
+    wordmark: { screenshot: true }
+  })
+  t.true(partial)
+  t.is(wordmark.screenshot, null)
+  t.deepEqual(await pageStateOf(target), before)
 })
