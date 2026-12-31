@@ -1032,3 +1032,14 @@ test('a header rendered again over the size limit is not partial', async t => {
   t.false(partial)
   t.like(wordmark, { width: 801, screenshot: null })
 })
+
+test('words wrapped onto two lines of a box that cuts the rest stay apart', async t => {
+  const { wordmark } = await readWordmark(
+    t,
+    page({
+      body: `<header><a href="/">${RED_LOGO}<span style="display: block; width: 2ch; height: 40px; overflow: hidden; font: 20px/20px monospace">ab cd ef</span></a></header>`
+    }),
+    { wordmark: true }
+  )
+  t.is(wordmark.text, 'ab cd')
+})
