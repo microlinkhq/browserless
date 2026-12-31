@@ -260,23 +260,33 @@ const resolveScrollTimeout = (goto, timeout) => goto.timeouts.goto(timeout)
 const HYDRATE_MIN_BUDGET_MS = 1000
 const HYDRATE_MAX_SCROLL_MS = 5000
 
-const tryHydrateScroll = async (page, remaining) => {
-  if (remaining <= HYDRATE_MIN_BUDGET_MS) return { hydrated: false, info: {} }
-  const hydrate = await pReflect(
-    scrollFullPageToLoadContent(page, Math.min(remaining / 2, HYDRATE_MAX_SCROLL_MS))
+const measureOverflow = async (page, scrollTimeout) => {
+  const { value } = await pReflect(
+    waitForOverflowHeight(page, Math.min(OVERFLOW_WAIT_MS, Math.round(scrollTimeout / 8)))
   )
-  return {
-    hydrated: !hydrate.isRejected && !!hydrate.value?.hydrated,
-    info: hydrate.isRejected ? {} : hydrate.value
-  }
+  return value
 }
 
-const beforeScrolling = async (beforeScroll, overflow, scrollTimeout) => {
+const askBeforeScroll = async (beforeScroll, overflow, scrollTimeout) => {
   if (!beforeScroll || !(overflow?.height > 0)) return
   await beforeScroll({
     height: overflow.height,
     minDuration: minScrollDuration(overflow, scrollTimeout)
   })
+}
+
+const tryHydrateScroll = async (page, remaining, { beforeScroll, scrollTimeout } = {}) => {
+  if (remaining <= HYDRATE_MIN_BUDGET_MS) return { hydrated: false, info: {} }
+  const hydrateTimeout = Math.min(remaining / 2, HYDRATE_MAX_SCROLL_MS)
+  if (beforeScroll) {
+    const overflow = await measureOverflow(page, hydrateTimeout)
+    await askBeforeScroll(beforeScroll, overflow, scrollTimeout)
+  }
+  const hydrate = await pReflect(scrollFullPageToLoadContent(page, hydrateTimeout))
+  return {
+    hydrated: !hydrate.isRejected && !!hydrate.value?.hydrated,
+    info: hydrate.isRejected ? {} : hydrate.value
+  }
 }
 
 const prepareFullDocument = async (
@@ -287,15 +297,12 @@ const prepareFullDocument = async (
   const elapsed = timeSpan()
 
   if (!scrolled) {
-    const measured = await pReflect(
-      waitForOverflowHeight(page, Math.min(OVERFLOW_WAIT_MS, Math.round(scrollTimeout / 8)))
-    )
-    const overflow = measured.isRejected ? undefined : measured.value
+    const overflow = await measureOverflow(page, scrollTimeout)
     debug('prepareFullDocument:overflowHeight', {
       height: overflow?.height ?? null,
       duration: elapsed()
     })
-    await beforeScrolling(beforeScroll, overflow, scrollTimeout)
+    await askBeforeScroll(beforeScroll, overflow, scrollTimeout)
 
     await pReflect(scrollFullPageToLoadContent(page, scrollTimeout))
     debug('prepareFullDocument:scroll', { duration: elapsed() })

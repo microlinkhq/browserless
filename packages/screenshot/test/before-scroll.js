@@ -77,7 +77,25 @@ test('a fullPage screenshot stopped by beforeScroll never scrolls the page', asy
   t.true(images.size < VIEWPORT_IMAGES, `the page was not scrolled (${images.size} images)`)
 })
 
-test('a page that never becomes ready is not scrolled, so beforeScroll is not called', async t => {
+test('beforeScroll stops the scroll of a page that is not ready yet', async t => {
+  const browserless = await getBrowserContext(t)
+  const { url, images } = await serve(t, { height: 150000, background: '#fff' })
+  const refusal = new Error('too tall to scroll')
+
+  const error = await t.throwsAsync(
+    screenshot(browserless, url, {
+      timeout: TIMEOUT,
+      beforeScroll: async () => {
+        throw refusal
+      }
+    })
+  )
+
+  t.is(error, refusal)
+  t.true(images.size < VIEWPORT_IMAGES, `the page was not scrolled (${images.size} images)`)
+})
+
+test('a page with no time left for a scroll never calls beforeScroll', async t => {
   const browserless = await getBrowserContext(t)
   const { url, images } = await serve(t, { height: 150000, background: '#fff' })
   let called = false

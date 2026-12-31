@@ -768,7 +768,7 @@ const createPrepare = goto => {
   const waitForReadyCapture = async (
     page,
     opts,
-    { response, isPageReady, probe, timeout, stepTimeout }
+    { response, isPageReady, probe, timeout, stepTimeout, beforeScroll }
   ) => {
     const elapsed = timeSpan()
     const probeOpts = probe(opts)
@@ -813,7 +813,10 @@ const createPrepare = goto => {
       const remaining = timeout - elapsed()
       if (opts.fullPage && !didHydrateAttempt) {
         didHydrateAttempt = true
-        const { hydrated, info } = await tryHydrateScroll(page, remaining)
+        const { hydrated, info } = await tryHydrateScroll(page, remaining, {
+          beforeScroll,
+          scrollTimeout: resolveScrollTimeout(goto, opts.timeout)
+        })
         scrolled = hydrated
         debug('screenshot:hydrateScroll', { remaining, hydrated, ...info })
       }
@@ -881,7 +884,7 @@ const createPrepare = goto => {
           const ready = await waitForReadyCapture(
             page,
             { ...opts, ...captureOpts },
-            { response, isPageReady, probe, timeout: remaining(), stepTimeout }
+            { response, isPageReady, probe, timeout: remaining(), stepTimeout, beforeScroll }
           )
           prepared = { response, captureOpts, ...ready }
         }

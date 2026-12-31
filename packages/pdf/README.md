@@ -113,7 +113,7 @@ A PDF is prepared exactly like a full-page screenshot: both run `createCapture` 
 
 1. Navigates to the page and closes cookie banners
 2. Waits for the viewport to settle (loaders, skeletons, fading text, pending images)
-3. Waits for fonts and on-screen images, then captures a cheap viewport probe until `isPageReady` accepts it
+3. Waits for fonts and on-screen images, then captures a cheap viewport probe until `isPageReady` accepts it. A page not ready at first gets a short scroll here, and `beforeScroll` runs before it
 4. Once the page is ready, scrolls the full document so lazy content below the fold loads (`prepareFullDocument`). `beforeScroll`, when given, runs first and can stop the PDF there. A page that `isPageReady` still rejects when the budget runs out is printed as it is, without the scroll
 5. Prints the PDF
 

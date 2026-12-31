@@ -79,12 +79,14 @@ A WebP image cannot be wider or taller than 16383 pixels, and a JPEG cannot be w
 
 ### Stopping before the full-page scroll
 
-A `fullPage` capture scrolls the whole page once it is ready, so content that loads on scroll is drawn. On a very tall page that scroll can take most of the time a capture has. `beforeScroll` is called after the page height is measured and before the scroll starts, with:
+A `fullPage` capture scrolls the whole page, so content that loads on scroll is drawn. On a very tall page that scroll can take most of the time a capture has. `beforeScroll` is called after the page height is measured and before a scroll starts, with:
 
-- `height`: the height in pixels that will be scrolled, of the document or of its tallest inner scroller.
-- `minDuration`: the least time in milliseconds the scroll can take. The scroll moves 95% of the viewport every 50ms, and never runs past its timeout.
+- `height`: the height in pixels to be scrolled, of the document or of its tallest inner scroller.
+- `minDuration`: the least time in milliseconds a full scroll of that height can take. The scroll moves 95% of the viewport every 50ms, and never runs past its timeout.
 
-Throw from it to stop the capture before the scroll: the capture rejects with that error. It is not called when nothing will be scrolled: a page that never becomes ready, or one already scrolled while its readiness was checked. Without it, captures behave as before.
+Throw from it, or return a rejected promise, to stop the capture: it rejects with that error. The capture waits for the function, so keep it quick. Without it, captures behave as before.
+
+A capture can call it twice. A page that is not ready at first gets a short scroll, of at most 5 seconds, while its readiness is checked, and is scrolled again if that one did not reach the end. It is not called when nothing is scrolled. If the height cannot be read, because the page navigates while it is measured, the page is scrolled without the call.
 
 ```js
 const buffer = await browserless.screenshot(url, {
