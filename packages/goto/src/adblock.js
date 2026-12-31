@@ -55,7 +55,7 @@ const HIDE_FRAMES = (attribute, sources, ...requested) => {
   }
 }
 
-const topLevelUrl = frame => {
+const closestFrameUrl = frame => {
   for (let current = frame; current; current = current.parentFrame()) {
     const url = current.url()
     if (url) return url
@@ -67,7 +67,7 @@ const matchesAsSubFrame = (engine, url, sourceUrl) =>
   engine.match(Request.fromRawDetails({ url, sourceUrl, type: 'sub_frame' })).match
 
 const collapseBlockedFrames = async (engine, frame) => {
-  const sourceUrl = topLevelUrl(frame)
+  const sourceUrl = closestFrameUrl(frame)
   const blocked = (await frame.evaluate(FRAME_SOURCES)).filter(url =>
     matchesAsSubFrame(engine, url, sourceUrl)
   )
@@ -93,7 +93,7 @@ const isBlockedFrameDocument = (engine, request) => {
   return (
     Boolean(parent) &&
     pagesHidingBlockedFrames.has(frame.page()) &&
-    matchesAsSubFrame(engine, request.url(), topLevelUrl(parent))
+    matchesAsSubFrame(engine, request.url(), closestFrameUrl(parent))
   )
 }
 
