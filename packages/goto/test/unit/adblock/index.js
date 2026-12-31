@@ -1862,6 +1862,7 @@ test('the frame document hook leaves handled and frameless requests to the engin
   const browserless = await getBrowserContext(t)
   const url = await getUrl(t)
   const aborted = []
+  const calls = []
   let page
 
   const run = browserless.withPage((currentPage, goto) => async () => {
@@ -1874,14 +1875,22 @@ test('the frame document hook leaves handled and frameless requests to the engin
       isInterceptResolutionHandled: () => handled,
       continueRequestOverrides: () => ({}),
       continue: () => {},
-      abort: (...args) => aborted.push(args),
+      abort: (...args) => {
+        calls.push('abort')
+        aborted.push(args)
+      },
       frame: () => frame
     })
     const childOf = parent => ({ url: () => url, page: () => page, parentFrame: () => parent })
     const detachedParent = {
       url: () => '',
       parentFrame: () => ({ url: () => url, parentFrame: () => null }),
-      _client: () => ({ send: () => Promise.reject(new Error('Target closed')) })
+      _client: () => ({
+        send: method => {
+          calls.push(method)
+          return Promise.reject(new Error('Target closed'))
+        }
+      })
     }
 
     testEngine.onRequest(request({ handled: true, frame: childOf(detachedParent) }))
@@ -1914,6 +1923,7 @@ test('the frame document hook leaves handled and frameless requests to the engin
 
   t.deepEqual(await run(), { skipped: 0, thirdParty: 1, evaluations: 1 })
   t.deepEqual(aborted, [['blockedbyclient', 7]])
+  t.deepEqual(calls.slice(-2), ['DOM.getFrameOwner', 'abort'])
 })
 
 const ghosteryScansStayIsolated = async (t, hideBlockedFrames) => {

@@ -109,8 +109,8 @@ const getEngine = lazy(() =>
         : removeBlockedFrames.call(engine, frame)
     engine.onRequest = request => {
       if (!isBlockedFrameDocument(engine, request)) return onRequest(request)
-      request.abort('blockedbyclient', engine.priority)
       hideFrameElement(request.frame()).catch(() => {})
+      request.abort('blockedbyclient', engine.priority)
     }
     engine.on('request-blocked', ({ url }) => debug('block', url))
     engine.on('request-redirected', ({ url }) => debug('redirect', url))
