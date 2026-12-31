@@ -18,6 +18,11 @@ const lists = {
 }
 if (process.env.EMPTY_LIST) lists[process.env.EMPTY_LIST] = ''
 
+const downHosts = (process.env.DOWN_HOSTS || '').split(',')
+const HAGEZI_HOSTS = ['hagezi-mirror.dnsbunker.org', 'gitlab.com', 'codeberg.org']
+const HAGEZI_RETRIES = 2
+const LIST_RETRIES = 6
+
 const reply = body => {
   const promise = Promise.resolve(body)
   promise.text = () => promise
@@ -28,17 +33,22 @@ const reply = body => {
 
 Module.prototype.require = function (id) {
   if (id === 'got') {
-    const got = url => {
-      if (url === 'https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/pro.txt') {
-        return reply(lists.hagezi)
-      }
+    const createGot = retries => url => {
+      const { host } = new URL(url)
+      const isHagezi = HAGEZI_HOSTS.includes(host)
+      const expected = isHagezi ? HAGEZI_RETRIES : LIST_RETRIES
+      if (retries !== expected) throw new Error(`${url} retries ${retries} times, not ${expected}`)
+      if (isHagezi && downHosts.includes(host)) throw new Error(`${host} is down`)
+      if (isHagezi) return reply(lists.hagezi)
       if (url.endsWith('/ublock-origin/resources.json')) return reply(resources)
       return reply(lists.ghostery)
     }
-    got.defaults = realRequire.apply(this, arguments).default.defaults
-    got.extend = options => {
-      if (options.timeout?.request !== 60000) throw new Error('download is missing its timeout')
-      return got
+    const got = {
+      defaults: realRequire.apply(this, arguments).default.defaults,
+      extend: options => {
+        if (options.timeout?.request !== 60000) throw new Error('download is missing its timeout')
+        return createGot(options.retry.limit)
+      }
     }
     return { default: got }
   }
