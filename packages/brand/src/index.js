@@ -21,13 +21,14 @@ const { findScrollingLayers, forgetScrollingLayers } = require('./page/scrolling
 const readCandidateStates = require('./page/read-states')
 const { recordRunningTransitions, finishForcedTransitions } = require('./page/transitions')
 const { pageScript } = require('./page/script')
+const { readWordmark, uncoverWordmark, recoverWordmark } = require('./page/wordmark')
 const { measureScreen, candidateBoxes, probeCandidates } = require('./page/screen')
 const { decode } = require('./pixels/image')
 const { samplePaint, awaitsReveal } = require('./pixels/sample')
 const { planWindows, readFills, applyFills } = require('./pixels/fills')
 const { mergeRevealed } = require('./derive/merge-revealed')
 const protocol = require('./session')
-const { RAN_OUT, createRunOut } = require('./run-out')
+const { RAN_OUT, createRunOut, withinHalfOfLeft } = require('./run-out')
 const createSteps = require('./steps')
 const { installClock, createClock } = require('./clock')
 
@@ -52,6 +53,18 @@ const SCREEN_SCALE = 0.25
 const CAPTURE_TIMEOUT = 3000
 const STATE_SCALE = 0.5
 const MAX_SESSION_BYTES = 16 * 1024 * 1024
+const WORDMARK_SHARE = 0.15
+const WORDMARK_RESTORE_TIMEOUT = 250
+const WORDMARK_SCALE = 2
+const WORDMARK_LIMITS = {
+  maxLinksChecked: 512,
+  maxLogoElements: 64,
+  maxTextNodes: 64,
+  maxSourceLength: 64 * 1024,
+  topBand: 200
+}
+const MAX_WORDMARK_CLIP = { width: 800, height: 300 }
+const COVER_GRID = 3
 const PAGE_LIMITS = {
   maxElements: 5000,
   maxTallyEntries: MAX_TALLY_ENTRIES,
@@ -86,6 +99,7 @@ const clearCandidates = ({ candidatesKey, documentKey }) => {
   delete globalThis[`${candidatesKey}:clipImages`]
   delete globalThis[`${candidatesKey}:placed`]
   delete globalThis[`${candidatesKey}:shown`]
+  delete globalThis[`${candidatesKey}:wordmark`]
   delete globalThis[documentKey]
 }
 const listCandidates = candidatesKey => globalThis[candidatesKey] ?? []
@@ -119,6 +133,24 @@ const delay = milliseconds => new Promise(resolve => setTimeout(resolve, millise
 
 const needsStylesheets = groups => groups.layout !== false || groups.typography !== false
 
+const isCapturable = ({ width, height }) =>
+  width <= MAX_WORDMARK_CLIP.width && height <= MAX_WORDMARK_CLIP.height
+
+const captureWordmark = async (session, clip) => {
+  const { data } = await session.send('Page.captureScreenshot', {
+    format: 'png',
+    captureBeyondViewport: false,
+    clip: { ...clip, scale: WORDMARK_SCALE }
+  })
+  return {
+    url: `data:image/png;base64,${data}`,
+    width: Math.round(clip.width * WORDMARK_SCALE),
+    height: Math.round(clip.height * WORDMARK_SCALE)
+  }
+}
+
+const wordmarkOptionOf = option => (option ? { screenshot: option.screenshot === true } : null)
+
 const captureArea = async (session, scale, { scrollY, width, height }) => {
   const { cssLayoutViewport } = await session.send('Page.getLayoutMetrics')
   const { data } = await session.send('Page.captureScreenshot', {
@@ -132,8 +164,8 @@ const captureArea = async (session, scale, { scrollY, width, height }) => {
 const loaderOf = page => page.mainFrame()._loaderId
 
 const run = async (
-  { page, connect, cleanups, steps, isAbandoned, isSwapped, deadlineAt, onMarked },
-  { groups, logoColors }
+  { page, connect, cleanups, steps, isAbandoned, isSwapped, deadlineAt, timeout, onMarked },
+  { groups, logoColors, wordmark: wordmarkOption }
 ) => {
   const candidatesKey = nextCandidatesKey()
   const options = { ...PAGE_LIMITS, candidatesKey, documentKey: `${candidatesKey}:document` }
@@ -160,6 +192,7 @@ const run = async (
   const withColors = groups.colors !== false
   const withComponents = groups.components !== false
   const withStylesheets = needsStylesheets(groups)
+  const withGroups = withColors || withStylesheets || withComponents
   cleanups.push(() => evaluate(clearCandidates))
   cleanups.push(() => evaluate(stopRenderingDeferred))
   const markOnceReadable = async () => {
@@ -180,10 +213,75 @@ const run = async (
     }
   }
   const isParsed = await steps.track('markReadable', markOnceReadable)
+  let incomplete = !isParsed
+  let cutShort = false
+  const openSession = () =>
+    connect({
+      budget: MAX_SESSION_BYTES,
+      onExceeded: () => {
+        cutShort = true
+        incomplete = true
+      }
+    })
+  const connectSession = async () => {
+    const opened = await steps.track('connect', openSession).catch(() => null)
+    opened?.on('DOM.documentUpdated', () => {
+      replaced = true
+    })
+    return opened
+  }
+  let sessionOpened
+  const sessionOnce = () => (sessionOpened ??= connectSession())
   await step(steps.track('renderDeferred', () => evaluate(renderDeferred)))
   const home = await step(
     steps.track('readScroll', () => evaluate(() => ({ top: window.scrollY, left: window.scrollX })))
   )
+  const readRenderedWordmark = async ({ within }) => {
+    const found = await step(within(readDocument(readWordmark, WORDMARK_LIMITS)))
+    if (!found) return null
+    let { clip, ...read } = found
+    if (!wordmarkOption.screenshot) return read
+    if (!isCapturable(clip)) return { ...read, screenshot: null }
+    const recover = () => evaluate(recoverWordmark)
+    const restore = () =>
+      pTimeout(readDocument(recoverWordmark), {
+        milliseconds: withinHalfOfLeft(WORDMARK_RESTORE_TIMEOUT, deadlineAt(1)),
+        fallback: noop
+      })
+    const shoot = async () => {
+      const session = await step(within(sessionOnce()))
+      if (!session) return null
+      const fresh = await step(within(readDocument(readWordmark, WORDMARK_LIMITS)))
+      if (!fresh) return null
+      ;({ clip, ...read } = fresh)
+      if (!isCapturable(clip)) return null
+      cleanups.push(recover)
+      const uncover = readDocument(uncoverWordmark, { clip, grid: COVER_GRID })
+      if (!(await step(within(uncover)))) return null
+      return step(within(captureWordmark(session, clip)))
+    }
+    const screenshot = await steps.track('captureWordmark', shoot).catch(() => null)
+    await step(restore())
+    if (!screenshot && isCapturable(clip)) incomplete = true
+    return { ...read, screenshot }
+  }
+  const readWordmarkWithin = async () => {
+    const runOut = createRunOut(Date.now() + timeout * WORDMARK_SHARE)
+    try {
+      return await readRenderedWordmark(runOut)
+    } catch (error) {
+      if (error !== RAN_OUT) throw error
+      incomplete = true
+      return null
+    } finally {
+      runOut.stop()
+    }
+  }
+  const wordmark = wordmarkOption
+    ? await steps.track('readWordmark', readWordmarkWithin)
+    : undefined
+  const withWordmark = result => (wordmarkOption ? { ...result, wordmark } : result)
+  if (!withGroups) return withWordmark({ partial: incomplete })
   cleanups.push(() =>
     realm(page).evaluate(forgetScrollingLayers, {
       ...options,
@@ -194,7 +292,6 @@ const run = async (
   await step(steps.track('findScrollingLayers', () => readDocument(findScrollingLayers)))
   await step(steps.track('readyClipImages', () => readDocument(readyClipImages)))
   const raw = (await step(steps.track('collect', () => readDocument(collect)))) ?? EMPTY_RAW
-  let incomplete = !isParsed
   const sampled = ({ screens = [], late = [], lateScrollY = 0 }) =>
     raw.document
       ? steps.time('samplePaint', () =>
@@ -214,33 +311,20 @@ const run = async (
       fills,
       Object.keys(FORCED_STATES)
     )
-    return {
+    return withWordmark({
       ...steps.time('derive', () =>
         derive(shown.raw, { stylesheets, states: shown.states, groups, logoColors })
       ),
       partial: incomplete
-    }
+    })
   }
 
-  if (!withColors && !withStylesheets && !withComponents) return deriveFrom({})
   const frameId = page.mainFrame()._id
-  let cutShort = false
-  const openSession = () =>
-    connect({
-      budget: MAX_SESSION_BYTES,
-      onExceeded: () => {
-        cutShort = true
-        incomplete = true
-      }
-    })
-  const session = await step(steps.track('connect', openSession).catch(() => null))
+  const session = await step(sessionOnce())
   if (!session) {
     incomplete = true
     return deriveFrom({})
   }
-  session.on('DOM.documentUpdated', () => {
-    replaced = true
-  })
   const unlessCutShort = (promise, fallback) =>
     promise.catch(error => {
       if (cutShort) return fallback
@@ -518,8 +602,9 @@ const runCleanups = cleanups => Promise.allSettled(cleanups.map(async cleanup =>
 
 const extract = async (
   page,
-  { groups = {}, logoColors, timeout = DEFAULT_TIMEOUT, onDocument = noop } = {}
+  { groups = {}, logoColors, wordmark, timeout = DEFAULT_TIMEOUT, onDocument = noop } = {}
 ) => {
+  const wordmarkOption = wordmarkOptionOf(wordmark)
   let abandoned = false
   const cleanups = []
   let sessionReady = Promise.resolve(null)
@@ -562,11 +647,12 @@ const extract = async (
               isAbandoned: () => abandoned,
               isSwapped: swap.happened,
               deadlineAt,
+              timeout,
               onMarked: marked => {
                 loaderId = marked
               }
             },
-            { groups, logoColors }
+            { groups, logoColors, wordmark: wordmarkOption }
           ),
           swap.promise
         ])
@@ -617,12 +703,18 @@ module.exports = ({ goto, ...gotoOpts } = {}) => {
     page =>
       async (
         url,
-        { groups, logoColors, extractTimeout, onDocument, clock = false, ...opts } = {}
+        { groups, logoColors, wordmark, extractTimeout, onDocument, clock = false, ...opts } = {}
       ) => {
         const uninstallClock = clock ? await installClock(page) : async () => {}
         try {
           await capture.prepare(page, url, prepareOpts(opts), {})
-          return await extract(page, { groups, logoColors, timeout: extractTimeout, onDocument })
+          return await extract(page, {
+            groups,
+            logoColors,
+            wordmark,
+            timeout: extractTimeout,
+            onDocument
+          })
         } finally {
           await finishWithin(uninstallClock())
         }
