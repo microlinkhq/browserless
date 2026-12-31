@@ -647,6 +647,13 @@ default: `true`
 
 Enables the built-in [Ghostery adblocker](https://github.com/ghostery/adblocker), loaded with Ghostery's full filter set and [HaGeZi Multi PRO](https://github.com/hagezi/dns-blocklists), that aborts unnecessary third-party requests associated with ads and tracking services.
 
+##### hideBlockedFrames
+
+type: `boolean`<br/>
+default: `false`
+
+Hides the iframes the [adblocker](#adblock) blocks instead of removing them, and aborts the request for their document. A page script that messages one of those iframes keeps a window to talk to, so it stops on its own retry limit. See [blocked iframes](https://github.com/microlinkhq/browserless/tree/master/packages/goto#blocked-iframes).
+
 ##### animations
 
 type: `boolean`<br/>

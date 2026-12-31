@@ -1686,11 +1686,23 @@ const getBlockedFramesUrl = async (t, { csp } = {}) => {
         adRequests.push(req.url)
         return res.end('<html><body>ad</body></html>')
       }
+      if (req.url === '/redirect') {
+        res.writeHead(302, { location: `http://framed-ad.localhost:${port}/redirected` })
+        return res.end()
+      }
+      if (req.url === '/nested') {
+        return res.end(`<html><body><script>
+          const frame = document.body.appendChild(document.createElement('iframe'))
+          frame.src = 'http://framed-ad.localhost:${port}/nested-ad'
+          setInterval(() => parent.postMessage(getComputedStyle(frame).display, '*'), 100)
+        </script>`)
+      }
       if (req.url === '/allowed') {
         return res.end(`<html><body><img src="http://framed-ad.localhost:${port}/pixel">`)
       }
       const ad = `http://framed-ad.localhost:${port}`
       res.end(`<!DOCTYPE html><html><body>
+        <script>addEventListener('message', ({ data }) => { window.nestedDisplay = data })</script>
         <script>document.head.remove()</script>
         <iframe id="static" src="${ad}/static"></iframe>
         <iframe id="restyled" src="${ad}/restyled"></iframe>
@@ -1698,6 +1710,9 @@ const getBlockedFramesUrl = async (t, { csp } = {}) => {
         <iframe id="linked" href="${ad}/linked"></iframe>
         <iframe id="empty" src=""></iframe>
         <iframe id="allowed" src="/allowed"></iframe>
+        <iframe id="redirected" src="/redirect"></iframe>
+        <object id="object" data="${ad}/object" type="text/html"></object>
+        <iframe id="cross-site" src="http://other.localhost:${port}/nested"></iframe>
         <div id="host"></div>
         <script>
           const add = (id, parent = document.body) =>
@@ -1717,7 +1732,7 @@ const getBlockedFramesUrl = async (t, { csp } = {}) => {
   return { url: url.toString(), adRequests }
 }
 
-const EARLY_FRAMES = ['static', 'restyled', 'lazy', 'linked']
+const EARLY_FRAMES = ['static', 'restyled', 'lazy', 'linked', 'redirected', 'object']
 
 const LATE_FRAMES = ['late', 'deferred', 'shadowed']
 
@@ -1752,6 +1767,7 @@ test('`hideBlockedFrames` hides blocked iframes without requesting them', async 
     const early = await waitForFrameDisplays(page, EARLY_FRAMES, 'none')
     await page.evaluate(() => window.addLateFrames())
     const late = await waitForFrameDisplays(page, LATE_FRAMES, 'none')
+    await page.waitForFunction(() => window.nestedDisplay === 'none')
     await page.evaluate(
       ids => {
         for (const id of ids) window.findFrame(id).setAttribute('style', 'display: block')

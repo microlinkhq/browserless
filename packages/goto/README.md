@@ -198,7 +198,7 @@ page.disableAdblock()
 
 The ad blocker removes from the page the iframes whose address it blocks. A page script that keeps a reference to such an iframe then finds its `contentWindow` set to `null`. Some consent managers message an iframe of their own like this, and retry when the message fails: a retry that throws can turn their retry count into a string, so the retries never end, the tab grows by gigabytes in seconds and stops answering.
 
-With `hideBlockedFrames: true`, those iframes stay in the page with `display: none !important`, which a later style change from the page does not undo. Their document is never requested, so nothing runs inside them. This also covers iframes the page adds or points at a blocked address after it loads. They are invisible in a screenshot, and the page scripts that talk to them stop on their own retry limit:
+With `hideBlockedFrames: true`, those iframes stay in the page with `display: none !important`, which a later style change from the page does not undo. The request for their document is aborted, so nothing runs inside them. This also covers iframes the page adds or points at a blocked address after it loads. They are invisible in a screenshot, and the page scripts that talk to them stop on their own retry limit:
 
 ```js
 await goto(page, { url: 'https://example.com', hideBlockedFrames: true })
