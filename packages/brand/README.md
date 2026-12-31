@@ -83,11 +83,26 @@ Options:
 
 - `groups`: skip a group, for example `{ components: false }`. Skipping `components` forces no state and finishes no transition; skipping `layout` and `typography` reads no stylesheet.
 - `logoColors`: the logo's colors, used as the primary when the page has no saturated color with evidence of use.
+- `wordmark`: read the header logo as the browser drew it, off by default. `true` adds `wordmark` to the result; `{ screenshot: true }` adds a PNG of it too. See [Rendered wordmark](#rendered-wordmark).
 - `clock`: run the page on brand's clock, so reveals a script animates land before each screen (step 2), `false` by default.
 - `extractTimeout`: the deadline for the extraction once the page is loaded, 10000 ms by default.
 - `onDocument`: called once, before the result is returned, with the loader id of the document it comes from (`page.mainFrame()._loaderId`, Chrome's id for the request that loaded it), read right before that document was marked for reading, so it is never newer than the document read. When it matches the main frame's loader after the extraction, no later load replaced the document the result was read from; a page replaced after the read, while the extraction tears down, keeps the earlier id. A match does not cover a script that rewrites the document in place (`document.open`), which keeps its loader, or a prerendered document the page activates, for which Puppeteer keeps the earlier `_loaderId`. Not called when the extraction fails; an error it throws fails the extraction.
 
-Every other option goes to the page load, as in a screenshot. Read a page that is already loaded with `brand.extract(page, { groups, logoColors, timeout, onDocument })`. Call `await createBrand.installClock(page)` before loading it so script reveals land before each screen; it returns a function that removes the clock, which you call once the read is done, or the clock stays on for every later navigation of that page (`clock: true` calls it on its own). Without it, script reveals are read as each screen shows them.
+Every other option goes to the page load, as in a screenshot. Read a page that is already loaded with `brand.extract(page, { groups, logoColors, wordmark, timeout, onDocument })`. Call `await createBrand.installClock(page)` before loading it so script reveals land before each screen; it returns a function that removes the clock, which you call once the read is done, or the clock stays on for every later navigation of that page (`clock: true` calls it on its own). Without it, script reveals are read as each screen shows them.
+
+### Rendered wordmark
+
+With `wordmark`, the extraction reads the logo of the page's home link once the document is readable, before anything scrolls. A home link is a link whose `aria-label` or `title` says home or logo, or whose URL is the page's origin with a home path (`/`, `/home`, `/en`, `/en-us`, each optionally followed by `index.html`); the ones in a `header`, `nav` or `[role=banner]` come first, then any other one whose top is within 200px of the viewport's. In the first shown home link, the first shown element, the link included, that draws a logo answers it:
+
+- an `<img>`: `{ source: 'img', url }`, its `currentSrc`;
+- an inline `<svg>`: `{ source: 'svg', svg }`, its markup as the page holds it;
+- a CSS `background-image`: `{ source: 'background', url }`, the first `url()` of the computed value, a `data:` URL included.
+
+Each comes with `width` and `height`, the element's rendered box in CSS pixels, and `text`, the text the link shows next to the logo (`'Framer'` for a symbol drawn as a background beside a `<p>Framer</p>`). Text that is clipped into a box under 2px or pushed out of the viewport (`sr-only`, `text-indent: -9999px`) is not shown text. A URL or markup over 64KB is not answered. `wordmark` is `null` when no home link shows a logo. The values come from the page as it is: a caller that inlines `svg` or a `data:` URL has to sanitize it first.
+
+With `{ screenshot: true }`, `screenshot` is `{ url, width, height }`: a `data:image/png;base64,` URL of the logo and the text beside it, drawn at twice their CSS size, with `width` and `height` in the PNG's pixels, for a logo that cannot be used as a vector or that is part image, part text. Anything painted over the logo, such as a modal's backdrop, is made transparent for the screenshot and put back right after it. It is `null` when that area is over 800x300 CSS pixels.
+
+The read, screenshot included, ends within 15% of the deadline from when it starts. Past it the wordmark read so far is kept (`screenshot: null`, or `wordmark: null` when the read itself did not answer) and the result is `partial`. With every group off, the extraction reads only the wordmark: no screen, no stylesheet and no state.
 
 ### Step timings
 
@@ -107,6 +122,7 @@ browserless:brand timeout id=5 url=http://127.0.0.1:52114/ timeout=3000 pending=
 | --- | --- |
 | `markReadable` | a document parsed enough to read |
 | `renderDeferred`, `readScroll`, `findScrollingLayers`, `readyClipImages`, `collect` | the reads of the page itself |
+| `readWordmark` | the rendered wordmark, which runs `captureWordmark` for its screenshot |
 | `connect` | the DevTools session |
 | `clockStart`, `clockAdvance`, `clockResume` | brand's page clock |
 | `captureScreens` | every screen, each a `measureScreen` and a `captureScreen` |
