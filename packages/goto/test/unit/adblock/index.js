@@ -1799,9 +1799,18 @@ test('`hideBlockedFrames` hides blocked iframes without requesting them', async 
       forced: await page.evaluate(async () => {
         const frame = window.findFrame('static')
         const displays = []
+        const nextTask = () => new Promise(resolve => setTimeout(resolve, 0))
+        for (let write = 0; write < 11; write++) {
+          frame.style.color = `rgb(${write}, 0, 0)`
+          await nextTask()
+        }
+        for (let write = 0; write < 11; write++) {
+          frame.style.display = 'block'
+          await nextTask()
+        }
         for (let write = 0; write < 11; write++) {
           frame.style.setProperty('display', 'block', 'important')
-          await new Promise(resolve => setTimeout(resolve, 0))
+          await nextTask()
           displays.push(window.getComputedStyle(frame).display)
         }
         return displays

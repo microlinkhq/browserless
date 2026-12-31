@@ -46,7 +46,9 @@ const HIDE_FRAMES = (attribute, sources, ...requested) => {
   const keepHidden = frame => {
     let rehidesLeft = 10
     new window.MutationObserver((_, observer) => {
-      if (frame.style.getPropertyValue('display') === 'none') return
+      const { style } = frame
+      const stylesheetWins = style.getPropertyPriority('display') !== 'important'
+      if (stylesheetWins || style.getPropertyValue('display') === 'none') return
       hide(frame)
       if (--rehidesLeft === 0) observer.disconnect()
     }).observe(frame, { attributeFilter: ['style'] })
