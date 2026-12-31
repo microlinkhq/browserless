@@ -86,7 +86,7 @@ A `fullPage` capture scrolls the whole page, so content that loads on scroll is 
 
 Throw from it, or return a rejected promise, to stop the capture: it rejects with that error. The capture waits for the function, so keep it quick. Without it, captures behave as before.
 
-A capture can call it twice. A page that is not ready at first gets a short scroll, of at most 5 seconds, while its readiness is checked, and is scrolled again if that one did not reach the end. It is not called when nothing is scrolled. If the height cannot be read, because the page navigates while it is measured, the page is scrolled without the call.
+A capture can call it twice. A page that is not ready at first gets a short scroll, of at most 5 seconds, while its readiness is checked, and is scrolled again once it is ready, unless the short scroll already reached the end of an inner scroller. It is not called when nothing is scrolled. If the height cannot be read, because the page navigates while it is measured, the page is scrolled without the call.
 
 ```js
 const buffer = await browserless.screenshot(url, {
