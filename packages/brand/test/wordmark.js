@@ -1121,3 +1121,39 @@ test('a cover two captures hide stays hidden until both have recovered', async t
   await run(recoverWordmark, 'third')
   t.deepEqual(await pageStateOf(target), restyled)
 })
+
+test('a cover hidden only after the deadline passed is still restored', async t => {
+  const style = 'opacity: 1 !important'
+  const target = await openPage(
+    t,
+    coveredPage({ cover: `<div class="cover" style="${style}"></div>` })
+  )
+  const before = await pageStateOf(target)
+  await target.evaluate(() => {
+    globalThis.restyles = 0
+    new window.MutationObserver(records => (globalThis.restyles += records.length)).observe(
+      document.querySelector('.cover'),
+      { attributeFilter: ['style'] }
+    )
+  })
+  const realm = target.mainFrame().isolatedRealm()
+  const evaluate = realm.evaluate.bind(realm)
+  realm.evaluate = (script, ...args) => {
+    if (String(script).includes('elementsFromPoint')) {
+      evaluate(() => {
+        const end = Date.now() + 2500
+        while (Date.now() < end);
+      }).catch(() => {})
+    }
+    return evaluate(script, ...args)
+  }
+  const { wordmark, partial } = await createBrand.extract(target, {
+    timeout: 10000,
+    groups: NO_GROUPS,
+    wordmark: { screenshot: true }
+  })
+  t.true(partial)
+  t.is(wordmark.screenshot, null)
+  t.true((await target.evaluate(() => globalThis.restyles)) > 0)
+  t.deepEqual(await pageStateOf(target), before)
+})
