@@ -40,6 +40,7 @@ declare namespace browserless {
     headers?: Record<string, string>
     device?: string
     adblock?: boolean
+    hideBlockedFrames?: boolean
     flattenShadowDOM?: boolean
     [key: string]: unknown
   }

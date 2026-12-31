@@ -11,7 +11,7 @@ type FirstArg<F extends (...args: any[]) => unknown> = NonNullable<Parameters<F>
 export type DeclaredKeys = [
   Assert<DeclaresAll<createBrowser.BrowserlessOptions, 'timeout' | 'headless' | 'args' | 'executablePath' | 'mode' | 'proxyServer' | 'proxyBypassList'>>,
   Assert<DeclaresAll<createBrowser.ContextOptions, 'retry' | 'timeout' | 'proxyServer' | 'proxyBypassList' | 'downloadBehavior'>>,
-  Assert<DeclaresAll<createBrowser.GotoOptions, 'waitUntil' | 'timeout' | 'headers' | 'device' | 'adblock' | 'flattenShadowDOM'>>,
+  Assert<DeclaresAll<createBrowser.GotoOptions, 'waitUntil' | 'timeout' | 'headers' | 'device' | 'adblock' | 'hideBlockedFrames' | 'flattenShadowDOM'>>,
   Assert<DeclaresAll<createBrowser.ScreenshotOptions, 'type' | 'quality' | 'fullPage' | 'element' | 'clip' | 'omitBackground' | 'encoding' | 'codeScheme' | 'overlay'>>,
   Assert<DeclaresAll<createBrowser.PdfOptions, 'margin' | 'format' | 'waitUntil'>>,
   Assert<DeclaresAll<createBrowser.GotoResult, 'response' | 'device' | 'error'>>,
