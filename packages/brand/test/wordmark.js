@@ -881,3 +881,102 @@ test('an inline link that hides its overflow does not cut its logo', async t => 
   )
   t.like(wordmark.screenshot, { width: 400, height: 120 })
 })
+
+for (const style of [
+  'display: contents; filter: opacity(0)',
+  'display: contents; clip-path: inset(50%)'
+]) {
+  test(`a logo inside a box with ${style} is read`, async t => {
+    const { wordmark } = await readWordmark(
+      t,
+      page({ body: `<header><a href="/"><span style="${style}">${RED_LOGO}</span></a></header>` }),
+      { wordmark: true }
+    )
+    t.like(wordmark, { source: 'img', width: 120 })
+  })
+}
+
+test('only the characters a box leaves in sight are part of the wordmark', async t => {
+  const { wordmark } = await readWordmark(
+    t,
+    page({
+      body: `<header><a href="/">${RED_LOGO}<span style="display: block; width: 4ch; overflow: hidden; white-space: nowrap; font: 20px monospace">AcmeSecret</span></a></header>`
+    }),
+    { wordmark: true }
+  )
+  t.is(wordmark.text, 'Acme')
+})
+
+test('links outside a header do not use up the search for the one inside it', async t => {
+  const { wordmark } = await readWordmark(
+    t,
+    page({
+      body: `<div>${'<a href="/docs">d</a>'.repeat(
+        600
+      )}</div><header><a href="/">${RED_LOGO}</a></header>`
+    }),
+    { wordmark: true }
+  )
+  t.like(wordmark, { source: 'img' })
+})
+
+test('a home link written as an svg anchor is read', async t => {
+  const { wordmark } = await readWordmark(
+    t,
+    page({
+      body: '<header><svg width="120" height="36"><a href="/"><svg width="100" height="30"><rect width="100" height="30"/></svg></a></svg></header>'
+    }),
+    { wordmark: true }
+  )
+  t.like(wordmark, { source: 'svg', width: 100, height: 30 })
+})
+
+for (const style of ['visibility: hidden', 'color: transparent']) {
+  test(`text slotted into a slot with ${style} is not part of the wordmark`, async t => {
+    const target = await openPage(
+      t,
+      page({
+        body: `<header><home-link>${RED_LOGO}Ghost</home-link></header><script>document.querySelector('home-link').attachShadow({ mode: 'open' }).innerHTML = '<a href="/"><slot style="${style}"></slot></a>'</script>`
+      })
+    )
+    const { wordmark } = await screenshotOf(target)
+    t.is(wordmark?.text ?? '', '')
+  })
+}
+
+test('a link the page moves before the screenshot is not hidden with its new box', async t => {
+  const target = await openPage(
+    t,
+    page({
+      body: `<header><a href="/" style="display: flex">${RED_LOGO}<span style="margin-left: 200px; color: #111111">Acme</span></a></header>`
+    })
+  )
+  sessionHooks.set(target, async session => {
+    await target.evaluate(() => {
+      const wrapper = document.createElement('div')
+      const link = document.querySelector('a')
+      link.replaceWith(wrapper)
+      link.style.display = 'contents'
+      wrapper.style.display = 'flex'
+      wrapper.append(link)
+    })
+    return session
+  })
+  const { wordmark } = await screenshotOf(target)
+  const { data } = await sharp(Buffer.from(wordmark.screenshot.url.split(',')[1], 'base64'))
+    .extract({ left: 0, top: 0, width: 100, height: 40 })
+    .raw()
+    .toBuffer({ resolveWithObject: true })
+  t.true(data[0] > 180 && data[1] < 30, `logo pixel ${data[0]},${data[1]}`)
+})
+
+test('a header the page removes before the screenshot keeps the read and marks the result partial', async t => {
+  const target = await openPage(t, coveredPage({ cover: '', style: '' }))
+  sessionHooks.set(target, async session => {
+    await target.evaluate(() => document.querySelector('header').remove())
+    return session
+  })
+  const { wordmark, partial } = await screenshotOf(target)
+  t.true(partial)
+  t.like(wordmark, { source: 'img', screenshot: null })
+})

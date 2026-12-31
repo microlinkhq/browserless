@@ -27,7 +27,7 @@ const readWordmark = ({
     if (HOME_LABEL.test(label)) return true
     if (link.getAttribute('href').trim().startsWith('#')) return false
     try {
-      const target = new URL(link.href)
+      const target = new URL(link.getAttribute('href'), document.baseURI)
       return (
         target.origin === window.location.origin && !target.hash && HOME_PATH.test(target.pathname)
       )
@@ -84,7 +84,7 @@ const readWordmark = ({
 
   const findLogo = link => {
     let seen = 0
-    for (const element of flatTree(link, isInsideSvg)) {
+    for (const element of flatTree(link, node => node !== link && isInsideSvg(node))) {
       if (element.nodeType !== window.Node.ELEMENT_NODE) continue
       if (seen++ >= maxLogoElements) break
       const box = shownBoxOf(element)
@@ -140,8 +140,8 @@ const readWordmark = ({
     for (const node of flatPath(element)) {
       if (node === document.body || node === document.documentElement) break
       const style = window.getComputedStyle(node)
-      if (FILTERED_OUT.test(style.filter) || EMPTY_CIRCLE.test(style.clipPath)) return null
       if (style.display === 'contents') continue
+      if (FILTERED_OUT.test(style.filter) || EMPTY_CIRCLE.test(style.clipPath)) return null
       const box = node.getBoundingClientRect()
       visible = clipToInset(visible, box, style.clipPath)
       if (style.display === 'inline' && node !== element) continue
@@ -171,15 +171,39 @@ const readWordmark = ({
     return true
   }
 
-  const shownRectsOf = (node, link) => {
+  const isWholeRect = (rect, part) =>
+    Boolean(part) && part.width >= rect.width - 1 && part.height >= rect.height - 1
+
+  const isMostlyShown = (rect, part) => Boolean(part) && part.width >= rect.width / 2
+
+  const shownCharactersOf = (node, parent) => {
+    const range = document.createRange()
+    let offset = 0
+    let shown = ''
+    for (const character of node.data.slice(0, MAX_TEXT_LENGTH)) {
+      range.setStart(node, offset)
+      offset += character.length
+      range.setEnd(node, offset)
+      const [rect] = range.getClientRects()
+      if (rect && isMostlyShown(rect, visiblePart(rect, parent))) shown += character
+    }
+    return shown
+  }
+
+  const shownPartOf = (node, link) => {
     const parent = flatParent(node)
-    if (!boxOf(parent).checkVisibility({ checkOpacity: true })) return []
+    if (!boxOf(parent).checkVisibility({ checkOpacity: true })) return null
     if (window.getComputedStyle(parent).visibility !== 'visible' || isInkless(parent, link)) {
-      return []
+      return null
     }
     const range = document.createRange()
     range.selectNodeContents(node)
-    return [...range.getClientRects()].map(rect => visiblePart(rect, parent)).filter(Boolean)
+    const whole = [...range.getClientRects()]
+    const parts = whole.map(rect => visiblePart(rect, parent))
+    const rects = parts.filter(Boolean)
+    if (rects.length === 0) return null
+    const isCut = whole.some((rect, index) => !isWholeRect(rect, parts[index]))
+    return { data: isCut ? shownCharactersOf(node, parent) : node.data, rects }
   }
 
   const isSameWord = (previous, next) =>
@@ -197,14 +221,14 @@ const readWordmark = ({
     for (const node of flatTree(link, isSvg)) {
       if (node.nodeType !== window.Node.TEXT_NODE) continue
       if (seen++ >= maxTextNodes) break
-      const words = node.data.trim().replace(/\s+/g, ' ')
-      const shown = words ? shownRectsOf(node, link) : []
-      if (shown.length === 0) continue
-      const next = { data: node.data, first: shown[0], last: shown.at(-1) }
+      const part = node.data.trim() ? shownPartOf(node, link) : null
+      const words = part?.data.trim().replace(/\s+/g, ' ')
+      if (!words) continue
+      const next = { data: part.data, first: part.rects[0], last: part.rects.at(-1) }
       if (previous && !isSameWord(previous, next)) text += ' '
       text += words
       previous = next
-      rects.push(...shown)
+      rects.push(...part.rects)
     }
     return { text: text.slice(0, MAX_TEXT_LENGTH), rects }
   }
@@ -246,11 +270,12 @@ const readWordmark = ({
 
   const homeLinks = function * () {
     const outsideHeaders = []
-    let checked = 0
+    let inHeaders = 0
     for (const node of flatTree(document.documentElement, () => false)) {
       if (!node.matches?.('a[href]')) continue
-      if (checked++ >= maxLinksChecked) break
-      if (!isUnder(node, HEADERS)) outsideHeaders.push(node)
+      if (!isUnder(node, HEADERS)) {
+        if (outsideHeaders.length < maxLinksChecked) outsideHeaders.push(node)
+      } else if (inHeaders++ >= maxLinksChecked) break
       else if (isHomeLink(node)) yield node
     }
     for (const link of outsideHeaders) {
@@ -262,10 +287,12 @@ const readWordmark = ({
     if (isUnder(link, 'a[href]')) continue
     const read = readLink(link)
     if (!read) continue
-    const ancestors = new Set(flatPath(link))
     globalThis[`${candidatesKey}:wordmark`] = {
       link,
-      isBelowLogo: element => ancestors.has(element) || [...flatPath(element)].includes(link)
+      belowLogo: () => {
+        const ancestors = new Set(flatPath(link))
+        return element => ancestors.has(element) || [...flatPath(element)].includes(link)
+      }
     }
     return read
   }
@@ -273,8 +300,9 @@ const readWordmark = ({
 }
 
 const uncoverWordmark = ({ candidatesKey, clip, grid }) => {
-  const { link, isBelowLogo } = globalThis[`${candidatesKey}:wordmark`]
-  if (!link.isConnected) return
+  const { link, belowLogo } = globalThis[`${candidatesKey}:wordmark`]
+  if (!link.isConnected) return false
+  const isBelowLogo = belowLogo()
   const adopt = (css, roots) => {
     const sheet = new window.CSSStyleSheet()
     sheet.replaceSync(`@layer { ${css} }`)
@@ -329,6 +357,7 @@ const uncoverWordmark = ({ candidatesKey, clip, grid }) => {
   )
   covers.forEach(element => element.setAttribute(attribute, ''))
   globalThis[`${candidatesKey}:wordmarkCover`] = { sheet, selector, attribute, covers, roots }
+  return true
 }
 
 const recoverWordmark = ({ candidatesKey }) => {
