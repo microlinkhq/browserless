@@ -194,8 +194,7 @@ const readWordmark = ({
       offset += character.length
       range.setEnd(node, offset)
       const [rect] = range.getClientRects()
-      const isSpace = !character.trim()
-      if (isSpace || (rect && isMostlyShown(rect, clippedPart(rect, parent)))) shown += character
+      if (rect && isMostlyShown(rect, clippedPart(rect, parent))) shown += character
     }
     return shown
   }
