@@ -11,7 +11,7 @@ const { getBrowserContext } = require('@browserless/test/create')({
 const sessionModule = require('../src/session')
 const createBrand = require('..')
 const { withinHalfOfLeft } = require('../src/run-out')
-const { uncoverWordmark } = require('../src/page/wordmark')
+const { uncoverWordmark, recoverWordmark } = require('../src/page/wordmark')
 
 const EXTRACT_TIMEOUT = 60000
 const SCREENSHOT_SCALE = 2
@@ -1075,7 +1075,8 @@ const CALC_INSETS = {
   'leaves the logo in sight': ['inset(0px calc(50% - 4px))', 10],
   'leaves nothing of the logo': ['inset(0px calc(50% + 4px))', 120],
   'subtracts down to nothing': ['inset(0px calc(100% - 4px))', 120],
-  'cannot be measured': ['inset(0px min(50%, 4px))', 10]
+  'cannot be measured': ['inset(0px min(50%, 4px))', 10],
+  'names a geometry box': ['inset(0px calc(50% + 4px) round 2px) content-box', 120]
 }
 
 for (const [name, [clipPath, width]] of Object.entries(CALC_INSETS)) {
@@ -1090,3 +1091,29 @@ for (const [name, [clipPath, width]] of Object.entries(CALC_INSETS)) {
     t.like(wordmark, { source: 'img', width })
   })
 }
+
+test('a cover two captures hide stays hidden until both have recovered', async t => {
+  const style = 'opacity: 1 !important'
+  const target = await openPage(
+    t,
+    coveredPage({ cover: `<div class="cover" style="${style}"></div>` })
+  )
+  const before = await pageStateOf(target)
+  const run = (step, candidatesKey) =>
+    target.evaluate(
+      `globalThis['${candidatesKey}:wordmark'] = { link: document.querySelector('a'), belowLogo: () => element => Boolean(element.closest('header')) || element === document.body };
+      (${step})({ candidatesKey: '${candidatesKey}', clip: { x: 0, y: 0, width: 100, height: 30 }, grid: 3 })`
+    )
+  const opacityOfCover = () =>
+    target.evaluate(() => window.getComputedStyle(document.querySelector('.cover')).opacity)
+
+  await run(uncoverWordmark, 'first')
+  await run(uncoverWordmark, 'second')
+  await run(recoverWordmark, 'first')
+  t.is(await opacityOfCover(), '0')
+  await run(recoverWordmark, 'second')
+  t.deepEqual(await pageStateOf(target), before)
+  await run(uncoverWordmark, 'third')
+  await run(recoverWordmark, 'third')
+  t.deepEqual(await pageStateOf(target), before)
+})

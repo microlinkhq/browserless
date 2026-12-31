@@ -16,7 +16,7 @@ const readWordmark = ({
   const TRANSPARENT = 'rgba(0, 0, 0, 0)'
   const FILTERED_OUT = /\bopacity\(0\)/
   const EMPTY_CIRCLE = /^circle\(0(?:px|%)?[\s)]/
-  const INSET = /^inset\((.*?)(?: round .*)?\)$/
+  const INSET = /^inset\((.*?)(?: round .*?)?\)(?: [a-z]+-box)?$/
   const INSET_VALUE = /calc\([^()]*\)|\S+/g
   const CALC_WRAPPER = /^calc\(|\)$/g
   const SVG_NAMESPACE = 'http://www.w3.org/2000/svg'
@@ -382,10 +382,17 @@ const uncoverWordmark = ({ candidatesKey, clip, grid }) => {
   const hidden = { opacity: '0', filter: 'opacity(0)' }
   const isImportant = (element, property) =>
     element.style?.getPropertyPriority(property) === 'important'
-  const overridden = [...covers]
-    .filter(element => Object.keys(hidden).some(property => isImportant(element, property)))
-    .map(element => [element, element.getAttribute('style')])
-  for (const [element] of overridden) {
+  const overridden = [...covers].filter(element =>
+    Object.keys(hidden).some(property => isImportant(element, property))
+  )
+  globalThis.wordmarkInlineStyles ??= new Map()
+  for (const element of overridden) {
+    const inline = globalThis.wordmarkInlineStyles.get(element) ?? {
+      style: element.getAttribute('style'),
+      holders: 0
+    }
+    inline.holders++
+    globalThis.wordmarkInlineStyles.set(element, inline)
     for (const [property, value] of Object.entries(hidden)) {
       element.style.setProperty(property, value, 'important')
     }
@@ -401,7 +408,12 @@ const recoverWordmark = ({ candidatesKey }) => {
   delete globalThis[`${candidatesKey}:wordmarkCover`]
   const { sheet, selector, attribute, covers, roots, overridden } = cover
   sheet.replaceSync(`@layer { ${selector} { transition: none !important } }`)
-  for (const [element, style] of overridden) element.setAttribute('style', style)
+  for (const element of overridden) {
+    const inline = globalThis.wordmarkInlineStyles.get(element)
+    if (--inline.holders > 0) continue
+    element.setAttribute('style', inline.style)
+    globalThis.wordmarkInlineStyles.delete(element)
+  }
   document.documentElement.getBoundingClientRect()
   for (const root of roots) {
     root.adoptedStyleSheets = root.adoptedStyleSheets.filter(other => other !== sheet)
