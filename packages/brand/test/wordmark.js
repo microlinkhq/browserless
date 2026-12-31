@@ -907,6 +907,17 @@ test('only the characters a box leaves in sight are part of the wordmark', async
   t.is(wordmark.text, 'Acme')
 })
 
+test('a line cut to less than half its height is not part of the wordmark', async t => {
+  const { wordmark } = await readWordmark(
+    t,
+    page({
+      body: `<header><a href="/">${RED_LOGO}<span style="display: block; height: 8px; overflow: hidden; font: 30px/36px monospace">Acme</span></a></header>`
+    }),
+    { wordmark: true }
+  )
+  t.is(wordmark.text, '')
+})
+
 test('links outside a header do not use up the search for the one inside it', async t => {
   const { wordmark } = await readWordmark(
     t,

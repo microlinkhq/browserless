@@ -174,7 +174,8 @@ const readWordmark = ({
   const isWholeRect = (rect, part) =>
     Boolean(part) && part.width >= rect.width - 1 && part.height >= rect.height - 1
 
-  const isMostlyShown = (rect, part) => Boolean(part) && part.width >= rect.width / 2
+  const isMostlyShown = (rect, part) =>
+    Boolean(part) && part.width >= rect.width / 2 && part.height >= rect.height / 2
 
   const shownCharactersOf = (node, parent) => {
     const range = document.createRange()
