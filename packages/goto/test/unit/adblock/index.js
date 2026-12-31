@@ -1705,6 +1705,8 @@ const getBlockedFramesUrl = async (t, { csp } = {}) => {
         <script>addEventListener('message', ({ data }) => { window.nestedDisplay = data })</script>
         <script>document.head.remove()</script>
         <iframe id="static" src="${ad}/static"></iframe>
+        <iframe id="forced" style="display: block !important" src="${ad}/forced"></iframe>
+        <iframe id="both" src="about:blank" href="${ad}/linked"></iframe>
         <iframe id="restyled" src="${ad}/restyled"></iframe>
         <iframe id="lazy" loading="lazy" style="margin-top: 20000px" src="${ad}/lazy"></iframe>
         <iframe id="linked" href="${ad}/linked"></iframe>
@@ -1732,7 +1734,16 @@ const getBlockedFramesUrl = async (t, { csp } = {}) => {
   return { url: url.toString(), adRequests }
 }
 
-const EARLY_FRAMES = ['static', 'restyled', 'lazy', 'linked', 'redirected', 'object']
+const EARLY_FRAMES = [
+  'static',
+  'forced',
+  'both',
+  'restyled',
+  'lazy',
+  'linked',
+  'redirected',
+  'object'
+]
 
 const LATE_FRAMES = ['late', 'deferred', 'shadowed']
 
@@ -1780,25 +1791,21 @@ test('`hideBlockedFrames` hides blocked iframes without requesting them', async 
       late,
       restyled: await getFrameDisplays(page, ['restyled', 'shadowed']),
       allowed: await getFrameDisplays(page, ['allowed', 'empty']),
-      styles: await page.evaluate(() => ({
-        page: document.querySelectorAll('style[data-browserless-blocked-frame]').length,
-        shadow: document
-          .getElementById('host')
-          .shadowRoot.querySelectorAll('style[data-browserless-blocked-frame]').length,
-        allowedFrame: document
-          .getElementById('allowed')
-          .contentDocument.querySelectorAll('style[data-browserless-blocked-frame]').length
+      sheets: await page.evaluate(() => ({
+        page: document.adoptedStyleSheets.length,
+        shadow: document.getElementById('host').shadowRoot.adoptedStyleSheets.length,
+        allowedFrame: document.getElementById('allowed').contentDocument.adoptedStyleSheets.length
       }))
     }
   })
 
-  const { early, late, restyled, allowed, styles } = await run()
+  const { early, late, restyled, allowed, sheets } = await run()
 
   t.deepEqual(early.displays, early.expected)
   t.deepEqual(late.displays, late.expected)
   t.deepEqual(restyled, { restyled: 'none', shadowed: 'none' })
   t.deepEqual(allowed, { allowed: 'inline', empty: 'inline' })
-  t.deepEqual(styles, { page: 1, shadow: 1, allowedFrame: 0 })
+  t.deepEqual(sheets, { page: 1, shadow: 1, allowedFrame: 0 })
   t.deepEqual(adRequests, ['/pixel'])
 })
 
@@ -1808,12 +1815,17 @@ test('`hideBlockedFrames` hides blocked iframes on a page whose CSP forbids styl
 
   const run = browserless.withPage((page, goto) => async () => {
     await goto(page, { url, hideBlockedFrames: true })
-    return waitForFrameDisplays(page, ['static'], 'none')
+    const hidden = await waitForFrameDisplays(page, ['static'], 'none')
+    await page.evaluate(() => {
+      window.findFrame('static').style.display = 'block'
+    })
+    return { hidden, restyled: await getFrameDisplays(page, ['static']) }
   })
 
-  const { displays, expected } = await run()
+  const { hidden, restyled } = await run()
 
-  t.deepEqual(displays, expected)
+  t.deepEqual(hidden.displays, hidden.expected)
+  t.deepEqual(restyled, { static: 'none' })
 })
 
 test('`hideBlockedFrames` only applies to the goto that asks for it', async t => {

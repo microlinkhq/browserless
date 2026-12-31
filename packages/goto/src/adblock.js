@@ -39,18 +39,17 @@ const FRAME_SOURCES = () =>
 
 const HIDE_FRAMES = (attribute, sources, ...requested) => {
   const scanned = Array.from(document.querySelectorAll('iframe[src],iframe[href]')).filter(frame =>
-    sources.includes(frame.getAttribute('src') || frame.getAttribute('href'))
+    [frame.getAttribute('src'), frame.getAttribute('href')].some(source => sources.includes(source))
   )
+  const selector = `[${attribute}]`
   for (const frame of requested.concat(scanned)) {
     frame.setAttribute(attribute, '')
     frame.style.setProperty('display', 'none', 'important')
     const root = frame.getRootNode()
-    if (!root.querySelector(`style[${attribute}]`)) {
-      const style = document.createElement('style')
-      style.setAttribute(attribute, '')
-      style.textContent = `[${attribute}]:not(style){display:none!important}`
-      const parent = root === document ? document.head || document.documentElement : root
-      parent.appendChild(style)
+    if (!root.adoptedStyleSheets.some(sheet => sheet.cssRules[0]?.selectorText === selector)) {
+      const sheet = new window.CSSStyleSheet()
+      sheet.replaceSync(`${selector}{display:none!important}`)
+      root.adoptedStyleSheets = [...root.adoptedStyleSheets, sheet]
     }
   }
 }
