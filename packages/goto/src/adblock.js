@@ -1,5 +1,6 @@
 'use strict'
 
+const { Request } = require('@ghostery/adblocker-puppeteer')
 const pTimeout = require('p-timeout').default
 const fs = require('fs/promises')
 const path = require('path')
@@ -28,12 +29,107 @@ const withIsolatedEvaluate = frame =>
     }
   })
 
+const HIDDEN_FRAME_ATTRIBUTE = 'data-browserless-blocked-frame'
+
+const FRAME_SOURCES = () =>
+  Array.from(
+    document.querySelectorAll('iframe[src],iframe[href]'),
+    frame => frame.getAttribute('src') || frame.getAttribute('href')
+  ).filter(Boolean)
+
+const HIDE_FRAMES = (attribute, sources, ...requested) => {
+  const scanned = Array.from(document.querySelectorAll('iframe[src],iframe[href]')).filter(frame =>
+    [frame.getAttribute('src'), frame.getAttribute('href')].some(source => sources.includes(source))
+  )
+  const selector = `[${attribute}]`
+  const hide = frame => frame.style.setProperty('display', 'none', 'important')
+  const keepHidden = frame => {
+    let rehidesLeft = 10
+    new window.MutationObserver((_, observer) => {
+      const { style } = frame
+      const stylesheetWins = style.getPropertyPriority('display') !== 'important'
+      if (stylesheetWins || style.getPropertyValue('display') === 'none') return
+      hide(frame)
+      if (--rehidesLeft === 0) observer.disconnect()
+    }).observe(frame, { attributeFilter: ['style'] })
+  }
+  for (const frame of requested.concat(scanned)) {
+    if (!frame[attribute]) {
+      keepHidden(frame)
+      frame[attribute] = true
+    }
+    frame.setAttribute(attribute, '')
+    hide(frame)
+    const root = frame.getRootNode()
+    if (!root.adoptedStyleSheets.some(sheet => sheet.cssRules[0]?.selectorText === selector)) {
+      const sheet = new window.CSSStyleSheet()
+      sheet.replaceSync(`${selector}{display:none!important}`)
+      root.adoptedStyleSheets = [...root.adoptedStyleSheets, sheet]
+    }
+  }
+}
+
+const closestFrameUrl = frame => {
+  for (let current = frame; current; current = current.parentFrame()) {
+    const url = current.url()
+    if (url) return url
+  }
+  return ''
+}
+
+const matchesAsSubFrame = (engine, url, sourceUrl) =>
+  engine.match(Request.fromRawDetails({ url, sourceUrl, type: 'sub_frame' })).match
+
+const collapseBlockedFrames = async (engine, frame) => {
+  const sourceUrl = closestFrameUrl(frame)
+  const blocked = (await frame.evaluate(FRAME_SOURCES)).filter(url =>
+    matchesAsSubFrame(engine, url, sourceUrl)
+  )
+  if (blocked.length > 0) {
+    await frame.evaluate(HIDE_FRAMES, HIDDEN_FRAME_ATTRIBUTE, blocked)
+  }
+}
+
+const hideFrameElement = async frame => {
+  const parent = frame.parentFrame()
+  const { backendNodeId } = await parent._client().send('DOM.getFrameOwner', { frameId: frame._id })
+  const realm = parent.isolatedRealm()
+  const element = await realm.adoptBackendNode(backendNodeId)
+  try {
+    await realm.evaluate(HIDE_FRAMES, HIDDEN_FRAME_ATTRIBUTE, [], element)
+  } finally {
+    await element.dispose()
+  }
+}
+
+const pagesHidingBlockedFrames = new WeakSet()
+
+const isBlockedFrameDocument = (engine, request) => {
+  if (request.isInterceptResolutionHandled() || request.resourceType() !== 'document') return false
+  const frame = request.frame()
+  const parent = frame?.parentFrame()
+  return (
+    Boolean(parent) &&
+    pagesHidingBlockedFrames.has(frame.page()) &&
+    matchesAsSubFrame(engine, request.url(), closestFrameUrl(parent))
+  )
+}
+
 let loadedEngine
 
 const getEngine = lazy(() =>
   loadEngine().then(engine => {
-    const { onFrameNavigated } = engine
+    const { onFrameNavigated, onRequest, removeBlockedFrames } = engine
     engine.onFrameNavigated = frame => onFrameNavigated(withIsolatedEvaluate(frame))
+    engine.removeBlockedFrames = frame =>
+      pagesHidingBlockedFrames.has(frame.page())
+        ? collapseBlockedFrames(engine, frame)
+        : removeBlockedFrames.call(engine, frame)
+    engine.onRequest = request => {
+      if (!isBlockedFrameDocument(engine, request)) return onRequest(request)
+      hideFrameElement(request.frame()).catch(() => {})
+      request.abort('blockedbyclient', engine.priority)
+    }
     engine.on('request-blocked', ({ url }) => debug('block', url))
     engine.on('request-redirected', ({ url }) => debug('redirect', url))
     loadedEngine = engine
@@ -561,8 +657,16 @@ const runAutoConsent = async page => {
 
 const isBlockingInPage = page => loadedEngine?.isBlockingEnabled(page) === true
 
-const enableBlockingInPage = (page, timeout, onEnableFailed) => {
+const enableBlockingInPage = (
+  page,
+  timeout,
+  onEnableFailed,
+  { hideBlockedFrames = false } = {}
+) => {
   getAutoconsentRules().catch(() => {})
+
+  if (hideBlockedFrames) pagesHidingBlockedFrames.add(page)
+  else pagesHidingBlockedFrames.delete(page)
 
   page.disableAdblock = () =>
     getEngine()
