@@ -1113,7 +1113,11 @@ test('a cover two captures hide stays hidden until both have recovered', async t
   t.is(await opacityOfCover(), '0')
   await run(recoverWordmark, 'second')
   t.deepEqual(await pageStateOf(target), before)
+  await target.evaluate(() => {
+    document.querySelector('.cover').style.margin = '1px'
+  })
+  const restyled = await pageStateOf(target)
   await run(uncoverWordmark, 'third')
   await run(recoverWordmark, 'third')
-  t.deepEqual(await pageStateOf(target), before)
+  t.deepEqual(await pageStateOf(target), restyled)
 })
