@@ -1621,13 +1621,63 @@ test('cosmetic filters from DOM features still hide elements and remove blocked 
   })
 })
 
-test('ghostery DOM scans do not run in the page main world', async t => {
+const consentFrameFixture = port => `<!DOCTYPE html><html><body>
+  <iframe id="consent-frame" src="http://framed-ad.localhost:${port}/frame"></iframe>
+<script>
+  const RETRIES = 10
+  const SPIN_GUARD = 1000
+  const frame = document.getElementById('consent-frame')
+  let attempts = 0
+  const ask = (retry = 0) => {
+    attempts += 1
+    if (attempts > SPIN_GUARD || retry >= RETRIES) return Promise.resolve(attempts)
+    return new Promise((resolve, reject) => {
+      setTimeout(() => reject(retry), 0)
+      frame.contentWindow.postMessage('consent?', '*')
+    }).catch(reason => ask(reason + 1))
+  }
+  window.askConsentFrame = ask
+</script></body></html>`
+
+const getConsentFrameUrl = async t => {
+  const url = new URL(
+    await runServer(t, ({ req, res }) => {
+      res.setHeader('content-type', 'text/html')
+      if (req.url === '/frame') return res.end('<html><body>consent storage</body></html>')
+      res.end(consentFrameFixture(req.headers.host.split(':')[1]))
+    })
+  )
+  url.hostname = 'ghostery.localhost'
+  return url.toString()
+}
+
+test('`hideBlockedFrames` hides a blocked iframe its page still talks to', async t => {
+  const browserless = await getBrowserContext(t)
+  const url = await getConsentFrameUrl(t)
+
+  const run = browserless.withPage((page, goto) => async () => {
+    await goto(page, { url, hideBlockedFrames: true })
+    await page.waitForFunction(() => {
+      const frame = document.getElementById('consent-frame')
+      return !frame || window.getComputedStyle(frame).display === 'none'
+    })
+    return page.evaluate(async () => ({
+      attempts: await window.askConsentFrame(),
+      framePresent: !!document.getElementById('consent-frame')
+    }))
+  })
+
+  t.deepEqual(await run(), { attempts: 11, framePresent: true })
+})
+
+const ghosteryScansStayIsolated = async (t, hideBlockedFrames) => {
   const browserless = await getBrowserContext(t)
   const { url } = await getCosmeticUrl(t)
 
   const run = browserless.withPage((page, goto) => async () => {
-    await goto(page, { url })
+    await goto(page, { url, hideBlockedFrames })
     const adBannerHidden = await waitForHidden(page, 'browserless-test-ad')
+    if (hideBlockedFrames) t.true(await waitForHidden(page, 'ad-frame'))
     const foreignCalls = await page.evaluate(() => window.__foreignCalls)
     return { adBannerHidden, foreignCalls }
   })
@@ -1639,7 +1689,15 @@ test('ghostery DOM scans do not run in the page main world', async t => {
     [...new Set(foreignCalls.filter(isGhosteryScan).map(({ api, detail }) => `${api} ${detail}`))],
     []
   )
-})
+}
+
+test('ghostery DOM scans do not run in the page main world', ghosteryScansStayIsolated, false)
+
+test(
+  'ghostery DOM scans do not run in the page main world with `hideBlockedFrames`',
+  ghosteryScansStayIsolated,
+  true
+)
 
 test('`disableAdblock` removes blocker listeners and keeps request interception enabled', async t => {
   const url = await getUrl(t)
