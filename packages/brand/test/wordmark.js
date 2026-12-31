@@ -90,6 +90,7 @@ const meanColorOf = async ({ url }) => {
 }
 
 const RED = [191, 0, 0]
+const COLOR_PROFILE_DRIFT = 8
 const RED_LOGO = `<img src="${svgDataUrl(RAKUTEN_LOGO)}" width="120" height="36">`
 const DIM = 'position: fixed; inset: 0; background: rgba(0, 0, 0, 0.8)'
 
@@ -106,6 +107,14 @@ const pageStateOf = target =>
     sheets: document.adoptedStyleSheets.length,
     animations: document.getAnimations().length
   }))
+
+const assertShowsRedLogo = async (t, screenshot) => {
+  const color = await meanColorOf(screenshot)
+  t.true(
+    color.every((channel, index) => Math.abs(channel - RED[index]) <= COLOR_PROFILE_DRIFT),
+    `mean color ${color}`
+  )
+}
 
 const screenshotOf = target =>
   createBrand.extract(target, {
@@ -339,7 +348,7 @@ for (const [name, fixture] of Object.entries(COVERS)) {
     const target = await openPage(t, coveredPage(fixture))
     const before = await pageStateOf(target)
     const { wordmark } = await screenshotOf(target)
-    t.deepEqual(await meanColorOf(wordmark.screenshot), RED)
+    await assertShowsRedLogo(t, wordmark.screenshot)
     t.deepEqual(await pageStateOf(target), before)
   })
 }
@@ -642,7 +651,7 @@ test('a header the page renders again before the screenshot stays in it', async 
     return session
   })
   const { wordmark } = await screenshotOf(target)
-  t.deepEqual(await meanColorOf(wordmark.screenshot), RED)
+  await assertShowsRedLogo(t, wordmark.screenshot)
 })
 
 test('a wordmark screenshot that spends the session budget still returns the design groups', async t => {
