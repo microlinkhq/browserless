@@ -15,7 +15,8 @@ const readWordmark = ({
   const CSS_ESCAPE = /\\(["\\])/g
   const TRANSPARENT = 'rgba(0, 0, 0, 0)'
   const FILTERED_OUT = /\bopacity\(0\)/
-  const CLIPPED_OUT = /^(?:inset\((?:50|100)%|circle\(0(?:px|%)?[\s)])/
+  const EMPTY_CIRCLE = /^circle\(0(?:px|%)?[\s)]/
+  const INSET = /^inset\(([^)]*?)(?: round [^)]*)?\)/
   const SVG_NAMESPACE = 'http://www.w3.org/2000/svg'
   const HEADERS = 'header, nav, [role=banner i]'
   const MIN_TEXT_PX = 2
@@ -106,18 +107,48 @@ const readWordmark = ({
     return { left, top, right, bottom, width: right - left, height: bottom - top }
   }
 
+  const clipToInset = (visible, box, clipPath) => {
+    const values = clipPath.match(INSET)?.[1].split(' ')
+    if (!values) return visible
+    const [top, right = top, bottom = top, left = right] = values
+    const length = (value, size) =>
+      value.endsWith('%') ? (parseFloat(value) / 100) * size : parseFloat(value)
+    return intersect(visible, {
+      left: box.left + length(left, box.width),
+      top: box.top + length(top, box.height),
+      right: box.right - length(right, box.width),
+      bottom: box.bottom - length(bottom, box.height)
+    })
+  }
+
+  const holdsPositioned = style =>
+    [
+      style.transform,
+      style.perspective,
+      style.filter,
+      style.backdropFilter,
+      style.translate,
+      style.rotate,
+      style.scale
+    ].some(value => value !== 'none') ||
+    /layout|paint|strict|content/.test(style.contain) ||
+    /transform|perspective|filter|translate|rotate|scale/.test(style.willChange)
+
   const visiblePart = (rect, element) => {
     let visible = rect
     let position = 'static'
     for (const node of flatPath(element)) {
       if (node === document.body || node === document.documentElement) break
       const style = window.getComputedStyle(node)
-      if (FILTERED_OUT.test(style.filter) || CLIPPED_OUT.test(style.clipPath)) return null
-      if (style.display === 'contents' || style.display === 'inline') continue
+      if (FILTERED_OUT.test(style.filter) || EMPTY_CIRCLE.test(style.clipPath)) return null
+      if (style.display === 'contents') continue
+      const box = node.getBoundingClientRect()
+      visible = clipToInset(visible, box, style.clipPath)
+      if (style.display === 'inline' && node !== element) continue
       const escapes =
         position === 'fixed' || (position === 'absolute' && style.position === 'static')
-      if (escapes && style.transform === 'none') continue
-      if (isClipping(style)) visible = intersect(visible, node.getBoundingClientRect())
+      if (escapes && !holdsPositioned(style)) continue
+      if (isClipping(style)) visible = intersect(visible, box)
       position = style.position
     }
     return isTiny(visible) || !inViewport(visible) ? null : visible
@@ -244,16 +275,26 @@ const readWordmark = ({
 const uncoverWordmark = ({ candidatesKey, clip, grid }) => {
   const { link, isBelowLogo } = globalThis[`${candidatesKey}:wordmark`]
   if (!link.isConnected) return
-  const root = link.getRootNode()
   const adopt = (css, roots) => {
     const sheet = new window.CSSStyleSheet()
     sheet.replaceSync(`@layer { ${css} }`)
     for (const target of roots) target.adoptedStyleSheets = [...target.adoptedStyleSheets, sheet]
     return sheet
   }
+  const shadowRootsOf = target =>
+    [...target.querySelectorAll('*')].flatMap(({ shadowRoot }) =>
+      shadowRoot ? [shadowRoot, ...shadowRootsOf(shadowRoot)] : []
+    )
+  const hitsAt = (target, x, y) =>
+    target
+      .elementsFromPoint(x, y)
+      .filter(element => element.getRootNode() === target)
+      .flatMap(element =>
+        element.shadowRoot ? [...hitsAt(element.shadowRoot, x, y), element] : [element]
+      )
   const forceHitTesting = roots => {
     const sheet = adopt('*, *::before, *::after { pointer-events: auto !important }', roots)
-    const inline = [...roots]
+    const inline = roots
       .flatMap(target => [...target.querySelectorAll('[style*="pointer-events"]')])
       .map(element => [element, element.getAttribute('style')])
     for (const [element] of inline) element.style.setProperty('pointer-events', 'auto', 'important')
@@ -267,12 +308,12 @@ const uncoverWordmark = ({ candidatesKey, clip, grid }) => {
   const covers = new Set()
   const left = clip.x - window.scrollX
   const top = clip.y - window.scrollY
-  const stopHitTesting = forceHitTesting(new Set([document, root]))
+  const stopHitTesting = forceHitTesting([document, ...shadowRootsOf(document)])
   for (let column = 0; column < grid; column++) {
     for (let row = 0; row < grid; row++) {
       const x = left + (clip.width * (column + 0.5)) / grid
       const y = top + (clip.height * (row + 0.5)) / grid
-      for (const element of root.elementsFromPoint(x, y)) {
+      for (const element of hitsAt(document, x, y)) {
         if (isBelowLogo(element)) break
         covers.add(element)
       }

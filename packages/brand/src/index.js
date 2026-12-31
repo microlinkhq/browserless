@@ -245,7 +245,10 @@ const run = async (
     const recover = () => evaluate(recoverWordmark)
     const restore = () =>
       pTimeout(readDocument(recoverWordmark), {
-        milliseconds: WORDMARK_RESTORE_TIMEOUT,
+        milliseconds: Math.min(
+          WORDMARK_RESTORE_TIMEOUT,
+          Math.max(0, deadlineAt(1) - Date.now()) / 2
+        ),
         fallback: noop
       })
     const shoot = async () => {
