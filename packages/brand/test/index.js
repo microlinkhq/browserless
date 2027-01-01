@@ -1367,6 +1367,26 @@ test('the modals of a page are searched for shown text up to a shared limit', as
   t.false(raw.exposedParagraphTexts.some(([hex]) => hex === '#64748D'))
 })
 
+test('a modal nested thousands of elements deep does not fail the read', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      `<!doctype html><main><div aria-hidden="true"><p>${PARAGRAPH}</p></div>
+      <section aria-modal="true" style="display:none"></section></main>`
+    )
+  )
+  await page.evaluate(depth => {
+    let node = document.querySelector('section')
+    for (let level = 0; level < depth; level++) {
+      node = node.appendChild(document.createElement('div'))
+    }
+  }, MODAL_SCAN_BUDGET)
+  const raw = await collectRaw(page)
+  t.is(raw.paragraphTexts.length, 1)
+  t.deepEqual(raw.exposedParagraphTexts, [])
+})
+
 test('a modal with a title before a long list is open', async t => {
   const raw = await rawOf(
     t,

@@ -706,11 +706,16 @@ module.exports = (
   const MODAL_SCAN_BUDGET = 5000
   let modalScanBudget = MODAL_SCAN_BUDGET
 
-  const showsText = node => {
-    if (modalScanBudget-- <= 0) return false
-    const nodes = renderedNodesOf(node)
-    const textNodes = nodes.filter(({ nodeType }) => nodeType === window.Node.TEXT_NODE)
-    return (textNodes.length > 0 && paintsTextAtEnd(node, textNodes)) || nodes.some(showsText)
+  const showsText = modal => {
+    const pending = [modal]
+    while (pending.length && modalScanBudget-- > 0) {
+      const node = pending.pop()
+      const nodes = renderedNodesOf(node)
+      const textNodes = nodes.filter(({ nodeType }) => nodeType === window.Node.TEXT_NODE)
+      if (textNodes.length && paintsTextAtEnd(node, textNodes)) return true
+      for (const child of nodes.reverse()) pending.push(child)
+    }
+    return false
   }
 
   let openModalHolders = null
