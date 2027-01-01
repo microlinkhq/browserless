@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [17.18.0](https://github.com/microlinkhq/browserless/compare/v17.17.0...v17.18.0) (2027-01-01)
+
+### Features
+
+* **screenshot:** add onScrollStep to stop a scroll that is too slow ([#1225](https://github.com/microlinkhq/browserless/issues/1225)) ([aa0e39a](https://github.com/microlinkhq/browserless/commit/aa0e39a97d261426c7ca9ffaa242ec1ca659c342))
+
 ## [17.17.0](https://github.com/microlinkhq/browserless/compare/v17.16.0...v17.17.0) (2027-01-01)
 
 **Note:** Version bump only for package @browserless/pdf
