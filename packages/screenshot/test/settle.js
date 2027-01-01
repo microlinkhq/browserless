@@ -984,3 +984,18 @@ test('a canvas session detaching after the stop deadline still restores mediaTyp
 
   t.deepEqual(calls, ['detach', 'print'])
 })
+
+test('a canvas session that fails to detach still restores mediaType', async t => {
+  const calls = []
+  const session = await blankCanvasSession(() => {
+    throw new Error('Session already detached')
+  })
+  const page = canvasPage(async () => session)
+  page.emulateMediaType = async mediaType => calls.push(mediaType)
+  const settle = createSettle(page, 'print')
+  await settle.wait({ timeout: 50 })
+
+  await settle.stop()
+
+  t.deepEqual(calls, ['print'])
+})

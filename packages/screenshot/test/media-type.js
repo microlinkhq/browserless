@@ -1,10 +1,12 @@
 'use strict'
 
 const { getBrowserContext, runServer } = require('@browserless/test')
+const { createGoto, createPage, images } = require('@browserless/test/fake')
 const { default: test } = require('ava')
 const sharp = require('sharp')
 
 const createScreenshot = require('..')
+const paintOffscreenFrames = require('../src/paint-offscreen-frames')
 const reapplyMediaType = require('../src/reapply-media-type')
 
 const GREEN_WHEN_PRINTED = `<!DOCTYPE html>
@@ -239,4 +241,68 @@ test('mediaType survives a detach on a busy page', async t => {
   }
 
   t.is(lost, 0)
+})
+
+const paintFramesAfterDetach = async (t, { prepare = () => {} } = {}) => {
+  const frameUrl = await serveHtml(t, PRINTABLE_FRAME)
+  const url = await serveHtml(t, framesBelowTheFold(frameUrl.replace('127.0.0.1', 'localhost')))
+  const browserless = await getBrowserContext(t)
+  const page = await browserless.page()
+  t.teardown(() => page.close())
+  await page.goto(url, { waitUntil: 'load' })
+  await page.emulateMediaType('print')
+  await detachSession(page)
+  prepare(page)
+
+  const snapshots = await paintOffscreenFrames(page, {
+    goto: browserless.goto,
+    timeout: 10000,
+    mediaType: 'print'
+  })
+
+  return Promise.all(snapshots.map(({ image }) => pixelAt(Buffer.from(image, 'base64'), 100, 100)))
+}
+
+test('iframes are painted with mediaType print after a caller detaches a session', async t => {
+  const pixels = await paintFramesAfterDetach(t)
+
+  t.deepEqual(pixels, [PRINT_BACKGROUND, PRINT_BACKGROUND])
+})
+
+test('the next iframe keeps mediaType print when a paint session fails to detach', async t => {
+  const pixels = await paintFramesAfterDetach(t, {
+    prepare: page => {
+      const create = page.createCDPSession.bind(page)
+      page.createCDPSession = async () => {
+        const session = await create()
+        const detach = session.detach.bind(session)
+        session.detach = async () => {
+          await detach()
+          throw new Error('Session already detached')
+        }
+        return session
+      }
+    }
+  })
+
+  t.deepEqual(pixels, [PRINT_BACKGROUND, PRINT_BACKGROUND])
+})
+
+test('the probe capture restores mediaType first', async t => {
+  const calls = []
+  const { green } = await images()
+  const page = createPage({
+    screenshot: async () => {
+      calls.push('capture')
+      return green
+    },
+    emulateMediaType: async mediaType => calls.push(mediaType)
+  })
+
+  await createScreenshot({ goto: createGoto() })(page)('https://example.com', {
+    codeScheme: false,
+    mediaType: 'print'
+  })
+
+  t.is(calls[calls.indexOf('capture') - 1], 'print')
 })

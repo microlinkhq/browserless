@@ -485,8 +485,12 @@ const createCanvasTracker = (page, mediaType) => {
     drop () {
       dropped = true
       released ||= opening
-        ?.then(session => session.detach())
-        .then(() => reapplyMediaType(page, mediaType))
+        ?.then(session =>
+          session
+            .detach()
+            .catch(() => {})
+            .then(() => reapplyMediaType(page, mediaType))
+        )
         .catch(() => {})
       return released
     }

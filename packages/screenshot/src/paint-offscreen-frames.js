@@ -238,8 +238,8 @@ const releaseClipSession = async (page, slot, budget = MAX_FRAME_PAINT_MS) => {
       : undefined
   const detach = session
     .detach()
-    .then(() => reapplyMediaType(page, slot.mediaType))
     .catch(() => {})
+    .then(() => reapplyMediaType(page, slot.mediaType))
   const cleanup = clear === undefined ? detach : Promise.all([detach, clear])
   await settleWithin(cleanup, budget)
 }
@@ -335,6 +335,7 @@ const paintOffscreenFrames = async (
 
   const shots = []
   try {
+    if (elements.length > 0) await bounded(() => reapplyMediaType(page, mediaType))
     for (const element of elements) {
       const frame = await paintFrame(page, element, {
         bounded,
