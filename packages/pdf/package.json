@@ -31,7 +31,8 @@
   ],
   "dependencies": {
     "@browserless/goto": "workspace:*",
-    "@browserless/screenshot": "workspace:*"
+    "@browserless/screenshot": "workspace:*",
+    "debug-logfmt": "~1.4.15"
   },
   "devDependencies": {
     "@browserless/test": "workspace:*",
