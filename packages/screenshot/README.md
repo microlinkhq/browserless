@@ -125,6 +125,8 @@ Until it finds an inner scroller, the `fullPage` scroll looks for one before eve
 
 With `lockScrollRoot: true`, the scroll looks for an inner scroller until its first step and then keeps scrolling what it started on. It still scrolls by the same steps and waits the same time between them, so content that loads on scroll still loads. An inner scroller that appears only after the scroll started is then not scrolled.
 
+The choice lasts for one scroll. With `waitUntil: 'auto'`, a page that is not ready yet can get a short scroll and later the full one. The full one looks again before its first step, so it scrolls an inner scroller the page added in between.
+
 ### Browser Overlay
 
 Add a browser frame around your screenshot for a polished look:

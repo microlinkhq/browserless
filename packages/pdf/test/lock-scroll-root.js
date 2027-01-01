@@ -96,6 +96,14 @@ test('with lockScrollRoot the short scroll of a page not ready yet keeps to the 
   t.is(images.size, EVERY_IMAGE, 'the scroll loaded every image of the document')
 })
 
+test('with lockScrollRoot the full scroll after a short one looks for a scroller again', async t => {
+  const heights = []
+  const onScrollStep = ({ height }) => heights.push(height)
+  await prepare(t, { lockScrollRoot: true, onScrollStep }, { background: '#fff' })
+  t.is(heights[0], HEIGHT)
+  t.is(heights.at(-1), HEIGHT * 2)
+})
+
 test('without lockScrollRoot the short scroll of a page not ready yet follows the added scroller', async t => {
   const images = await prepare(t, {}, { background: '#fff' })
   t.true(
