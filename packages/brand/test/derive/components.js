@@ -174,3 +174,21 @@ test('a card shadow is normalized like layout shadows', t => {
   ]
   t.is(deriveComponents(raw({ cards }), {}).card.shadow, '0 1px 2px #0000001A')
 })
+
+test('a control set aside is never a button while the page has one of its own', t => {
+  const controls = [
+    control({ background: '#FF5E1F', count: 3, aside: true }),
+    control({ background: '#0EA5E9', aside: false })
+  ]
+  const { button } = deriveComponents(raw({ controls }), { primary: '#FF5E1F' })
+  t.is(button.primary.background, '#0EA5E9')
+  t.is(button.secondary, null)
+  t.false('aside' in button.primary)
+})
+
+test('a control set aside is the button when the page has no other', t => {
+  const controls = [control({ background: '#FF5E1F', aside: true })]
+  const { button } = deriveComponents(raw({ controls }), { primary: '#FF5E1F' })
+  t.is(button.primary.background, '#FF5E1F')
+  t.false('aside' in button.primary)
+})
