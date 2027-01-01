@@ -20,14 +20,6 @@ const GREEN_WHEN_PRINTED = `<!DOCTYPE html>
 </body>
 </html>`
 
-const bottomRightPixel = async image => {
-  const { data, info } = await sharp(image)
-    .removeAlpha()
-    .raw()
-    .toBuffer({ resolveWithObject: true })
-  return [...data.subarray(data.length - info.channels)]
-}
-
 const PRINT_BACKGROUND = [0, 255, 0]
 
 const FRAME_SIZE = { width: 600, height: 200 }
@@ -48,6 +40,11 @@ const framesBelowTheFold = frameUrl => {
 const pixelAt = async (image, left, top) => [
   ...(await sharp(image).extract({ left, top, width: 1, height: 1 }).removeAlpha().raw().toBuffer())
 ]
+
+const bottomRightPixel = async image => {
+  const { width, height } = await sharp(image).metadata()
+  return pixelAt(image, width - 1, height - 1)
+}
 
 const serveHtml = (t, html) =>
   runServer(t, ({ res }) => {
