@@ -56,7 +56,7 @@ const densePage = () =>
     DENSE_ELEMENTS
   )}</div></body></html>`
 
-const open = async (t, html) => {
+const serve = async (t, html) => {
   const images = new Set()
   const url = await runServer(t, ({ req, res }) => {
     if (req.url.endsWith(IMAGE_EXTENSION)) {
@@ -67,6 +67,11 @@ const open = async (t, html) => {
     res.setHeader('content-type', 'text/html')
     res.end(html)
   })
+  return { url, images }
+}
+
+const open = async (t, html) => {
+  const { url, images } = await serve(t, html)
   const browserless = await getBrowserContext(t)
   const page = await browserless.page()
   t.teardown(() => page.close())
@@ -98,6 +103,28 @@ test('lockScrollRoot holds across the pauses of onScrollStep', async t => {
   })
 
   t.false(scroll.hasOverflow)
+  t.true(heights.length > 1, `${heights.length} steps`)
+  t.true(
+    heights.every(height => height === SCROLLER_PAGE_HEIGHT),
+    heights.join()
+  )
+})
+
+test('screenshot passes lockScrollRoot to its full-page scroll', async t => {
+  const { url } = await serve(t, scrollerOnceScrolled)
+  const browserless = await getBrowserContext(t)
+  const heights = []
+
+  await browserless.screenshot(url, {
+    adblock: false,
+    fullPage: true,
+    lockScrollRoot: true,
+    onScrollStep: ({ height }) => heights.push(height),
+    timeout: TIMEOUT,
+    viewport: VIEWPORT,
+    waitUntil: 'load'
+  })
+
   t.true(heights.length > 1, `${heights.length} steps`)
   t.true(
     heights.every(height => height === SCROLLER_PAGE_HEIGHT),
