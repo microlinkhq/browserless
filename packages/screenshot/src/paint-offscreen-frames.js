@@ -335,7 +335,6 @@ const paintOffscreenFrames = async (
 
   const shots = []
   try {
-    if (elements.length > 0) await bounded(() => reapplyMediaType(page, mediaType))
     for (const element of elements) {
       const frame = await paintFrame(page, element, {
         bounded,

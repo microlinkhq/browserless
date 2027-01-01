@@ -801,11 +801,11 @@ const createPrepare = goto => {
 
       screenshot = await captureWithNavigationRetry(
         async () => {
+          await reapplyMediaType(page, opts.mediaType)
           const decodableOpts = decodableProbe(page, probeOpts)
           await assertCaptureSize(page, decodableOpts, PROBE_LIMITS, PROBE_PIXELS)
           screenshotScale = captureScale(page, decodableOpts)
           screenshotUrl = page.url()
-          await reapplyMediaType(page, opts.mediaType)
           return takeScreenshot(page, decodableOpts)
         },
         {
@@ -1018,6 +1018,7 @@ const createCapture = goto => {
     let keptStage = false
     const run = captureWithNavigationRetry(
       async () => {
+        await reapplyMediaType(page, opts.mediaType)
         if (expand) await pReflect(expandOverflow(page))
         const capture = async takeOpts => {
           await reapplyMediaType(page, opts.mediaType)

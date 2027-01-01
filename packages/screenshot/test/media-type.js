@@ -243,49 +243,76 @@ test('mediaType survives a detach on a busy page', async t => {
   t.is(lost, 0)
 })
 
-const paintFramesAfterDetach = async (t, { prepare = () => {} } = {}) => {
+const openFramesPage = async (t, transform = html => html) => {
   const frameUrl = await serveHtml(t, PRINTABLE_FRAME)
-  const url = await serveHtml(t, framesBelowTheFold(frameUrl.replace('127.0.0.1', 'localhost')))
+  const html = framesBelowTheFold(frameUrl.replace('127.0.0.1', 'localhost'))
+  const url = await serveHtml(t, transform(html))
   const browserless = await getBrowserContext(t)
   const page = await browserless.page()
   t.teardown(() => page.close())
+  await page.setViewport({ width: 800, height: 600, deviceScaleFactor: 1 })
   await page.goto(url, { waitUntil: 'load' })
   await page.emulateMediaType('print')
-  await detachSession(page)
-  prepare(page)
-
-  const snapshots = await paintOffscreenFrames(page, {
-    goto: browserless.goto,
-    timeout: 10000,
-    mediaType: 'print'
-  })
-
-  return Promise.all(snapshots.map(({ image }) => pixelAt(Buffer.from(image, 'base64'), 100, 100)))
+  return { page, goto: browserless.goto }
 }
 
-test('iframes are painted with mediaType print after a caller detaches a session', async t => {
-  const pixels = await paintFramesAfterDetach(t)
+const framesShownOnlyWhenPrinted = html =>
+  html
+    .replaceAll('display:block;', '')
+    .replace(
+      '<head>',
+      '<head><style>iframe { display: none } @media print { iframe { display: block } }</style>'
+    )
 
-  t.deepEqual(pixels, [PRINT_BACKGROUND, PRINT_BACKGROUND])
+test('iframes shown only by mediaType print are painted after a caller detaches a session', async t => {
+  const { page, goto } = await openFramesPage(t, framesShownOnlyWhenPrinted)
+  await detachSession(page)
+
+  const image = await createScreenshot
+    .createCapture(goto)
+    .output(
+      page,
+      { expand: true, paint: true, take: () => page.screenshot({ fullPage: true }) },
+      { mediaType: 'print' }
+    )
+
+  for (const top of FRAME_TOPS) {
+    t.deepEqual(await pixelAt(image, 100, top + 100), PRINT_BACKGROUND)
+  }
 })
 
 test('the next iframe keeps mediaType print when a paint session fails to detach', async t => {
-  const pixels = await paintFramesAfterDetach(t, {
-    prepare: page => {
-      const create = page.createCDPSession.bind(page)
-      page.createCDPSession = async () => {
-        const session = await create()
-        const detach = session.detach.bind(session)
-        session.detach = async () => {
-          await detach()
-          throw new Error('Session already detached')
-        }
-        return session
-      }
+  const { page, goto } = await openFramesPage(t)
+  const create = page.createCDPSession.bind(page)
+  page.createCDPSession = async () => {
+    const session = await create()
+    const detach = session.detach.bind(session)
+    session.detach = async () => {
+      await detach()
+      throw new Error('Session already detached')
     }
+    return session
+  }
+
+  const snapshots = await paintOffscreenFrames(page, { goto, timeout: 10000, mediaType: 'print' })
+
+  const pixels = await Promise.all(
+    snapshots.map(({ image }) => pixelAt(Buffer.from(image, 'base64'), 100, 100))
+  )
+  t.deepEqual(pixels, [PRINT_BACKGROUND, PRINT_BACKGROUND])
+})
+
+test('the output restores mediaType before it reads the page', async t => {
+  const page = createPage({
+    emulateMediaType: async mediaType => page.evaluated.push(mediaType)
   })
 
-  t.deepEqual(pixels, [PRINT_BACKGROUND, PRINT_BACKGROUND])
+  await createScreenshot
+    .createCapture(createGoto())
+    .output(page, { expand: true, take: async () => 'image' }, { mediaType: 'print' })
+
+  t.is(page.evaluated[0], 'print')
+  t.true(page.evaluated.length > 1)
 })
 
 test('the probe capture restores mediaType first', async t => {
