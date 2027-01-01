@@ -5,6 +5,7 @@ const sharp = require('sharp')
 const { default: test } = require('ava')
 
 const createScreenshot = require('..')
+const createSettle = require('../src/settle')
 
 const TIMEOUT = 33000
 const STEP_BUDGET = TIMEOUT / 11
@@ -123,9 +124,8 @@ const assertNoViewportImageWait = (t, waits) => {
   }
 }
 
-const capture = async (t, html, { hideCheckVisibility = false } = {}) => {
-  const stalled = await noisePng()
-  const url = await runServer(t, ({ req, res }) => {
+const servePage = (t, html, stalled) =>
+  runServer(t, ({ req, res }) => {
     if (req.url === '/stalled.png' || req.url === '/quiet.png') {
       res.setHeader('content-type', 'image/png')
       res.setHeader('content-length', String(stalled.length))
@@ -136,6 +136,10 @@ const capture = async (t, html, { hideCheckVisibility = false } = {}) => {
     res.setHeader('content-type', 'text/html')
     res.end(html)
   })
+
+const capture = async (t, html, { hideCheckVisibility = false } = {}) => {
+  const stalled = await noisePng()
+  const url = await servePage(t, html, stalled)
   const browserless = await getBrowserContext(t)
   const started = Date.now()
   const waits = []
@@ -186,6 +190,23 @@ test('a page without checkVisibility still skips an image that draws nothing', a
   const { png, waits } = await capture(t, noVisibilityApiHidden, { hideCheckVisibility: true })
   t.true(png.length > 0)
   assertNoViewportImageWait(t, waits)
+})
+
+test('hidden images do not hold the settle scan', async t => {
+  const stalled = await noisePng()
+  const url = await servePage(t, hidden, stalled)
+  const browserless = await getBrowserContext(t)
+  const result = await browserless.withPage(browserPage => async () => {
+    await browserPage.goto(url, { waitUntil: 'load' })
+    await browserPage.waitForFunction(() => document.images.length === 10)
+    const settle = createSettle(browserPage)
+    try {
+      return await settle.wait({ timeout: 1000 })
+    } finally {
+      await settle.stop()
+    }
+  })()
+  t.false(result.symptoms.includes('images'), `symptoms: ${result.symptoms.join(', ')}`)
 })
 
 test('an opacity-zero image across the viewport edge keeps the settle scan waiting', async t => {
