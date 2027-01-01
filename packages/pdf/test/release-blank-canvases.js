@@ -100,6 +100,16 @@ test('releaseBlankCanvases prints nothing for blank canvases', async t => {
   t.is(images, 0)
 })
 
+test('releaseBlankCanvases applies to a pdf taken from a url', async t => {
+  const browserless = await getBrowserContext(t)
+  const url = await runServer(t, ({ res }) => {
+    res.setHeader('content-type', 'text/html')
+    res.end(canvasPage({ script: 'canvases.forEach(clear)', count: 3 }))
+  })
+  const buffer = await browserless.pdf(url, { releaseBlankCanvases: true, adblock: false })
+  t.is(imagesIn(Buffer.from(buffer)), 0)
+})
+
 for (const [name, style] of [
   ['sized by its bitmap', ''],
   ['sized by css', 'width:600px;height:800px'],
