@@ -110,7 +110,7 @@ await goto(page, { url: 'https://example.com', waitUntil: ['load', 'domcontentlo
 
 Auto mode waits for `load`, then for the network to settle the way Puppeteer's `networkidle2` does: at most 2 requests in flight for 500 ms. The part of that window the page was already quiet for before the wait started is credited, so a page that settled early does not pay the full window.
 
-Pass `waitUntilAuto` to replace that last step. `goto` calls it as `waitUntilAuto(page, { response, timeout })`, where `response` is the navigation response and `timeout` is the navigation timeout `page.goto` got, a fixed budget rather than the time left unless you pass [`idleWaitInBudget`](#idle-wait-budget) or [`postLoadInBudget`](#post-load-budget). It returns a promise settled with `p-reflect`'s shape, `{ isFulfilled, isRejected, ... }`, as the default does. The default, exposed as `goto.waitUntilAuto`, also takes `credit: false` to ask for the full window with no credit.
+Pass `waitUntilAuto` to replace that last step. `goto` calls it as `waitUntilAuto(page, { response, timeout, isLateResponse })`, where `response` is the navigation response, `isLateResponse` says it comes from [`keepLateResponse`](#late-load) and `timeout` is the navigation timeout `page.goto` got, a fixed budget rather than the time left unless you pass [`idleWaitInBudget`](#idle-wait-budget) or [`postLoadInBudget`](#post-load-budget). It returns a promise settled with `p-reflect`'s shape, `{ isFulfilled, isRejected, ... }`, as the default does. The default, exposed as `goto.waitUntilAuto`, also takes `credit: false` to ask for the full window with no credit.
 
 ### Idle wait budget
 
@@ -176,7 +176,7 @@ The response is the one of the last main frame document that reached `DOMContent
 
 `error` can still hold the navigation timeout next to a late response, so check `response` first.
 
-A late response skips the network idle wait of `waitUntil: 'auto'`. The navigation already spent its share of `timeout`, and a page whose `load` never came seldom goes idle, so that wait would take the time left to read the page. A `waitUntilAuto` of your own still runs, with the late response. Passing `goto.waitUntilAuto` is the same as passing none, so it's skipped too.
+A late response skips the network idle wait of `waitUntil: 'auto'`. The navigation already spent its share of `timeout`, and a page whose `load` never came seldom goes idle, so that wait would take the time left to read the page. A `waitUntilAuto` of your own still runs, with the late response and `isLateResponse: true`, so it can skip the wait for one too. Passing `goto.waitUntilAuto` is the same as passing none, so it's skipped too.
 
 `keepLateResponse` doesn't apply to `html`, which has no main document response.
 

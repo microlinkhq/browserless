@@ -773,7 +773,11 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
         const idleBudget =
           postLoadInBudget || idleWaitInBudget ? baseTimeout - flattenReserve : Infinity
         const idleTimeout = Math.min(gotoTimeout, Math.max(1, budgetLeft(idleBudget)))
-        await waitUntilAuto(page, { response, timeout: idleTimeout })
+        await waitUntilAuto(page, {
+          response,
+          timeout: idleTimeout,
+          isLateResponse: Boolean(lateResponse)
+        })
       }
 
       if (flattenShadowDOM) {
