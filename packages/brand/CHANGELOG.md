@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [17.17.0](https://github.com/microlinkhq/browserless/compare/v17.16.0...v17.17.0) (2027-01-01)
+
+### Features
+
+* **brand:** read the rendered header wordmark behind an opt-in option ([#1222](https://github.com/microlinkhq/browserless/issues/1222)) ([31161e2](https://github.com/microlinkhq/browserless/commit/31161e2de3c53a0016d943747707cdab45844b97))
+
 ## [17.16.0](https://github.com/microlinkhq/browserless/compare/v17.15.0...v17.16.0) (2026-12-31)
 
 **Note:** Version bump only for package @browserless/brand
