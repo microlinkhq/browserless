@@ -427,6 +427,24 @@ test('the full scroll runs with mediaType print after a ready isPageReady detach
   t.deepEqual(matches, [true])
 })
 
+test('a prepared page keeps mediaType print after a ready isPageReady detaches a session', async t => {
+  const url = await serveHtml(t, GREEN_WHEN_PRINTED)
+  const browserless = await getBrowserContext(t)
+  const page = await browserless.page()
+  t.teardown(() => page.close())
+
+  await createScreenshot.createCapture(browserless.goto).prepare(page, url, {
+    mediaType: 'print',
+    timeout: 15000,
+    isPageReady: async () => {
+      await detachSession(page)
+      return true
+    }
+  })
+
+  t.true(await printMatches(page))
+})
+
 test('a retry waits on the page with mediaType print after isPageReady detaches a session', async t => {
   const url = await serveHtml(t, GREEN_WHEN_PRINTED)
   const browserless = await getBrowserContext(t)

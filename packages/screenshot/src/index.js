@@ -817,12 +817,11 @@ const createPrepare = goto => {
       )
       isWhite = await isWhiteScreenshot(screenshot)
       isReady = await checkPageReady(page, { isPageReady, response, screenshot, isWhite })
+      if (isPageReady !== defaultIsPageReady) await reapplyMediaType(page, opts.mediaType)
 
       if (isReady && pending) isReady = false
 
-      const done = isReady || elapsed() >= timeout
-      if (!done || opts.fullPage) await reapplyMediaType(page, opts.mediaType)
-      if (done) break
+      if (isReady || elapsed() >= timeout) break
 
       const remaining = timeout - elapsed()
       if (opts.fullPage && !didHydrateAttempt) {
