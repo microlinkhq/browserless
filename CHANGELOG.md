@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [17.19.2](https://github.com/microlinkhq/browserless/compare/v17.19.1...v17.19.2) (2027-01-01)
+
+### Bug Fixes
+
+* **brand:** read primary and the button from the page's own calls to action ([#1230](https://github.com/microlinkhq/browserless/issues/1230)) ([3098203](https://github.com/microlinkhq/browserless/commit/3098203c6de403e3b2cd68ada7076e3857844f7f))
+
 ## [17.19.1](https://github.com/microlinkhq/browserless/compare/v17.19.0...v17.19.1) (2027-01-01)
 
 ### Bug Fixes
