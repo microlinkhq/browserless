@@ -690,11 +690,9 @@ module.exports = (
   const HIDDEN_BY_A_DIALOG = 'body > *, [data-aria-hidden]'
   const MODAL = '[aria-modal="true" i], dialog'
 
-  const renderedNodesOf = element => {
-    if (element.shadowRoot) return [...element.shadowRoot.childNodes]
-    return element.localName === 'slot'
-      ? element.assignedNodes({ flatten: true })
-      : [...element.childNodes]
+  const renderedNodesOf = node => {
+    const assigned = node.localName === 'slot' ? node.assignedNodes() : []
+    return assigned.length ? assigned : [...(node.shadowRoot ?? node).childNodes]
   }
 
   const paintsTextAtEnd = (element, textNodes) => {
@@ -708,17 +706,11 @@ module.exports = (
   const MODAL_SCAN_BUDGET = 5000
   let modalScanBudget = MODAL_SCAN_BUDGET
 
-  const isOpenModal = modal => {
-    const pending = [modal]
-    while (pending.length && modalScanBudget > 0) {
-      const element = pending.pop()
-      const nodes = renderedNodesOf(element)
-      modalScanBudget -= nodes.length
-      const textNodes = nodes.filter(({ nodeType }) => nodeType === window.Node.TEXT_NODE)
-      if (textNodes.length && paintsTextAtEnd(element, textNodes)) return true
-      for (const node of nodes) pending.push(node)
-    }
-    return false
+  const showsText = node => {
+    if (modalScanBudget-- <= 0) return false
+    const nodes = renderedNodesOf(node)
+    const textNodes = nodes.filter(({ nodeType }) => nodeType === window.Node.TEXT_NODE)
+    return (textNodes.length > 0 && paintsTextAtEnd(node, textNodes)) || nodes.some(showsText)
   }
 
   let openModalHolders = null
@@ -728,7 +720,7 @@ module.exports = (
       const modals = [document, ...openShadowRoots()].flatMap(root => [
         ...root.querySelectorAll(MODAL)
       ])
-      for (const modal of modals.filter(isOpenModal)) {
+      for (const modal of modals.filter(showsText)) {
         for (let node = modal; node; node = parentOf(node)) openModalHolders.add(node)
       }
     }

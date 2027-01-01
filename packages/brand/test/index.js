@@ -1367,6 +1367,39 @@ test('the modals of a page are searched for shown text up to a shared limit', as
   t.false(raw.exposedParagraphTexts.some(([hex]) => hex === '#64748D'))
 })
 
+test('a modal with a title before a long list is open', async t => {
+  const raw = await rawOf(
+    t,
+    `<main><div aria-hidden="true"><p style="color:#64748D">${PARAGRAPH}</p></div>
+    <div aria-modal="true"><h2>Title</h2><div>${'<i></i>'.repeat(
+      MODAL_SCAN_BUDGET
+    )}</div></div></main>`
+  )
+  t.true(raw.exposedParagraphTexts.some(([hex]) => hex === '#64748D'))
+})
+
+for (const [opacity, isOpen] of [
+  [1, true],
+  [0, false]
+]) {
+  test(`a modal whose text passes through a nested slot of opacity ${opacity} is ${
+    isOpen ? 'open' : 'closed'
+  }`, async t => {
+    const inner = SHADOW('<div aria-modal="true"><slot></slot></div>')
+    const raw = await rawOf(
+      t,
+      `<main><div aria-hidden="true"><p style="color:#64748D">${PARAGRAPH}</p></div>
+      <div>${SHADOW(
+        `<div>${inner}<slot style="display:block;opacity:${opacity}"></slot></div>`
+      )}${PARAGRAPH}</div></main>`
+    )
+    t.is(
+      raw.exposedParagraphTexts.some(([hex]) => hex === '#64748D'),
+      isOpen
+    )
+  })
+}
+
 test('hidden text slotted beside an open modal of its host is exposed', async t => {
   const raw = await rawOf(
     t,
