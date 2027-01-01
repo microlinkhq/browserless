@@ -976,3 +976,15 @@ test('a control set aside does not back the primary while the page has one of it
   )
   t.is(colors.primary, '#0EA5E9')
 })
+
+test('a control set aside does not set the primary of a monochrome page', t => {
+  const colors = deriveColors(
+    raw({
+      controls: [
+        control({ background: '#333333', count: 5, aside: true }),
+        control({ background: '#000000', count: 3, aside: false })
+      ]
+    })
+  )
+  t.is(colors.primary, '#000000')
+})
