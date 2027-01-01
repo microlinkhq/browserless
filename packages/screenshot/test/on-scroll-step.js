@@ -537,3 +537,15 @@ test('onScrollStep gets the height the page has after the step', async t => {
 
   t.is(seen[0].height, 40000)
 })
+
+test('a scroll without onScrollStep reaches the end of a page that grew', async t => {
+  const url = await runServer(t, ({ res }) => {
+    res.setHeader('content-type', 'text/html')
+    res.end(GROWING_PAGE)
+  })
+  const { page } = await openPage(t, url)
+
+  const { scrolledPx } = await scrollFullPageToLoadContent(page, TIMEOUT)
+
+  t.true(scrolledPx >= 40000, `${scrolledPx}px scrolled`)
+})
