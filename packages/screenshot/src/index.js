@@ -9,6 +9,7 @@ const { extname } = path
 const pReflect = require('p-reflect').default
 
 const captureWithNavigationRetry = require('./capture-with-navigation-retry')
+const reapplyMediaType = require('./reapply-media-type')
 const isWhiteScreenshot = require('./is-white-screenshot')
 const createSettle = require('./settle')
 const { waitForViewportImages } = require('./viewport-images')
@@ -42,12 +43,6 @@ const {
 } = require('./prepare-full-document')
 
 const ELEMENT_CLIP_ATTEMPTS = 2
-
-const noop = () => {}
-
-const reapplyMediaType = async (page, mediaType) => {
-  if (mediaType) await page.emulateMediaType(mediaType).catch(noop)
-}
 
 const readPageMeta = () => ({
   title: document.title || '',
@@ -913,6 +908,7 @@ const createPrepare = goto => {
       })
     } finally {
       await settler.stop()
+      await reapplyMediaType(page, opts.mediaType)
     }
 
     if (opts.fullPage && prepared.isReady) {
@@ -1022,7 +1018,8 @@ const createCapture = goto => {
           paintOffscreenFrames(page, {
             goto,
             timeout: goto.timeouts.postNavigationStep(opts.timeout),
-            omitBackground: opts.omitBackground
+            omitBackground: opts.omitBackground,
+            mediaType: opts.mediaType
           })
         )
         const snapshots = Array.isArray(painted.value) ? painted.value : []

@@ -697,6 +697,18 @@ test('pdf.prepare and pdf.render keep mediaType screen after the settle probe de
   t.true((await printedText(buffer)).includes(VIEWER_TEXT))
 })
 
+test('pdf.render keeps mediaType after the caller detaches a session', async t => {
+  const { url, page, pdf } = await viewerPage(t)
+  const opts = { mediaType: 'screen', timeout: 15000 }
+  await pdf.prepare(page, url, opts)
+  const session = await page.createCDPSession()
+  await session.detach()
+
+  const buffer = await pdf.render(page, opts)
+
+  t.true((await printedText(buffer)).includes(VIEWER_TEXT))
+})
+
 test('a pdf without mediaType still prints with print styles', async t => {
   const { url, page, pdf } = await viewerPage(t)
 

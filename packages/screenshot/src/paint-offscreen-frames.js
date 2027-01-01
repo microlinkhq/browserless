@@ -4,6 +4,7 @@ const debug = require('debug-logfmt')('browserless:screenshot')
 const sharp = require('sharp')
 
 const captureUnlessNavigated = require('./capture-unless-navigated')
+const reapplyMediaType = require('./reapply-media-type')
 const { evaluateIsolated } = require('./evaluate-isolated')
 const timeSpan = require('./time-span')
 
@@ -259,10 +260,11 @@ const captureClip = async (page, clip, omitBackground, slot, cleanupBudget) => {
   })
 }
 
-const paintFrame = async (page, element, { bounded, omitBackground, cleanupBudget }) => {
+const paintFrame = async (page, element, { bounded, omitBackground, mediaType, cleanupBudget }) => {
   const target = await bounded(() => element.evaluate(readContentBox))
   if (!target || target.width < 1 || target.height < 1) return null
   if (!(await bounded(() => element.evaluate(scrollToFirstRow, target.x, target.y)))) return null
+  await bounded(() => reapplyMediaType(page, mediaType))
   const frame = await bounded(() => element.contentFrame())
   const isPainted =
     frame && (await bounded(() => frame.isolatedRealm().evaluate(nextPaint), MAX_FRAME_PAINT_MS))
@@ -287,7 +289,10 @@ const paintFrame = async (page, element, { bounded, omitBackground, cleanupBudge
   return { image, clip: visible }
 }
 
-const paintOffscreenFrames = async (page, { goto, timeout, omitBackground, clock = timeSpan }) => {
+const paintOffscreenFrames = async (
+  page,
+  { goto, timeout, omitBackground, mediaType, clock = timeSpan }
+) => {
   const duration = clock()
   const budget = Math.min(MAX_PAINT_MS, timeout)
   const restoreTimeout = Math.min(
@@ -326,6 +331,7 @@ const paintOffscreenFrames = async (page, { goto, timeout, omitBackground, clock
       const frame = await paintFrame(page, element, {
         bounded,
         omitBackground,
+        mediaType,
         cleanupBudget: () => Math.max(1, Math.min(restoreTimeout, remaining()))
       })
       if (frame) shots.push({ element, frame })

@@ -30,11 +30,33 @@ const bottomRightPixel = async image => {
 
 const PRINT_BACKGROUND = [0, 255, 0]
 
-const capturePrintPage = async (t, opts) => {
-  const url = await runServer(t, ({ res }) => {
+const FRAME_SIZE = { width: 600, height: 200 }
+const FRAME_TOPS = [3000, 3220]
+
+const PRINTABLE_FRAME = `<!DOCTYPE html>
+<style>body { margin: 0; height: ${FRAME_SIZE.height}px; background: #00f } @media print { body { background: #0f0 } }</style>
+<body></body>`
+
+const framesBelowTheFold = frameUrl => {
+  const frame = `<iframe src="${frameUrl}" style="display:block;border:0;width:${FRAME_SIZE.width}px;height:${FRAME_SIZE.height}px;margin-bottom:20px"></iframe>`
+  return GREEN_WHEN_PRINTED.replace(
+    '</body>',
+    `<div style="position:absolute;top:${FRAME_TOPS[0]}px;left:0">${frame}${frame}</div></body>`
+  )
+}
+
+const pixelAt = async (image, left, top) => [
+  ...(await sharp(image).extract({ left, top, width: 1, height: 1 }).removeAlpha().raw().toBuffer())
+]
+
+const serveHtml = (t, html) =>
+  runServer(t, ({ res }) => {
     res.setHeader('content-type', 'text/html')
-    res.end(GREEN_WHEN_PRINTED)
+    res.end(html)
   })
+
+const capturePrintPage = async (t, opts, html = GREEN_WHEN_PRINTED) => {
+  const url = await serveHtml(t, html)
 
   const browserless = await getBrowserContext(t)
   const page = await browserless.page()
@@ -64,4 +86,29 @@ test('a probe reused as the screenshot keeps mediaType print after a session det
 
   t.is(attempts, 2)
   t.deepEqual(await bottomRightPixel(image), PRINT_BACKGROUND)
+})
+
+test('offscreen cross-origin iframes are painted with mediaType print', async t => {
+  const frameUrl = await serveHtml(t, PRINTABLE_FRAME)
+  const html = framesBelowTheFold(frameUrl.replace('127.0.0.1', 'localhost'))
+  const viewport = { width: 800, height: 600, deviceScaleFactor: 1 }
+
+  const image = await capturePrintPage(t, () => ({ fullPage: true, viewport }), html)
+
+  for (const top of FRAME_TOPS) {
+    t.deepEqual(await pixelAt(image, 100, top + 100), PRINT_BACKGROUND)
+  }
+  t.deepEqual(await pixelAt(image, 700, FRAME_TOPS[0]), PRINT_BACKGROUND)
+})
+
+test('the full document is scrolled with mediaType print', async t => {
+  const printMatches = []
+
+  await capturePrintPage(t, page => ({
+    fullPage: true,
+    beforeScroll: async () =>
+      printMatches.push(await page.evaluate(() => window.matchMedia('print').matches))
+  }))
+
+  t.deepEqual(printMatches, [true])
 })
