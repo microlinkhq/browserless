@@ -403,17 +403,28 @@ test('the probe restores mediaType before it reads the page and before it captur
 
   t.is(calls[calls.indexOf('read') - 1], 'print')
   t.is(calls[calls.indexOf('capture') - 1], 'print')
+  t.is(calls.at(-1), 'capture')
 })
 
-test('a restore on a stalled renderer gives up without holding the capture', async t => {
-  const calls = []
+const TALL_WITHOUT_CANVAS = TALL_WHEN_PRINTED.replace(/<canvas[^]*<\/script>/, '')
 
-  await reapplyMediaType(
-    recordingPage(calls, () => new Promise(() => {})),
-    'print'
+test('the full scroll runs with mediaType print after a ready isPageReady detaches a session', async t => {
+  const matches = []
+
+  await capturePrintPage(
+    t,
+    page => ({
+      fullPage: true,
+      isPageReady: async () => {
+        await detachSession(page)
+        return true
+      },
+      beforeScroll: async () => matches.push(await printMatches(page))
+    }),
+    TALL_WITHOUT_CANVAS
   )
 
-  t.deepEqual(calls, ['round trip'])
+  t.deepEqual(matches, [true])
 })
 
 test('a hook that rejects is not held back by the restore', async t => {
