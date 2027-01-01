@@ -97,7 +97,9 @@ Chromium copies the pixels of every canvas while it prints, blank ones included.
 const buffer = await browserless.pdf('https://example.com', { releaseBlankCanvases: true })
 ```
 
-The canvas keeps its size, so the layout stays the same. Its 2D context goes back to the default state, as it does when a page sets `width`. A canvas that has anything drawn on it, uses WebGL or cannot be read (an image from another origin) is left as it is.
+The canvas keeps its size, so the layout stays the same. Its 2D context goes back to the default state, as it does when a page sets `width`. A canvas that has anything drawn on it, uses WebGL or cannot be read (an image from another origin) is left as it is. Canvases inside iframes and shadow roots are not checked.
+
+Reading a canvas that has no context yet gives it a 2D one, so the page cannot ask that canvas for WebGL after the print.
 
 ### Margin configuration
 

@@ -6,26 +6,23 @@ const debug = require('debug-logfmt')('browserless:pdf')
 /* global document */
 
 const releaseInPage = () => {
-  const BLOCK = 8
+  const TILES_PER_SIDE = 8
   const MIN_PIXELS = 512 * 512
 
-  const addEveryPixelOfEachBlock = (context, canvas) => {
-    const center = (BLOCK - 1) / 2
-    context.globalCompositeOperation = 'lighter'
-    context.imageSmoothingEnabled = false
-    context.scale(1 / BLOCK, 1 / BLOCK)
-    for (let y = 0; y < BLOCK; y++) {
-      for (let x = 0; x < BLOCK; x++) context.drawImage(canvas, center - x, center - y)
+  const overlayTiles = (context, canvas) => {
+    const { width, height } = context.canvas
+    for (let y = 0; y < TILES_PER_SIDE; y++) {
+      for (let x = 0; x < TILES_PER_SIDE; x++) context.drawImage(canvas, -x * width, -y * height)
     }
   }
 
   const isBlank = canvas => {
     const sums = document.createElement('canvas')
-    sums.width = Math.ceil(canvas.width / BLOCK)
-    sums.height = Math.ceil(canvas.height / BLOCK)
+    sums.width = Math.ceil(canvas.width / TILES_PER_SIDE)
+    sums.height = Math.ceil(canvas.height / TILES_PER_SIDE)
     const context = sums.getContext('2d', { willReadFrequently: false })
     try {
-      addEveryPixelOfEachBlock(context, canvas)
+      overlayTiles(context, canvas)
       const { data } = context.getImageData(0, 0, sums.width, sums.height)
       return new Uint32Array(data.buffer).every(pixel => pixel === 0)
     } finally {

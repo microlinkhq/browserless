@@ -124,6 +124,38 @@ for (const [name, x, y] of [
 }
 
 for (const [name, color] of [
+  ['one faint pixel', FAINTEST],
+  ['an opaque pixel', 'black']
+]) {
+  test(`releaseBlankCanvases keeps a canvas read often by the page with ${name}`, async t => {
+    await isLeftAsItIs(
+      t,
+      `canvases[0].getContext('2d', { willReadFrequently: true })
+       fill(canvases[0], '${color}', 603, 805, 1, 1)`
+    )
+  })
+}
+
+test('releaseBlankCanvases keeps a canvas the browser moved out of the GPU', async t => {
+  await isLeftAsItIs(
+    t,
+    `fill(canvases[0], '${FAINTEST}', 603, 805, 1, 1)
+     const context = canvases[0].getContext('2d')
+     for (let i = 0; i < 12; i++) context.getImageData(0, 0, 1, 1)`
+  )
+})
+
+test('releaseBlankCanvases releases a blank canvas of exactly 512 x 512 pixels', async t => {
+  const script = `
+    canvases[0].width = 512
+    canvases[0].height = 512
+    canvases[0].getContext('2d').clearRect(0, 0, 512, 512)`
+  const { kept, released } = await printBoth(t, canvasPage({ script }))
+  t.true(kept.images > 0)
+  t.is(released.images, 0)
+})
+
+for (const [name, color] of [
   ['drawn', '1, 0, 0, 1'],
   ['blank', '0, 0, 0, 0']
 ]) {

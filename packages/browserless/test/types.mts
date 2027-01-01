@@ -13,7 +13,7 @@ export type DeclaredKeys = [
   Assert<DeclaresAll<createBrowser.ContextOptions, 'retry' | 'timeout' | 'proxyServer' | 'proxyBypassList' | 'downloadBehavior'>>,
   Assert<DeclaresAll<createBrowser.GotoOptions, 'waitUntil' | 'timeout' | 'headers' | 'device' | 'adblock' | 'hideBlockedFrames' | 'flattenShadowDOM'>>,
   Assert<DeclaresAll<createBrowser.ScreenshotOptions, 'type' | 'quality' | 'fullPage' | 'element' | 'clip' | 'omitBackground' | 'encoding' | 'codeScheme' | 'overlay'>>,
-  Assert<DeclaresAll<createBrowser.PdfOptions, 'margin' | 'format' | 'waitUntil'>>,
+  Assert<DeclaresAll<createBrowser.PdfOptions, 'margin' | 'format' | 'waitUntil' | 'releaseBlankCanvases'>>,
   Assert<DeclaresAll<createBrowser.GotoResult, 'response' | 'device' | 'error'>>,
   Assert<DeclaresAll<createBrowser.Context, 'respawn' | 'context' | 'browser' | 'evaluate' | 'goto' | 'html' | 'page' | 'pdf' | 'screenshot' | 'text' | 'getDevice' | 'report' | 'destroyContext' | 'withPage'>>,
   Assert<DeclaresAll<createBrowser.Browserless, 'createContext' | 'respawn' | 'browser' | 'close' | 'isClosed'>>,
