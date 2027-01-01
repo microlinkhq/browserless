@@ -281,18 +281,40 @@ test('iframes shown only by mediaType print are painted after a caller detaches 
   }
 })
 
-test('the next iframe keeps mediaType print when a paint session fails to detach', async t => {
-  const { page, goto } = await openFramesPage(t)
+const wrapDetach = (page, wrap) => {
   const create = page.createCDPSession.bind(page)
   page.createCDPSession = async () => {
     const session = await create()
     const detach = session.detach.bind(session)
-    session.detach = async () => {
-      await detach()
-      throw new Error('Session already detached')
-    }
+    session.detach = () => wrap(detach)
     return session
   }
+}
+
+test('the document is captured with mediaType print when a paint session detach never resolves', async t => {
+  const { page, goto } = await openFramesPage(t)
+  wrapDetach(page, detach => {
+    detach()
+    return new Promise(() => {})
+  })
+
+  const image = await createScreenshot
+    .createCapture(goto)
+    .output(
+      page,
+      { expand: true, paint: true, take: () => page.screenshot({ fullPage: true }) },
+      { mediaType: 'print' }
+    )
+
+  t.deepEqual(await pixelAt(image, 700, FRAME_TOPS[0]), PRINT_BACKGROUND)
+})
+
+test('the next iframe keeps mediaType print when a paint session fails to detach', async t => {
+  const { page, goto } = await openFramesPage(t)
+  wrapDetach(page, async detach => {
+    await detach()
+    throw new Error('Session already detached')
+  })
 
   const snapshots = await paintOffscreenFrames(page, { goto, timeout: 10000, mediaType: 'print' })
 
