@@ -947,11 +947,9 @@ const createPrepare = goto => {
 const restoringMediaType = (page, mediaType, hook) =>
   hook &&
   (async (...args) => {
-    try {
-      return await hook(...args)
-    } finally {
-      await reapplyMediaType(page, mediaType)
-    }
+    const result = await hook(...args)
+    await reapplyMediaType(page, mediaType)
+    return result
   })
 
 const dismissDialogs = async (page, fn) => {

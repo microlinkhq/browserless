@@ -361,7 +361,7 @@ test('an iframe whose paint deadline passes while mediaType is restored is not c
     return session
   }
 
-  const snapshots = await paintOffscreenFrames(page, { goto, timeout: 3000, mediaType: 'print' })
+  const snapshots = await paintOffscreenFrames(page, { goto, timeout: 2000, mediaType: 'print' })
   await delay(3000)
 
   t.deepEqual(snapshots, [])
@@ -403,4 +403,43 @@ test('the probe restores mediaType before it reads the page and before it captur
 
   t.is(calls[calls.indexOf('read') - 1], 'print')
   t.is(calls[calls.indexOf('capture') - 1], 'print')
+})
+
+test('a restore on a stalled renderer gives up without holding the capture', async t => {
+  const calls = []
+
+  await reapplyMediaType(
+    recordingPage(calls, () => new Promise(() => {})),
+    'print'
+  )
+
+  t.deepEqual(calls, ['round trip'])
+})
+
+test('a hook that rejects is not held back by the restore', async t => {
+  const calls = []
+  const url = await serveHtml(t, TALL_WHEN_PRINTED)
+  const browserless = await getBrowserContext(t)
+  const page = await browserless.page()
+  t.teardown(() => page.close())
+  const emulate = page.emulateMediaType.bind(page)
+  page.emulateMediaType = mediaType => {
+    calls.push(mediaType)
+    return emulate(mediaType)
+  }
+
+  await t.throwsAsync(
+    createScreenshot({ goto: browserless.goto })(page)(url, {
+      mediaType: 'print',
+      waitUntil: 'load',
+      fullPage: true,
+      onScrollStep: () => {
+        calls.push('rejected')
+        throw new Error('too slow')
+      }
+    }),
+    { message: 'too slow' }
+  )
+
+  t.deepEqual(calls.slice(calls.indexOf('rejected') + 1), [])
 })
