@@ -980,7 +980,7 @@ test('a canvas session detaching after the stop deadline still restores mediaTyp
   await settle.stop()
 
   open(session)
-  await new Promise(resolve => setImmediate(resolve))
+  await new Promise(resolve => setTimeout(resolve, 50))
 
   t.deepEqual(calls, ['detach', 'print'])
 })

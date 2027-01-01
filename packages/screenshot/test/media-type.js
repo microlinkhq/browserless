@@ -5,6 +5,7 @@ const { default: test } = require('ava')
 const sharp = require('sharp')
 
 const createScreenshot = require('..')
+const reapplyMediaType = require('../src/reapply-media-type')
 
 const GREEN_WHEN_PRINTED = `<!DOCTYPE html>
 <html>
@@ -178,4 +179,64 @@ test('the scroll keeps mediaType print after onScrollStep detaches a session', a
 
   t.true(matches.length > 1)
   t.false(matches.includes(false))
+})
+
+const recordingPage = (calls, evaluate) => ({
+  evaluate: async () => {
+    calls.push('round trip')
+    await evaluate()
+  },
+  emulateMediaType: async mediaType => calls.push(mediaType)
+})
+
+test('mediaType is restored after a round trip with the renderer', async t => {
+  const calls = []
+
+  await reapplyMediaType(
+    recordingPage(calls, async () => {}),
+    'print'
+  )
+
+  t.deepEqual(calls, ['round trip', 'print'])
+})
+
+test('mediaType is restored when the round trip fails', async t => {
+  const calls = []
+
+  await reapplyMediaType(
+    recordingPage(calls, async () => {
+      throw new Error('Execution context was destroyed')
+    }),
+    'print'
+  )
+
+  t.deepEqual(calls, ['round trip', 'print'])
+})
+
+const REATTEMPTS = 300
+
+const keepBusy = () => {
+  const spin = () => {
+    const start = performance.now()
+    while (performance.now() - start < 8);
+    setTimeout(spin, 0)
+  }
+  spin()
+}
+
+test('mediaType survives a detach on a busy page', async t => {
+  const browserless = await getBrowserContext(t)
+  const page = await browserless.page()
+  t.teardown(() => page.close())
+  await page.evaluate(keepBusy)
+  let lost = 0
+
+  for (let attempt = 0; attempt < REATTEMPTS; attempt++) {
+    await reapplyMediaType(page, 'print')
+    await detachSession(page)
+    await reapplyMediaType(page, 'print')
+    if (!(await printMatches(page))) lost++
+  }
+
+  t.is(lost, 0)
 })
