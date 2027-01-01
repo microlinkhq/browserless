@@ -100,8 +100,8 @@ test('`keepLateResponse` also applies with `waitUntil: auto`', async t => {
   t.is(result.heading, 'parsed')
 })
 
-const waitUntilAutoArgs = async (t, page) => {
-  const url = await lateLoadServer(t, { '/': html(page) })
+const waitUntilAutoArgs = async (t, body) => {
+  const url = await lateLoadServer(t, { '/': html(body) })
   let args
 
   await navigate(t, url, {
