@@ -50,6 +50,7 @@ const PAGE_FUNCTION_DEFAULTS = {
   readPageMeta: () => undefined,
   readViewport: () => QUIET_VIEWPORT,
   readVisualViewport: () => VISUAL_VIEWPORT,
+  resumeScroll: () => undefined,
   scanViewportImages: () => undefined,
   scrollDocument: () => undefined,
   scrollToTop: () => undefined,

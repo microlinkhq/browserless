@@ -768,7 +768,7 @@ const createPrepare = goto => {
   const waitForReadyCapture = async (
     page,
     opts,
-    { response, isPageReady, probe, timeout, stepTimeout, beforeScroll }
+    { response, isPageReady, probe, timeout, stepTimeout, beforeScroll, onScrollStep }
   ) => {
     const elapsed = timeSpan()
     const probeOpts = probe(opts)
@@ -815,6 +815,7 @@ const createPrepare = goto => {
         didHydrateAttempt = true
         const { hydrated, info } = await tryHydrateScroll(page, remaining, {
           beforeScroll,
+          onScrollStep,
           scrollTimeout: resolveScrollTimeout(goto, opts.timeout)
         })
         scrolled = hydrated
@@ -841,6 +842,7 @@ const createPrepare = goto => {
       readyTimeout = READY_BUDGETS.step,
       codeScheme,
       beforeScroll,
+      onScrollStep,
       ...opts
     }
   ) => {
@@ -857,7 +859,12 @@ const createPrepare = goto => {
         { stepTimeout, themeTimeout }
       )
       if (opts.fullPage) {
-        await prepareFullDocument(page, { goto, timeout: opts.timeout, beforeScroll })
+        await prepareFullDocument(page, {
+          goto,
+          timeout: opts.timeout,
+          beforeScroll,
+          onScrollStep
+        })
       }
       debug('prepare', { waitUntil, duration: duration() })
       return { response, captureOpts, isReady: true }
@@ -884,7 +891,15 @@ const createPrepare = goto => {
           const ready = await waitForReadyCapture(
             page,
             { ...opts, ...captureOpts },
-            { response, isPageReady, probe, timeout: remaining(), stepTimeout, beforeScroll }
+            {
+              response,
+              isPageReady,
+              probe,
+              timeout: remaining(),
+              stepTimeout,
+              beforeScroll,
+              onScrollStep
+            }
           )
           prepared = { response, captureOpts, ...ready }
         }
@@ -898,7 +913,8 @@ const createPrepare = goto => {
         goto,
         timeout: opts.timeout,
         scrolled: prepared.scrolled && !opts.flattenShadowDOM,
-        beforeScroll
+        beforeScroll,
+        onScrollStep
       })
     }
 
@@ -1061,6 +1077,7 @@ const createScreenshot = ({ goto, ...gotoOpts }) => {
         waitUntil = SCREENSHOT_DEFAULT_OPTS.waitUntil,
         isPageReady = SCREENSHOT_DEFAULT_OPTS.isPageReady,
         beforeScroll,
+        onScrollStep,
         encoding,
         ...opts
       } = {}
@@ -1150,7 +1167,7 @@ const createScreenshot = ({ goto, ...gotoOpts }) => {
         result = await capture(
           page,
           url,
-          { ...opts, codeScheme, waitUntil, isPageReady, beforeScroll },
+          { ...opts, codeScheme, waitUntil, isPageReady, beforeScroll, onScrollStep },
           { render, claim }
         )
       } catch (error) {
