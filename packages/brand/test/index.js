@@ -1106,6 +1106,16 @@ for (const [limit, styles] of [
   })
 }
 
+test('controls set aside and the page ones share the cap of the raw list', async t => {
+  const { page } = await openPage(t)
+  await page.setContent(
+    html(`${demoStyles(200)}<a class="button" style="background:#0EA5E9" href="/start">Start</a>`)
+  )
+  const { controls } = await collectRaw(page)
+  t.is(controls.length, MAX_TALLY_ENTRIES)
+  t.false(controls[0].aside)
+})
+
 test('the controls of a demo count when the page has no other control', async t => {
   const url = await servePage(
     t,

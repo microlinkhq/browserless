@@ -646,7 +646,7 @@ module.exports = (
   const textStyles = tally()
   const linkStyles = tally()
   const controls = new Map()
-  const controlStyles = { false: 0, true: 0 }
+  const controlStyleCounts = { false: 0, true: 0 }
   const cards = new Map()
   const boxHeadings = {}
   const textHeadings = {}
@@ -1320,8 +1320,8 @@ module.exports = (
         const key = JSON.stringify(control)
         const seen = controls.get(key)
         if (seen) seen.count++
-        else if (controlStyles[control.aside] < MAX_CONTROL_STYLES) {
-          controlStyles[control.aside]++
+        else if (controlStyleCounts[control.aside] < MAX_CONTROL_STYLES) {
+          controlStyleCounts[control.aside]++
           controls.set(key, { ...control, count: 1, top: rect.top + window.scrollY, element })
         }
       }
@@ -1450,9 +1450,9 @@ module.exports = (
       loaded: status === 'loaded'
     }))
 
-  const controlList = [...controls.values()].sort(
-    (a, b) => a.aside - b.aside || b.count - a.count || a.top - b.top
-  )
+  const controlList = [...controls.values()]
+    .sort((a, b) => a.aside - b.aside || b.count - a.count || a.top - b.top)
+    .slice(0, MAX_CONTROL_STYLES)
   const stateControls = controlList.slice(0, MAX_STATE_CANDIDATES)
 
   const styleEntries = () =>
