@@ -640,11 +640,13 @@ test('a document whose CSP sandbox disables scripts is printed', async t => {
 })
 
 const VIEWER_TEXT = 'The document the reader asked for.'
+const HEADER_TEXT = 'Always on the page.'
 
 const HIDDEN_WHEN_PRINTED = `<!DOCTYPE html>
 <html>
 <head><style>@media print { .viewer { opacity: 0 } }</style></head>
 <body style="margin:0;font:16px sans-serif">
+  <p>${HEADER_TEXT}</p>
   <canvas id="canvas" width="1024" height="480"></canvas>
   <main class="viewer"><p>${VIEWER_TEXT}</p></main>
   <script>
@@ -664,7 +666,7 @@ const printedText = async buffer => {
   }
 }
 
-test('a pdf with mediaType screen keeps screen styles after the settle probe detaches its session', async t => {
+const viewerPage = async t => {
   const url = await runServer(t, ({ res }) => {
     res.setHeader('content-type', 'text/html')
     res.end(HIDDEN_WHEN_PRINTED)
@@ -672,45 +674,62 @@ test('a pdf with mediaType screen keeps screen styles after the settle probe det
 
   const browserless = await getBrowserContext(t)
   const page = await browserless.page()
-  t.teardown(() => page.close())
+  t.teardown(() => page.isClosed() || page.close())
 
-  const buffer = await createPdf({ goto: browserless.goto })(page)(url, {
-    mediaType: 'screen',
-    timeout: 15000
-  })
+  return { url, page, pdf: createPdf({ goto: browserless.goto }) }
+}
+
+test('a pdf with mediaType screen keeps screen styles after the settle probe detaches its session', async t => {
+  const { url, page, pdf } = await viewerPage(t)
+
+  const buffer = await pdf(page)(url, { mediaType: 'screen', timeout: 15000 })
 
   t.true((await printedText(buffer)).includes(VIEWER_TEXT))
 })
 
 test('pdf.prepare and pdf.render keep mediaType screen after the settle probe detaches its session', async t => {
-  const url = await runServer(t, ({ res }) => {
-    res.setHeader('content-type', 'text/html')
-    res.end(HIDDEN_WHEN_PRINTED)
-  })
-
-  const browserless = await getBrowserContext(t)
-  const page = await browserless.page()
-  t.teardown(() => page.close())
-
+  const { url, page, pdf } = await viewerPage(t)
   const opts = { mediaType: 'screen', timeout: 15000 }
-  const { prepare, render } = createPdf({ goto: browserless.goto })
-  await prepare(page, url, opts)
-  const buffer = await render(page, opts)
+
+  await pdf.prepare(page, url, opts)
+  const buffer = await pdf.render(page, opts)
 
   t.true((await printedText(buffer)).includes(VIEWER_TEXT))
 })
 
 test('a pdf without mediaType still prints with print styles', async t => {
-  const url = await runServer(t, ({ res }) => {
-    res.setHeader('content-type', 'text/html')
-    res.end(HIDDEN_WHEN_PRINTED)
-  })
+  const { url, page, pdf } = await viewerPage(t)
 
-  const browserless = await getBrowserContext(t)
-  const page = await browserless.page()
-  t.teardown(() => page.close())
+  const text = await printedText(await pdf(page)(url, { timeout: 15000 }))
 
-  const buffer = await createPdf({ goto: browserless.goto })(page)(url, { timeout: 15000 })
+  t.true(text.includes(HEADER_TEXT))
+  t.false(text.includes(VIEWER_TEXT))
+})
 
-  t.false((await printedText(buffer)).includes(VIEWER_TEXT))
+test('pdf.render without mediaType keeps the media type already emulated on the page', async t => {
+  const { url, page, pdf } = await viewerPage(t)
+  await page.goto(url)
+  await page.emulateMediaType('screen')
+
+  const buffer = await pdf.render(page)
+
+  t.true((await printedText(buffer)).includes(VIEWER_TEXT))
+})
+
+test('a mediaType Chrome cannot emulate is ignored, as goto ignores it', async t => {
+  const { url, page, pdf } = await viewerPage(t)
+
+  const text = await printedText(await pdf(page)(url, { mediaType: 'tv', timeout: 15000 }))
+
+  t.true(text.includes(HEADER_TEXT))
+  t.false(text.includes(VIEWER_TEXT))
+})
+
+test('rendering a closed page with mediaType rejects as it does without one', async t => {
+  const { page, pdf } = await viewerPage(t)
+  await page.close()
+
+  const { message } = await t.throwsAsync(pdf.render(page))
+
+  await t.throwsAsync(pdf.render(page, { mediaType: 'screen' }), { message })
 })

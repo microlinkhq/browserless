@@ -43,6 +43,12 @@ const {
 
 const ELEMENT_CLIP_ATTEMPTS = 2
 
+const noop = () => {}
+
+const reapplyMediaType = async (page, mediaType) => {
+  if (mediaType) await page.emulateMediaType(mediaType).catch(noop)
+}
+
 const readPageMeta = () => ({
   title: document.title || '',
   bodyText: document.body ? document.body.innerText || '' : '',
@@ -795,6 +801,7 @@ const createPrepare = goto => {
           await assertCaptureSize(page, decodableOpts, PROBE_LIMITS, PROBE_PIXELS)
           screenshotScale = captureScale(page, decodableOpts)
           screenshotUrl = page.url()
+          await reapplyMediaType(page, opts.mediaType)
           return takeScreenshot(page, decodableOpts)
         },
         {
@@ -975,6 +982,7 @@ const createCapture = goto => {
       async () => {
         if (expand) await pReflect(expandOverflow(page))
         const capture = async takeOpts => {
+          await reapplyMediaType(page, opts.mediaType)
           const taken = await take(takeOpts)
           return taken !== null && typeof taken === 'object' && taken.scale !== undefined
             ? taken
