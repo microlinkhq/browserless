@@ -696,10 +696,12 @@ module.exports = (
     return painted
   }
 
+  const MODAL_SCAN_BUDGET = 5000
+  let modalScanBudget = MODAL_SCAN_BUDGET
+
   const isOpenModal = modal => {
-    let scanned = 0
     for (const { parentElement } of textNodesOf(modal)) {
-      if (++scanned > MAX_READABLE_TEXT_SCAN) return false
+      if (modalScanBudget-- <= 0) return false
       if (!parentElement || paintHiddenAtEnd(parentElement)) continue
       if (paintsOwnTextAtEnd(parentElement)) return true
     }

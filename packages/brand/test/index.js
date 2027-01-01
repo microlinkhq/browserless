@@ -1199,7 +1199,7 @@ test('text whose first role is not an image is exposed', async t => {
 
 const MODAL = attributes => `<div ${attributes}><p style="color:#A00001">${PARAGRAPH}</p></div>`
 
-const MAX_READABLE_TEXT_SCAN = 500
+const MODAL_SCAN_BUDGET = 5000
 
 const SHADOW = content => `<template shadowrootmode="open">${content}</template>`
 
@@ -1332,12 +1332,12 @@ test('looking for an open modal does not change what the modal shows now', async
   t.true(raw.texts.some(([hex]) => hex === '#A00001'))
 })
 
-test('a modal is searched for shown text up to a limit', async t => {
-  const hidden = '<i style="opacity:0">x</i>'.repeat(MAX_READABLE_TEXT_SCAN)
+test('the modals of a page are searched for shown text up to a shared limit', async t => {
+  const hidden = '<i style="opacity:0">x</i>'.repeat(MODAL_SCAN_BUDGET)
   const raw = await rawOf(
     t,
     `<main><div aria-hidden="true"><p style="color:#64748D">${PARAGRAPH}</p></div>
-    <div aria-modal="true">${hidden}<p>${PARAGRAPH}</p></div></main>`
+    <div aria-modal="true">${hidden}</div><div aria-modal="true"><p>${PARAGRAPH}</p></div></main>`
   )
   t.false(raw.exposedParagraphTexts.some(([hex]) => hex === '#64748D'))
 })
