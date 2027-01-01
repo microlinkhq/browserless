@@ -3,7 +3,7 @@
 const { MAX_FAMILY_LENGTH, MAX_FONT_FACES, MAX_STYLESHEET_FACES } = require('../limits')
 
 const MIN_STYLE_CHARACTERS = 200
-const MIN_BODY_SIZE = 12
+const MIN_PROSE_CHARACTERS = 40
 const MAX_PARAGRAPH_SIZE = 24
 const MIN_FAMILY_SHARE = 0.02
 const DISPLAY_MIN_CHARACTERS = 20
@@ -199,12 +199,12 @@ const pickBody = ({ textStyles, paragraphStyles, exposedParagraphStyles }, fontS
   const paragraph =
     paragraphStyle(exposedParagraphStyles, fontSet) ?? paragraphStyle(paragraphStyles, fontSet)
   if (paragraph) return paragraph
-  const dominant = textStyles[0]?.[0] ?? null
-  if (!dominant || dominant.size >= MIN_BODY_SIZE) return dominant
-  const prose = textStyles
+  const [prose] = textStyles
+    .filter(([{ size }]) => size <= MAX_PARAGRAPH_SIZE)
     .map(([style, characters, linked = 0]) => [style, characters - linked])
     .sort(([, a], [, b]) => b - a)
-  return mostUsed(prose, () => true) ?? dominant
+  if (prose?.[1] >= MIN_PROSE_CHARACTERS) return prose[0]
+  return textStyles[0]?.[0] ?? null
 }
 
 const toScale = (raw, fontSet) => {

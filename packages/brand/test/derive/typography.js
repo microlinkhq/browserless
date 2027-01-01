@@ -443,30 +443,72 @@ test('a font stack past the length cap is cut at its last whole family', t => {
   t.deepEqual(fonts[0].fallbacks, [])
 })
 
-test('a tiny dominant style stays the body when no other style has enough text', t => {
+test('the most used style stays the body when no style has 40 characters outside links', t => {
   const tiny = style({ size: 10 })
   const { scale } = deriveTypography(
     raw({
       textStyles: [
         [tiny, 4000, 4000],
-        [style({ size: 16 }), 150]
+        [style({ size: 16 }), 39]
       ]
     })
   )
   t.is(scale.body.size, 10)
 })
 
-test('a readable dominant style stays the body even when all of it is linked', t => {
-  const linked = style({ size: 14 })
+for (const size of [14, 12, 11]) {
+  test(`a ${size}px style that is entirely links yields the prose`, t => {
+    const { scale } = deriveTypography(
+      raw({
+        textStyles: [
+          [style({ size }), 4000, 4000],
+          [style({ size: 18 }), 40]
+        ]
+      })
+    )
+    t.is(scale.body.size, 18)
+  })
+}
+
+test('a short paragraph does not set the body over more copy outside links and paragraphs', t => {
   const { scale } = deriveTypography(
     raw({
+      paragraphStyles: [[style({ size: 16, lineHeight: 22 }), 87]],
       textStyles: [
-        [linked, 4000, 4000],
-        [style({ size: 18 }), 500]
+        [style({ size: 16, lineHeight: 22 }), 520, 433],
+        [style({ size: 14, lineHeight: 20 }), 500, 91],
+        [style({ size: 14, lineHeight: 20, weight: 700 }), 113, 66]
       ]
     })
   )
   t.is(scale.body.size, 14)
+})
+
+test('24px prose outside links can set the body, as a 24px paragraph can', t => {
+  const { scale } = deriveTypography(
+    raw({
+      textStyles: [
+        [style({ size: 16 }), 800, 800],
+        [style({ size: 24, lineHeight: 32 }), 100]
+      ]
+    })
+  )
+  t.is(scale.body.size, 24)
+})
+
+test('the prose that sets the body is at most 24px, as paragraphs are', t => {
+  const { scale } = deriveTypography(
+    raw({
+      paragraphStyles: [[style({ size: 18, lineHeight: 25.2 }), 179]],
+      textStyles: [
+        [style({ size: 16 }), 809, 737],
+        [style({ size: 28, weight: 500 }), 341],
+        [style({ size: 18, lineHeight: 25.2 }), 179]
+      ],
+      headings: { H1: style({ size: 84 }) }
+    })
+  )
+  t.is(scale.body.size, 18)
 })
 
 test('h1 is the h1 element even when a larger headline exists', t => {
@@ -584,32 +626,6 @@ test('a system stack does not name a loaded face after its system alias', t => {
     })
   )
   t.is(scale.body.font, 'SystemUI')
-})
-
-test('a 12px style stays the body even when all of it is linked', t => {
-  const linked = style({ size: 12 })
-  const { scale } = deriveTypography(
-    raw({
-      textStyles: [
-        [linked, 4000, 4000],
-        [style({ size: 18 }), 500]
-      ]
-    })
-  )
-  t.is(scale.body.size, 12)
-})
-
-test('an 11px style that is entirely links yields the prose', t => {
-  const linked = style({ size: 11 })
-  const { scale } = deriveTypography(
-    raw({
-      textStyles: [
-        [linked, 4000, 4000],
-        [style({ size: 18 }), 500]
-      ]
-    })
-  )
-  t.is(scale.body.size, 18)
 })
 
 test('a family spelled with an underscore takes the spaced name in the stack', t => {
