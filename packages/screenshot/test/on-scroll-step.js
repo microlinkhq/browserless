@@ -148,6 +148,21 @@ test('an onScrollStep that throws stops the prepare with its own error', async t
   t.false(page.evaluated.includes('isScrollLocked'), 'nothing runs after the stop')
 })
 
+test('an onScrollStep that throws on a page that is gone keeps its own error', async t => {
+  const { pageFunctions } = scrollingInSteps()
+  pageFunctions.resumeScroll = () => {
+    throw new Error(CONTEXT_DESTROYED)
+  }
+  const refusal = new Error('too slow to scroll')
+  const { prepared } = preparing(pageFunctions, {
+    onScrollStep: () => {
+      throw refusal
+    }
+  })
+
+  t.is(await t.throwsAsync(prepared), refusal)
+})
+
 test('an async onScrollStep that rejects on a later step stops the prepare', async t => {
   const { pageFunctions, stops } = scrollingInSteps()
   const refusal = new Error('too slow to scroll')
