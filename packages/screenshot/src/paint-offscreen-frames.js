@@ -236,7 +236,10 @@ const releaseClipSession = async (page, slot, budget = MAX_FRAME_PAINT_MS) => {
     slot.transparent && primary && typeof primary.send === 'function'
       ? primary.send('Emulation.setDefaultBackgroundColorOverride', {}).catch(() => {})
       : undefined
-  const detach = session.detach().catch(() => {})
+  const detach = session
+    .detach()
+    .then(() => reapplyMediaType(page, slot.mediaType))
+    .catch(() => {})
   const cleanup = clear === undefined ? detach : Promise.all([detach, clear])
   await settleWithin(cleanup, budget)
 }
@@ -264,7 +267,6 @@ const paintFrame = async (page, element, { bounded, omitBackground, mediaType, c
   const target = await bounded(() => element.evaluate(readContentBox))
   if (!target || target.width < 1 || target.height < 1) return null
   if (!(await bounded(() => element.evaluate(scrollToFirstRow, target.x, target.y)))) return null
-  await bounded(() => reapplyMediaType(page, mediaType))
   const frame = await bounded(() => element.contentFrame())
   const isPainted =
     frame && (await bounded(() => frame.isolatedRealm().evaluate(nextPaint), MAX_FRAME_PAINT_MS))
@@ -273,7 +275,13 @@ const paintFrame = async (page, element, { bounded, omitBackground, mediaType, c
   const clamped = clip && clampClip(clip)
   const visible = clamped && roundClip(clamped)
   if (!visible) return null
-  const slot = { session: undefined, cancelled: false, released: false, transparent: false }
+  const slot = {
+    session: undefined,
+    cancelled: false,
+    released: false,
+    transparent: false,
+    mediaType
+  }
   let attempt
   let image
   try {

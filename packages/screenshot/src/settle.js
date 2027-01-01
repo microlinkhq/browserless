@@ -7,6 +7,7 @@ const { setTimeout: delay } = require('node:timers/promises')
 const sharp = require('sharp')
 
 const captureUnlessNavigated = require('./capture-unless-navigated')
+const reapplyMediaType = require('./reapply-media-type')
 const { evaluateIsolated } = require('./evaluate-isolated')
 const { withImageRules } = require('./viewport-images')
 const timeSpan = require('./time-span')
@@ -456,7 +457,7 @@ const canvasDrift = (previous, current) =>
     0
   )
 
-const createCanvasTracker = page => {
+const createCanvasTracker = (page, mediaType) => {
   let opening
   let released
   let previous
@@ -483,7 +484,10 @@ const createCanvasTracker = page => {
     },
     drop () {
       dropped = true
-      released ||= opening?.then(session => session.detach()).catch(() => {})
+      released ||= opening
+        ?.then(session => session.detach())
+        .then(() => reapplyMediaType(page, mediaType))
+        .catch(() => {})
       return released
     }
   }
@@ -542,9 +546,9 @@ const isSettled = (state, symptoms, youngRequests) => {
   return state.sinceMutation >= (sparse ? SPARSE_QUIET_MS : QUIET_MS)
 }
 
-const createSettle = page => {
+const createSettle = (page, mediaType) => {
   const requests = createRequestTracker(page)
-  const canvas = createCanvasTracker(page)
+  const canvas = createCanvasTracker(page, mediaType)
   let previousFading = ''
 
   const inspect = async () => {

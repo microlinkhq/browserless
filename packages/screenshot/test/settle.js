@@ -968,3 +968,19 @@ test('a canvas session that fails to open is asked for again, then reused', asyn
 
   t.is(attempts, 2)
 })
+
+test('a canvas session detaching after the stop deadline still restores mediaType', async t => {
+  const calls = []
+  let open
+  const session = await blankCanvasSession(() => calls.push('detach'))
+  const page = canvasPage(() => new Promise(resolve => (open = resolve)))
+  page.emulateMediaType = async mediaType => calls.push(mediaType)
+  const settle = createSettle(page, 'print')
+  await settle.wait({ timeout: 50 })
+  await settle.stop()
+
+  open(session)
+  await new Promise(resolve => setImmediate(resolve))
+
+  t.deepEqual(calls, ['detach', 'print'])
+})

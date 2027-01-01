@@ -796,7 +796,6 @@ const createPrepare = goto => {
           await assertCaptureSize(page, decodableOpts, PROBE_LIMITS, PROBE_PIXELS)
           screenshotScale = captureScale(page, decodableOpts)
           screenshotUrl = page.url()
-          await reapplyMediaType(page, opts.mediaType)
           return takeScreenshot(page, decodableOpts)
         },
         {
@@ -807,6 +806,7 @@ const createPrepare = goto => {
       )
       isWhite = await isWhiteScreenshot(screenshot)
       isReady = await checkPageReady(page, { isPageReady, response, screenshot, isWhite })
+      await reapplyMediaType(page, opts.mediaType)
 
       if (isReady && pending) isReady = false
 
@@ -815,7 +815,6 @@ const createPrepare = goto => {
       const remaining = timeout - elapsed()
       if (opts.fullPage && !didHydrateAttempt) {
         didHydrateAttempt = true
-        await reapplyMediaType(page, opts.mediaType)
         const { hydrated, info } = await tryHydrateScroll(page, remaining, {
           beforeScroll,
           onScrollStep,
@@ -876,7 +875,7 @@ const createPrepare = goto => {
     }
 
     let prepared = { isReady: false }
-    const settler = createSettle(page)
+    const settler = createSettle(page, opts.mediaType)
     try {
       await goto(page, {
         ...opts,
@@ -911,7 +910,6 @@ const createPrepare = goto => {
       })
     } finally {
       await settler.stop()
-      await reapplyMediaType(page, opts.mediaType)
     }
 
     if (opts.fullPage && prepared.isReady) {
