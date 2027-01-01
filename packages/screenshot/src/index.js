@@ -1234,4 +1234,5 @@ module.exports.createCapture = createCapture
 module.exports.isWhiteScreenshot = isWhiteScreenshot
 module.exports.takeScreenshot = takeScreenshot
 module.exports.captureUnlessNavigated = require('./capture-unless-navigated')
+module.exports.evaluateIsolated = evaluateIsolated
 module.exports.SCREENSHOT_DEFAULT_OPTS = SCREENSHOT_DEFAULT_OPTS

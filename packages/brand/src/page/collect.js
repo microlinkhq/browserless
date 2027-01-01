@@ -646,6 +646,7 @@ module.exports = (
   const textStyles = tally()
   const linkStyles = tally()
   const controls = new Map()
+  const controlStyleCounts = { false: 0, true: 0 }
   const cards = new Map()
   const boxHeadings = {}
   const textHeadings = {}
@@ -766,6 +767,15 @@ module.exports = (
   }
 
   const isExposed = element => isInExposedTree(element) && isSelectable(element)
+
+  const CURRENT_ITEM = '[aria-current]:not([aria-current=""], [aria-current="false" i])'
+
+  const isCurrentItem = element => element.matches(CURRENT_ITEM)
+
+  const isSetAsideControl = element =>
+    isCurrentItem(element) ||
+    (!isControl(element) && isCurrentItem(element.querySelector(NATIVE_CONTROLS))) ||
+    !isInExposedTree(element)
 
   const styleKeyOf = (element, textual) => JSON.stringify(textStyle(element, textual))
 
@@ -1304,12 +1314,14 @@ module.exports = (
           padding: controlPadding ?? box(style),
           size: px(textual.fontSize),
           weight: Number(textual.fontWeight) || NORMAL_FONT_WEIGHT,
-          border: border(style)
+          border: border(style),
+          aside: isSetAsideControl(element)
         }
         const key = JSON.stringify(control)
         const seen = controls.get(key)
         if (seen) seen.count++
-        else if (controls.size < MAX_CONTROL_STYLES) {
+        else if (controlStyleCounts[control.aside] < MAX_CONTROL_STYLES) {
+          controlStyleCounts[control.aside]++
           controls.set(key, { ...control, count: 1, top: rect.top + window.scrollY, element })
         }
       }
@@ -1438,7 +1450,9 @@ module.exports = (
       loaded: status === 'loaded'
     }))
 
-  const controlList = [...controls.values()].sort((a, b) => b.count - a.count || a.top - b.top)
+  const controlList = [...controls.values()]
+    .sort((a, b) => a.aside - b.aside || b.count - a.count || a.top - b.top)
+    .slice(0, MAX_CONTROL_STYLES)
   const stateControls = controlList.slice(0, MAX_STATE_CANDIDATES)
 
   const styleEntries = () =>

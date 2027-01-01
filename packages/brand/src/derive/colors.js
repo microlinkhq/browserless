@@ -14,6 +14,7 @@ const {
   opaque,
   toByte
 } = require('./color')
+const { callsToAction } = require('./calls-to-action')
 
 const DEFAULT_CANVAS = '#FFFFFF'
 const BACKGROUND_MIN_ALPHA = 0.9
@@ -311,6 +312,7 @@ const bodyTexts = raw =>
   )
 
 module.exports = (raw, { logoColors = [] } = {}) => {
+  const controls = callsToAction(raw.controls)
   const areas = raw.paint
   const total = sumBy(areas) || 1
   const variables = colorVariables(raw.variables)
@@ -324,7 +326,7 @@ module.exports = (raw, { logoColors = [] } = {}) => {
   const ranked = rankBrandColors({
     areas,
     total,
-    controls: raw.controls,
+    controls,
     links: raw.links,
     variables,
     background
@@ -332,7 +334,7 @@ module.exports = (raw, { logoColors = [] } = {}) => {
   const primary =
     ranked.find(candidate => !candidate.isAreaOnly)?.hex ??
     logoPrimary(logoColors) ??
-    monochromePrimary(raw.controls, background) ??
+    monochromePrimary(controls, background) ??
     ranked[0]?.hex ??
     null
   const accent =

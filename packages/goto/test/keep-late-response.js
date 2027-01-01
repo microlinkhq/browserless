@@ -100,19 +100,33 @@ test('`keepLateResponse` also applies with `waitUntil: auto`', async t => {
   t.is(result.heading, 'parsed')
 })
 
-test('`keepLateResponse` still runs the `waitUntilAuto` of the caller', async t => {
-  const url = await lateLoadServer(t, { '/': html(lateLoadPage('parsed')) })
-  let status
+const waitUntilAutoArgs = async (t, body) => {
+  const url = await lateLoadServer(t, { '/': html(body) })
+  let args
 
   await navigate(t, url, {
     keepLateResponse: true,
     waitUntil: 'auto',
-    waitUntilAuto: (page, { response }) => {
-      status = response?.status()
+    waitUntilAuto: (page, { response, isLateResponse }) => {
+      args = { status: response?.status(), isLateResponse }
     }
   })
 
-  t.is(status, 200)
+  return args
+}
+
+test('`keepLateResponse` still runs the `waitUntilAuto` of the caller', async t => {
+  t.deepEqual(await waitUntilAutoArgs(t, lateLoadPage('parsed')), {
+    status: 200,
+    isLateResponse: true
+  })
+})
+
+test('`waitUntilAuto` is told a response in time is not late', async t => {
+  t.deepEqual(await waitUntilAutoArgs(t, '<html><body><h1>fast</h1></body></html>'), {
+    status: 200,
+    isLateResponse: false
+  })
 })
 
 test('`keepLateResponse` still takes the screenshot of a page whose `load` is late', async t => {

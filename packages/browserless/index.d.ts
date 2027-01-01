@@ -64,7 +64,7 @@ declare namespace browserless {
     overlay?: Record<string, unknown>
   }
 
-  type PdfOptions = Omit<PDFOptions, 'margin'> & GotoOptions & { margin?: PDFMargin | string }
+  type PdfOptions = Omit<PDFOptions, 'margin'> & GotoOptions & { margin?: PDFMargin | string, releaseBlankCanvases?: boolean }
 
   interface WithPageOptions {
     timeout?: number

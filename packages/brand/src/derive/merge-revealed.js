@@ -55,6 +55,7 @@ const mergeCounted = (page, revealed, order) => {
 const larger = (a, b) => ((b?.size ?? 0) > (a?.size ?? 0) ? b : a)
 const byCountThenTop = (a, b) => b.count - a.count || a.top - b.top
 const byCount = (a, b) => b.count - a.count
+const byAsideThenCountThenTop = (a, b) => a.aside - b.aside || byCountThenTop(a, b)
 
 const mergeRevealed = (raw, revealed) => {
   if (!revealed) return raw
@@ -66,7 +67,11 @@ const mergeRevealed = (raw, revealed) => {
     merged.headings[tag] = larger(style, revealed.headings?.[tag])
   }
   merged.headline = larger(raw.headline, revealed.headline)
-  merged.controls = mergeCounted(raw.controls ?? [], revealed.controls ?? [], byCountThenTop)
+  merged.controls = mergeCounted(
+    raw.controls ?? [],
+    revealed.controls ?? [],
+    byAsideThenCountThenTop
+  )
   merged.cards = mergeCounted(raw.cards ?? [], revealed.cards ?? [], byCount)
   return merged
 }

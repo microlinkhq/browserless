@@ -2,6 +2,8 @@
 
 const createGoto = require('@browserless/goto')
 
+const releaseBlankCanvases = require('./release-blank-canvases')
+
 const {
   claimOutputPath,
   createCapture,
@@ -38,9 +40,10 @@ const printOpts = ({
   ...opts
 }) => ({ ...opts, margin: getMargin(margin), printBackground, scale })
 
-const printStep = (page, opts) => ({
+const printStep = (page, { releaseBlankCanvases: isReleasing = false, ...opts }) => ({
   expand: true,
-  take: () => {
+  take: async () => {
+    if (isReleasing) await releaseBlankCanvases(page)
     const printing = printOpts(opts)
     delete printing.path
     return page.pdf(printing)

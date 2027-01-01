@@ -2,6 +2,7 @@
 
 const { channelDistance, composite, isGrey, opaque } = require('./color')
 const { normalizeShadow } = require('./layout')
+const { callsToAction } = require('./calls-to-action')
 
 const PILL_RADIUS = 9999
 const BLENDED_CHANNEL_DISTANCE = 16
@@ -87,7 +88,7 @@ const toCard = ([card]) => {
 }
 
 module.exports = (raw, { primary, background = null, states = {} } = {}) => ({
-  button: toButtons(raw.controls, primary, background, states),
+  button: toButtons(callsToAction(raw.controls), primary, background, states),
   link: toLink(raw.link, states),
   input: toInput(raw.input, states),
   card: toCard(raw.cards),
