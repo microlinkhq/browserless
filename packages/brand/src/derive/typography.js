@@ -285,6 +285,11 @@ const pickFiles = faces => {
     .map(({ url, format, weight, style }) => ({ url, format, weight, style }))
 }
 
+const allParagraphStyles = ({ paragraphStyles, exposedParagraphStyles }) => [
+  ...paragraphStyles,
+  ...exposedParagraphStyles
+]
+
 const familyUsage = (raw, fontSet) => {
   const usage = new Map()
   const record = (stack, characters) => {
@@ -297,7 +302,7 @@ const familyUsage = (raw, fontSet) => {
   }
   for (const [stack, characters] of raw.families) record(stack, characters)
   for (const stack of headingStacks(raw)) record(stack, 0)
-  for (const [{ family }] of raw.paragraphStyles) record(family, 0)
+  for (const [{ family }] of allParagraphStyles(raw)) record(family, 0)
   return usage
 }
 
@@ -317,7 +322,7 @@ const toFonts = (raw, scale, fontSet, fontFaces) => {
   const stylesheetFaces = facesByFamily(fontFaces)
   const total = [...usage.values()].reduce((sum, { characters }) => sum + characters, 0)
   const bodyFamilies = new Set(
-    [...raw.textStyles, ...raw.paragraphStyles].map(([style]) =>
+    [...raw.textStyles, ...allParagraphStyles(raw)].map(([style]) =>
       renderedFamily(style.family, fontSet)
     )
   )

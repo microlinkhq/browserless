@@ -195,7 +195,7 @@ test('text is the paragraph color over a declared one and over the most painted 
 })
 
 test('a raw read with no paragraph tally takes its most used text', t => {
-  const { paragraphTexts, ...withoutParagraphs } = raw({
+  const { paragraphTexts, exposedParagraphTexts, ...withoutParagraphs } = raw({
     paint: [['#FFFFFF', 1]],
     texts: [['#64748D', 100]]
   })

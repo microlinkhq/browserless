@@ -906,6 +906,17 @@ test('the font name of an exposed body is capped', t => {
   t.is(body.font.length, MAX_FAMILY_LENGTH)
 })
 
+test('the font of an exposed body is listed when no other tally kept it', t => {
+  const { fonts, scale } = deriveTypography(
+    raw({
+      families: [['Mockup, sans-serif', 9000]],
+      exposedParagraphStyles: [[style({ family: 'Prose, sans-serif' }), 500]]
+    })
+  )
+  t.is(scale.body.font, 'Prose')
+  t.is(fonts.find(({ family }) => family === 'Prose')?.role, 'sans')
+})
+
 const proseUnderLinks = overrides => {
   const linked = style({ family: 'Menu, sans-serif' })
   const prose = style({ family: 'Prose, sans-serif', size: 18 })

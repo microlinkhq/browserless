@@ -683,17 +683,40 @@ module.exports = (
     return bodyCopy.get(element)
   }
 
-  const PAGE_BEHIND_A_DIALOG = 'body > *'
-  const NOT_EXPOSED = `[aria-hidden="true"]:not(${PAGE_BEHIND_A_DIALOG}), [role=img]`
+  const ARIA_HIDDEN = '[aria-hidden="true" i]'
+  const IMAGE_ROLE = '[role=img i], [role=image i]'
+  const HIDDEN_BY_A_DIALOG = 'body > *, [data-aria-hidden]'
+  const MODAL = '[aria-modal="true" i], dialog'
+
+  const openModals = new Map()
+  const openModalsIn = root => {
+    if (!openModals.has(root)) {
+      openModals.set(
+        root,
+        [...root.querySelectorAll(MODAL)].filter(modal =>
+          modal.checkVisibility({ opacityProperty: true, visibilityProperty: true })
+        )
+      )
+    }
+    return openModals.get(root)
+  }
+
+  const isBesideOpenModal = element =>
+    openModalsIn(element.getRootNode()).some(
+      modal => element.parentNode.contains(modal) && !element.contains(modal)
+    )
+
+  const isMockup = element =>
+    element.matches(IMAGE_ROLE) ||
+    (element.matches(ARIA_HIDDEN) &&
+      !element.matches(HIDDEN_BY_A_DIALOG) &&
+      !isBesideOpenModal(element))
 
   const inExposedTree = new Map()
   const isInExposedTree = element => {
     if (!element) return true
     if (!inExposedTree.has(element)) {
-      inExposedTree.set(
-        element,
-        !element.matches(NOT_EXPOSED) && isInExposedTree(parentOf(element))
-      )
+      inExposedTree.set(element, !isMockup(element) && isInExposedTree(parentOf(element)))
     }
     return inExposedTree.get(element)
   }

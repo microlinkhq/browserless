@@ -149,7 +149,7 @@ const pickText = ({ paragraphs, texts, links }, background, declared) =>
   links.find(contrastsWith(background))?.[0] ??
   null
 
-const paragraphColors = ({ paragraphTexts = [], exposedParagraphTexts }) =>
+const paragraphColors = ({ paragraphTexts = [], exposedParagraphTexts = [] }) =>
   sumBy(exposedParagraphTexts) >= MIN_EXPOSED_CHARACTERS
     ? [...exposedParagraphTexts, ...paragraphTexts]
     : paragraphTexts
