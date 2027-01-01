@@ -206,6 +206,7 @@ test('hidden images do not hold the settle scan', async t => {
       await settle.stop()
     }
   })()
+  t.true(result.symptoms.includes('sparse'), `symptoms: ${result.symptoms.join(', ')}`)
   t.false(result.symptoms.includes('images'), `symptoms: ${result.symptoms.join(', ')}`)
 })
 
