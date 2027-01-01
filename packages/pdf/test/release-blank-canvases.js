@@ -45,7 +45,7 @@ const pagesIn = buffer => countOf(buffer, /\/Type \/Page\b/g)
 const readLayout = () =>
   [...document.querySelectorAll('canvas')].map(canvas => {
     const { x, y, width, height } = canvas.getBoundingClientRect()
-    return [x, y, width, height, canvas.width, canvas.height]
+    return [x, y, width, height, canvas.width, canvas.height, canvas.getAttribute('width')]
   })
 
 /* global document */
@@ -163,6 +163,33 @@ test('releaseBlankCanvases releases a blank canvas of exactly 512 x 512 pixels',
   const { kept, released } = await printBoth(t, canvasPage({ script }))
   t.true(kept.images > 0)
   t.is(released.images, 0)
+})
+
+for (const [name, attribute] of [
+  ['without a width attribute', 'removeAttribute("width")'],
+  ['with a width written as 01201', 'setAttribute("width", "01201")']
+]) {
+  test(`releaseBlankCanvases releases a canvas ${name} and leaves its markup`, async t => {
+    const script = `
+      canvases[0].${attribute}
+      canvases[0].getContext('2d').clearRect(0, 0, ${WIDTH}, ${HEIGHT})`
+    const { kept, released } = await printBoth(t, canvasPage({ script }))
+    t.true(kept.images > 0)
+    t.is(released.images, 0)
+    t.deepEqual(released.after, released.before)
+  })
+}
+
+test('releaseBlankCanvases gives a canvas without a context a 2D one', async t => {
+  const browserless = await getBrowserContext(t)
+  const acceptsWebgl = releaseBlankCanvases =>
+    browserless.withPage((page, goto) => async () => {
+      await page.setContent(`<canvas width="${WIDTH}" height="${HEIGHT}"></canvas>`)
+      await createPdf({ goto }).render(page, { timeout: TIMEOUT, releaseBlankCanvases })
+      return page.evaluate(() => document.querySelector('canvas').getContext('webgl') !== null)
+    })()
+  t.true(await acceptsWebgl(false))
+  t.false(await acceptsWebgl(true))
 })
 
 for (const [name, color] of [

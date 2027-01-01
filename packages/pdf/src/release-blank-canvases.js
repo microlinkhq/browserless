@@ -39,9 +39,10 @@ const releaseInPage = () => {
   }
 
   const release = canvas => {
-    const { width } = canvas
+    const attribute = canvas.getAttribute('width')
     canvas.width = 0
-    canvas.width = width
+    if (attribute === null) canvas.removeAttribute('width')
+    else canvas.setAttribute('width', attribute)
   }
 
   let released = 0
