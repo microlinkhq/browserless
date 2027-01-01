@@ -80,6 +80,14 @@ const open = async (t, html) => {
   return { page, images }
 }
 
+const assertStayedOnDocument = (t, heights) => {
+  t.true(heights.length > 1, `${heights.length} steps`)
+  t.true(
+    heights.every(height => height === SCROLLER_PAGE_HEIGHT),
+    heights.join()
+  )
+}
+
 test('lockScrollRoot keeps scrolling the document when an inner scroller appears mid-scroll', async t => {
   const { page } = await open(t, scrollerOnceScrolled)
 
@@ -103,11 +111,7 @@ test('lockScrollRoot holds across the pauses of onScrollStep', async t => {
   })
 
   t.false(scroll.hasOverflow)
-  t.true(heights.length > 1, `${heights.length} steps`)
-  t.true(
-    heights.every(height => height === SCROLLER_PAGE_HEIGHT),
-    heights.join()
-  )
+  assertStayedOnDocument(t, heights)
 })
 
 test('screenshot passes lockScrollRoot to its full-page scroll', async t => {
@@ -125,11 +129,7 @@ test('screenshot passes lockScrollRoot to its full-page scroll', async t => {
     waitUntil: 'load'
   })
 
-  t.true(heights.length > 1, `${heights.length} steps`)
-  t.true(
-    heights.every(height => height === SCROLLER_PAGE_HEIGHT),
-    heights.join()
-  )
+  assertStayedOnDocument(t, heights)
 })
 
 test('without lockScrollRoot an inner scroller that appears mid-scroll is still adopted', async t => {
