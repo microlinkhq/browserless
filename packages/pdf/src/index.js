@@ -40,9 +40,10 @@ const printOpts = ({
 
 const printStep = (page, opts) => ({
   expand: true,
-  take: () => {
+  take: async () => {
     const printing = printOpts(opts)
     delete printing.path
+    if (opts.mediaType) await page.emulateMediaType(opts.mediaType)
     return page.pdf(printing)
   }
 })
