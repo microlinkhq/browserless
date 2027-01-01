@@ -354,7 +354,7 @@ test('the output restores mediaType before it reads the page', async t => {
   t.true(page.evaluated.length > 1)
 })
 
-test('the probe capture restores mediaType right before it captures', async t => {
+test('the probe restores mediaType before it reads the page and before it captures', async t => {
   const calls = []
   const { green } = await images()
   const page = createPage({
@@ -374,5 +374,6 @@ test('the probe capture restores mediaType right before it captures', async t =>
     mediaType: 'print'
   })
 
+  t.is(calls[calls.indexOf('read') - 1], 'print')
   t.is(calls[calls.indexOf('capture') - 1], 'print')
 })
