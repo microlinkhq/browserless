@@ -427,6 +427,34 @@ test('the full scroll runs with mediaType print after a ready isPageReady detach
   t.deepEqual(matches, [true])
 })
 
+test('a retry waits on the page with mediaType print after isPageReady detaches a session', async t => {
+  const url = await serveHtml(t, GREEN_WHEN_PRINTED)
+  const browserless = await getBrowserContext(t)
+  const page = await browserless.page()
+  t.teardown(() => page.close())
+  const matches = []
+  const goto = Object.assign((...args) => browserless.goto(...args), browserless.goto, {
+    waitUntilAuto: async (...args) => {
+      matches.push(await printMatches(page))
+      return browserless.goto.waitUntilAuto(...args)
+    }
+  })
+  let attempts = 0
+
+  await createScreenshot({ goto })(page)(url, {
+    mediaType: 'print',
+    timeout: 15000,
+    isPageReady: async () => {
+      if (++attempts > 1) return true
+      await detachSession(page)
+      return false
+    }
+  })
+
+  t.true(matches.length > 0)
+  t.true(matches.at(-1))
+})
+
 test('a hook that rejects is not held back by the restore', async t => {
   const calls = []
   const url = await serveHtml(t, TALL_WHEN_PRINTED)
