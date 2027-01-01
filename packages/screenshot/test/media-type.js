@@ -109,3 +109,73 @@ test('the full document is scrolled with mediaType print', async t => {
 
   t.deepEqual(printMatches, [true])
 })
+
+const TALL_WHEN_PRINTED = GREEN_WHEN_PRINTED.replace(
+  '</body>',
+  '<div style="height:3000px"></div></body>'
+)
+
+const detachSession = async page => {
+  const session = await page.createCDPSession()
+  await session.detach()
+}
+
+const printMatches = page => page.evaluate(() => window.matchMedia('print').matches)
+
+test('the hydrate scroll runs with mediaType print after isPageReady detaches a session', async t => {
+  const matches = []
+  let attempts = 0
+
+  await capturePrintPage(
+    t,
+    page => ({
+      fullPage: true,
+      isPageReady: async () => {
+        if (++attempts > 1) return true
+        await detachSession(page)
+        return false
+      },
+      beforeScroll: async () => matches.push(await printMatches(page))
+    }),
+    TALL_WHEN_PRINTED
+  )
+
+  t.true(matches.length > 0)
+  t.false(matches.includes(false))
+})
+
+test('the scroll runs with mediaType print after beforeScroll detaches a session', async t => {
+  const matches = []
+
+  await capturePrintPage(
+    t,
+    page => ({
+      fullPage: true,
+      beforeScroll: () => detachSession(page),
+      onScrollStep: async () => matches.push(await printMatches(page))
+    }),
+    TALL_WHEN_PRINTED
+  )
+
+  t.true(matches.length > 0)
+  t.false(matches.includes(false))
+})
+
+test('the scroll keeps mediaType print after onScrollStep detaches a session', async t => {
+  const matches = []
+
+  await capturePrintPage(
+    t,
+    page => ({
+      fullPage: true,
+      onScrollStep: async () => {
+        matches.push(await printMatches(page))
+        if (matches.length === 1) await detachSession(page)
+      }
+    }),
+    TALL_WHEN_PRINTED
+  )
+
+  t.true(matches.length > 1)
+  t.false(matches.includes(false))
+})

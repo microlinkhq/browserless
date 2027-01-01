@@ -815,6 +815,7 @@ const createPrepare = goto => {
       const remaining = timeout - elapsed()
       if (opts.fullPage && !didHydrateAttempt) {
         didHydrateAttempt = true
+        await reapplyMediaType(page, opts.mediaType)
         const { hydrated, info } = await tryHydrateScroll(page, remaining, {
           beforeScroll,
           onScrollStep,
@@ -843,11 +844,13 @@ const createPrepare = goto => {
       probe = viewportProbe,
       readyTimeout = READY_BUDGETS.step,
       codeScheme,
-      beforeScroll,
-      onScrollStep,
+      beforeScroll: callerBeforeScroll,
+      onScrollStep: callerOnScrollStep,
       ...opts
     }
   ) => {
+    const beforeScroll = restoringMediaType(page, opts.mediaType, callerBeforeScroll)
+    const onScrollStep = restoringMediaType(page, opts.mediaType, callerOnScrollStep)
     const stepTimeout = goto.timeouts.postNavigationStep(opts.timeout)
     const duration = timeSpan()
     const themeTimeout = () => Math.max(stepTimeout, goto.timeouts.base(opts.timeout) - duration())
@@ -926,6 +929,16 @@ const createPrepare = goto => {
     return prepared
   }
 }
+
+const restoringMediaType = (page, mediaType, hook) =>
+  hook &&
+  (async (...args) => {
+    try {
+      return await hook(...args)
+    } finally {
+      await reapplyMediaType(page, mediaType)
+    }
+  })
 
 const dismissDialogs = async (page, fn) => {
   const onDialog = dialog => pReflect(dialog.dismiss())

@@ -457,22 +457,21 @@ const canvasDrift = (previous, current) =>
   )
 
 const createCanvasTracker = page => {
-  let cdp
+  let opening
+  let released
   let previous
   let stableSince = null
   let dropped = false
   return {
     unsettled: async clip => {
       if (!clip || dropped) return false
-      if (!cdp) {
-        const session = await page.createCDPSession()
-        if (dropped) {
-          session.detach().catch(() => {})
-          return false
-        }
-        cdp = session
-      }
-      const current = await readCanvas(page, cdp, clip)
+      opening ||= page.createCDPSession().catch(error => {
+        opening = undefined
+        throw error
+      })
+      const session = await opening
+      if (dropped) return false
+      const current = await readCanvas(page, session, clip)
       if (dropped) return false
       const isBlank = current.every(
         channel => channel.stdev < BLANK_CANVAS_STDEV && channel.mean < BLANK_CANVAS_MEAN
@@ -484,9 +483,8 @@ const createCanvasTracker = page => {
     },
     drop () {
       dropped = true
-      const session = cdp
-      cdp = undefined
-      return session && session.detach().catch(() => {})
+      released ||= opening?.then(session => session.detach()).catch(() => {})
+      return released
     }
   }
 }
@@ -607,7 +605,7 @@ const createSettle = page => {
         disconnect().catch(() => {}),
         STOP_TIMEOUT_MS
       ),
-      canvas.drop()
+      withDeadline(canvas.drop(), STOP_TIMEOUT_MS)
     ])
   }
 

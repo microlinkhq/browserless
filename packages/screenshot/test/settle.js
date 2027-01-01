@@ -1,6 +1,7 @@
 'use strict'
 
 const { getBrowserContext, runServer } = require('@browserless/test')
+const { createPage } = require('@browserless/test/fake')
 const { default: test } = require('ava')
 const sharp = require('sharp')
 
@@ -896,4 +897,74 @@ test('a document whose CSP sandbox disables scripts still settles', async t => {
   } finally {
     await settle.stop()
   }
+})
+
+const QUIET_STATE = {
+  coverage: 1,
+  sinceMutation: 0,
+  pendingImages: 0,
+  fadingSignature: ''
+}
+
+const canvasPage = createCDPSession =>
+  createPage({
+    createCDPSession,
+    pageFunctions: {
+      readViewport: () => ({
+        ...QUIET_STATE,
+        canvasClip: { x: 0, y: 0, width: 10, height: 10 }
+      })
+    }
+  })
+
+const blankCanvasSession = async onDetach => {
+  const data = await sharp({
+    create: { width: 10, height: 10, channels: 3, background: { r: 0, g: 0, b: 0 } }
+  })
+    .png()
+    .toBuffer()
+  return {
+    send: async () => ({ data: data.toString('base64') }),
+    detach: async () => onDetach()
+  }
+}
+
+test('stopping waits for a canvas session that is still opening to detach', async t => {
+  let open
+  let detached = false
+  const session = await blankCanvasSession(() => {
+    detached = true
+  })
+  const settle = createSettle(canvasPage(() => new Promise(resolve => (open = resolve))))
+  await settle.wait({ timeout: 50 })
+
+  setTimeout(() => open(session), 20)
+  await settle.stop()
+
+  t.true(detached)
+})
+
+test('stopping does not hang on a canvas session that never opens', async t => {
+  const settle = createSettle(canvasPage(() => new Promise(() => {})))
+  await settle.wait({ timeout: 50 })
+
+  await t.notThrowsAsync(settle.stop())
+})
+
+test('a canvas session that fails to open is asked for again, then reused', async t => {
+  let attempts = 0
+  const session = await blankCanvasSession(() => {})
+  const settle = createSettle(
+    canvasPage(async () => {
+      if (++attempts === 1) throw new Error('Target closed')
+      return session
+    })
+  )
+
+  await settle.wait({ timeout: 500 })
+  await settle.wait({ timeout: 500 })
+  await settle.wait({ timeout: 500 })
+  await settle.stop()
+
+  t.is(attempts, 2)
 })
