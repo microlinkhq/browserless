@@ -95,6 +95,7 @@ module.exports = (
     isSeekable,
     seekToEnd,
     measureAtAnimationEnd,
+    openShadowRoots,
     isClippedAway: isPaintClippedAway,
     removesPaint,
     isBoxless,
@@ -684,30 +685,46 @@ module.exports = (
   }
 
   const ARIA_HIDDEN = '[aria-hidden="true" i]'
-  const IMAGE_ROLE = '[role=img i], [role=image i]'
+  const IMAGE_ROLE = /^\s*(?:img|image)/i
   const HIDDEN_BY_A_DIALOG = 'body > *, [data-aria-hidden]'
   const MODAL = '[aria-modal="true" i], dialog'
 
-  const openModals = new Map()
-  const openModalsIn = root => {
-    if (!openModals.has(root)) {
-      openModals.set(
-        root,
-        [...root.querySelectorAll(MODAL)].filter(modal =>
-          modal.checkVisibility({ opacityProperty: true, visibilityProperty: true })
-        )
-      )
+  const paintsOwnTextAtEnd = element => {
+    forgetClipRects()
+    const painted = measureAtAnimationEnd(element, () => hasPaintedOwnText(element))
+    forgetClipRects()
+    return painted
+  }
+
+  const isOpenModal = modal => {
+    let scanned = 0
+    for (const { parentElement } of textNodesOf(modal)) {
+      if (++scanned > MAX_READABLE_TEXT_SCAN) return false
+      if (!parentElement || paintHiddenAtEnd(parentElement)) continue
+      if (paintsOwnTextAtEnd(parentElement)) return true
     }
-    return openModals.get(root)
+    return false
+  }
+
+  let openModalHolders = null
+  const holdsOpenModal = element => {
+    if (!openModalHolders) {
+      openModalHolders = new Set()
+      const modals = [document, ...openShadowRoots()].flatMap(root => [
+        ...root.querySelectorAll(MODAL)
+      ])
+      for (const modal of modals.filter(isOpenModal)) {
+        for (let node = modal; node; node = parentOf(node)) openModalHolders.add(node)
+      }
+    }
+    return openModalHolders.has(element)
   }
 
   const isBesideOpenModal = element =>
-    openModalsIn(element.getRootNode()).some(
-      modal => element.parentNode.contains(modal) && !element.contains(modal)
-    )
+    !holdsOpenModal(element) && holdsOpenModal(element.parentElement ?? element.getRootNode().host)
 
   const isMockup = element =>
-    element.matches(IMAGE_ROLE) ||
+    IMAGE_ROLE.test(element.getAttribute('role') ?? '') ||
     (element.matches(ARIA_HIDDEN) &&
       !element.matches(HIDDEN_BY_A_DIALOG) &&
       !isBesideOpenModal(element))
@@ -721,7 +738,18 @@ module.exports = (
     return inExposedTree.get(element)
   }
 
-  const isSelectable = element => window.getComputedStyle(element).userSelect !== 'none'
+  const selectable = new Map()
+  const isSelectable = element => {
+    if (!element) return true
+    if (!selectable.has(element)) {
+      const { userSelect } = window.getComputedStyle(element)
+      selectable.set(
+        element,
+        userSelect === 'auto' ? isSelectable(parentOf(element)) : userSelect !== 'none'
+      )
+    }
+    return selectable.get(element)
+  }
 
   const isExposed = element => isInExposedTree(element) && isSelectable(element)
 

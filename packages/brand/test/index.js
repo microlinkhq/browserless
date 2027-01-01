@@ -1154,6 +1154,7 @@ for (const [name, attributes] of [
   ['drawn as one image in capitals', 'role="IMG"'],
   ['drawn as one image by its ARIA 1.3 name', 'role="image"'],
   ['drawn as one image by its ARIA 1.3 name in capitals', 'role="IMAGE"'],
+  ['whose first role is an image', 'role=" image img"'],
   ['that cannot be selected', 'style="user-select:none"']
 ]) {
   test(`text ${name} is a paragraph the page does not expose`, async t => {
@@ -1182,12 +1183,53 @@ test('text a reader can select inside a box that cannot be selected is exposed',
   t.deepEqual(raw.exposedParagraphTexts.map(([hex]) => hex).sort(), ['#111111', '#64748D'])
 })
 
+test('text with an automatic selection inside a box that cannot be selected is not exposed', async t => {
+  const raw = await rawOf(
+    t,
+    `<div style="user-select:none"><p style="user-select:auto">${PARAGRAPH}</p></div>`
+  )
+  t.is(raw.paragraphTexts.length, 1)
+  t.deepEqual(raw.exposedParagraphTexts, [])
+})
+
+test('text whose first role is not an image is exposed', async t => {
+  const raw = await rawOf(t, `<div role="presentation img"><p>${PARAGRAPH}</p></div>`)
+  t.is(raw.exposedParagraphTexts.length, 1)
+})
+
 const MODAL = attributes => `<div ${attributes}><p style="color:#A00001">${PARAGRAPH}</p></div>`
+
+const MAX_READABLE_TEXT_SCAN = 500
+
+const SHADOW = content => `<template shadowrootmode="open">${content}</template>`
+
+const FADING_IN = `<style>@keyframes fade { from { opacity: 0 } to { opacity: 1 } }
+  .fading { opacity: 0; animation: fade 2s 1s forwards }</style>`
+
+const SLIDING_IN = `<style>@keyframes slide { from { left: -9999px } to { left: 0 } }
+  .sliding { position: fixed; top: 0; left: -9999px; overflow: hidden; animation: slide 2s 1s forwards }</style>`
 
 for (const [name, attributes, modal] of [
   ['marked by the aria-hidden library', 'data-aria-hidden="true"', ''],
   ['beside an open modal', '', MODAL('role="dialog" aria-modal="true"')],
   ['beside a modal in capitals', '', MODAL('aria-modal="TRUE"')],
+  ['beside a modal that is fading in', '', FADING_IN + MODAL('aria-modal="true" class="fading"')],
+  [
+    'beside a modal that is sliding in',
+    '',
+    SLIDING_IN + MODAL('aria-modal="true" class="sliding"')
+  ],
+  [
+    'beside a modal of no height',
+    '',
+    `<div aria-modal="true">${MODAL('style="position:fixed;top:0"')}</div>`
+  ],
+  ['beside a modal in a shadow root', '', `<div>${SHADOW(MODAL('aria-modal="true"'))}</div>`],
+  [
+    'beside a modal that draws in a shadow root',
+    '',
+    `<div aria-modal="true">${SHADOW(`Text ${MODAL('')}`)}</div>`
+  ],
   ['beside an open dialog element', '', `<dialog open><p>${PARAGRAPH}</p></dialog>`]
 ]) {
   test(`hidden text ${name} is exposed`, async t => {
@@ -1205,6 +1247,27 @@ for (const [name, inside, beside] of [
   ['beside a modal that is not displayed', '', MODAL('aria-modal="true" style="display:none"')],
   ['beside a transparent modal', '', MODAL('aria-modal="true" style="opacity:0"')],
   ['beside an invisible modal', '', MODAL('aria-modal="true" style="visibility:hidden"')],
+  [
+    'beside a modal off the left edge',
+    '',
+    MODAL('aria-modal="true" style="position:fixed;left:-9999px"')
+  ],
+  [
+    'beside a modal off the right edge',
+    '',
+    MODAL('aria-modal="true" style="position:fixed;left:100vw"')
+  ],
+  [
+    'beside a modal clipped away',
+    '',
+    `<div style="height:0;overflow:hidden">${MODAL('aria-modal="true"')}</div>`
+  ],
+  [
+    'beside a modal whose panel is transparent',
+    '',
+    `<div aria-modal="true">${MODAL('style="opacity:0"')}</div>`
+  ],
+  ['beside a modal with no text', '', '<div aria-modal="true" style="height:99px"></div>'],
   ['beside a dialog that is not modal', '', MODAL('role="dialog" aria-modal="false"')],
   ['beside a closed dialog element', '', `<dialog>${PARAGRAPH}</dialog>`],
   ['that draws a modal', MODAL('aria-modal="true"'), '']
@@ -1246,6 +1309,47 @@ test('an empty raw read has every field of a collected one', async t => {
     collected.filter(field => !(field in EMPTY_RAW)),
     []
   )
+})
+
+test('hidden text after a clipped modal that is sliding in is exposed', async t => {
+  const raw = await rawOf(
+    t,
+    `<main>${SLIDING_IN}${MODAL('aria-modal="true" class="sliding"')}
+      <div aria-hidden="true"><p style="color:#64748D">${PARAGRAPH}</p></div></main>`
+  )
+  t.true(raw.exposedParagraphTexts.some(([hex]) => hex === '#64748D'))
+})
+
+test('looking for an open modal does not change what the modal shows now', async t => {
+  const raw = await rawOf(
+    t,
+    `<main><style>@keyframes leave { from { left: 0 } to { left: -9999px } }
+      .leaving { position: fixed; top: 0; left: 0; overflow: hidden; animation: leave 2s 1s forwards }</style>
+      <div aria-hidden="true"><p style="color:#64748D">${PARAGRAPH}</p></div>
+      ${MODAL('aria-modal="true" class="leaving"')}</main>`
+  )
+  t.false(raw.exposedParagraphTexts.some(([hex]) => hex === '#64748D'))
+  t.true(raw.texts.some(([hex]) => hex === '#A00001'))
+})
+
+test('a modal is searched for shown text up to a limit', async t => {
+  const hidden = '<i style="opacity:0">x</i>'.repeat(MAX_READABLE_TEXT_SCAN)
+  const raw = await rawOf(
+    t,
+    `<main><div aria-hidden="true"><p style="color:#64748D">${PARAGRAPH}</p></div>
+    <div aria-modal="true">${hidden}<p>${PARAGRAPH}</p></div></main>`
+  )
+  t.false(raw.exposedParagraphTexts.some(([hex]) => hex === '#64748D'))
+})
+
+test('hidden text slotted beside an open modal of its host is exposed', async t => {
+  const raw = await rawOf(
+    t,
+    `<main><div>${SHADOW(`<slot></slot>${MODAL('aria-modal="true"')}`)}
+      <div aria-hidden="true"><p style="color:#64748D">${PARAGRAPH}</p></div>
+    </div></main>`
+  )
+  t.true(raw.exposedParagraphTexts.some(([hex]) => hex === '#64748D'))
 })
 
 test('a long product mockup sets neither the body nor the text color', async t => {

@@ -973,6 +973,7 @@ module.exports = function createPaint () {
     isSeekable,
     seekToEnd,
     measureAtAnimationEnd,
+    openShadowRoots,
     judgeShownMetrics: () => {
       revealedScope = true
     },
