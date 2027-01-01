@@ -94,3 +94,26 @@ test('pdf.prepare hands beforeScroll to the full document scroll', async t => {
   t.is(seen.length, 1)
   t.true(images.size < VIEWPORT_IMAGES, `the page was not scrolled (${images.size} images)`)
 })
+
+test('pdf.prepare hands onScrollStep to the full document scroll', async t => {
+  const browserless = await getBrowserContext(t)
+  const { url, images } = await serve(t)
+  const seen = []
+
+  const error = await t.throwsAsync(
+    browserless.withPage(
+      (page, goto) => async () =>
+        createPdf({ goto }).prepare(page, url, {
+          adblock: false,
+          timeout: TIMEOUT,
+          onScrollStep: refuseToScroll(seen)
+        })
+    )()
+  )
+
+  t.is(error.code, 'ETOOTALL')
+  t.is(seen.length, 1)
+  t.is(seen[0].height, HEIGHT)
+  t.true(seen[0].remainingDuration > 0)
+  t.true(images.size < VIEWPORT_IMAGES, `the page was not scrolled (${images.size} images)`)
+})

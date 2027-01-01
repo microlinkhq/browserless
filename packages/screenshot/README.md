@@ -71,6 +71,7 @@ const buffer = await browserless.screenshot('https://example.com', {
 | `waitUntil`   | `string`   | `'auto'`                    | When to consider navigation done                                              |
 | `isPageReady` | `function` | `({ isWhite }) => !isWhite` | Custom readiness predicate for retry loop                                     |
 | `beforeScroll` | `function` | —                          | Called before a `fullPage` capture scrolls the page; throw to stop it (see below) |
+| `onScrollStep` | `function` | —                          | Called after each step of a `fullPage` scroll with the pace measured so far; throw to stop it (see below) |
 | `overlay`     | `object`   | `{}`                        | Browser overlay options (`browser`, `background`, `gotOpts`, `margin`, `url`) |
 
 All [Puppeteer page.screenshot() options](https://pptr.dev/api/puppeteer.screenshotoptions) are supported.
@@ -93,6 +94,26 @@ const buffer = await browserless.screenshot(url, {
   fullPage: true,
   beforeScroll: ({ height, minDuration }) => {
     if (minDuration > 10000) throw new Error(`a ${height}px page takes too long to scroll`)
+  }
+})
+```
+
+### Stopping a scroll that is too slow
+
+`minDuration` assumes the fastest scroll. A page that works while it is scrolled, such as one that loads and decodes images, makes each step take longer than 50ms, so a page that passed `beforeScroll` can still scroll for most of the time the capture has. `onScrollStep` is called after each step of the scroll, with:
+
+- `height`: the height in pixels being scrolled, measured at that step.
+- `scrolled`: the pixels scrolled so far.
+- `duration`: the time in milliseconds the scroll has taken so far.
+- `remainingDuration`: the time in milliseconds the rest of the scroll takes at the pace measured so far. It never runs past the scroll's timeout, and it is `0` once the scroll reached the end.
+
+Throw from it, or return a rejected promise, to stop the capture: it rejects with that error and the rest of the page is not scrolled. The scroll waits for the function before each next step, so keep it quick: the wait adds about 2ms a step. It is called for every scroll `beforeScroll` is asked about, the short one of a page that is not ready included. Without it, the scroll does not pause and captures behave as before.
+
+```js
+const buffer = await browserless.screenshot(url, {
+  fullPage: true,
+  onScrollStep: ({ height, remainingDuration }) => {
+    if (remainingDuration > 10000) throw new Error(`a ${height}px page scrolls too slowly`)
   }
 })
 ```

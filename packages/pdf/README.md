@@ -83,6 +83,7 @@ The package applies these optimized defaults:
 | `displayHeaderFooter` | `boolean` | `false` | Display header and footer |
 | `preferCSSPageSize` | `boolean` | `false` | Give priority to CSS @page size |
 | `beforeScroll` | `function` | — | Called before the full document scroll with `{ height, minDuration }`; throw to stop the PDF before it scrolls. See [`@browserless/screenshot`](https://github.com/microlinkhq/browserless/tree/master/packages/screenshot#stopping-before-the-full-page-scroll) |
+| `onScrollStep` | `function` | — | Called after each step of the full document scroll with `{ height, scrolled, duration, remainingDuration }`; throw to stop the PDF while it scrolls. See [`@browserless/screenshot`](https://github.com/microlinkhq/browserless/tree/master/packages/screenshot#stopping-a-scroll-that-is-too-slow) |
 
 All [Puppeteer page.pdf() options](https://pptr.dev/api/puppeteer.pdfoptions) are supported.
 
@@ -114,7 +115,7 @@ A PDF is prepared exactly like a full-page screenshot: both run `createCapture` 
 1. Navigates to the page and closes cookie banners
 2. Waits for the viewport to settle (loaders, skeletons, fading text, pending images)
 3. Waits for fonts and on-screen images, then captures a cheap viewport probe until `isPageReady` accepts it. A page not ready at first gets a short scroll here, and `beforeScroll` runs before it
-4. Once the page is ready, scrolls the full document so lazy content below the fold loads (`prepareFullDocument`). `beforeScroll`, when given, runs first and can stop the PDF there. A page that `isPageReady` still rejects when the budget runs out is printed as it is, without the scroll
+4. Once the page is ready, scrolls the full document so lazy content below the fold loads (`prepareFullDocument`). `beforeScroll`, when given, runs first and can stop the PDF there, and `onScrollStep`, when given, runs after each step and can stop it while it scrolls. A page that `isPageReady` still rejects when the budget runs out is printed as it is, without the scroll
 5. Prints the PDF
 
 The default `isPageReady` accepts any probe that is not blank. A custom predicate can accept a blank probe, and that page is scrolled. Two budgets apply:

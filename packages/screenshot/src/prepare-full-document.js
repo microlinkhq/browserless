@@ -162,7 +162,50 @@ const scrollStepOf = viewport => Math.max(1, Math.floor(viewport * SCROLL_STEP_V
 const minScrollDuration = ({ height, viewport }, timeout) =>
   Math.min(scrollBudgetOf(timeout), Math.ceil(height / scrollStepOf(viewport)) * SCROLL_STEP_MS)
 
-const scrollFullPageToLoadContent = async (page, timeout) => {
+const remainingScrollDuration = (
+  { pageHeight, scrolledPx, viewport, steps, duration },
+  scrollBudget
+) => {
+  const remainingSteps = Math.ceil((pageHeight - scrolledPx) / scrollStepOf(viewport))
+  const atMeasuredPace = Math.ceil((remainingSteps * duration) / steps)
+  return Math.max(0, Math.min(scrollBudget - duration, atMeasuredPace))
+}
+
+class ScrollStop extends Error {
+  constructor (reason) {
+    super('onScrollStep stopped the scroll')
+    this.reason = reason
+  }
+}
+
+const throwIfStopped = result => {
+  if (result.isRejected && result.reason instanceof ScrollStop) throw result.reason.reason
+  return result
+}
+
+function resumeScroll () {
+  return globalThis.browserlessResumeScroll()
+}
+
+const followScrollSteps = async (page, scroll, scrollBudget, onScrollStep) => {
+  while (scroll?.paused) {
+    const step = {
+      height: scroll.pageHeight,
+      scrolled: scroll.scrolledPx,
+      duration: scroll.duration,
+      remainingDuration: remainingScrollDuration(scroll, scrollBudget)
+    }
+    try {
+      await onScrollStep(step)
+    } catch (error) {
+      throw new ScrollStop(error)
+    }
+    scroll = await evaluateIsolated(page, resumeScroll)
+  }
+  return scroll
+}
+
+const scrollFullPageToLoadContent = async (page, timeout, onScrollStep) => {
   const { preQuiet, postQuiet } = quietWindows(timeout)
   const scrollBudget = scrollBudgetOf(timeout)
   const duration = timeSpan()
@@ -171,15 +214,17 @@ const scrollFullPageToLoadContent = async (page, timeout) => {
     await settleDom(page, { idle: preQuiet / 2, timeout: preQuiet }, 'waitForDomStability:pre')
   }
 
-  const scroll = await evaluateInPage(
+  const firstScroll = await evaluateInPage(
     page,
-    function scrollDocument (scrollBudget, stepMs, stepViewports, minPx) {
+    function scrollDocument (scrollBudget, stepMs, stepViewports, minPx, pausesEachStep) {
       return new Promise(resolve => {
+        let report = resolve
         const doc = () => document.scrollingElement || document.documentElement
         let root = null
         let pageHeight = doc() ? doc().scrollHeight : 0
         let viewport = window.innerHeight
         let currentScrollPosition = 0
+        let steps = 0
         const scrollStarted = Date.now()
 
         const measure = () => {
@@ -200,11 +245,27 @@ const scrollFullPageToLoadContent = async (page, timeout) => {
         const finish = () => {
           window.scrollTo(0, 0)
           if (root) root.scrollTop = 0
-          resolve({
+          report({
             hasOverflow: !!root,
             pageHeight,
             viewport,
             scrolledPx: currentScrollPosition,
+            duration: Date.now() - scrollStarted
+          })
+        }
+
+        const pause = () => {
+          globalThis.browserlessResumeScroll = () =>
+            new Promise(resolve => {
+              report = resolve
+              scrollNext()
+            })
+          report({
+            paused: true,
+            pageHeight,
+            viewport,
+            scrolledPx: currentScrollPosition,
+            steps,
             duration: Date.now() - scrollStarted
           })
         }
@@ -218,7 +279,8 @@ const scrollFullPageToLoadContent = async (page, timeout) => {
           if (root) root.scrollBy(0, step)
           else window.scrollBy(0, step)
           currentScrollPosition += step
-          after(stepMs, scrollNext)
+          steps += 1
+          after(stepMs, pausesEachStep ? pause : scrollNext)
         }
 
         measure()
@@ -237,8 +299,10 @@ const scrollFullPageToLoadContent = async (page, timeout) => {
     scrollBudget,
     SCROLL_STEP_MS,
     SCROLL_STEP_VIEWPORTS,
-    OVERFLOW_MIN_PX
+    OVERFLOW_MIN_PX,
+    !!onScrollStep
   )
+  const scroll = await followScrollSteps(page, firstScroll, scrollBudget, onScrollStep)
   debug('scrollFullPage', { ...scroll, duration: duration() })
 
   if (postQuiet > 0) {
@@ -275,14 +339,20 @@ const askBeforeScroll = async (beforeScroll, overflow, scrollTimeout) => {
   })
 }
 
-const tryHydrateScroll = async (page, remaining, { beforeScroll, scrollTimeout } = {}) => {
+const tryHydrateScroll = async (
+  page,
+  remaining,
+  { beforeScroll, onScrollStep, scrollTimeout } = {}
+) => {
   if (remaining <= HYDRATE_MIN_BUDGET_MS) return { hydrated: false, info: {} }
   const hydrateTimeout = Math.min(remaining / 2, HYDRATE_MAX_SCROLL_MS)
   if (beforeScroll) {
     const overflow = await measureOverflow(page, hydrateTimeout)
     await askBeforeScroll(beforeScroll, overflow, scrollTimeout)
   }
-  const hydrate = await pReflect(scrollFullPageToLoadContent(page, hydrateTimeout))
+  const hydrate = throwIfStopped(
+    await pReflect(scrollFullPageToLoadContent(page, hydrateTimeout, onScrollStep))
+  )
   return {
     hydrated: !hydrate.isRejected && !!hydrate.value?.hydrated,
     info: hydrate.isRejected ? {} : hydrate.value
@@ -291,7 +361,7 @@ const tryHydrateScroll = async (page, remaining, { beforeScroll, scrollTimeout }
 
 const prepareFullDocument = async (
   page,
-  { goto, timeout, scrolled = false, beforeScroll } = {}
+  { goto, timeout, scrolled = false, beforeScroll, onScrollStep } = {}
 ) => {
   const scrollTimeout = resolveScrollTimeout(goto, timeout)
   const elapsed = timeSpan()
@@ -304,7 +374,7 @@ const prepareFullDocument = async (
     })
     await askBeforeScroll(beforeScroll, overflow, scrollTimeout)
 
-    await pReflect(scrollFullPageToLoadContent(page, scrollTimeout))
+    throwIfStopped(await pReflect(scrollFullPageToLoadContent(page, scrollTimeout, onScrollStep)))
     debug('prepareFullDocument:scroll', { duration: elapsed() })
   } else {
     debug('prepareFullDocument:skipScroll', { duration: elapsed() })
@@ -334,6 +404,7 @@ module.exports = {
   OVERFLOW_MIN_PX,
   findTallestOverflowScroller,
   minScrollDuration,
+  remainingScrollDuration,
   waitForDomStability,
   expandOverflow,
   scrollFullPageToLoadContent,
