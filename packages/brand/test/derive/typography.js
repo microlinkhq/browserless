@@ -470,6 +470,25 @@ for (const size of [14, 12, 11]) {
   })
 }
 
+for (const [size, body] of [
+  [11, 16],
+  [12, 12]
+]) {
+  test(`${size}px text outside links ${
+    body === size ? 'can' : 'cannot'
+  } beat 16px link text`, t => {
+    const { scale } = deriveTypography(
+      raw({
+        textStyles: [
+          [style({ size: 16 }), 4000, 4000],
+          [style({ size }), 400]
+        ]
+      })
+    )
+    t.is(scale.body.size, body)
+  })
+}
+
 test('a short paragraph does not set the body over more copy outside links and paragraphs', t => {
   const { scale } = deriveTypography(
     raw({
