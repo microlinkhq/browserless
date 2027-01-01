@@ -21,6 +21,7 @@ const IMAGE_EXTENSION = '.png'
 const SLOW_STEP_MS = 120
 const SHORT_SCROLL_MS = 3000
 const LATE_SCROLLER_MS = 500
+const BUSY_HOOK_MS = 400
 const STEPS_BEFORE_STOP = 4
 const STRIPES = 'repeating-linear-gradient(0deg,#c84,#c84 40px,#26c 40px,#26c 80px)'
 
@@ -235,6 +236,20 @@ test('onScrollStep is only waited for as long as the scroll has left', async t =
   )
 
   t.true(Date.now() - started < SHORT_SCROLL_MS / 2, `${Date.now() - started}ms`)
+})
+
+test('the time onScrollStep holds the thread counts against its wait', async t => {
+  const { pageFunctions } = scrollingInSteps()
+  pageFunctions.scrollDocument = () => pausedScroll(760, 23)
+  const started = Date.now()
+
+  await scrollFullPageToLoadContent(createPage({ pageFunctions }), SHORT_SCROLL_MS, () => {
+    const until = Date.now() + BUSY_HOOK_MS
+    while (Date.now() < until) continue
+    return new Promise(() => {})
+  })
+
+  t.true(Date.now() - started < 2 * BUSY_HOOK_MS - 50, `${Date.now() - started}ms`)
 })
 
 test('the pixels scrolled an onScrollStep gets never pass the height', async t => {
@@ -504,4 +519,21 @@ test('the wait for a scroller to appear is not charged to each step', async t =>
     first.remainingDuration < (stepsLeft * LATE_SCROLLER_MS) / 2,
     `${first.remainingDuration}ms left for ${stepsLeft} steps`
   )
+})
+
+const GROWING_PAGE = `<!doctype html><body style="margin:0;height:3000px"><script>
+  window.addEventListener('scroll', () => { document.body.style.height = '40000px' }, { once: true })
+</script></body>`
+
+test('onScrollStep gets the height the page has after the step', async t => {
+  const url = await runServer(t, ({ res }) => {
+    res.setHeader('content-type', 'text/html')
+    res.end(GROWING_PAGE)
+  })
+  const { page } = await openPage(t, url)
+  const seen = []
+
+  await t.throwsAsync(scrollFullPageToLoadContent(page, TIMEOUT, stopAtFirstStep(seen)))
+
+  t.is(seen[0].height, 40000)
 })

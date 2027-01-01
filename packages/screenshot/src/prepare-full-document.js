@@ -188,13 +188,11 @@ function resumeScroll (stop) {
   return globalThis.browserlessResumeScroll(stop)
 }
 
-const isPendingAfter = async (promise, ms) => {
+const isPendingAfter = async (ask, ms) => {
   const timer = new AbortController()
+  const expiry = delay(Math.max(0, ms), true, { signal: timer.signal })
   try {
-    return await Promise.race([
-      promise.then(() => false),
-      delay(Math.max(0, ms), true, { signal: timer.signal })
-    ])
+    return await Promise.race([ask().then(() => false), expiry])
   } finally {
     timer.abort()
   }
@@ -210,8 +208,8 @@ const followScrollSteps = async (page, scroll, scrollBudget, onScrollStep) => {
     }
     let isExpired
     try {
-      const answer = (async () => onScrollStep(step))()
-      isExpired = await isPendingAfter(answer, scrollBudget - scroll.duration)
+      const ask = async () => onScrollStep(step)
+      isExpired = await isPendingAfter(ask, scrollBudget - scroll.duration)
     } catch (error) {
       await pReflect(evaluateIsolated(page, resumeScroll, true))
       throw new ScrollStop(error)
@@ -244,11 +242,7 @@ const scrollFullPageToLoadContent = async (page, timeout, onScrollStep) => {
         let steppingStarted
         const scrollStarted = Date.now()
 
-        const measure = () => {
-          if (!root) {
-            const overflow = findTallestOverflowScroller(minPx)
-            if (overflow) root = overflow
-          }
+        const readSize = () => {
           if (root) {
             pageHeight = root.scrollHeight
             viewport = root.clientHeight || window.innerHeight
@@ -257,6 +251,14 @@ const scrollFullPageToLoadContent = async (page, timeout, onScrollStep) => {
             pageHeight = el ? el.scrollHeight : 0
             viewport = window.innerHeight
           }
+        }
+
+        const measure = () => {
+          if (!root) {
+            const overflow = findTallestOverflowScroller(minPx)
+            if (overflow) root = overflow
+          }
+          readSize()
         }
 
         const finish = () => {
@@ -278,6 +280,7 @@ const scrollFullPageToLoadContent = async (page, timeout, onScrollStep) => {
               if (stop) return finish()
               scrollNext()
             })
+          readSize()
           report({
             paused: true,
             pageHeight,
