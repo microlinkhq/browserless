@@ -1295,10 +1295,10 @@ test('a modal elsewhere on the page does not expose hidden text', async t => {
 test('hidden text beside an open modal of the same shadow root is exposed', async t => {
   const raw = await rawOf(
     t,
-    `<main><template shadowrootmode="open"><section>
+    `<main><template shadowrootmode="open">
       <div aria-hidden="true"><p style="color:#64748D">${PARAGRAPH}</p></div>
       ${MODAL('aria-modal="true"')}
-    </section></template></main>`
+    </template></main>`
   )
   t.true(raw.exposedParagraphTexts.some(([hex]) => hex === '#64748D'))
 })
