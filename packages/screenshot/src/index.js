@@ -806,6 +806,7 @@ const createPrepare = goto => {
           await assertCaptureSize(page, decodableOpts, PROBE_LIMITS, PROBE_PIXELS)
           screenshotScale = captureScale(page, decodableOpts)
           screenshotUrl = page.url()
+          await reapplyMediaType(page, opts.mediaType)
           return takeScreenshot(page, decodableOpts)
         },
         {

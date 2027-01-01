@@ -254,6 +254,7 @@ const captureClip = async (page, clip, omitBackground, slot, cleanupBudget) => {
     await session.send('Emulation.setDefaultBackgroundColorOverride', { color: CLIP_BACKGROUND })
     if (slot.cancelled) return releaseClipSession(page, slot, cleanupBudget())
   }
+  await reapplyMediaType(page, slot.mediaType)
   return captureUnlessNavigated(page, session, {
     format: 'png',
     optimizeForSpeed: false,

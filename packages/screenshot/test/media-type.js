@@ -324,6 +324,23 @@ test('the next iframe keeps mediaType print when a paint session fails to detach
   t.deepEqual(pixels, [PRINT_BACKGROUND, PRINT_BACKGROUND])
 })
 
+test('an iframe is captured with mediaType print after a session detaches during its paint', async t => {
+  const { page, goto } = await openFramesPage(t)
+  const create = page.createCDPSession.bind(page)
+  page.createCDPSession = async () => {
+    const other = await create()
+    await other.detach()
+    return create()
+  }
+
+  const snapshots = await paintOffscreenFrames(page, { goto, timeout: 10000, mediaType: 'print' })
+
+  const pixels = await Promise.all(
+    snapshots.map(({ image }) => pixelAt(Buffer.from(image, 'base64'), 100, 100))
+  )
+  t.deepEqual(pixels, [PRINT_BACKGROUND, PRINT_BACKGROUND])
+})
+
 test('the output restores mediaType before it reads the page', async t => {
   const page = createPage({
     emulateMediaType: async mediaType => page.evaluated.push(mediaType)
@@ -337,13 +354,17 @@ test('the output restores mediaType before it reads the page', async t => {
   t.true(page.evaluated.length > 1)
 })
 
-test('the probe capture restores mediaType first', async t => {
+test('the probe capture restores mediaType right before it captures', async t => {
   const calls = []
   const { green } = await images()
   const page = createPage({
     screenshot: async () => {
       calls.push('capture')
       return green
+    },
+    viewport: () => {
+      calls.push('read')
+      return null
     },
     emulateMediaType: async mediaType => calls.push(mediaType)
   })
