@@ -223,6 +223,20 @@ test('a step past the scroll timeout still takes the throw of onScrollStep', asy
   t.deepEqual(warnings, [])
 })
 
+test('onScrollStep is only waited for as long as the scroll has left', async t => {
+  const { pageFunctions } = scrollingInSteps()
+  pageFunctions.scrollDocument = () => pausedScroll(760, 25)
+  const started = Date.now()
+
+  await scrollFullPageToLoadContent(
+    createPage({ pageFunctions }),
+    SHORT_SCROLL_MS,
+    () => new Promise(() => {})
+  )
+
+  t.true(Date.now() - started < SHORT_SCROLL_MS / 2, `${Date.now() - started}ms`)
+})
+
 test('the pixels scrolled an onScrollStep gets never pass the height', async t => {
   const { pageFunctions } = scrollingInSteps()
   pageFunctions.scrollDocument = () => pausedScroll(8360, 11)
