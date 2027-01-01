@@ -85,8 +85,19 @@ The package applies these optimized defaults:
 | `beforeScroll` | `function` | — | Called before the full document scroll with `{ height, minDuration }`; throw to stop the PDF before it scrolls. See [`@browserless/screenshot`](https://github.com/microlinkhq/browserless/tree/master/packages/screenshot#stopping-before-the-full-page-scroll) |
 | `onScrollStep` | `function` | — | Called after each step of the full document scroll with `{ height, scrolled, duration, remainingDuration }`; throw to stop the PDF while it scrolls. See [`@browserless/screenshot`](https://github.com/microlinkhq/browserless/tree/master/packages/screenshot#stopping-a-scroll-that-is-too-slow) |
 | `lockScrollRoot` | `boolean` | `false` | Keep scrolling what the full document scroll started on, instead of looking for an inner scroller at every step. See [`@browserless/screenshot`](https://github.com/microlinkhq/browserless/tree/master/packages/screenshot#keeping-the-scroll-on-the-document) |
+| `releaseBlankCanvases` | `boolean` | `false` | Free the memory of large 2D canvases with nothing drawn on them before printing. See [Pages with many canvases](#pages-with-many-canvases) |
 
 All [Puppeteer page.pdf() options](https://pptr.dev/api/puppeteer.pdfoptions) are supported.
+
+### Pages with many canvases
+
+Chromium copies the pixels of every canvas while it prints, blank ones included. A document viewer that lays a transparent canvas over each page can hold several gigabytes that way. With `releaseBlankCanvases`, each 2D canvas of the top document with at least 512 x 512 pixels is checked before the print, and its memory is freed when every pixel is transparent:
+
+```js
+const buffer = await browserless.pdf('https://example.com', { releaseBlankCanvases: true })
+```
+
+The canvas keeps its size, so the layout stays the same. Its 2D context goes back to the default state, as it does when a page sets `width`. A canvas that has anything drawn on it, uses WebGL or cannot be read (an image from another origin) is left as it is.
 
 ### Margin configuration
 
