@@ -84,6 +84,7 @@ The package applies these optimized defaults:
 | `preferCSSPageSize` | `boolean` | `false` | Give priority to CSS @page size |
 | `beforeScroll` | `function` | — | Called before the full document scroll with `{ height, minDuration }`; throw to stop the PDF before it scrolls. See [`@browserless/screenshot`](https://github.com/microlinkhq/browserless/tree/master/packages/screenshot#stopping-before-the-full-page-scroll) |
 | `onScrollStep` | `function` | — | Called after each step of the full document scroll with `{ height, scrolled, duration, remainingDuration }`; throw to stop the PDF while it scrolls. See [`@browserless/screenshot`](https://github.com/microlinkhq/browserless/tree/master/packages/screenshot#stopping-a-scroll-that-is-too-slow) |
+| `lockScrollRoot` | `boolean` | `false` | Keep scrolling what the full document scroll started on, instead of looking for an inner scroller at every step. See [`@browserless/screenshot`](https://github.com/microlinkhq/browserless/tree/master/packages/screenshot#keeping-the-scroll-on-the-document) |
 
 All [Puppeteer page.pdf() options](https://pptr.dev/api/puppeteer.pdfoptions) are supported.
 
