@@ -875,6 +875,37 @@ for (const [characters, expected] of [
   })
 }
 
+for (const [characters, expected] of [
+  [200, 18],
+  [199, 12]
+]) {
+  test(`${characters} exposed characters ${
+    expected === 18 ? 'win over' : 'do not win over'
+  } a longer mockup`, t => {
+    const { body } = deriveTypography(
+      raw({
+        textStyles: [[style({ size: 12 }), 2000, 0]],
+        paragraphStyles: [
+          [style({ size: 12 }), 2000],
+          [style({ size: 18 }), characters]
+        ],
+        exposedParagraphStyles: [[style({ size: 18 }), characters]]
+      })
+    ).scale
+
+    t.is(body.size, expected)
+  })
+}
+
+test('the font name of an exposed body is capped', t => {
+  const family = 'A'.repeat(MAX_FAMILY_LENGTH + 1)
+  const { body } = deriveTypography(
+    raw({ exposedParagraphStyles: [[style({ family }), 500]] })
+  ).scale
+
+  t.is(body.font.length, MAX_FAMILY_LENGTH)
+})
+
 const proseUnderLinks = overrides => {
   const linked = style({ family: 'Menu, sans-serif' })
   const prose = style({ family: 'Prose, sans-serif', size: 18 })

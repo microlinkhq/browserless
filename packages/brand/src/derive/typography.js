@@ -195,8 +195,9 @@ const paragraphStyle = (paragraphStyles, fontSet) => {
   return top && top.characters >= MIN_STYLE_CHARACTERS ? top.style : null
 }
 
-const pickBody = ({ textStyles, paragraphStyles }, fontSet) => {
-  const paragraph = paragraphStyle(paragraphStyles, fontSet)
+const pickBody = ({ textStyles, paragraphStyles, exposedParagraphStyles }, fontSet) => {
+  const paragraph =
+    paragraphStyle(exposedParagraphStyles, fontSet) ?? paragraphStyle(paragraphStyles, fontSet)
   if (paragraph) return paragraph
   const dominant = textStyles[0]?.[0] ?? null
   if (!dominant || dominant.size >= MIN_BODY_SIZE) return dominant
@@ -206,8 +207,11 @@ const pickBody = ({ textStyles, paragraphStyles }, fontSet) => {
   return mostUsed(prose, () => true) ?? dominant
 }
 
-const toScale = ({ textStyles, paragraphStyles, headings, headline, code }, fontSet) => {
-  const body = pickBody({ textStyles, paragraphStyles }, fontSet)
+const toScale = (
+  { textStyles, paragraphStyles, exposedParagraphStyles, headings, headline, code },
+  fontSet
+) => {
+  const body = pickBody({ textStyles, paragraphStyles, exposedParagraphStyles }, fontSet)
   const { H2: h2, H3: h3, H4: h4 } = headings
   const h1 = headings.H1 ?? (body && headline?.size > body.size ? headline : null)
   const leadCeiling = (h3 ?? h2 ?? h1)?.size ?? Infinity
@@ -358,6 +362,8 @@ const capFamily = family => {
 
 const capStyle = style => style && { ...style, family: capFamily(style.family) }
 
+const capStyles = styles => styles.map(([style, characters]) => [capStyle(style), characters])
+
 const mergeCapped = pairs => {
   const merged = new Map()
   for (const [key, weight] of pairs) merged.set(key, (merged.get(key) || 0) + weight)
@@ -368,7 +374,8 @@ const withCappedFamilies = raw => ({
   ...raw,
   families: mergeCapped(raw.families.map(([family, weight]) => [capFamily(family), weight])),
   textStyles: raw.textStyles.map(([style, ...weights]) => [capStyle(style), ...weights]),
-  paragraphStyles: raw.paragraphStyles.map(([style, characters]) => [capStyle(style), characters]),
+  paragraphStyles: capStyles(raw.paragraphStyles),
+  exposedParagraphStyles: capStyles(raw.exposedParagraphStyles),
   headline: capStyle(raw.headline),
   headings: Object.fromEntries(
     Object.entries(raw.headings).map(([tag, style]) => [tag, capStyle(style)])

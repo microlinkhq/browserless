@@ -683,19 +683,47 @@ module.exports = (
     return bodyCopy.get(element)
   }
 
+  const PAGE_BEHIND_A_DIALOG = 'body > *'
+  const NOT_EXPOSED = `[aria-hidden="true"]:not(${PAGE_BEHIND_A_DIALOG}), [role=img]`
+
+  const inExposedTree = new Map()
+  const isInExposedTree = element => {
+    if (!element) return true
+    if (!inExposedTree.has(element)) {
+      inExposedTree.set(
+        element,
+        !element.matches(NOT_EXPOSED) && isInExposedTree(parentOf(element))
+      )
+    }
+    return inExposedTree.get(element)
+  }
+
+  const isSelectable = element => window.getComputedStyle(element).userSelect !== 'none'
+
+  const isExposed = element => isInExposedTree(element) && isSelectable(element)
+
   const styleKeyOf = (element, textual) => JSON.stringify(textStyle(element, textual))
 
   const addBlockText = (element, glyphs, styleKey, characters) => {
     const textParent = slotOfOwnText(element) ?? element
     const block = blockOf(textParent)
     if (!blockTexts.has(block)) {
-      blockTexts.set(block, { length: 0, colors: tally(), styles: tally() })
+      blockTexts.set(block, {
+        length: 0,
+        colors: tally(),
+        styles: tally(),
+        exposedColors: tally(),
+        exposedStyles: tally()
+      })
     }
     const text = blockTexts.get(block)
     text.length += characters
     if (!isBodyCopy(textParent)) return
     add(text.colors, glyphs, characters)
     add(text.styles, styleKey, characters)
+    if (!isExposed(textParent)) return
+    add(text.exposedColors, glyphs, characters)
+    add(text.exposedStyles, styleKey, characters)
   }
 
   const paragraphsBy = trait => {
@@ -1355,14 +1383,16 @@ module.exports = (
       linkStyles.get(key) || 0
     ])
 
+  const paragraphStylesBy = trait =>
+    paragraphsBy(trait).map(([key, characters]) => [JSON.parse(key), characters])
+
   const walked = {
     texts: entries(texts),
     linkTexts: entries(linkTexts),
     paragraphTexts: paragraphsBy('colors'),
-    paragraphStyles: paragraphsBy('styles').map(([key, characters]) => [
-      JSON.parse(key),
-      characters
-    ]),
+    paragraphStyles: paragraphStylesBy('styles'),
+    exposedParagraphTexts: paragraphsBy('exposedColors'),
+    exposedParagraphStyles: paragraphStylesBy('exposedStyles'),
     links: entries(links),
     borders: entries(borders),
     radius: entries(radius),

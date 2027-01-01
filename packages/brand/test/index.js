@@ -1146,6 +1146,71 @@ for (const [name, open, close] of [
   }
 }
 
+for (const [name, attributes] of [
+  ['hidden from assistive technology', 'aria-hidden="true"'],
+  ['drawn as one image', 'role="img"'],
+  ['that cannot be selected', 'style="user-select:none"']
+]) {
+  test(`text ${name} is a paragraph the page does not expose`, async t => {
+    const raw = await rawOf(
+      t,
+      `<p style="color:#64748D;font-size:18px">${PARAGRAPH}</p>
+      <section><div ${attributes}>
+        <div><p style="color:#A00001;font-size:12px">${PARAGRAPH}</p></div>
+      </div></section>`
+    )
+    const sizesOf = styles => styles.map(([{ size }]) => size).sort()
+
+    t.deepEqual(raw.paragraphTexts.map(([hex]) => hex).sort(), ['#64748D', '#A00001'])
+    t.deepEqual(sizesOf(raw.paragraphStyles), [12, 18])
+    t.deepEqual(raw.exposedParagraphTexts, [['#64748D', PARAGRAPH.length]])
+    t.deepEqual(sizesOf(raw.exposedParagraphStyles), [18])
+  })
+}
+
+test('text a reader can select inside a box that cannot be selected is exposed', async t => {
+  const raw = await rawOf(
+    t,
+    `<div style="user-select:none"><p style="user-select:text;color:#64748D">${PARAGRAPH}</p></div>
+    <section><div aria-hidden="false"><p style="color:#111111">${PARAGRAPH}</p></div></section>`
+  )
+  t.deepEqual(raw.exposedParagraphTexts.map(([hex]) => hex).sort(), ['#111111', '#64748D'])
+})
+
+test('a long product mockup sets neither the body nor the text color', async t => {
+  const { page, brand } = await openPage(t)
+  const { typography, colors } = await brand(page)(
+    await servePage(
+      t,
+      `<!doctype html><body>
+      <p style="color:#64748D;font-size:18px">${PARAGRAPH.repeat(5)}</p>
+      <section><div aria-hidden="true"><p style="color:#A00001;font-size:12px">${PARAGRAPH.repeat(
+        12
+      )}</p></div></section></body>`
+    )
+  )
+  t.is(typography.scale.body.size, 18)
+  t.is(colors.text, '#64748D')
+})
+
+for (const attribute of ['inert', 'aria-hidden="true"']) {
+  test(`a dialog that marks the page behind it ${attribute} sets neither the body nor the text color`, async t => {
+    const { page, brand } = await openPage(t)
+    const { typography, colors } = await brand(page)(
+      await servePage(
+        t,
+        `<!doctype html><body>
+        <div ${attribute}><p style="color:#64748D;font-size:18px">${PARAGRAPH.repeat(12)}</p></div>
+        <div role="dialog" aria-modal="true">
+          <p style="color:#A00001;font-size:12px">${PARAGRAPH.repeat(5)}</p>
+        </div></body>`
+      )
+    )
+    t.is(typography.scale.body.size, 18)
+    t.is(colors.text, '#64748D')
+  })
+}
+
 test('a block is a paragraph from 40 characters', async t => {
   const raw = await rawOf(
     t,

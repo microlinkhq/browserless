@@ -23,6 +23,7 @@ const AREA_ONLY_MAX_LUMINANCE = 0.85
 const AREA_ONLY_MIN_CHROMA = 96
 const MUTED_SATURATION = 0.15
 const SOLID_TEXT_MIN_ALPHA = 0.8
+const MIN_EXPOSED_CHARACTERS = 200
 const READABLE_MIN_CONTRAST = 3
 const DECLARED_BOOST = 120
 const ACCENT_MIN_HUE_DISTANCE = 30
@@ -147,6 +148,11 @@ const pickText = ({ paragraphs, texts, links }, background, declared) =>
   texts.find(contrastsWith(background))?.[0] ??
   links.find(contrastsWith(background))?.[0] ??
   null
+
+const paragraphColors = ({ paragraphTexts = [], exposedParagraphTexts }) =>
+  sumBy(exposedParagraphTexts) >= MIN_EXPOSED_CHARACTERS
+    ? [...exposedParagraphTexts, ...paragraphTexts]
+    : paragraphTexts
 
 const isMutedText = (hex, text, background) => {
   const seen = composite(hex, background)
@@ -311,7 +317,7 @@ module.exports = (raw, { logoColors = [] } = {}) => {
   const background = pickBackground(areas, raw.canvas)
   const texts = bodyTexts(raw)
   const text = pickText(
-    { paragraphs: raw.paragraphTexts ?? [], texts, links: raw.links },
+    { paragraphs: paragraphColors(raw), texts, links: raw.links },
     background,
     findPaintedVariable(variables, TEXT_VARIABLE, texts)
   )
