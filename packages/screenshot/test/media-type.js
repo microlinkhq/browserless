@@ -3,6 +3,7 @@
 const { getBrowserContext, runServer } = require('@browserless/test')
 const { createGoto, createPage, images } = require('@browserless/test/fake')
 const { default: test } = require('ava')
+const { setTimeout: delay } = require('node:timers/promises')
 const sharp = require('sharp')
 
 const createScreenshot = require('..')
@@ -339,6 +340,32 @@ test('an iframe is captured with mediaType print after a session detaches during
     snapshots.map(({ image }) => pixelAt(Buffer.from(image, 'base64'), 100, 100))
   )
   t.deepEqual(pixels, [PRINT_BACKGROUND, PRINT_BACKGROUND])
+})
+
+test('an iframe whose paint deadline passes while mediaType is restored is not captured', async t => {
+  const { page, goto } = await openFramesPage(t)
+  const emulate = page.emulateMediaType.bind(page)
+  page.emulateMediaType = async mediaType => {
+    await delay(2000)
+    return emulate(mediaType)
+  }
+  const sent = []
+  const create = page.createCDPSession.bind(page)
+  page.createCDPSession = async () => {
+    const session = await create()
+    const send = session.send.bind(session)
+    session.send = (method, ...args) => {
+      sent.push(method)
+      return send(method, ...args)
+    }
+    return session
+  }
+
+  const snapshots = await paintOffscreenFrames(page, { goto, timeout: 3000, mediaType: 'print' })
+  await delay(3000)
+
+  t.deepEqual(snapshots, [])
+  t.false(sent.includes('Page.captureScreenshot'))
 })
 
 test('the output restores mediaType before it reads the page', async t => {

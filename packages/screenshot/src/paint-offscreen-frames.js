@@ -255,6 +255,7 @@ const captureClip = async (page, clip, omitBackground, slot, cleanupBudget) => {
     if (slot.cancelled) return releaseClipSession(page, slot, cleanupBudget())
   }
   await reapplyMediaType(page, slot.mediaType)
+  if (slot.cancelled) return releaseClipSession(page, slot, cleanupBudget())
   return captureUnlessNavigated(page, session, {
     format: 'png',
     optimizeForSpeed: false,
