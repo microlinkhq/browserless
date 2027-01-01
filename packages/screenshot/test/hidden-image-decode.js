@@ -102,6 +102,27 @@ const dropCheckVisibility = async page => {
   })
 }
 
+const trackViewportImageWaits = (goto, waits) => {
+  const tracked = (...args) => goto(...args)
+  Object.assign(tracked, goto)
+  tracked.run = async task => {
+    const result = await goto.run(task)
+    if (typeof task.debug === 'string' && task.debug.includes('waitForViewportImages')) {
+      waits.push({ debug: task.debug, result })
+    }
+    return result
+  }
+  return tracked
+}
+
+const assertNoViewportImageWait = (t, waits) => {
+  t.true(waits.length > 0, 'expected a viewport image check')
+  for (const { debug, result } of waits) {
+    t.false(result.isRejected, `${debug} waited for the decode budget`)
+    t.false(result.value, `${debug} found a pending image`)
+  }
+}
+
 const capture = async (t, html, { hideCheckVisibility = false } = {}) => {
   const stalled = await noisePng()
   const url = await runServer(t, ({ req, res }) => {
@@ -117,17 +138,21 @@ const capture = async (t, html, { hideCheckVisibility = false } = {}) => {
   })
   const browserless = await getBrowserContext(t)
   const started = Date.now()
+  const waits = []
   const png = await browserless.withPage((browserPage, goto) => async () => {
     if (hideCheckVisibility) await dropCheckVisibility(browserPage)
-    return createScreenshot({ goto })(browserPage)(url, { adblock: false, timeout: TIMEOUT })
+    return createScreenshot({ goto: trackViewportImageWaits(goto, waits) })(browserPage)(url, {
+      adblock: false,
+      timeout: TIMEOUT
+    })
   })()
-  return { png, duration: Date.now() - started }
+  return { png, duration: Date.now() - started, waits }
 }
 
 test('an image that draws nothing and never finishes loading does not hold the capture', async t => {
-  const { png, duration } = await capture(t, hidden)
+  const { png, waits } = await capture(t, hidden)
   t.true(png.length > 0)
-  t.true(duration < STEP_BUDGET, `took ${duration}ms, the step budget is ${STEP_BUDGET}ms`)
+  assertNoViewportImageWait(t, waits)
 })
 
 test('a rendered image that never finishes loading is still decoded', async t => {
@@ -158,9 +183,9 @@ test('a page without checkVisibility still waits on a rendered image', async t =
 })
 
 test('a page without checkVisibility still skips an image that draws nothing', async t => {
-  const { png, duration } = await capture(t, noVisibilityApiHidden, { hideCheckVisibility: true })
+  const { png, waits } = await capture(t, noVisibilityApiHidden, { hideCheckVisibility: true })
   t.true(png.length > 0)
-  t.true(duration < STEP_BUDGET, `took ${duration}ms, the step budget is ${STEP_BUDGET}ms`)
+  assertNoViewportImageWait(t, waits)
 })
 
 test('an opacity-zero image across the viewport edge keeps the settle scan waiting', async t => {
