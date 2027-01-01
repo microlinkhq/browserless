@@ -2,6 +2,7 @@
 
 const sessionModule = require('../src/session')
 const { MAX_SESSION_BYTES } = require('../src')
+const EMPTY_RAW = require('../src/derive/empty-raw')
 const { MAX_TALLY_ENTRIES, MAX_FAMILY_LENGTH, MAX_FONT_FACES } = require('../src/limits')
 
 const { MAX_MESSAGE_BYTES } = sessionModule
@@ -1144,6 +1145,350 @@ for (const [name, open, close] of [
       )
     })
   }
+}
+
+for (const [name, attributes] of [
+  ['hidden from assistive technology', 'aria-hidden="true"'],
+  ['hidden in capitals', 'aria-hidden="TRUE"'],
+  ['drawn as one image', 'role="img"'],
+  ['drawn as one image in capitals', 'role="IMG"'],
+  ['drawn as one image by its ARIA 1.3 name', 'role="image"'],
+  ['drawn as one image by its ARIA 1.3 name in capitals', 'role="IMAGE"'],
+  ['whose first role is an image', 'role=" image img"'],
+  ['that cannot be selected', 'style="user-select:none"']
+]) {
+  test(`text ${name} is a paragraph the page does not expose`, async t => {
+    const raw = await rawOf(
+      t,
+      `<p style="color:#64748D;font-size:18px">${PARAGRAPH}</p>
+      <section><div ${attributes}>
+        <div><p style="color:#A00001;font-size:12px">${PARAGRAPH}</p></div>
+      </div></section>`
+    )
+    const sizesOf = styles => styles.map(([{ size }]) => size).sort()
+
+    t.deepEqual(raw.paragraphTexts.map(([hex]) => hex).sort(), ['#64748D', '#A00001'])
+    t.deepEqual(sizesOf(raw.paragraphStyles), [12, 18])
+    t.deepEqual(raw.exposedParagraphTexts, [['#64748D', PARAGRAPH.length]])
+    t.deepEqual(sizesOf(raw.exposedParagraphStyles), [18])
+  })
+}
+
+test('text a reader can select inside a box that cannot be selected is exposed', async t => {
+  const raw = await rawOf(
+    t,
+    `<div style="user-select:none"><p style="user-select:text;color:#64748D">${PARAGRAPH}</p></div>
+    <section><div aria-hidden="false"><p style="color:#111111">${PARAGRAPH}</p></div></section>`
+  )
+  t.deepEqual(raw.exposedParagraphTexts.map(([hex]) => hex).sort(), ['#111111', '#64748D'])
+})
+
+test('text with an automatic selection inside a box that cannot be selected is not exposed', async t => {
+  const raw = await rawOf(
+    t,
+    `<div style="user-select:none"><p style="user-select:auto">${PARAGRAPH}</p></div>`
+  )
+  t.is(raw.paragraphTexts.length, 1)
+  t.deepEqual(raw.exposedParagraphTexts, [])
+})
+
+test('text whose first role is not an image is exposed', async t => {
+  const raw = await rawOf(t, `<div role="presentation img"><p>${PARAGRAPH}</p></div>`)
+  t.is(raw.exposedParagraphTexts.length, 1)
+})
+
+const MODAL = attributes => `<div ${attributes}><p style="color:#A00001">${PARAGRAPH}</p></div>`
+
+const MODAL_SCAN_BUDGET = 5000
+
+const SHADOW = content => `<template shadowrootmode="open">${content}</template>`
+
+const FADING_IN = `<style>@keyframes fade { from { opacity: 0 } to { opacity: 1 } }
+  .fading { opacity: 0; animation: fade 2s 1s forwards }</style>`
+
+const SLIDING_IN = `<style>@keyframes slide { from { left: -9999px } to { left: 0 } }
+  .sliding { position: fixed; top: 0; left: -9999px; overflow: hidden; animation: slide 2s 1s forwards }</style>`
+
+for (const [name, attributes, modal] of [
+  ['marked by the aria-hidden library', 'data-aria-hidden="true"', ''],
+  ['beside an open modal', '', MODAL('role="dialog" aria-modal="true"')],
+  ['beside a modal in capitals', '', MODAL('aria-modal="TRUE"')],
+  ['beside a modal that is fading in', '', FADING_IN + MODAL('aria-modal="true" class="fading"')],
+  [
+    'beside a modal that is sliding in',
+    '',
+    SLIDING_IN + MODAL('aria-modal="true" class="sliding"')
+  ],
+  [
+    'beside a modal of no height',
+    '',
+    `<div aria-modal="true">${MODAL('style="position:fixed;top:0"')}</div>`
+  ],
+  ['beside a modal in a shadow root', '', `<div>${SHADOW(MODAL('aria-modal="true"'))}</div>`],
+  [
+    'beside a modal that draws in a shadow root',
+    '',
+    `<div aria-modal="true">${SHADOW(`Text ${MODAL('')}`)}</div>`
+  ],
+  [
+    'beside a modal with text at the top of a shadow root',
+    '',
+    `<div aria-modal="true">${SHADOW(PARAGRAPH)}</div>`
+  ],
+  [
+    'beside a modal with slotted text',
+    '',
+    `<div>${SHADOW('<div aria-modal="true"><slot></slot></div>')}${PARAGRAPH}</div>`
+  ],
+  [
+    'beside a modal with a slotted paragraph',
+    '',
+    `<div>${SHADOW('<div aria-modal="true"><slot></slot></div>')}<p>${PARAGRAPH}</p></div>`
+  ],
+  [
+    'beside a modal with the fallback text of a slot',
+    '',
+    `<div>${SHADOW(`<div aria-modal="true"><slot>${PARAGRAPH}</slot></div>`)}</div>`
+  ],
+  ['beside an open dialog element', '', `<dialog open><p>${PARAGRAPH}</p></dialog>`]
+]) {
+  test(`hidden text ${name} is exposed`, async t => {
+    const raw = await rawOf(
+      t,
+      `<main><div aria-hidden="true" ${attributes}>
+        <p style="color:#64748D">${PARAGRAPH}</p>
+      </div><section>${modal}</section></main>`
+    )
+    t.true(raw.exposedParagraphTexts.some(([hex]) => hex === '#64748D'))
+  })
+}
+
+for (const [name, inside, beside] of [
+  ['beside a modal that is not displayed', '', MODAL('aria-modal="true" style="display:none"')],
+  ['beside a transparent modal', '', MODAL('aria-modal="true" style="opacity:0"')],
+  ['beside an invisible modal', '', MODAL('aria-modal="true" style="visibility:hidden"')],
+  [
+    'beside a modal off the left edge',
+    '',
+    MODAL('aria-modal="true" style="position:fixed;left:-9999px"')
+  ],
+  [
+    'beside a modal off the right edge',
+    '',
+    MODAL('aria-modal="true" style="position:fixed;left:100vw"')
+  ],
+  [
+    'beside a modal clipped away',
+    '',
+    `<div style="height:0;overflow:hidden">${MODAL('aria-modal="true"')}</div>`
+  ],
+  [
+    'beside a modal whose panel is transparent',
+    '',
+    `<div aria-modal="true">${MODAL('style="opacity:0"')}</div>`
+  ],
+  [
+    'beside a modal with transparent text',
+    '',
+    MODAL('aria-modal="true"').replace('#A00001', 'transparent')
+  ],
+  ['beside a modal with no text', '', '<div aria-modal="true" style="height:99px"></div>'],
+  ['beside a dialog that is not modal', '', MODAL('role="dialog" aria-modal="false"')],
+  ['beside a closed dialog element', '', `<dialog>${PARAGRAPH}</dialog>`],
+  ['that draws a modal', MODAL('aria-modal="true"'), '']
+]) {
+  test(`hidden text ${name} is not exposed`, async t => {
+    const raw = await rawOf(
+      t,
+      `<main><div aria-hidden="true">
+        <p style="color:#64748D">${PARAGRAPH}</p>${inside}
+      </div><section>${beside}</section></main>`
+    )
+    t.false(raw.exposedParagraphTexts.some(([hex]) => hex === '#64748D'))
+  })
+}
+
+test('a modal elsewhere on the page does not expose hidden text', async t => {
+  const raw = await rawOf(
+    t,
+    `<main><section><div aria-hidden="true"><p style="color:#64748D">${PARAGRAPH}</p></div></section></main>
+    ${MODAL('aria-modal="true"')}`
+  )
+  t.false(raw.exposedParagraphTexts.some(([hex]) => hex === '#64748D'))
+})
+
+test('hidden text beside an open modal of the same shadow root is exposed', async t => {
+  const raw = await rawOf(
+    t,
+    `<main><template shadowrootmode="open">
+      <div aria-hidden="true"><p style="color:#64748D">${PARAGRAPH}</p></div>
+      ${MODAL('aria-modal="true"')}
+    </template></main>`
+  )
+  t.true(raw.exposedParagraphTexts.some(([hex]) => hex === '#64748D'))
+})
+
+test('an empty raw read has every field of a collected one', async t => {
+  const collected = Object.keys(await rawOf(t, ''))
+  t.deepEqual(
+    collected.filter(field => !(field in EMPTY_RAW)),
+    []
+  )
+})
+
+test('hidden text after a clipped modal that is sliding in is exposed', async t => {
+  const raw = await rawOf(
+    t,
+    `<main>${SLIDING_IN}${MODAL('aria-modal="true" class="sliding"')}
+      <div aria-hidden="true"><p style="color:#64748D">${PARAGRAPH}</p></div></main>`
+  )
+  t.true(raw.exposedParagraphTexts.some(([hex]) => hex === '#64748D'))
+})
+
+test('looking for an open modal does not change what the modal shows now', async t => {
+  const raw = await rawOf(
+    t,
+    `<main><style>@keyframes leave { from { left: 0 } to { left: -9999px } }
+      .leaving { position: fixed; top: 0; left: 0; overflow: hidden; animation: leave 2s 1s forwards }</style>
+      <div aria-hidden="true"><p style="color:#64748D">${PARAGRAPH}</p></div>
+      ${MODAL('aria-modal="true" class="leaving"')}</main>`
+  )
+  t.false(raw.exposedParagraphTexts.some(([hex]) => hex === '#64748D'))
+  t.true(raw.texts.some(([hex]) => hex === '#A00001'))
+})
+
+test('the modals of a page are searched for shown text up to a shared limit', async t => {
+  const hidden = '<i></i>'.repeat(MODAL_SCAN_BUDGET)
+  const raw = await rawOf(
+    t,
+    `<main><div aria-hidden="true"><p style="color:#64748D">${PARAGRAPH}</p></div>
+    <div aria-modal="true">${hidden}</div><div aria-modal="true"><p>${PARAGRAPH}</p></div></main>`
+  )
+  t.false(raw.exposedParagraphTexts.some(([hex]) => hex === '#64748D'))
+})
+
+test('a modal nested thousands of elements deep does not fail the read', async t => {
+  const { page } = await openPage(t)
+  await page.goto(
+    await servePage(
+      t,
+      `<!doctype html><main><div aria-hidden="true"><p>${PARAGRAPH}</p></div>
+      <section aria-modal="true" style="display:none"></section></main>`
+    )
+  )
+  await page.evaluate(depth => {
+    let node = document.querySelector('section')
+    for (let level = 0; level < depth; level++) {
+      node = node.appendChild(document.createElement('div'))
+    }
+  }, MODAL_SCAN_BUDGET)
+  const raw = await collectRaw(page)
+  t.is(raw.paragraphTexts.length, 1)
+  t.deepEqual(raw.exposedParagraphTexts, [])
+})
+
+for (const [name, modal, isExposed] of [
+  ['a modal draws', content => `<div aria-modal="true"><h2>Title</h2>${content}</div>`, false],
+  [
+    'beside a modal nested in another',
+    content => `<div aria-modal="true">${content}${MODAL('aria-modal="true"')}</div>`,
+    true
+  ]
+]) {
+  test(`hidden text ${name} is ${isExposed ? 'exposed' : 'not exposed'}`, async t => {
+    const hidden = `<div aria-hidden="true"><p style="color:#64748D">${PARAGRAPH}</p></div>`
+    const raw = await rawOf(t, `<main>${modal(hidden)}</main>`)
+    t.is(
+      raw.exposedParagraphTexts.some(([hex]) => hex === '#64748D'),
+      isExposed
+    )
+  })
+}
+
+test('the text of a hidden modal is not exposed', async t => {
+  const raw = await rawOf(t, `<main>${MODAL('aria-modal="true" aria-hidden="true"')}</main>`)
+  t.deepEqual(raw.exposedParagraphTexts, [])
+})
+
+test('a modal with a title before a long list is open', async t => {
+  const raw = await rawOf(
+    t,
+    `<main><div aria-hidden="true"><p style="color:#64748D">${PARAGRAPH}</p></div>
+    <div aria-modal="true"><h2>Title</h2><div>${'<i></i>'.repeat(
+      MODAL_SCAN_BUDGET
+    )}</div></div></main>`
+  )
+  t.true(raw.exposedParagraphTexts.some(([hex]) => hex === '#64748D'))
+})
+
+for (const [opacity, isOpen] of [
+  [1, true],
+  [0, false]
+]) {
+  test(`a modal whose text passes through a nested slot of opacity ${opacity} is ${
+    isOpen ? 'open' : 'closed'
+  }`, async t => {
+    const inner = SHADOW('<div aria-modal="true"><slot></slot></div>')
+    const raw = await rawOf(
+      t,
+      `<main><div aria-hidden="true"><p style="color:#64748D">${PARAGRAPH}</p></div>
+      <div>${SHADOW(
+        `<div>${inner}<slot style="display:block;opacity:${opacity}"></slot></div>`
+      )}${PARAGRAPH}</div></main>`
+    )
+    t.is(
+      raw.exposedParagraphTexts.some(([hex]) => hex === '#64748D'),
+      isOpen
+    )
+  })
+}
+
+test('hidden text slotted beside an open modal of its host is exposed', async t => {
+  const raw = await rawOf(
+    t,
+    `<main><div>${SHADOW(`<slot></slot>${MODAL('aria-modal="true"')}`)}
+      <div aria-hidden="true"><p style="color:#64748D">${PARAGRAPH}</p></div>
+    </div></main>`
+  )
+  t.true(raw.exposedParagraphTexts.some(([hex]) => hex === '#64748D'))
+})
+
+test('a long product mockup sets neither the body nor the text color', async t => {
+  const { page, brand } = await openPage(t)
+  const { typography, colors } = await brand(page)(
+    await servePage(
+      t,
+      `<!doctype html><body>
+      <p style="color:#64748D;font-size:18px">${PARAGRAPH.repeat(5)}</p>
+      <section><div aria-hidden="true"><p style="color:#A00001;font-size:12px">${PARAGRAPH.repeat(
+        12
+      )}</p></div></section></body>`
+    )
+  )
+  t.is(typography.scale.body.size, 18)
+  t.is(colors.text, '#64748D')
+})
+
+for (const [attribute, dialog] of [
+  ['inert', 'role="dialog" aria-modal="true"'],
+  ['aria-hidden="true"', 'role="dialog" aria-modal="true"'],
+  ['aria-hidden="true"', 'class="popup"']
+]) {
+  test(`a dialog with ${dialog} that marks the page behind it ${attribute} sets neither the body nor the text color`, async t => {
+    const { page, brand } = await openPage(t)
+    const { typography, colors } = await brand(page)(
+      await servePage(
+        t,
+        `<!doctype html><body>
+        <div ${attribute}><p style="color:#64748D;font-size:18px">${PARAGRAPH.repeat(12)}</p></div>
+        <div ${dialog}>
+          <p style="color:#A00001;font-size:12px">${PARAGRAPH.repeat(5)}</p>
+        </div></body>`
+      )
+    )
+    t.is(typography.scale.body.size, 18)
+    t.is(colors.text, '#64748D')
+  })
 }
 
 test('a block is a paragraph from 40 characters', async t => {

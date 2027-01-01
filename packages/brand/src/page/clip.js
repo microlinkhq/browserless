@@ -303,6 +303,7 @@ module.exports = (
     isClippedOut,
     paintBoxOf,
     paintedTextLength,
+    paintsShare,
     placeOf,
     visibleArea
   }

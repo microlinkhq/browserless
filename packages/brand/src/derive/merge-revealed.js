@@ -7,6 +7,8 @@ const TALLIES = [
   'linkTexts',
   'paragraphTexts',
   'paragraphStyles',
+  'exposedParagraphTexts',
+  'exposedParagraphStyles',
   'links',
   'borders',
   'radius',
