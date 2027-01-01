@@ -233,11 +233,9 @@ test('onScrollStep is only waited for as long as the scroll has left', async t =
   pageFunctions.scrollDocument = () => pausedScroll(760, 25)
   const started = Date.now()
 
-  await scrollFullPageToLoadContent(
-    createPage({ pageFunctions }),
-    SHORT_SCROLL_MS,
-    { onScrollStep: () => new Promise(() => {}) }
-  )
+  await scrollFullPageToLoadContent(createPage({ pageFunctions }), SHORT_SCROLL_MS, {
+    onScrollStep: () => new Promise(() => {})
+  })
 
   t.true(Date.now() - started < SHORT_SCROLL_MS / 2, `${Date.now() - started}ms`)
 })
@@ -541,7 +539,9 @@ test('onScrollStep gets the height the page has after the step', async t => {
   const { page } = await openPage(t, url)
   const seen = []
 
-  await t.throwsAsync(scrollFullPageToLoadContent(page, TIMEOUT, { onScrollStep: stopAtFirstStep(seen) }))
+  await t.throwsAsync(
+    scrollFullPageToLoadContent(page, TIMEOUT, { onScrollStep: stopAtFirstStep(seen) })
+  )
 
   t.is(seen[0].height, 40000)
 })
