@@ -718,22 +718,24 @@ module.exports = (
     return false
   }
 
-  let openModalHolders = null
-  const holdsOpenModal = element => {
-    if (!openModalHolders) {
-      openModalHolders = new Set()
-      const modals = [document, ...openShadowRoots()].flatMap(root => [
-        ...root.querySelectorAll(MODAL)
-      ])
-      for (const modal of modals.filter(showsText)) {
-        for (let node = modal; node; node = parentOf(node)) openModalHolders.add(node)
-      }
+  const findOpenModals = () => {
+    const modals = [document, ...openShadowRoots()]
+      .flatMap(root => [...root.querySelectorAll(MODAL)])
+      .filter(showsText)
+    const holders = new Set()
+    for (const modal of modals) {
+      for (let node = parentOf(modal); node; node = parentOf(node)) holders.add(node)
     }
-    return openModalHolders.has(element)
+    return { modals: new Set(modals), holders }
   }
 
-  const isBesideOpenModal = element =>
-    !holdsOpenModal(element) && holdsOpenModal(element.parentElement ?? element.getRootNode().host)
+  let openModals = null
+  const isBesideOpenModal = element => {
+    openModals ??= findOpenModals()
+    const { modals, holders } = openModals
+    const parent = element.parentElement ?? element.getRootNode().host
+    return holders.has(parent) && !holders.has(element) && !modals.has(element)
+  }
 
   const isMockup = element =>
     IMAGE_ROLE.test(element.getAttribute('role') ?? '') ||

@@ -1387,6 +1387,29 @@ test('a modal nested thousands of elements deep does not fail the read', async t
   t.deepEqual(raw.exposedParagraphTexts, [])
 })
 
+for (const [name, modal, isExposed] of [
+  ['a modal draws', content => `<div aria-modal="true"><h2>Title</h2>${content}</div>`, false],
+  [
+    'beside a modal nested in another',
+    content => `<div aria-modal="true">${content}${MODAL('aria-modal="true"')}</div>`,
+    true
+  ]
+]) {
+  test(`hidden text ${name} is ${isExposed ? 'exposed' : 'not exposed'}`, async t => {
+    const hidden = `<div aria-hidden="true"><p style="color:#64748D">${PARAGRAPH}</p></div>`
+    const raw = await rawOf(t, `<main>${modal(hidden)}</main>`)
+    t.is(
+      raw.exposedParagraphTexts.some(([hex]) => hex === '#64748D'),
+      isExposed
+    )
+  })
+}
+
+test('the text of a hidden modal is not exposed', async t => {
+  const raw = await rawOf(t, `<main>${MODAL('aria-modal="true" aria-hidden="true"')}</main>`)
+  t.deepEqual(raw.exposedParagraphTexts, [])
+})
+
 test('a modal with a title before a long list is open', async t => {
   const raw = await rawOf(
     t,
