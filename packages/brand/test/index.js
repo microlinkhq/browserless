@@ -1230,6 +1230,26 @@ for (const [name, attributes, modal] of [
     '',
     `<div aria-modal="true">${SHADOW(`Text ${MODAL('')}`)}</div>`
   ],
+  [
+    'beside a modal with text at the top of a shadow root',
+    '',
+    `<div aria-modal="true">${SHADOW(PARAGRAPH)}</div>`
+  ],
+  [
+    'beside a modal with slotted text',
+    '',
+    `<div>${SHADOW('<div aria-modal="true"><slot></slot></div>')}${PARAGRAPH}</div>`
+  ],
+  [
+    'beside a modal with a slotted paragraph',
+    '',
+    `<div>${SHADOW('<div aria-modal="true"><slot></slot></div>')}<p>${PARAGRAPH}</p></div>`
+  ],
+  [
+    'beside a modal with the fallback text of a slot',
+    '',
+    `<div>${SHADOW(`<div aria-modal="true"><slot>${PARAGRAPH}</slot></div>`)}</div>`
+  ],
   ['beside an open dialog element', '', `<dialog open><p>${PARAGRAPH}</p></dialog>`]
 ]) {
   test(`hidden text ${name} is exposed`, async t => {
@@ -1266,6 +1286,11 @@ for (const [name, inside, beside] of [
     'beside a modal whose panel is transparent',
     '',
     `<div aria-modal="true">${MODAL('style="opacity:0"')}</div>`
+  ],
+  [
+    'beside a modal with transparent text',
+    '',
+    MODAL('aria-modal="true"').replace('#A00001', 'transparent')
   ],
   ['beside a modal with no text', '', '<div aria-modal="true" style="height:99px"></div>'],
   ['beside a dialog that is not modal', '', MODAL('role="dialog" aria-modal="false"')],
@@ -1333,7 +1358,7 @@ test('looking for an open modal does not change what the modal shows now', async
 })
 
 test('the modals of a page are searched for shown text up to a shared limit', async t => {
-  const hidden = '<i style="opacity:0">x</i>'.repeat(MODAL_SCAN_BUDGET)
+  const hidden = '<i></i>'.repeat(MODAL_SCAN_BUDGET)
   const raw = await rawOf(
     t,
     `<main><div aria-hidden="true"><p style="color:#64748D">${PARAGRAPH}</p></div>

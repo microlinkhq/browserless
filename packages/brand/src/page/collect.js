@@ -122,6 +122,7 @@ module.exports = (
     isClippedOut,
     paintBoxOf,
     paintedTextLength,
+    paintsShare,
     placeOf,
     visibleArea
   } = createClip({ documentKey, unmasked: unmaskedRoots }, paint)
@@ -689,9 +690,17 @@ module.exports = (
   const HIDDEN_BY_A_DIALOG = 'body > *, [data-aria-hidden]'
   const MODAL = '[aria-modal="true" i], dialog'
 
-  const paintsOwnTextAtEnd = element => {
+  const renderedNodesOf = element => {
+    if (element.shadowRoot) return [...element.shadowRoot.childNodes]
+    return element.localName === 'slot'
+      ? element.assignedNodes({ flatten: true })
+      : [...element.childNodes]
+  }
+
+  const paintsTextAtEnd = (element, textNodes) => {
+    if (paintHiddenAtEnd(element) || !isInked(element, settledStyle(element))) return false
     forgetClipRects()
-    const painted = measureAtAnimationEnd(element, () => hasPaintedOwnText(element))
+    const painted = measureAtAnimationEnd(element, () => paintsShare(element, textNodes))
     forgetClipRects()
     return painted
   }
@@ -700,10 +709,14 @@ module.exports = (
   let modalScanBudget = MODAL_SCAN_BUDGET
 
   const isOpenModal = modal => {
-    for (const { parentElement } of textNodesOf(modal)) {
-      if (modalScanBudget-- <= 0) return false
-      if (!parentElement || paintHiddenAtEnd(parentElement)) continue
-      if (paintsOwnTextAtEnd(parentElement)) return true
+    const pending = [modal]
+    while (pending.length && modalScanBudget > 0) {
+      const element = pending.pop()
+      const nodes = renderedNodesOf(element)
+      modalScanBudget -= nodes.length
+      const textNodes = nodes.filter(({ nodeType }) => nodeType === window.Node.TEXT_NODE)
+      if (textNodes.length && paintsTextAtEnd(element, textNodes)) return true
+      for (const node of nodes) pending.push(node)
     }
     return false
   }
