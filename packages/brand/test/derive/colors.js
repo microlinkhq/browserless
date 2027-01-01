@@ -195,12 +195,31 @@ test('text is the paragraph color over a declared one and over the most painted 
 })
 
 test('a raw read with no paragraph tally takes its most used text', t => {
-  const { paragraphTexts, ...withoutParagraphs } = raw({
+  const { paragraphTexts, exposedParagraphTexts, ...withoutParagraphs } = raw({
     paint: [['#FFFFFF', 1]],
     texts: [['#64748D', 100]]
   })
   t.is(deriveColors(withoutParagraphs).text, '#64748D')
 })
+
+for (const [exposed, expected] of [
+  [[['#64748D', 200]], '#64748D'],
+  [[['#64748D', 199]], '#111111'],
+  [[['#FAF9FB', 400]], '#111111']
+]) {
+  const [[hex, characters]] = exposed
+  test(`${characters} exposed characters in ${hex} make the text ${expected}`, t => {
+    const colors = deriveColors(
+      raw({
+        paint: [['#FFFFFF', 1]],
+        paragraphTexts: [['#111111', 900], ...exposed],
+        exposedParagraphTexts: exposed,
+        texts: [['#333333', 2000]]
+      })
+    )
+    t.is(colors.text, expected)
+  })
+}
 
 test('a paragraph color that does not read on the background is not the text', t => {
   const colors = deriveColors(

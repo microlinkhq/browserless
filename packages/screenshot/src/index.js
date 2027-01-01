@@ -769,7 +769,16 @@ const createPrepare = goto => {
   const waitForReadyCapture = async (
     page,
     opts,
-    { response, isPageReady, probe, timeout, stepTimeout, beforeScroll, onScrollStep }
+    {
+      response,
+      isPageReady,
+      probe,
+      timeout,
+      stepTimeout,
+      beforeScroll,
+      onScrollStep,
+      lockScrollRoot
+    }
   ) => {
     const elapsed = timeSpan()
     const probeOpts = probe(opts)
@@ -818,6 +827,7 @@ const createPrepare = goto => {
         const { hydrated, info } = await tryHydrateScroll(page, remaining, {
           beforeScroll,
           onScrollStep,
+          lockScrollRoot,
           scrollTimeout: resolveScrollTimeout(goto, opts.timeout)
         })
         scrolled = hydrated
@@ -845,6 +855,7 @@ const createPrepare = goto => {
       codeScheme,
       beforeScroll: callerBeforeScroll,
       onScrollStep: callerOnScrollStep,
+      lockScrollRoot,
       ...opts
     }
   ) => {
@@ -867,7 +878,8 @@ const createPrepare = goto => {
           goto,
           timeout: opts.timeout,
           beforeScroll,
-          onScrollStep
+          onScrollStep,
+          lockScrollRoot
         })
       }
       debug('prepare', { waitUntil, duration: duration() })
@@ -902,7 +914,8 @@ const createPrepare = goto => {
               timeout: remaining(),
               stepTimeout,
               beforeScroll,
-              onScrollStep
+              onScrollStep,
+              lockScrollRoot
             }
           )
           prepared = { response, captureOpts, ...ready }
@@ -918,7 +931,8 @@ const createPrepare = goto => {
         timeout: opts.timeout,
         scrolled: prepared.scrolled && !opts.flattenShadowDOM,
         beforeScroll,
-        onScrollStep
+        onScrollStep,
+        lockScrollRoot
       })
     }
 

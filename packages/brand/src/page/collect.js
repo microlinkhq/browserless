@@ -95,6 +95,7 @@ module.exports = (
     isSeekable,
     seekToEnd,
     measureAtAnimationEnd,
+    openShadowRoots,
     isClippedAway: isPaintClippedAway,
     removesPaint,
     isBoxless,
@@ -121,6 +122,7 @@ module.exports = (
     isClippedOut,
     paintBoxOf,
     paintedTextLength,
+    paintsShare,
     placeOf,
     visibleArea
   } = createClip({ documentKey, unmasked: unmaskedRoots }, paint)
@@ -683,19 +685,110 @@ module.exports = (
     return bodyCopy.get(element)
   }
 
+  const ARIA_HIDDEN = '[aria-hidden="true" i]'
+  const IMAGE_ROLE = /^\s*(?:img|image)/i
+  const HIDDEN_BY_A_DIALOG = 'body > *, [data-aria-hidden]'
+  const MODAL = '[aria-modal="true" i], dialog'
+
+  const renderedNodesOf = node => {
+    const assigned = node.localName === 'slot' ? node.assignedNodes() : []
+    return assigned.length ? assigned : [...(node.shadowRoot ?? node).childNodes]
+  }
+
+  const paintsTextAtEnd = (element, textNodes) => {
+    if (paintHiddenAtEnd(element) || !isInked(element, settledStyle(element))) return false
+    forgetClipRects()
+    const painted = measureAtAnimationEnd(element, () => paintsShare(element, textNodes))
+    forgetClipRects()
+    return painted
+  }
+
+  const MODAL_SCAN_BUDGET = 5000
+  let modalScanBudget = MODAL_SCAN_BUDGET
+
+  const showsText = modal => {
+    const pending = [modal]
+    while (pending.length && modalScanBudget-- > 0) {
+      const node = pending.pop()
+      const nodes = renderedNodesOf(node)
+      const textNodes = nodes.filter(({ nodeType }) => nodeType === window.Node.TEXT_NODE)
+      if (textNodes.length && paintsTextAtEnd(node, textNodes)) return true
+      for (const child of nodes.reverse()) pending.push(child)
+    }
+    return false
+  }
+
+  const findOpenModals = () => {
+    const modals = [document, ...openShadowRoots()]
+      .flatMap(root => [...root.querySelectorAll(MODAL)])
+      .filter(showsText)
+    const holders = new Set()
+    for (const modal of modals) {
+      for (let node = parentOf(modal); node; node = parentOf(node)) holders.add(node)
+    }
+    return { modals: new Set(modals), holders }
+  }
+
+  let openModals = null
+  const isBesideOpenModal = element => {
+    openModals ??= findOpenModals()
+    const { modals, holders } = openModals
+    const parent = element.parentElement ?? element.getRootNode().host
+    return holders.has(parent) && !holders.has(element) && !modals.has(element)
+  }
+
+  const isMockup = element =>
+    IMAGE_ROLE.test(element.getAttribute('role') ?? '') ||
+    (element.matches(ARIA_HIDDEN) &&
+      !element.matches(HIDDEN_BY_A_DIALOG) &&
+      !isBesideOpenModal(element))
+
+  const inExposedTree = new Map()
+  const isInExposedTree = element => {
+    if (!element) return true
+    if (!inExposedTree.has(element)) {
+      inExposedTree.set(element, !isMockup(element) && isInExposedTree(parentOf(element)))
+    }
+    return inExposedTree.get(element)
+  }
+
+  const selectable = new Map()
+  const isSelectable = element => {
+    if (!element) return true
+    if (!selectable.has(element)) {
+      const { userSelect } = window.getComputedStyle(element)
+      selectable.set(
+        element,
+        userSelect === 'auto' ? isSelectable(parentOf(element)) : userSelect !== 'none'
+      )
+    }
+    return selectable.get(element)
+  }
+
+  const isExposed = element => isInExposedTree(element) && isSelectable(element)
+
   const styleKeyOf = (element, textual) => JSON.stringify(textStyle(element, textual))
 
   const addBlockText = (element, glyphs, styleKey, characters) => {
     const textParent = slotOfOwnText(element) ?? element
     const block = blockOf(textParent)
     if (!blockTexts.has(block)) {
-      blockTexts.set(block, { length: 0, colors: tally(), styles: tally() })
+      blockTexts.set(block, {
+        length: 0,
+        colors: tally(),
+        styles: tally(),
+        exposedColors: tally(),
+        exposedStyles: tally()
+      })
     }
     const text = blockTexts.get(block)
     text.length += characters
     if (!isBodyCopy(textParent)) return
     add(text.colors, glyphs, characters)
     add(text.styles, styleKey, characters)
+    if (!isExposed(textParent)) return
+    add(text.exposedColors, glyphs, characters)
+    add(text.exposedStyles, styleKey, characters)
   }
 
   const paragraphsBy = trait => {
@@ -1355,14 +1448,16 @@ module.exports = (
       linkStyles.get(key) || 0
     ])
 
+  const paragraphStylesBy = trait =>
+    paragraphsBy(trait).map(([key, characters]) => [JSON.parse(key), characters])
+
   const walked = {
     texts: entries(texts),
     linkTexts: entries(linkTexts),
     paragraphTexts: paragraphsBy('colors'),
-    paragraphStyles: paragraphsBy('styles').map(([key, characters]) => [
-      JSON.parse(key),
-      characters
-    ]),
+    paragraphStyles: paragraphStylesBy('styles'),
+    exposedParagraphTexts: paragraphsBy('exposedColors'),
+    exposedParagraphStyles: paragraphStylesBy('exposedStyles'),
     links: entries(links),
     borders: entries(borders),
     radius: entries(radius),

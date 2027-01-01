@@ -182,9 +182,11 @@ test('an onScrollStep that never settles ends the scroll at its timeout', async 
   const page = createPage({ pageFunctions })
   let steps = 0
 
-  const result = await scrollFullPageToLoadContent(page, SHORT_SCROLL_MS, () => {
-    steps += 1
-    return new Promise(() => {})
+  const result = await scrollFullPageToLoadContent(page, SHORT_SCROLL_MS, {
+    onScrollStep: () => {
+      steps += 1
+      return new Promise(() => {})
+    }
   })
 
   t.is(steps, 1)
@@ -199,7 +201,7 @@ test('an answered onScrollStep leaves no timer behind', async t => {
   const page = createPage({ pageFunctions })
   const before = timers()
 
-  await scrollFullPageToLoadContent(page, SCROLL_TIMEOUT, () => {})
+  await scrollFullPageToLoadContent(page, SCROLL_TIMEOUT, { onScrollStep: () => {} })
 
   t.is(timers(), before)
 })
@@ -214,8 +216,10 @@ test('a step past the scroll timeout still takes the throw of onScrollStep', asy
   t.teardown(() => process.off('warning', onWarning))
 
   const error = await t.throwsAsync(
-    scrollFullPageToLoadContent(createPage({ pageFunctions }), SHORT_SCROLL_MS, async () => {
-      throw refusal
+    scrollFullPageToLoadContent(createPage({ pageFunctions }), SHORT_SCROLL_MS, {
+      onScrollStep: async () => {
+        throw refusal
+      }
     })
   )
   await new Promise(resolve => setImmediate(resolve))
@@ -229,11 +233,9 @@ test('onScrollStep is only waited for as long as the scroll has left', async t =
   pageFunctions.scrollDocument = () => pausedScroll(760, 25)
   const started = Date.now()
 
-  await scrollFullPageToLoadContent(
-    createPage({ pageFunctions }),
-    SHORT_SCROLL_MS,
-    () => new Promise(() => {})
-  )
+  await scrollFullPageToLoadContent(createPage({ pageFunctions }), SHORT_SCROLL_MS, {
+    onScrollStep: () => new Promise(() => {})
+  })
 
   t.true(Date.now() - started < SHORT_SCROLL_MS / 2, `${Date.now() - started}ms`)
 })
@@ -243,10 +245,12 @@ test('the time onScrollStep holds the thread counts against its wait', async t =
   pageFunctions.scrollDocument = () => pausedScroll(760, 23)
   const started = Date.now()
 
-  await scrollFullPageToLoadContent(createPage({ pageFunctions }), SHORT_SCROLL_MS, () => {
-    const until = Date.now() + BUSY_HOOK_MS
-    while (Date.now() < until) continue
-    return new Promise(() => {})
+  await scrollFullPageToLoadContent(createPage({ pageFunctions }), SHORT_SCROLL_MS, {
+    onScrollStep: () => {
+      const until = Date.now() + BUSY_HOOK_MS
+      while (Date.now() < until) continue
+      return new Promise(() => {})
+    }
   })
 
   t.true(Date.now() - started < 2 * BUSY_HOOK_MS - 50, `${Date.now() - started}ms`)
@@ -486,9 +490,11 @@ for (const [name, leave] of Object.entries({ navigates: navigate, closes: close 
     await page.goto(url, { waitUntil: 'load' })
     let steps = 0
 
-    const result = await scrollFullPageToLoadContent(page, TIMEOUT, async () => {
-      steps += 1
-      await leave(page)
+    const result = await scrollFullPageToLoadContent(page, TIMEOUT, {
+      onScrollStep: async () => {
+        steps += 1
+        await leave(page)
+      }
     }).catch(error => error)
 
     t.is(steps, 1)
@@ -510,7 +516,7 @@ test('the wait for a scroller to appear is not charged to each step', async t =>
   const { page, viewport } = await openPage(t, url)
   const seen = []
 
-  await scrollFullPageToLoadContent(page, TIMEOUT, step => seen.push(step))
+  await scrollFullPageToLoadContent(page, TIMEOUT, { onScrollStep: step => seen.push(step) })
 
   const [first] = seen
   const stepsLeft = Math.ceil((first.height - first.scrolled) / stepOf(viewport))
@@ -533,7 +539,9 @@ test('onScrollStep gets the height the page has after the step', async t => {
   const { page } = await openPage(t, url)
   const seen = []
 
-  await t.throwsAsync(scrollFullPageToLoadContent(page, TIMEOUT, stopAtFirstStep(seen)))
+  await t.throwsAsync(
+    scrollFullPageToLoadContent(page, TIMEOUT, { onScrollStep: stopAtFirstStep(seen) })
+  )
 
   t.is(seen[0].height, 40000)
 })

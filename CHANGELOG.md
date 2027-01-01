@@ -3,6 +3,18 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [17.19.0](https://github.com/microlinkhq/browserless/compare/v17.18.1...v17.19.0) (2027-01-01)
+
+### Features
+
+* **screenshot:** keep the full-page scroll on its root with lockScrollRoot ([#1227](https://github.com/microlinkhq/browserless/issues/1227)) ([856f286](https://github.com/microlinkhq/browserless/commit/856f2864e3384c146c2629fc8b8053f0525deed1))
+
+## [17.18.1](https://github.com/microlinkhq/browserless/compare/v17.18.0...v17.18.1) (2027-01-01)
+
+### Bug Fixes
+
+* **brand:** read the body from text the page exposes, not from mockups ([#1224](https://github.com/microlinkhq/browserless/issues/1224)) ([af384bf](https://github.com/microlinkhq/browserless/commit/af384bfe7a306ddd26b448fc4e8996d1c2034cbc))
+
 ## [17.18.0](https://github.com/microlinkhq/browserless/compare/v17.17.0...v17.18.0) (2027-01-01)
 
 ### Features
