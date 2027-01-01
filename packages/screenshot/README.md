@@ -103,11 +103,11 @@ const buffer = await browserless.screenshot(url, {
 `minDuration` assumes the fastest scroll. A page that works while it is scrolled, such as one that loads and decodes images, makes each step take longer than 50ms, so a page that passed `beforeScroll` can still scroll for most of the time the capture has. `onScrollStep` is called after each step of the scroll, with:
 
 - `height`: the height in pixels being scrolled, measured at that step.
-- `scrolled`: the pixels scrolled so far.
+- `scrolled`: the pixels scrolled so far, never more than `height`.
 - `duration`: the time in milliseconds the scroll has taken so far.
-- `remainingDuration`: the time in milliseconds the rest of the scroll takes at the pace measured so far. It never runs past the scroll's timeout, and it is `0` once the scroll reached the end.
+- `remainingDuration`: the time in milliseconds the rest of the scroll takes at the pace measured so far. The pace counts from the first step, so a wait for the scroller to appear is not charged to every step. It never runs past the scroll's timeout, and it is `0` once the scroll reached the end.
 
-Throw from it, or return a rejected promise, to stop the capture: it rejects with that error and the rest of the page is not scrolled. The scroll waits for the function before each next step, so keep it quick: the wait adds about 2ms a step. It is called for every scroll `beforeScroll` is asked about, the short one of a page that is not ready included. Without it, the scroll does not pause and captures behave as before.
+Throw from it, or return a rejected promise, to stop the capture: it rejects with that error the rest of the page is not scrolled and the page goes back to the top. The wait counts against the scroll's timeout: a promise still pending when it runs out is not waited for, so what it settles to later is ignored, and the capture goes on as it does for any scroll that ran out of time. The scroll waits for the function before each next step, so keep it quick: the wait adds about 2ms a step. It is called for every scroll `beforeScroll` is asked about, the short one of a page that is not ready included. Without it, the scroll does not pause and captures behave as before.
 
 ```js
 const buffer = await browserless.screenshot(url, {

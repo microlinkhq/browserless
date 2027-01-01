@@ -8,6 +8,7 @@ const createScreenshot = require('..')
 const {
   prepareFullDocument,
   remainingScrollDuration,
+  scrollFullPageToLoadContent,
   tryHydrateScroll
 } = require('../src/prepare-full-document')
 
@@ -18,6 +19,8 @@ const IMAGE_EVERY_PX = 2000
 const VIEWPORT_IMAGES = 5
 const IMAGE_EXTENSION = '.png'
 const SLOW_STEP_MS = 120
+const SHORT_SCROLL_MS = 3000
+const LATE_SCROLLER_MS = 500
 const STEPS_BEFORE_STOP = 4
 const STRIPES = 'repeating-linear-gradient(0deg,#c84,#c84 40px,#26c 40px,#26c 80px)'
 
@@ -28,21 +31,35 @@ const PIXEL = Buffer.from(
 
 const stepOf = viewport => Math.floor(viewport * 0.95)
 
-test('remainingScrollDuration charges the rest of the scroll at the pace measured so far', t => {
-  const scroll = { pageHeight: 76000, scrolledPx: 7600, viewport: 800, steps: 10, duration: 1000 }
+const measuredScroll = scroll => ({
+  scrolledPx: 7600,
+  viewport: 800,
+  steps: 10,
+  duration: 1000,
+  steppingDuration: 1000,
+  ...scroll
+})
+
+test('remainingScrollDuration does not charge the time before the first step to each step', t => {
+  const scroll = measuredScroll({ pageHeight: 76000, duration: 2000 })
   t.is(remainingScrollDuration(scroll, SCROLL_TIMEOUT), 9000)
-  t.is(remainingScrollDuration({ ...scroll, duration: 2290 }, SCROLL_TIMEOUT), 20610)
+})
+
+test('remainingScrollDuration charges the rest of the scroll at the pace measured so far', t => {
+  const scroll = measuredScroll({ pageHeight: 76000 })
+  t.is(remainingScrollDuration(scroll, SCROLL_TIMEOUT), 9000)
+  t.is(remainingScrollDuration({ ...scroll, steppingDuration: 2290 }, SCROLL_TIMEOUT), 20610)
   t.is(remainingScrollDuration({ ...scroll, pageHeight: 7601 }, SCROLL_TIMEOUT), 100)
 })
 
 test('remainingScrollDuration is zero once the scroll reached the end', t => {
-  const scroll = { pageHeight: 7600, viewport: 800, steps: 10, duration: 1000 }
+  const scroll = measuredScroll({ pageHeight: 7600 })
   t.is(remainingScrollDuration({ ...scroll, scrolledPx: 7600 }, SCROLL_TIMEOUT), 0)
   t.is(remainingScrollDuration({ ...scroll, scrolledPx: 8360 }, SCROLL_TIMEOUT), 0)
 })
 
 test('remainingScrollDuration never passes the time the scroll has left', t => {
-  const scroll = { pageHeight: 76000, scrolledPx: 7600, viewport: 800, steps: 10, duration: 1000 }
+  const scroll = measuredScroll({ pageHeight: 76000 })
   t.is(remainingScrollDuration(scroll, 5000), 4000)
   t.is(remainingScrollDuration({ ...scroll, duration: 6000 }, 5000), 0)
 })
@@ -53,7 +70,8 @@ const pausedScroll = (scrolledPx, steps) => ({
   viewport: 800,
   scrolledPx,
   steps,
-  duration: steps * 100
+  duration: steps * 100,
+  steppingDuration: steps * 100
 })
 
 const FINISHED_SCROLL = { hasOverflow: false, pageHeight: 7600, viewport: 800, scrolledPx: 7600 }
@@ -61,14 +79,18 @@ const FINISHED_SCROLL = { hasOverflow: false, pageHeight: 7600, viewport: 800, s
 const scrollingInSteps = () => {
   const resumes = [pausedScroll(1520, 2), FINISHED_SCROLL]
   const pausesEachStep = []
+  const stops = []
   const pageFunctions = {
     scrollDocument: (...args) => {
       pausesEachStep.push(args.at(-1))
       return pausedScroll(760, 1)
     },
-    resumeScroll: () => resumes.shift()
+    resumeScroll: stop => {
+      stops.push(stop)
+      return stop ? FINISHED_SCROLL : resumes.shift()
+    }
   }
-  return { pageFunctions, pausesEachStep }
+  return { pageFunctions, pausesEachStep, stops }
 }
 
 const preparing = (pageFunctions, opts) => {
@@ -113,7 +135,7 @@ test('a scroll without onScrollStep never pauses', async t => {
 })
 
 test('an onScrollStep that throws stops the prepare with its own error', async t => {
-  const { pageFunctions } = scrollingInSteps()
+  const { pageFunctions, stops } = scrollingInSteps()
   const refusal = new Error('too slow to scroll')
   const { page, prepared } = preparing(pageFunctions, {
     onScrollStep: () => {
@@ -122,21 +144,80 @@ test('an onScrollStep that throws stops the prepare with its own error', async t
   })
 
   t.is(await t.throwsAsync(prepared), refusal)
-  t.false(page.evaluated.includes('resumeScroll'), 'the scroll is never resumed')
+  t.deepEqual(stops, [true], 'the scroll is only resumed to end it')
   t.false(page.evaluated.includes('isScrollLocked'), 'nothing runs after the stop')
 })
 
 test('an async onScrollStep that rejects on a later step stops the prepare', async t => {
-  const { pageFunctions } = scrollingInSteps()
+  const { pageFunctions, stops } = scrollingInSteps()
   const refusal = new Error('too slow to scroll')
-  const { page, prepared } = preparing(pageFunctions, {
+  const { prepared } = preparing(pageFunctions, {
     onScrollStep: async ({ scrolled }) => {
       if (scrolled > 760) throw refusal
     }
   })
 
   t.is(await t.throwsAsync(prepared), refusal)
-  t.is(countOf(page.evaluated, 'resumeScroll'), 1)
+  t.deepEqual(stops, [false, true])
+})
+
+test('an onScrollStep that never settles ends the scroll at its timeout', async t => {
+  const { pageFunctions, stops } = scrollingInSteps()
+  const page = createPage({ pageFunctions })
+  let steps = 0
+
+  const result = await scrollFullPageToLoadContent(page, SHORT_SCROLL_MS, () => {
+    steps += 1
+    return new Promise(() => {})
+  })
+
+  t.is(steps, 1)
+  t.deepEqual(stops, [true])
+  t.true(result.duration < SHORT_SCROLL_MS * 2, `${result.duration}ms`)
+})
+
+const timers = () => process.getActiveResourcesInfo().filter(name => name === 'Timeout').length
+
+test('an answered onScrollStep leaves no timer behind', async t => {
+  const { pageFunctions } = scrollingInSteps()
+  const page = createPage({ pageFunctions })
+  const before = timers()
+
+  await scrollFullPageToLoadContent(page, SCROLL_TIMEOUT, () => {})
+
+  t.is(timers(), before)
+})
+
+test('a step past the scroll timeout still takes the throw of onScrollStep', async t => {
+  const { pageFunctions } = scrollingInSteps()
+  pageFunctions.scrollDocument = () => pausedScroll(760, 40)
+  const refusal = new Error('too slow to scroll')
+  const warnings = []
+  const onWarning = warning => warnings.push(warning.name)
+  process.on('warning', onWarning)
+  t.teardown(() => process.off('warning', onWarning))
+
+  const error = await t.throwsAsync(
+    scrollFullPageToLoadContent(createPage({ pageFunctions }), SHORT_SCROLL_MS, async () => {
+      throw refusal
+    })
+  )
+  await new Promise(resolve => setImmediate(resolve))
+
+  t.is(error.reason, refusal)
+  t.deepEqual(warnings, [])
+})
+
+test('the pixels scrolled an onScrollStep gets never pass the height', async t => {
+  const { pageFunctions } = scrollingInSteps()
+  pageFunctions.scrollDocument = () => pausedScroll(8360, 11)
+  pageFunctions.resumeScroll = () => FINISHED_SCROLL
+  const steps = []
+  const { prepared } = preparing(pageFunctions, { onScrollStep: step => steps.push(step) })
+
+  await prepared
+
+  t.is(steps[0].scrolled, 7600)
 })
 
 test('a navigation while the scroll is paused is tolerated as before', async t => {
@@ -331,4 +412,67 @@ test('a fullPage screenshot that does not wait for the page hands onScrollStep t
   t.is(error.code, 'ETOOSLOW')
   t.is(seen.length, 1)
   t.true(images.size < VIEWPORT_IMAGES, `the page was not scrolled (${images.size} images)`)
+})
+
+test('a stopped scroll leaves the page at the top', async t => {
+  const { url } = await serve(t, { height: 40000 })
+  const { page, goto } = await openPage(t, url)
+
+  await t.throwsAsync(
+    prepareFullDocument(page, {
+      goto,
+      timeout: TIMEOUT,
+      onScrollStep: stopAtFirstStep([])
+    })
+  )
+
+  t.is(await page.evaluate(() => window.scrollY), 0)
+})
+
+const navigate = page => page.goto('about:blank')
+
+const close = page => page.close()
+
+for (const [name, leave] of Object.entries({ navigates: navigate, closes: close })) {
+  test(`a page that ${name} while the scroll is paused ends the scroll`, async t => {
+    const { url } = await serve(t, { height: 40000 })
+    const browserless = await getBrowserContext(t)
+    const page = await browserless.page()
+    t.teardown(() => page.isClosed() || page.close())
+    await page.goto(url, { waitUntil: 'load' })
+    let steps = 0
+
+    const result = await scrollFullPageToLoadContent(page, TIMEOUT, async () => {
+      steps += 1
+      await leave(page)
+    }).catch(error => error)
+
+    t.is(steps, 1)
+    t.true(result instanceof Error, 'the resume fails instead of waiting')
+  })
+}
+
+const LATE_SCROLLER_PAGE = `<!doctype html><body style="margin:0;height:100vh;overflow:hidden"><script>
+  setTimeout(() => {
+    document.body.innerHTML = '<div style="height:100vh;overflow:auto"><div style="height:40000px"></div></div>'
+  }, ${LATE_SCROLLER_MS})
+</script></body>`
+
+test('the wait for a scroller to appear is not charged to each step', async t => {
+  const url = await runServer(t, ({ res }) => {
+    res.setHeader('content-type', 'text/html')
+    res.end(LATE_SCROLLER_PAGE)
+  })
+  const { page, viewport } = await openPage(t, url)
+  const seen = []
+
+  await scrollFullPageToLoadContent(page, TIMEOUT, step => seen.push(step))
+
+  const [first] = seen
+  const stepsLeft = Math.ceil((first.height - first.scrolled) / stepOf(viewport))
+  t.true(first.duration >= LATE_SCROLLER_MS / 2, `${first.duration}ms waited`)
+  t.true(
+    first.remainingDuration < (stepsLeft * LATE_SCROLLER_MS) / 2,
+    `${first.remainingDuration}ms left for ${stepsLeft} steps`
+  )
 })

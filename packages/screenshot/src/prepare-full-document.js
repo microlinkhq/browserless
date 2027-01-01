@@ -2,6 +2,7 @@
 
 const debug = require('debug-logfmt')('browserless:prepare')
 const pReflect = require('p-reflect').default
+const { setTimeout: delay } = require('node:timers/promises')
 
 const { evaluateIsolated, withPageHelpers } = require('./evaluate-isolated')
 const timeSpan = require('./time-span')
@@ -163,11 +164,11 @@ const minScrollDuration = ({ height, viewport }, timeout) =>
   Math.min(scrollBudgetOf(timeout), Math.ceil(height / scrollStepOf(viewport)) * SCROLL_STEP_MS)
 
 const remainingScrollDuration = (
-  { pageHeight, scrolledPx, viewport, steps, duration },
+  { pageHeight, scrolledPx, viewport, steps, duration, steppingDuration },
   scrollBudget
 ) => {
   const remainingSteps = Math.ceil((pageHeight - scrolledPx) / scrollStepOf(viewport))
-  const atMeasuredPace = Math.ceil((remainingSteps * duration) / steps)
+  const atMeasuredPace = Math.ceil((remainingSteps * steppingDuration) / steps)
   return Math.max(0, Math.min(scrollBudget - duration, atMeasuredPace))
 }
 
@@ -183,24 +184,39 @@ const throwIfStopped = result => {
   return result
 }
 
-function resumeScroll () {
-  return globalThis.browserlessResumeScroll()
+function resumeScroll (stop) {
+  return globalThis.browserlessResumeScroll(stop)
+}
+
+const isPendingAfter = async (promise, ms) => {
+  const timer = new AbortController()
+  try {
+    return await Promise.race([
+      promise.then(() => false),
+      delay(Math.max(0, ms), true, { signal: timer.signal })
+    ])
+  } finally {
+    timer.abort()
+  }
 }
 
 const followScrollSteps = async (page, scroll, scrollBudget, onScrollStep) => {
   while (scroll?.paused) {
     const step = {
       height: scroll.pageHeight,
-      scrolled: scroll.scrolledPx,
+      scrolled: Math.min(scroll.scrolledPx, scroll.pageHeight),
       duration: scroll.duration,
       remainingDuration: remainingScrollDuration(scroll, scrollBudget)
     }
+    let isExpired
     try {
-      await onScrollStep(step)
+      const answer = (async () => onScrollStep(step))()
+      isExpired = await isPendingAfter(answer, scrollBudget - scroll.duration)
     } catch (error) {
+      await pReflect(evaluateIsolated(page, resumeScroll, true))
       throw new ScrollStop(error)
     }
-    scroll = await evaluateIsolated(page, resumeScroll)
+    scroll = await evaluateIsolated(page, resumeScroll, isExpired)
   }
   return scroll
 }
@@ -225,6 +241,7 @@ const scrollFullPageToLoadContent = async (page, timeout, onScrollStep) => {
         let viewport = window.innerHeight
         let currentScrollPosition = 0
         let steps = 0
+        let steppingStarted
         const scrollStarted = Date.now()
 
         const measure = () => {
@@ -255,9 +272,10 @@ const scrollFullPageToLoadContent = async (page, timeout, onScrollStep) => {
         }
 
         const pause = () => {
-          globalThis.browserlessResumeScroll = () =>
+          globalThis.browserlessResumeScroll = stop =>
             new Promise(resolve => {
               report = resolve
+              if (stop) return finish()
               scrollNext()
             })
           report({
@@ -266,7 +284,8 @@ const scrollFullPageToLoadContent = async (page, timeout, onScrollStep) => {
             viewport,
             scrolledPx: currentScrollPosition,
             steps,
-            duration: Date.now() - scrollStarted
+            duration: Date.now() - scrollStarted,
+            steppingDuration: Date.now() - steppingStarted
           })
         }
 
@@ -276,6 +295,7 @@ const scrollFullPageToLoadContent = async (page, timeout, onScrollStep) => {
           if (currentScrollPosition >= pageHeight || Date.now() - scrollStarted >= scrollBudget) {
             return finish()
           }
+          if (steps === 0) steppingStarted = Date.now()
           if (root) root.scrollBy(0, step)
           else window.scrollBy(0, step)
           currentScrollPosition += step
