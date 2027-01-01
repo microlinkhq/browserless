@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [17.19.1](https://github.com/microlinkhq/browserless/compare/v17.19.0...v17.19.1) (2027-01-01)
+
+### Bug Fixes
+
+* **goto:** tell a custom waitUntilAuto that the response is late ([#1229](https://github.com/microlinkhq/browserless/issues/1229)) ([fb95365](https://github.com/microlinkhq/browserless/commit/fb95365f7e777126a4f06c6e60713603bb97e365))
+
 ## [17.19.0](https://github.com/microlinkhq/browserless/compare/v17.18.1...v17.19.0) (2027-01-01)
 
 ### Features
