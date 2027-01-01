@@ -767,6 +767,10 @@ module.exports = (
 
   const isExposed = element => isInExposedTree(element) && isSelectable(element)
 
+  const CURRENT_ITEM = '[aria-current]:not([aria-current=""], [aria-current="false" i])'
+
+  const isSetAsideControl = element => element.matches(CURRENT_ITEM) || !isInExposedTree(element)
+
   const styleKeyOf = (element, textual) => JSON.stringify(textStyle(element, textual))
 
   const addBlockText = (element, glyphs, styleKey, characters) => {
@@ -1304,7 +1308,8 @@ module.exports = (
           padding: controlPadding ?? box(style),
           size: px(textual.fontSize),
           weight: Number(textual.fontWeight) || NORMAL_FONT_WEIGHT,
-          border: border(style)
+          border: border(style),
+          aside: isSetAsideControl(element)
         }
         const key = JSON.stringify(control)
         const seen = controls.get(key)

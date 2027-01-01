@@ -964,3 +964,15 @@ test('on a mid grey, text with more contrast than the main one is not muted', t 
   t.is(text, '#FFFFFF')
   t.is(textMuted, null)
 })
+
+test('a control set aside does not back the primary while the page has one of its own', t => {
+  const colors = deriveColors(
+    raw({
+      controls: [
+        control({ background: '#FF5E1F', count: 3, aside: true }),
+        control({ background: '#0EA5E9', aside: false })
+      ]
+    })
+  )
+  t.is(colors.primary, '#0EA5E9')
+})
