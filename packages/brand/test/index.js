@@ -1041,15 +1041,70 @@ for (const attributes of ['aria-current="true"', 'aria-current="page"']) {
   })
 }
 
-test('a control marked aria-current="false" is a call to action', async t => {
+for (const value of ['false', 'FALSE', '']) {
+  test(`a control marked aria-current="${value}" is a call to action`, async t => {
+    const url = await servePage(
+      t,
+      html(`${SELECTED_ROW(`aria-current="${value}"`)}${BLACK_CALLS_TO_ACTION}`)
+    )
+    const { colors, components } = await extract(t, url)
+    t.is(colors.primary, '#2A1EFF')
+    t.is(components.button.primary.background, '#2A1EFF')
+  })
+}
+
+for (const [name, markup] of [
+  [
+    'that cannot be selected',
+    '<button class="button" style="background:#0EA5E9;border:0;user-select:none">Start</button>'
+  ],
+  [
+    'inside the current step of a flow',
+    '<div aria-current="step"><button class="button" style="background:#0EA5E9;border:0">Continue</button></div>'
+  ]
+]) {
+  test(`a button ${name} is a call to action`, async t => {
+    const url = await servePage(t, html(`${markup}${BLACK_CALLS_TO_ACTION}`))
+    const { colors, components } = await extract(t, url)
+    t.is(colors.primary, '#0EA5E9')
+    t.is(components.button.primary.background, '#0EA5E9')
+  })
+}
+
+test('a painted box over an invisible current button is not a call to action', async t => {
   const url = await servePage(
     t,
-    html(`${SELECTED_ROW('aria-current="false"')}${BLACK_CALLS_TO_ACTION}`)
+    html(`<div style="position:relative;width:160px;height:44px;padding:0 16px;box-sizing:border-box;background:#2A1EFF">Files
+      <button aria-current="true" aria-label="Files" style="position:absolute;inset:0;width:100%;opacity:0"></button></div>
+      ${BLACK_CALLS_TO_ACTION}`)
   )
   const { colors, components } = await extract(t, url)
-  t.is(colors.primary, '#2A1EFF')
-  t.is(components.button.primary.background, '#2A1EFF')
+  t.not(colors.primary, '#2A1EFF')
+  t.is(components.button.primary.background, '#000000')
 })
+
+const demoStyles = count =>
+  `<section><div aria-hidden="true">${Array.from({ length: count }, (_, index) =>
+    `<button class="button" style="background:rgb(255,${index},30);border:0">Enter</button>`.repeat(
+      2
+    )
+  ).join('')}</div></section>`
+
+for (const [limit, styles] of [
+  ['the hover and focus slots', 13],
+  ['the control style cap', 200]
+]) {
+  test(`demo controls do not take ${limit} from the page's own button`, async t => {
+    const url = await servePage(
+      t,
+      html(`<style>.cta{background:#0EA5E9}.cta:hover{background:#0369A1}</style>
+        ${demoStyles(styles)}<a class="button cta" href="/start">Start building</a>`)
+    )
+    const { components } = await extract(t, url)
+    t.is(components.button.primary.background, '#0EA5E9')
+    t.is(components.button.primary.hover?.background, '#0369A1')
+  })
+}
 
 test('the controls of a demo count when the page has no other control', async t => {
   const url = await servePage(
@@ -1062,6 +1117,18 @@ test('the controls of a demo count when the page has no other control', async t 
   )
   const { components } = await extract(t, url)
   t.is(components.button.primary.background, '#FF5E1F')
+})
+
+test('the only call to action still gets a color when it marks the current item', async t => {
+  const url = await servePage(
+    t,
+    html(
+      '<a class="button" aria-current="page" style="background:#0EA5E9" href="/">Start building</a>'
+    )
+  )
+  const { colors, components } = await extract(t, url)
+  t.is(colors.primary, '#0EA5E9')
+  t.is(components.button.primary.background, '#0EA5E9')
 })
 
 test('an icon-only call to action with an accessible name or an icon is a control, an empty one is not', async t => {

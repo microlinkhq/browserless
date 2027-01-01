@@ -3,6 +3,7 @@
 const { default: test } = require('ava')
 
 const EMPTY_RAW = require('../../src/derive/empty-raw')
+const { MAX_TALLY_ENTRIES } = require('../../src/limits')
 const { mergeRevealed } = require('../../src/derive/merge-revealed')
 
 const BODY = { family: 'Inter', size: 16, weight: 400, lineHeight: 24, letterSpacing: 0 }
@@ -59,6 +60,20 @@ test('controls from revealed sections are counted with the page ones and never b
     { ...CONTROL, background: '#DB2777', count: 4, top: 3000, candidate: null },
     { ...CONTROL, count: 3, top: 900, candidate: 0 }
   ])
+})
+
+test('controls set aside never push a control of the page past the cap', t => {
+  const demo = Array.from({ length: MAX_TALLY_ENTRIES }, (_, index) => ({
+    ...CONTROL,
+    size: index,
+    aside: true,
+    count: 2,
+    top: 0
+  }))
+  const own = { ...CONTROL, aside: false, count: 1, top: 900 }
+  const merged = mergeRevealed({ controls: demo }, { controls: [own] })
+  t.is(merged.controls.length, MAX_TALLY_ENTRIES)
+  t.deepEqual(merged.controls[0], own)
 })
 
 test('what the page shows first wins, revealed sections fill what it lacks', t => {
