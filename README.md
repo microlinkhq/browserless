@@ -107,11 +107,11 @@ You can also include additional **Browserless** [packages](#packages) to suit yo
 ## The cloud API solution
 
 If you don’t want to manage that infrastructure, you can use the fully managed
-[Microlink API](https://microlink.io/docs/api/getting-started/overview).
+[Microlink API](https://microlink.io/docs/api/getting-started/overview) to [take screenshots](https://microlink.io/screenshot), [generate PDFs](https://microlink.io/pdf) or [run your own browser code](https://microlink.io/function).
 
 It covers every **browserless** use case but automatically handles proxy rotation, paywalls, bot detection, and restricted platforms such as major social networks, while scaling on demand.
 
-Pricing is pay-as-you-go and [starts for free](https://microlink.io/#pricing).
+It [starts for free](https://microlink.io/free).
 
 ## CLI
 
@@ -1225,7 +1225,7 @@ See [Page.startScreencast](https://chromedevtools.github.io/devtools-protocol/to
 
 Yes. If you don't want to manage the infrastructure of headless browsers, proxies, and antibot workarounds, use the [Microlink API](https://microlink.io) we've built.
 
-It scales on demand, and pricing [starts for free](https://microlink.io/#pricing).
+It scales on demand and [starts for free](https://microlink.io/free).
 
 **Q: Why do you block ads scripts by default?**
 
