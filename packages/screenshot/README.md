@@ -121,7 +121,7 @@ const buffer = await browserless.screenshot(url, {
 
 ### Keeping the scroll on the document
 
-A `fullPage` capture scrolls one thing: the document, or its tallest inner scroller when that one is taller or the document itself barely scrolls (200px or less), as in an app shell. The same rule picks the element that is expanded before the capture. When that answer changes during the scroll, because the document or the inner scroller became longer, the scroll starts again at the top of the one it moves to, unless `lockScrollRoot` is set. A sidebar with its own scroll does not take the place of a longer document next to it.
+A `fullPage` capture scrolls one thing: the document, or its tallest inner scroller when that one is taller or the document itself barely scrolls (200px or less), as in an app shell. The same rule picks the element that is expanded before the capture. When that answer changes during the scroll, because the document or the inner scroller became longer or the page removed the scroller, the scroll starts again at the top of the one it moves to, unless `lockScrollRoot` is set. A sidebar with its own scroll does not take the place of a longer document next to it.
 
 Until it finds an inner scroller, the `fullPage` scroll looks for one before every step, reading the style of every element on the page. On a page of thousands of elements that scrolls as a whole, that search makes each step take longer than its 50ms wait: on a 14,700-element document it took 6ms a step, and 30ms with the CPU slowed down 4 times.
 
