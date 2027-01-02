@@ -11,39 +11,59 @@ const STALLED_MS = 2100
 
 const request = type => ({ resourceType: () => type })
 
-const withBrowserGlobals = async fn => {
-  const root = {
-    scrollTop: 0,
-    clientHeight: 800,
-    scrollTo: () => {},
-    getClientRects: () => [{}],
-    getBoundingClientRect: () => ({ top: 0, height: 800 })
-  }
+const imageAt = (root, { top = 100, loading = 'auto', loadsOnScroll = false } = {}) => {
   const image = {
-    loading: 'auto',
+    loading,
     currentSrc: '',
+    complete: false,
     parentElement: root,
     scrollHeight: 0,
     clientHeight: 0,
-    getAttribute: () => null,
+    matches: () => loading === 'lazy',
+    getAttribute: () => (loadsOnScroll && root.scrollTop === top ? 'loaded.png' : null),
     getClientRects: () => [{}],
-    getBoundingClientRect: () => ({ top: 100, height: 100 })
+    getBoundingClientRect: () => ({ top: top - root.scrollTop, height: 100 })
   }
-  globalThis.document = { scrollingElement: root, images: [image] }
+  return image
+}
+
+const withBrowserGlobals = async (fn, { images = [{}], frames = false, isShown = false } = {}) => {
+  const root = {
+    scrollTop: 0,
+    clientHeight: 800,
+    scrollTo: ({ top }) => {
+      root.scrollTop = top
+    },
+    getClientRects: () => [{}],
+    getBoundingClientRect: () => ({ top: -root.scrollTop, height: 800 })
+  }
+  const observed = { disconnects: 0 }
+  globalThis.document = {
+    scrollingElement: root,
+    images: images.map(opts => imageAt(root, opts))
+  }
   globalThis.window = {
     innerHeight: 800,
-    scrollY: 0,
     scrollTo: () => {},
-    requestAnimationFrame: () => {},
+    requestAnimationFrame: frame => frames && setImmediate(frame),
     IntersectionObserver: class {
-      observe () {}
-      disconnect () {}
+      constructor (notify) {
+        this.notify = notify
+      }
+
+      observe () {
+        if (isShown) this.notify([{ intersectionRatio: 1 }])
+      }
+
+      disconnect () {
+        observed.disconnects += 1
+      }
     }
   }
   try {
-    return await fn(opts =>
+    const visit = opts =>
       visitUnloadedImages(root, { ...VISIT_OPTS, ...opts }, (ms, done) => setTimeout(done, ms))
-    )
+    return await fn(visit, observed)
   } finally {
     delete globalThis.document
     delete globalThis.window
@@ -55,6 +75,19 @@ test.serial('a visit ends on a page that renders no frames', async t => {
   const result = await withBrowserGlobals(visit => visit())
 
   t.deepEqual(result, { visits: 1, loaded: 0, isOutOfTime: false })
+})
+
+test.serial('a frame is handled once when it is rendered and also times out', async t => {
+  const disconnects = await withBrowserGlobals(
+    async (visit, observed) => {
+      await visit()
+      await delay(VISIT_OPTS.frameMaxMs * 5)
+      return observed.disconnects
+    },
+    { frames: true }
+  )
+
+  t.is(disconnects, 1)
 })
 
 test.serial('an image that was visited is not visited by the next round', async t => {
@@ -70,6 +103,29 @@ test.serial('a visit with no time left says so when an image was not reached', a
   const result = await withBrowserGlobals(visit => visit({ budget: 0 }))
 
   t.deepEqual(result, { visits: 0, loaded: 0, isOutOfTime: true })
+})
+
+test.serial('a place that loaded nothing is not tried again for its neighbor', async t => {
+  const result = await withBrowserGlobals(visit => visit(), {
+    images: [{ top: 2000 }, { top: 2100 }]
+  })
+
+  t.is(result.visits, 1)
+})
+
+test.serial('each image that loads allows one more place that loads nothing', async t => {
+  const result = await withBrowserGlobals(visit => visit({ maxFruitless: 1 }), {
+    images: [{ top: 1000, loadsOnScroll: true }, { top: 3000 }, { top: 5000 }],
+    isShown: true
+  })
+
+  t.deepEqual(result, { visits: 3, loaded: 1, isOutOfTime: false })
+})
+
+test.serial('a lazy image the scroll does not show is not counted as loaded', async t => {
+  const result = await withBrowserGlobals(visit => visit(), { images: [{ loading: 'lazy' }] })
+
+  t.is(result.loaded, 0)
 })
 
 const requestsOf = ({ isStillArriving = false, hasRecentArrival = false } = {}) => {
@@ -154,5 +210,28 @@ test('a request that fails is no longer waited for', async t => {
 
   t.false(await requests.waitWhileAnswered(() => true, 5000))
   t.true(Date.now() - started < 1000)
+  requests.stop()
+})
+
+test('time that ends with nothing left to wait for is not cut by the wait', async t => {
+  const page = new EventEmitter()
+  const requests = trackRequests(page)
+  const sent = request('fetch')
+  page.emit('request', sent)
+  page.emit('requestfinished', sent)
+
+  t.false(await requests.waitWhileAnswered(() => true, 0))
+  requests.stop()
+})
+
+test('an answered image does not make a silent request count as content', async t => {
+  const page = new EventEmitter()
+  const requests = trackRequests(page)
+  const image = request('image')
+  page.emit('request', request('fetch'))
+  page.emit('request', image)
+  setTimeout(() => page.emit('requestfinished', image), 20)
+
+  t.false(await requests.waitWhileAnswered(() => true, 100))
   requests.stop()
 })

@@ -17,7 +17,6 @@ function visitUnloadedImages (root, { budget, frameMaxMs, maxFruitless, visitFra
       ? window.innerHeight
       : Math.min(root.clientHeight, window.innerHeight)
     const startTop = root.scrollTop
-    const startWindowTop = window.scrollY
     const visited = (globalThis.browserlessVisitedImages ??= new WeakSet())
     const images = [...document.images]
     const fruitlessStops = []
@@ -77,7 +76,6 @@ function visitUnloadedImages (root, { budget, frameMaxMs, maxFruitless, visitFra
     const scrollInstantly = (target, top) => target.scrollTo({ top, behavior: 'instant' })
 
     const finish = ({ isOutOfTime = false } = {}) => {
-      scrollInstantly(window, startWindowTop)
       scrollInstantly(root, startTop)
       resolve({ visits, loaded, isOutOfTime })
     }

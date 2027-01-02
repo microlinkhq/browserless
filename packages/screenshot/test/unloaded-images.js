@@ -449,14 +449,38 @@ test('carousels above do not keep the images below from loading', async t => {
   t.is(await capture(t, url, readLoaded), FEW_PAGES)
 })
 
-const emptySource = {
-  image: '<img src="" data-src="/PAGE.png" width="900" height="1300">',
-  onArrival: seenImage.onArrival
+const EMPTY_SOURCES = {
+  'an empty src': '<img src="" data-src="/PAGE.png" width="900" height="1300">',
+  'an empty src and loading="lazy"':
+    '<img loading="lazy" src="" data-src="/PAGE.png" width="900" height="1300">'
 }
 
-test('an image with an empty src until it is seen loads', async t => {
-  const html = viewer(emptySource, { count: FEW_PAGES })
-  const url = await serve(t, html, emptySource, () => AFTER_THE_SETTLE_MS)
+for (const [name, image] of Object.entries(EMPTY_SOURCES)) {
+  test(`an image with ${name} until it is seen loads`, async t => {
+    const emptySource = { image, onArrival: seenImage.onArrival }
+    const html = viewer(emptySource, { count: FEW_PAGES })
+    const url = await serve(t, html, emptySource, () => AFTER_THE_SETTLE_MS)
+
+    t.deepEqual(await capture(t, url, readViewer), EVERY_IMAGE_OF_FEW_PAGES)
+  })
+}
+
+test('images inside a box that could scroll and does not overflow load', async t => {
+  const html = viewer(seenImage, { count: FEW_PAGES }).replaceAll(
+    'class="page" style="',
+    'class="page" style="overflow-y:auto;'
+  )
+  const url = await serve(t, html, seenImage, () => AFTER_THE_SETTLE_MS)
+
+  t.deepEqual(await capture(t, url, readViewer), EVERY_IMAGE_OF_FEW_PAGES)
+})
+
+test('a tall image in a short inner scroller loads once its lower end is seen', async t => {
+  const html = viewer(lowerEndImage, { count: FEW_PAGES, isInner: true }).replace(
+    '<main style="height:100vh;',
+    '<main style="height:300px;'
+  )
+  const url = await serve(t, html, lowerEndImage, () => AFTER_THE_SETTLE_MS)
 
   t.deepEqual(await capture(t, url, readViewer), EVERY_IMAGE_OF_FEW_PAGES)
 })
