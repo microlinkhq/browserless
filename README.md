@@ -332,7 +332,7 @@ server.listen(3000)
 
 Without it, the first navigation of the process loads them within its own step budget. If that budget runs out first, the navigation goes on, and the ads it requests until the engine is ready are not blocked. Call it before a server takes traffic.
 
-It rejects when the files cannot be read. The next call, or the next navigation, tries again.
+It rejects when the files cannot be read or decoded. The next call, or the next navigation, tries again.
 
 ### .close()
 
