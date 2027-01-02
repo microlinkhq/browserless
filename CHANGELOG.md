@@ -3,6 +3,13 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [17.20.5](https://github.com/microlinkhq/browserless/compare/v17.20.4...v17.20.5) (2027-01-02)
+
+### Bug Fixes
+
+* **browserless:** give the abort of an abandoned call its cause ([#1239](https://github.com/microlinkhq/browserless/issues/1239)) ([a6b0af2](https://github.com/microlinkhq/browserless/commit/a6b0af224f0fa1a56e105aa03c3aaf5cd681337b))
+* **screenshot:** load images that arrive after the scroll passed them ([#1235](https://github.com/microlinkhq/browserless/issues/1235)) ([4298bd5](https://github.com/microlinkhq/browserless/commit/4298bd5b691d19f3bf5d0b8d7f4eba2e37478134))
+
 ## [17.20.4](https://github.com/microlinkhq/browserless/compare/v17.20.3...v17.20.4) (2027-01-02)
 
 ### Bug Fixes
