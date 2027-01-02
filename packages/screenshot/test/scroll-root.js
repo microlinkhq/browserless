@@ -55,17 +55,20 @@ const documentWithScrollbar = `<!doctype html>
   <body style="margin:0;height:${DOCUMENT_HEIGHT}px"></body>
 </html>`
 
-const LATE_CONTENT_MS = 200
+const SIDEBAR_SCROLLED_BEFORE_LOAD_PX = 6000
 
 const pageLoadingAfterItsSidebar = pageWithSidebar(SHORTER_LIST_HEIGHT).replace(
   '<script>',
   `<script>
+      const late = [...document.querySelectorAll('.section')]
       document.body.style.height = '0px'
-      document.querySelectorAll('.section').forEach(section => (section.style.display = 'none'))
-      window.addEventListener('message', () => setTimeout(() => {
+      late.forEach(section => (section.style.display = 'none'))
+      const nav = document.querySelector('nav')
+      nav.addEventListener('scroll', () => {
+        if (nav.scrollTop < ${SIDEBAR_SCROLLED_BEFORE_LOAD_PX}) return
         document.body.style.height = '${DOCUMENT_HEIGHT}px'
-        document.querySelectorAll('.section').forEach(section => (section.style.display = ''))
-      }, ${LATE_CONTENT_MS}))
+        late.forEach(section => (section.style.display = ''))
+      })
     </script>
     <script>`
 )
@@ -102,6 +105,7 @@ test('an inner scroller taller than the document is what scrolls', async t => {
 
   t.true(scroll.hasOverflow)
   t.is(scroll.pageHeight, TALLER_LIST_HEIGHT)
+  t.true(scroll.hydrated)
 })
 
 test('beforeScroll and onScrollStep are told the height of the document', async t => {
@@ -151,7 +155,6 @@ test('a document with its own scrollbar is not taken for an inner scroller', asy
 
 test('a document that loads after its sidebar takes the scroll back', async t => {
   const { page } = await open(t, pageLoadingAfterItsSidebar)
-  await page.evaluate(() => window.postMessage('load'))
 
   const scroll = await scrollFullPageToLoadContent(page, TIMEOUT)
 
@@ -163,7 +166,6 @@ test('a document that loads after its sidebar takes the scroll back', async t =>
 
 test('a locked scroll keeps the sidebar it started on when the document loads late', async t => {
   const { page } = await open(t, pageLoadingAfterItsSidebar)
-  await page.evaluate(() => window.postMessage('load'))
 
   const scroll = await scrollFullPageToLoadContent(page, TIMEOUT, { lockScrollRoot: true })
 
