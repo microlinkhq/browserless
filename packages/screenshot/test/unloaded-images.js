@@ -55,6 +55,12 @@ const VIEWER_IMAGES = {
     }).observe(page)
     images.observe(page.querySelector('img'))`
   },
+  'the top slice of a tall image': {
+    image: `<div style="position:relative">
+      <img data-src="/PAGE.png" width="900" height="1300" style="position:absolute;clip:rect(0,900px,80px,0)">
+    </div>`,
+    onArrival: "images.observe(page.querySelector('img'))"
+  },
   'a loading="lazy" image': {
     image: '<img loading="lazy" src="/PAGE.png" width="900" height="1300">',
     onArrival: ''
