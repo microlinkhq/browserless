@@ -119,6 +119,14 @@ const buffer = await browserless.screenshot(url, {
 })
 ```
 
+### Images that arrive after the scroll
+
+A `fullPage` scroll moves every 50ms. A page that adds its content while it is scrolled, such as a document viewer, can add an image to a place the scroll already passed, and an image that loads once it is seen is then never asked for.
+
+After the scroll, the capture waits for the scripts and requests the scroll started, goes back to the images still without a source, and waits for what they load. It leaves each image as soon as it has a source, about 35ms each on a 129-page document. A page whose images all loaded is not scrolled again.
+
+Each wait goes on while answers keep arriving, and ends after 2 seconds without one. A page whose first 3 visited places load nothing is not visited further. Everything ends at the time limit of the scroll, seven eighths of `timeout`.
+
 ### Keeping the scroll on the document
 
 A `fullPage` capture scrolls one thing: the document, or its tallest inner scroller when that one is taller or the document itself barely scrolls (200px or less), as in an app shell. The same rule picks the element that is expanded before the capture. When that answer changes during the scroll, because the document or the inner scroller became longer or the page removed the scroller, the scroll starts again at the top of the one it moves to, unless `lockScrollRoot` is set. A sidebar with its own scroll does not take the place of a longer document next to it.

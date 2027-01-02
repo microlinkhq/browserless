@@ -1,0 +1,257 @@
+'use strict'
+
+const { getBrowserContext, runServer } = require('@browserless/test')
+const { default: test } = require('ava')
+
+const { createCapture } = require('..')
+const timeSpan = require('../src/time-span')
+
+const TIMEOUT = 30000
+const VIEWPORT = { width: 1280, height: 800 }
+const PAGE_HEIGHT = 1400
+const PAGES = 20
+const PAGES_LOADED_AHEAD = 3
+const LATE_MS = 900
+const FEW_PAGES = 8
+const AFTER_THE_SETTLE_MS = 2000
+const AFTER_THE_FIRST_VISITS_MS = 4000
+const NEVER_MS = 60000
+const ONE_BY_ONE_MS = 700
+const SHORT_TIMEOUT = 6000
+const OVERHEAD_MS = 2000
+const SLOW_IMAGE_MS = 700
+const DEAD_IMAGES = 60
+const MAX_DEAD_VISITS = 3
+const STRIPES = 'repeating-linear-gradient(0deg,#c84,#c84 40px,#26c 40px,#26c 80px)'
+
+const PIXEL = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+  'base64'
+)
+
+const HANGING_IMAGE = '<img loading="lazy" src="/PAGE.hanging" width="900" height="1300">'
+
+const VIEWER_IMAGES = {
+  'an image with no src until it is seen': {
+    image: '<img data-src="/PAGE.png" width="900" height="1300">',
+    onArrival: 'images.observe(page.firstChild)'
+  },
+  'an image hidden until its page is on screen': {
+    image: '<div hidden><img data-src="/PAGE.png" width="900" height="1300"></div>',
+    onArrival: `new IntersectionObserver(([{ isIntersecting }]) => {
+      if (isIntersecting) page.firstChild.hidden = false
+    }).observe(page)
+    images.observe(page.querySelector('img'))`
+  },
+  'a loading="lazy" image': {
+    image: '<img loading="lazy" src="/PAGE.png" width="900" height="1300">',
+    onArrival: ''
+  }
+}
+
+const seenImage = VIEWER_IMAGES['an image with no src until it is seen']
+
+const pagesOf = count => `<div class="page" style="height:${PAGE_HEIGHT}px"></div>`.repeat(count)
+
+const hiddenMenu = '<ul><li hidden><img data-src="/never.png"></li></ul>'.repeat(DEAD_IMAGES)
+
+const viewer = (
+  { image, onArrival },
+  { count = PAGES, isInner = false, menu = '' } = {}
+) => `<!doctype html>
+<html>
+  <body style="margin:0;background:${STRIPES}">
+    ${menu}
+    ${
+      isInner
+        ? `<main style="height:100vh;overflow-y:auto">${pagesOf(count)}</main>`
+        : pagesOf(count)
+    }
+    <script>
+      const scroller = ${isInner ? "document.querySelector('main')" : 'document.scrollingElement'}
+      const pages = [...document.querySelectorAll('.page')]
+      const images = new IntersectionObserver(entries => {
+        for (const { isIntersecting, target } of entries) {
+          if (!isIntersecting) continue
+          target.src = target.dataset.src
+          images.unobserve(target)
+        }
+      })
+      const load = async index => {
+        const page = pages[index]
+        if (!page || page.requested) return
+        page.requested = true
+        page.innerHTML = await (await fetch('/page/' + index)).text()
+        ${onArrival}
+      }
+      const loadAround = () => {
+        const current = Math.floor(scroller.scrollTop / ${PAGE_HEIGHT})
+        for (let index = current; index <= current + ${PAGES_LOADED_AHEAD}; index++) load(index)
+      }
+      addEventListener('scroll', loadAround, true)
+      loadAround()
+    </script>
+  </body>
+</html>`
+
+const placeholder = '<img data-src="/never.png" width="600" height="400">'
+
+const imagesPage = (image, { sidebar = '' } = {}) => `<!doctype html>
+<html>
+  <body style="margin:0;background:${STRIPES}">
+    <nav style="position:fixed;right:0;width:200px;height:100vh;overflow-y:auto">${sidebar}</nav>
+    ${`<div style="height:${VIEWPORT.height}px">${image}</div>`.repeat(DEAD_IMAGES)}
+    <script>
+      let isBackOnTop = false
+      window.visits = new Set()
+      addEventListener('scroll', () => {
+        if (isBackOnTop && scrollY > 0) window.visits.add(scrollY)
+        if (!isBackOnTop && scrollY === 0) isBackOnTop = true
+      })
+    </script>
+  </body>
+</html>`
+
+const deadPlaceholders = imagesPage(placeholder)
+const brokenImages = imagesPage('<img loading="lazy" src="/broken.jpg" width="600" height="400">')
+
+const serve = (t, html, { image = '' } = {}, lateMs = () => LATE_MS) =>
+  runServer(t, ({ req, res }) => {
+    if (req.url.endsWith('.png')) {
+      res.setHeader('content-type', 'image/png')
+      return setTimeout(() => res.end(PIXEL), SLOW_IMAGE_MS)
+    }
+    if (req.url.startsWith('/page/')) {
+      const index = req.url.split('/').pop()
+      return setTimeout(() => res.end(image.replace('PAGE', index)), lateMs(Number(index)))
+    }
+    if (req.url.endsWith('.hanging')) return
+    if (req.url.endsWith('.jpg')) return res.writeHead(404).end()
+    res.setHeader('content-type', 'text/html')
+    res.end(html)
+  })
+
+const capture = async (t, url, read, { timeout = TIMEOUT } = {}) => {
+  const browserless = await getBrowserContext(t)
+  return browserless.withPage((page, goto) => async () => {
+    await createCapture(goto).prepare(page, url, {
+      adblock: false,
+      fullPage: true,
+      timeout,
+      viewport: VIEWPORT,
+      waitUntil: 'load'
+    })
+    return page.evaluate(read)
+  })()
+}
+
+const readViewer = () => ({
+  loaded: [...document.images].filter(({ complete, naturalWidth }) => complete && naturalWidth > 0)
+    .length,
+  top: window.scrollY
+})
+
+const EVERY_IMAGE = { loaded: PAGES, top: 0 }
+
+for (const [name, viewerImage] of Object.entries(VIEWER_IMAGES)) {
+  test(`${name} loads when its content arrives after the scroll passed it`, async t => {
+    const url = await serve(t, viewer(viewerImage), viewerImage)
+
+    t.deepEqual(await capture(t, url, readViewer), EVERY_IMAGE)
+  })
+}
+
+test('an image inside an inner scroller loads when its content arrives after the scroll', async t => {
+  const url = await serve(t, viewer(seenImage, { isInner: true }), seenImage)
+
+  t.deepEqual(await capture(t, url, readViewer), EVERY_IMAGE)
+})
+
+test('content that arrives once the page looked settled is waited for', async t => {
+  const html = viewer(seenImage, { count: FEW_PAGES })
+  const url = await serve(t, html, seenImage, () => AFTER_THE_SETTLE_MS)
+
+  t.deepEqual(await capture(t, url, readViewer), { loaded: FEW_PAGES, top: 0 })
+})
+
+test('content that arrives while the first images load is not left out', async t => {
+  const html = viewer(seenImage, { count: FEW_PAGES })
+  const url = await serve(t, html, seenImage, index =>
+    index === FEW_PAGES - 1 ? AFTER_THE_FIRST_VISITS_MS : LATE_MS
+  )
+
+  t.deepEqual(await capture(t, url, readViewer), { loaded: FEW_PAGES, top: 0 })
+})
+
+test('content is waited for while answers keep arriving', async t => {
+  const html = viewer(seenImage, { count: FEW_PAGES })
+  const url = await serve(t, html, seenImage, index => AFTER_THE_SETTLE_MS + index * ONE_BY_ONE_MS)
+
+  t.deepEqual(await capture(t, url, readViewer), { loaded: FEW_PAGES, top: 0 })
+})
+
+test('a request that is never answered does not hold the capture until its timeout', async t => {
+  const html = viewer(seenImage, { count: FEW_PAGES })
+  const url = await serve(t, html, seenImage, index =>
+    index === FEW_PAGES - 1 ? NEVER_MS : LATE_MS
+  )
+  const duration = timeSpan()
+
+  const { loaded } = await capture(t, url, readViewer)
+
+  t.is(loaded, FEW_PAGES - 1)
+  t.true(duration() < TIMEOUT / 2, `${duration()}ms`)
+})
+
+test('the wait for late content ends at the timeout', async t => {
+  const html = viewer(seenImage)
+  const url = await serve(t, html, seenImage, index => index * ONE_BY_ONE_MS)
+  const duration = timeSpan()
+
+  const { loaded } = await capture(t, url, readViewer, { timeout: SHORT_TIMEOUT })
+
+  t.true(loaded < PAGES, 'content was still arriving')
+  t.true(duration() < SHORT_TIMEOUT + OVERHEAD_MS, `${duration()}ms`)
+})
+
+test('images that answer 404 are not visited again', async t => {
+  const url = await serve(t, brokenImages)
+
+  t.is(await capture(t, url, () => window.visits.size), 0)
+})
+
+test('a loading="lazy" image that is never answered does not hold the capture', async t => {
+  const html = viewer({ image: HANGING_IMAGE, onArrival: '' }, { count: FEW_PAGES })
+  const url = await serve(t, html, { image: HANGING_IMAGE })
+  const duration = timeSpan()
+
+  await capture(t, url, () => undefined)
+
+  t.true(duration() < TIMEOUT / 2, `${duration()}ms`)
+})
+
+test('hidden loading="lazy" images are not visited', async t => {
+  const url = await serve(t, imagesPage('<img hidden loading="lazy" src="/hidden.png">'))
+
+  t.is(await capture(t, url, () => window.visits.size), 0)
+})
+
+test('images inside another scroller are not visited', async t => {
+  const url = await serve(t, imagesPage('', { sidebar: placeholder.repeat(DEAD_IMAGES) }))
+
+  t.is(await capture(t, url, () => window.visits.size), 0)
+})
+
+test('hidden placeholders of a menu do not keep the images below from loading', async t => {
+  const url = await serve(t, viewer(seenImage, { menu: hiddenMenu }), seenImage)
+
+  t.deepEqual(await capture(t, url, readViewer), EVERY_IMAGE)
+})
+
+test('placeholders that never load are given up after a few visits', async t => {
+  const url = await serve(t, deadPlaceholders)
+
+  const visits = await capture(t, url, () => window.visits.size)
+
+  t.true(visits <= MAX_DEAD_VISITS, `${visits} visits`)
+})

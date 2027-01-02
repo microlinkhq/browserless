@@ -55,6 +55,7 @@ const PAGE_FUNCTION_DEFAULTS = {
   scrollDocument: () => undefined,
   scrollToTop: () => undefined,
   scrollViewportAndBack: () => undefined,
+  visitFromTheRoot: () => ({ visits: 0, loaded: 0 }),
   waitForDomStability: () => undefined,
   writePrettyHtml: () => undefined
 }
