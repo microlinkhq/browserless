@@ -145,6 +145,15 @@ const appShellReplacingItsScroller = `<!doctype html>
   </body>
 </html>`
 
+const appShellReplacingItsScrollerOnRewind = appShellReplacingItsScroller
+  .replace(
+    "first.addEventListener('scroll', () => {",
+    `first.scrollTop = 3000
+      first.addEventListener('scroll', () => {
+        if (first.scrollTop !== 0 || !first.isConnected) return`
+  )
+  .replace('}, { once: true })', '})')
+
 const open = async (t, html) => {
   const url = await runServer(t, ({ res }) => {
     res.setHeader('content-type', 'text/html')
@@ -298,6 +307,15 @@ test('a scroller the page renders again mid-scroll is found again', async t => {
   const { page } = await open(t, appShellReplacingItsScroller)
 
   const scroll = await scrollFullPageToLoadContent(page, TIMEOUT)
+
+  t.true(scroll.hydrated)
+  t.is(scroll.pageHeight, TALLER_LIST_HEIGHT)
+})
+
+test('a locked scroll does not lock a scroller replaced before its first step', async t => {
+  const { page } = await open(t, appShellReplacingItsScrollerOnRewind)
+
+  const scroll = await scrollFullPageToLoadContent(page, TIMEOUT, { lockScrollRoot: true })
 
   t.true(scroll.hydrated)
   t.is(scroll.pageHeight, TALLER_LIST_HEIGHT)
