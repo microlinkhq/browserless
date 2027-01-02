@@ -73,6 +73,7 @@ const buffer = await browserless.screenshot('https://example.com', {
 | `beforeScroll` | `function` | —                          | Called before a `fullPage` capture scrolls the page; throw to stop it (see below) |
 | `onScrollStep` | `function` | —                          | Called after each step of a `fullPage` scroll with the pace measured so far; throw to stop it (see below) |
 | `lockScrollRoot` | `boolean` | `false`                   | Keep scrolling what the `fullPage` scroll started on, instead of looking for an inner scroller at every step (see below) |
+| `lowResScroll` | `boolean` | `false`                     | Draw the page at a tenth of its size while the `fullPage` scroll runs, so a slow scroll takes less CPU (see below) |
 | `overlay`     | `object`   | `{}`                        | Browser overlay options (`browser`, `background`, `gotOpts`, `margin`, `url`) |
 
 All [Puppeteer page.screenshot() options](https://pptr.dev/api/puppeteer.screenshotoptions) are supported.
@@ -136,6 +137,12 @@ Until it finds an inner scroller, the `fullPage` scroll looks for one before eve
 With `lockScrollRoot: true`, the scroll looks for an inner scroller until its first step and then keeps scrolling what it started on. It still scrolls by the same steps and waits the same time between them, so content that loads on scroll still loads. An inner scroller that appears only after the scroll started is then not scrolled.
 
 The choice lasts for one scroll. With `waitUntil: 'auto'`, a page that is not ready yet can get a short scroll and later the full one. The full one looks again before its first step, so it scrolls an inner scroller the page added in between.
+
+### Scrolling without drawing every step in full
+
+Chromium draws every step of the `fullPage` scroll, although nothing captures those frames. On a server without a GPU the CPU does that work, and on a long page with many images it takes most of the scroll: on a 53,000px document viewer it was 9.9 of the 14.2 seconds of CPU the scroll used.
+
+With `lowResScroll: true`, the page is drawn at a tenth of its size while it scrolls, and at its full size again once the scroll ends, fails or is stopped. Only the drawing changes. The page keeps its layout, `innerWidth`, `devicePixelRatio` and styles, and gets no `resize` event, so lazy images and every kind of `IntersectionObserver` load the same content.
 
 ### Browser Overlay
 

@@ -7,6 +7,7 @@ const { setTimeout: delay } = require('node:timers/promises')
 const { evaluateIsolated, withPageHelpers } = require('./evaluate-isolated')
 const timeSpan = require('./time-span')
 const { loadUnloadedImages, trackRequests, visitUnloadedImages } = require('./unloaded-images')
+const withLowRes = require('./low-res')
 
 const SCROLL_STEP_MS = 50
 const SCROLL_STEP_VIEWPORTS = 0.95
@@ -256,11 +257,7 @@ const followScrollSteps = async (page, scroll, scrollBudget, onScrollStep) => {
   return scroll
 }
 
-const scrollFullPageToLoadContent = async (
-  page,
-  timeout,
-  { onScrollStep, lockScrollRoot = false } = {}
-) => {
+const scrollThroughPage = async (page, timeout, { onScrollStep, lockScrollRoot = false }) => {
   const { preQuiet, postQuiet } = quietWindows(timeout)
   const scrollBudget = scrollBudgetOf(timeout)
   const duration = timeSpan()
@@ -404,6 +401,12 @@ const scrollFullPageToLoadContent = async (
   return { ...scroll, hydrated, duration: duration() }
 }
 
+const atScrollResolution = (page, lowResScroll, scroll) =>
+  lowResScroll ? withLowRes(page, scroll) : scroll()
+
+const scrollFullPageToLoadContent = (page, timeout, { lowResScroll = false, ...opts } = {}) =>
+  atScrollResolution(page, lowResScroll, () => scrollThroughPage(page, timeout, opts))
+
 const resolveScrollTimeout = (goto, timeout) => goto.timeouts.goto(timeout)
 
 // A hydrate scroll spends up to half the remaining budget and the capture after
@@ -429,7 +432,7 @@ const askBeforeScroll = async (beforeScroll, overflow, scrollTimeout) => {
 const tryHydrateScroll = async (
   page,
   remaining,
-  { beforeScroll, onScrollStep, lockScrollRoot, scrollTimeout } = {}
+  { beforeScroll, scrollTimeout, ...scrollOpts } = {}
 ) => {
   if (remaining <= HYDRATE_MIN_BUDGET_MS) return { hydrated: false, info: {} }
   const hydrateTimeout = Math.min(remaining / 2, HYDRATE_MAX_SCROLL_MS)
@@ -438,9 +441,7 @@ const tryHydrateScroll = async (
     await askBeforeScroll(beforeScroll, overflow, scrollTimeout)
   }
   const hydrate = throwIfStopped(
-    await pReflect(
-      scrollFullPageToLoadContent(page, hydrateTimeout, { onScrollStep, lockScrollRoot })
-    )
+    await pReflect(scrollFullPageToLoadContent(page, hydrateTimeout, scrollOpts))
   )
   return {
     hydrated: !hydrate.isRejected && !!hydrate.value?.hydrated,
@@ -448,37 +449,22 @@ const tryHydrateScroll = async (
   }
 }
 
-const prepareFullDocument = async (
+const loadContent = async (
   page,
   {
-    goto,
-    timeout,
-    spent = 0,
-    scrolled = false,
+    scrollTimeout,
+    elapsed,
+    spent,
+    scrolled,
     beforeScroll,
-    onScrollStep,
-    lockScrollRoot,
-    requests = trackRequests(page)
-  } = {}
+    lowResScroll,
+    requests = trackRequests(page),
+    ...scrollOpts
+  }
 ) => {
-  const scrollTimeout = resolveScrollTimeout(goto, timeout)
-  const elapsed = timeSpan()
-  let images
-
-  try {
+  const scrollAndVisit = async () => {
     if (!scrolled) {
-      const overflow = await measureOverflow(page, scrollTimeout)
-      debug('prepareFullDocument:overflowHeight', {
-        height: overflow?.height ?? null,
-        duration: elapsed()
-      })
-      await askBeforeScroll(beforeScroll, overflow, scrollTimeout)
-
-      throwIfStopped(
-        await pReflect(
-          scrollFullPageToLoadContent(page, scrollTimeout, { onScrollStep, lockScrollRoot })
-        )
-      )
+      throwIfStopped(await pReflect(scrollThroughPage(page, scrollTimeout, scrollOpts)))
       debug('prepareFullDocument:scroll', { duration: elapsed() })
     } else {
       debug('prepareFullDocument:skipScroll', { duration: elapsed() })
@@ -489,15 +475,37 @@ const prepareFullDocument = async (
       await pReflect(page.waitForNetworkIdle({ idleTime: 200, concurrency: 2, timeout: settleMs }))
     }
 
-    images = await loadUnloadedImages({
+    const images = await loadUnloadedImages({
       requests,
       remaining: () => scrollTimeout - spent - elapsed(),
       visit: opts => visitImagesFromTheRoot(page, opts)
     })
     debug('prepareFullDocument:unloadedImages', { ...images, duration: elapsed() })
+    return images
+  }
+
+  try {
+    if (!scrolled) {
+      const overflow = await measureOverflow(page, scrollTimeout)
+      debug('prepareFullDocument:overflowHeight', {
+        height: overflow?.height ?? null,
+        duration: elapsed()
+      })
+      await askBeforeScroll(beforeScroll, overflow, scrollTimeout)
+    }
+    return await atScrollResolution(page, lowResScroll, scrollAndVisit)
   } finally {
     requests.stop()
   }
+}
+
+const prepareFullDocument = async (
+  page,
+  { goto, timeout, spent = 0, scrolled = false, ...loadOpts } = {}
+) => {
+  const scrollTimeout = resolveScrollTimeout(goto, timeout)
+  const elapsed = timeSpan()
+  const images = await loadContent(page, { scrollTimeout, elapsed, spent, scrolled, ...loadOpts })
 
   const locked = await pReflect(evaluateIsolated(page, isScrollLocked, OVERFLOW_MIN_PX))
   await goto.waitForConsent(page, {
