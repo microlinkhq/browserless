@@ -43,20 +43,17 @@ test.afterEach.always(() => {
   require.cache[autoconsentPath].exports = autoconsent
 })
 
-test.serial(
-  '`warmup` rejects when the engine cannot be read, and the next call retries',
-  async t => {
-    answerAdblockReads(() => Promise.reject(new Error('disk is gone')))
-    await t.throwsAsync(getBrowser().warmup(), { message: 'disk is gone' })
+test.serial('`warmup` rejects until every load works, and the next call retries', async t => {
+  answerAdblockReads(() => Promise.reject(new Error('disk is gone')))
+  await t.throwsAsync(getBrowser().warmup(), { message: 'disk is gone' })
 
-    fs.readFile = readFile
-    failRuleDecoding()
-    await t.throwsAsync(getBrowser().warmup(), { message: 'rules are corrupt' })
+  fs.readFile = readFile
+  failRuleDecoding()
+  await t.throwsAsync(getBrowser().warmup(), { message: 'rules are corrupt' })
 
-    require.cache[autoconsentPath].exports = autoconsent
-    await t.notThrowsAsync(getBrowser().warmup())
-  }
-)
+  require.cache[autoconsentPath].exports = autoconsent
+  await t.notThrowsAsync(getBrowser().warmup())
+})
 
 test.serial(
   'a load after `warmup` blocks ads and runs autoconsent with no asset left to read',
