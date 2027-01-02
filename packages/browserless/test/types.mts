@@ -16,7 +16,7 @@ export type DeclaredKeys = [
   Assert<DeclaresAll<createBrowser.PdfOptions, 'margin' | 'format' | 'waitUntil' | 'releaseBlankCanvases'>>,
   Assert<DeclaresAll<createBrowser.GotoResult, 'response' | 'device' | 'error'>>,
   Assert<DeclaresAll<createBrowser.Context, 'respawn' | 'context' | 'browser' | 'evaluate' | 'goto' | 'html' | 'page' | 'pdf' | 'screenshot' | 'text' | 'getDevice' | 'report' | 'destroyContext' | 'withPage'>>,
-  Assert<DeclaresAll<createBrowser.Browserless, 'createContext' | 'respawn' | 'browser' | 'close' | 'isClosed'>>,
+  Assert<DeclaresAll<createBrowser.Browserless, 'createContext' | 'respawn' | 'warmup' | 'browser' | 'close' | 'isClosed'>>,
   Assert<DeclaresAll<createBrowser.HardwareInfo, 'browser' | 'environment' | 'os' | 'cpu' | 'memory' | 'gpu' | 'performance'>>,
   Assert<DeclaresAll<createBrowser.WithPageOptions, 'timeout' | 'keepPage'>>,
   Assert<DeclaresAll<FirstArg<createBrowser.Context['getDevice']>, 'device' | 'headers' | 'viewport'>>,

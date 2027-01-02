@@ -792,6 +792,7 @@ module.exports = ({ defaultDevice = 'Macbook Pro 13', timeout: globalTimeout, ..
     run({ fn: adblock.waitForConsent(page, { detectFor }), timeout, debug: 'autoconsent:close' })
   goto.timeouts = timeouts
   goto.run = run
+  goto.warmup = adblock.warmup
 
   return goto
 }

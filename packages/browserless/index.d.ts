@@ -202,6 +202,7 @@ declare namespace browserless {
   interface Browserless {
     createContext: (opts?: ContextOptions) => Promise<Context>
     respawn: (opts?: { force?: boolean }) => false | Promise<unknown>
+    warmup: () => Promise<void>
     browser: () => Promise<Browser>
     close: (opts?: { force?: boolean, signal?: NodeJS.Signals }) => Promise<void>
     isClosed: () => boolean

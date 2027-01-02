@@ -9,13 +9,17 @@ const debug = require('debug-logfmt')('browserless:goto:adblock')
 
 const { loadEngine } = require('./engine')
 
+const lazyLoaders = []
+
 const lazy = fn => {
   let p
-  return () =>
+  const load = () =>
     (p ??= fn().catch(error => {
       p = undefined
       throw error
     }))
+  lazyLoaders.push(load)
+  return load
 }
 
 const autoconsentDir = path.dirname(require.resolve('@duckduckgo/autoconsent'))
@@ -546,6 +550,10 @@ const listenUntilClose = (page, client, listeners) => {
   return detach
 }
 
+const warmup = async () => {
+  await Promise.all(lazyLoaders.map(load => load()))
+}
+
 const createAutoConsent = async (page, state, client, timeout) => {
   const topFrameContexts = new Set()
   state.initDone = false
@@ -692,6 +700,7 @@ module.exports = {
   runAutoConsent,
   waitForConsent,
   waitForPopupHidden,
+  warmup,
   toPrehideScript,
   AUTOCONSENT_WORLD,
   AUTOCONSENT_BINDING

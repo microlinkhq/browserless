@@ -421,7 +421,14 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
     }
   }
 
-  return { createContext, respawn, browser: getBrowser, close, isClosed: () => isClosed }
+  return {
+    createContext,
+    respawn,
+    warmup: goto.warmup,
+    browser: getBrowser,
+    close,
+    isClosed: () => isClosed
+  }
 }
 
 module.exports.driver = driver
