@@ -74,6 +74,7 @@ const buffer = await browserless.screenshot('https://example.com', {
 | `onScrollStep` | `function` | —                          | Called after each step of a `fullPage` scroll with the pace measured so far; throw to stop it (see below) |
 | `lockScrollRoot` | `boolean` | `false`                   | Keep scrolling what the `fullPage` scroll started on, instead of looking for an inner scroller at every step (see below) |
 | `lowResScroll` | `boolean` | `false`                     | Draw the page at a tenth of its size while the `fullPage` scroll runs, so a slow scroll takes less CPU (see below) |
+| `scrollStepMs` | `number` | `50`                         | Milliseconds the `fullPage` scroll waits after each step (see below) |
 | `overlay`     | `object`   | `{}`                        | Browser overlay options (`browser`, `background`, `gotOpts`, `margin`, `url`) |
 
 All [Puppeteer page.screenshot() options](https://pptr.dev/api/puppeteer.screenshotoptions) are supported.
@@ -143,6 +144,14 @@ The choice lasts for one scroll. With `waitUntil: 'auto'`, a page that is not re
 Chromium draws every step of the `fullPage` scroll, although nothing captures those frames. On a server without a GPU the CPU does that work, and on a long page with many images it takes most of the scroll: on a 53,000px document viewer it was 9.9 of the 14.2 seconds of CPU the scroll used.
 
 With `lowResScroll: true`, the page is drawn at a tenth of its size while it scrolls, and at its full size again once the scroll ends, fails or is stopped. Only the drawing changes. The page keeps its layout, `innerWidth`, `devicePixelRatio` and styles, and gets no `resize` event, so lazy images and every kind of `IntersectionObserver` load the same content.
+
+### Waiting less between the steps of a scroll
+
+The `fullPage` scroll moves by 95% of the viewport and waits 50ms after each step. On a server with CPU to spare that wait is most of a long scroll: at an 800px viewport it is 6.6 seconds on a 100,000px page.
+
+`scrollStepMs` sets that wait. A shorter one is only safe on a page you have tested. Content that loads with an `IntersectionObserver`, `loading="lazy"` or a listener that handles every scroll event still loads, and an image the scroll passes before it loads is visited again at the end. A page that limits how often its scroll listener runs loads less. Of 100 sections of 400px, with the listener limited to once every 100ms, 50ms loads 79 and 25ms loads 42.
+
+The `minDuration` that `beforeScroll` gets follows this option.
 
 ### Browser Overlay
 
