@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [17.20.2](https://github.com/microlinkhq/browserless/compare/v17.20.1...v17.20.2) (2027-01-02)
+
+### Bug Fixes
+
+* **brand:** take the body from copy outside links when paragraphs are short ([#1233](https://github.com/microlinkhq/browserless/issues/1233)) ([f7dd26b](https://github.com/microlinkhq/browserless/commit/f7dd26bc144b50fc033308cd80ebe3a62ae80eee))
+
 ## [17.20.1](https://github.com/microlinkhq/browserless/compare/v17.20.0...v17.20.1) (2027-01-02)
 
 ### Bug Fixes
