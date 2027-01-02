@@ -124,6 +124,21 @@ const appShellGrowingASecondScroller = `<!doctype html>
   </body>
 </html>`
 
+const appShellReplacingItsScroller = `<!doctype html>
+<html>
+  <body style="margin:0;height:100vh;overflow:hidden">
+    <div id="first" style="height:400px;overflow-y:auto"><div style="height:${SHORTER_LIST_HEIGHT}px"></div></div>
+    <script>
+      const first = document.getElementById('first')
+      first.addEventListener('scroll', () => {
+        const second = first.cloneNode()
+        second.innerHTML = '<div style="height:${TALLER_LIST_HEIGHT}px"></div>'
+        first.replaceWith(second)
+      }, { once: true })
+    </script>
+  </body>
+</html>`
+
 const open = async (t, html) => {
   const url = await runServer(t, ({ res }) => {
     res.setHeader('content-type', 'text/html')
@@ -254,4 +269,13 @@ test('the scroll stays on the scroller it found while that one still qualifies',
   const scroll = await scrollFullPageToLoadContent(page, TIMEOUT)
 
   t.is(scroll.pageHeight, SHORTER_LIST_HEIGHT)
+})
+
+test('a scroller the page renders again mid-scroll is found again', async t => {
+  const { page } = await open(t, appShellReplacingItsScroller)
+
+  const scroll = await scrollFullPageToLoadContent(page, TIMEOUT)
+
+  t.true(scroll.hydrated)
+  t.is(scroll.pageHeight, TALLER_LIST_HEIGHT)
 })
