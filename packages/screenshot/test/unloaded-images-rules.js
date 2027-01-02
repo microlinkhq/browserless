@@ -244,7 +244,7 @@ const countedVisit = (result, calls) => async () => {
 const ROUNDS_WITH_NOTHING_MORE = {
   'a round that loads nothing': {
     result: () => ({ visits: 1, loaded: 0, isOutOfTime: false }),
-    remaining: remainingOf(1000, 1000, 1000, 1000, 1000, 0),
+    remaining: remainingOf(...Array(12).fill(1000), 0),
     visits: 1
   },
   'a visit that rejects': {
