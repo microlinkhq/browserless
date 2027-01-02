@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [17.20.4](https://github.com/microlinkhq/browserless/compare/v17.20.3...v17.20.4) (2027-01-02)
+
+### Bug Fixes
+
+* **brand:** never leave a read's deadline as an unhandled rejection ([#1238](https://github.com/microlinkhq/browserless/issues/1238)) ([65e3d9a](https://github.com/microlinkhq/browserless/commit/65e3d9a0e6cdd599a6f01af4bbfaeebca98f5b58))
+
 ## [17.20.3](https://github.com/microlinkhq/browserless/compare/v17.20.2...v17.20.3) (2027-01-02)
 
 ### Bug Fixes
