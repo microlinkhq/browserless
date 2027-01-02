@@ -62,9 +62,10 @@ declare namespace browserless {
     element?: string
     codeScheme?: string | false
     overlay?: Record<string, unknown>
+    lowResScroll?: boolean
   }
 
-  type PdfOptions = Omit<PDFOptions, 'margin'> & GotoOptions & { margin?: PDFMargin | string, releaseBlankCanvases?: boolean }
+  type PdfOptions = Omit<PDFOptions, 'margin'> & GotoOptions & { margin?: PDFMargin | string, releaseBlankCanvases?: boolean, lowResScroll?: boolean }
 
   interface WithPageOptions {
     timeout?: number
