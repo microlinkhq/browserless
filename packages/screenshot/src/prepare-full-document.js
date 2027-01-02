@@ -283,16 +283,12 @@ const scrollFullPageToLoadContent = async (
           }
         }
 
-        const scrollToStart = () => {
-          window.scrollTo(0, 0)
-          if (root) root.scrollTop = 0
-        }
-
         const scrollOn = next => {
           if (next === root) return
-          scrollToStart()
+          if (root) root.scrollTop = 0
           root = next
-          scrollToStart()
+          if (root) root.scrollTop = 0
+          window.scrollTo(0, root ? window.scrollY + root.getBoundingClientRect().top : 0)
           currentScrollPosition = 0
         }
 
@@ -303,7 +299,8 @@ const scrollFullPageToLoadContent = async (
         }
 
         const finish = () => {
-          scrollToStart()
+          window.scrollTo(0, 0)
+          if (root) root.scrollTop = 0
           report({
             hasOverflow: !!root,
             pageHeight,
