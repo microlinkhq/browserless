@@ -707,7 +707,7 @@ Sets [prefers-color-scheme](https://developer.mozilla.org/en-US/docs/Web/CSS/@me
 type: `string`<br/>
 default: `'macbook pro 13'`
 
-It specifies the [device](#devices) descriptor used to retrieve `userAgent` and `viewport`.
+It specifies the [device](#getdeviceoptions) descriptor used to retrieve `userAgent` and `viewport`.
 
 ##### headers
 
@@ -1197,7 +1197,7 @@ await screencast.stop()
 console.log(frames)
 ```
 
-See a [full example](/blob/master/packages/screencast/examples/server.js) that generates a GIF.
+See a [full example](/packages/screencast/examples/server.js) that generates a GIF.
 
 #### page
 
