@@ -9,13 +9,17 @@ const debug = require('debug-logfmt')('browserless:goto:adblock')
 
 const { loadEngine } = require('./engine')
 
+const lazyLoaders = []
+
 const lazy = fn => {
   let p
-  return () =>
+  const load = () =>
     (p ??= fn().catch(error => {
       p = undefined
       throw error
     }))
+  lazyLoaders.push(load)
+  return load
 }
 
 const autoconsentDir = path.dirname(require.resolve('@duckduckgo/autoconsent'))
@@ -546,17 +550,8 @@ const listenUntilClose = (page, client, listeners) => {
   return detach
 }
 
-const loadAutoConsent = () =>
-  Promise.all([
-    getContentScript(),
-    getPrehideScript().catch(error => {
-      debug('autoconsent:prehide:error', { message: error.message })
-    }),
-    getInitResp()
-  ])
-
 const warmup = async () => {
-  await Promise.all([getEngine(), loadAutoConsent()])
+  await Promise.all(lazyLoaders.map(load => load()))
 }
 
 const createAutoConsent = async (page, state, client, timeout) => {
@@ -613,7 +608,13 @@ const createAutoConsent = async (page, state, client, timeout) => {
   state.detach = detach
 
   try {
-    const [contentScript, prehideScript] = await loadAutoConsent()
+    const [contentScript, prehideScript] = await Promise.all([
+      getContentScript(),
+      getPrehideScript().catch(error => {
+        debug('autoconsent:prehide:error', { message: error.message })
+      }),
+      getInitResp()
+    ])
     state.prehideScript = prehideScript
     await client.send('Runtime.addBinding', {
       name: AUTOCONSENT_BINDING,

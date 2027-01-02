@@ -26,8 +26,21 @@ const answerAdblockReads = answer => {
     ADBLOCK_ASSETS.has(path.basename(String(file))) ? answer() : readFile(file, ...args)
 }
 
+const autoconsentPath = require.resolve('@duckduckgo/autoconsent')
+const autoconsent = require(autoconsentPath)
+
+const failRuleDecoding = () => {
+  require.cache[autoconsentPath].exports = {
+    ...autoconsent,
+    decodeRules: () => {
+      throw new Error('rules are corrupt')
+    }
+  }
+}
+
 test.afterEach.always(() => {
   fs.readFile = readFile
+  require.cache[autoconsentPath].exports = autoconsent
 })
 
 test.serial(
@@ -37,6 +50,10 @@ test.serial(
     await t.throwsAsync(getBrowser().warmup(), { message: 'disk is gone' })
 
     fs.readFile = readFile
+    failRuleDecoding()
+    await t.throwsAsync(getBrowser().warmup(), { message: 'rules are corrupt' })
+
+    require.cache[autoconsentPath].exports = autoconsent
     await t.notThrowsAsync(getBrowser().warmup())
   }
 )
