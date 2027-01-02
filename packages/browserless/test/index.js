@@ -315,7 +315,7 @@ test('an attempt that failed before destroyContext keeps its own error as the ca
   t.is(error.cause, failure)
 })
 
-test('a context lost before the function returns stays under the destroy reason', async t => {
+test('a context lost before the function returns stays the cause of the destroy reason', async t => {
   const failure = contextDisconnected({ message: 'The target crashed.' })
   const error = await rejectionWhileAbandoned(t, ({ browserless }) =>
     browserless.withPage(() => async () => {
@@ -327,7 +327,7 @@ test('a context lost before the function returns stays under the destroy reason'
   t.is(error.cause.cause, failure)
 })
 
-test('close() during the page cleanup does not take over the destroy reason', async t => {
+test('close() during the page cleanup does not change the destroy cause', async t => {
   const failure = contextDisconnected()
   const error = await rejectionWhileAbandoned(t, ({ browserless, browserlessFactory }) =>
     browserless.withPage(page => async () => {
