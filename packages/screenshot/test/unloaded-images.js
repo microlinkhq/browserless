@@ -248,9 +248,8 @@ test('content asked for by the hydrate scroll is waited for', async t => {
 for (const waitUntil of ['auto', 'load']) {
   test(`a slow load counts in the time late content is waited for, waitUntil ${waitUntil}`, async t => {
     const html = viewer(seenImage, { count: SLOW_LOAD_PAGES })
-    const url = await serve(t, html, seenImage, index => index * ONE_BY_ONE_MS, {
-      loadMs: SLOW_LOAD_MS
-    })
+    const oneByOne = index => Math.max(1, index - PAGES_LOADED_AHEAD) * ONE_BY_ONE_MS
+    const url = await serve(t, html, seenImage, oneByOne, { loadMs: SLOW_LOAD_MS })
 
     const { duration, isContentCut, value } = await prepareAndRead(t, url, readViewer, {
       timeout: SHORT_TIMEOUT,
@@ -494,3 +493,40 @@ test('an image that is never answered when the time ends is not content still ar
 
   t.false(isContentCut)
 })
+
+const LISTENED = ['requestfinished', 'requestfailed']
+
+const LEAVES_NO_LISTENER = {
+  'a ready capture, waitUntil load': { waitUntil: 'load' },
+  'a ready capture, waitUntil auto': { waitUntil: 'auto' },
+  'a capture never ready after its hydrate scroll': {
+    waitUntil: 'auto',
+    timeout: SHORT_TIMEOUT,
+    isPageReady: () => false
+  }
+}
+
+for (const [name, opts] of Object.entries(LEAVES_NO_LISTENER)) {
+  test(`${name} stops listening to the requests of the page`, async t => {
+    const url = await serve(t, pageThatOnceScrolled(''))
+    const browserless = await getBrowserContext(t)
+
+    await browserless.withPage((page, goto) => async () => {
+      const counts = () => LISTENED.map(event => page.listenerCount(event))
+      const prepare = fullPage =>
+        createCapture(goto).prepare(page, url, {
+          adblock: false,
+          fullPage,
+          timeout: TIMEOUT,
+          viewport: VIEWPORT,
+          ...opts
+        })
+
+      await prepare(false)
+      const before = counts()
+      await prepare(true)
+
+      t.deepEqual(counts(), before)
+    })()
+  })
+}

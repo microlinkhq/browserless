@@ -235,3 +235,51 @@ test('an answered image does not make a silent request count as content', async 
   t.false(await requests.waitWhileAnswered(() => true, 100))
   requests.stop()
 })
+
+const countedVisit = (result, calls) => async () => {
+  calls.count += 1
+  return result()
+}
+
+const ROUNDS_WITH_NOTHING_MORE = {
+  'a round that loads nothing': {
+    result: () => ({ visits: 1, loaded: 0, isOutOfTime: false }),
+    remaining: remainingOf(1000, 1000, 1000, 1000, 1000, 0),
+    visits: 1
+  },
+  'a visit that rejects': {
+    result: () => Promise.reject(new Error('navigated')),
+    remaining: remainingOf(1000),
+    visits: 1
+  },
+  'no time left': {
+    result: () => ONE_LOADED,
+    remaining: remainingOf(0),
+    visits: 0
+  }
+}
+
+for (const [name, { result, remaining, visits }] of Object.entries(ROUNDS_WITH_NOTHING_MORE)) {
+  test(`${name} is the last round`, async t => {
+    const calls = { count: 0 }
+
+    const { isCut } = await loadUnloadedImages({
+      requests: requestsOf(),
+      remaining,
+      visit: countedVisit(result, calls)
+    })
+
+    t.is(calls.count, visits)
+    t.false(isCut)
+  })
+}
+
+test('the answer of a request that was not tracked is not an arrival', t => {
+  const page = new EventEmitter()
+  const requests = trackRequests(page)
+
+  page.emit('requestfinished', request('fetch'))
+
+  t.false(requests.hasRecentArrival())
+  requests.stop()
+})
