@@ -55,9 +55,9 @@ function visitUnloadedImages (root, { budget, frameMaxMs, maxFruitless, visitFra
 
     const stopFor = element => {
       if (!element || !movesWithRoot(element)) return
-      const { height } = element.getBoundingClientRect()
+      const { top, height } = element.getBoundingClientRect()
       const originTop = isDocumentRoot ? 0 : topOf(root)
-      return root.scrollTop + topOf(element) - originTop + Math.max(0, height - viewport / 2)
+      return root.scrollTop + top - originTop + Math.max(0, height - viewport / 2)
     }
 
     const wasFruitless = stop => fruitlessStops.some(top => Math.abs(top - stop) < viewport / 2)
@@ -137,9 +137,10 @@ const trackRequests = page => {
   let lastArrivalAt = 0
   const add = request => pending.add(request)
   const remove = request => {
-    if (!pending.delete(request) || !isContentOrImage(request.resourceType())) return
+    const type = request.resourceType()
+    if (!pending.delete(request) || !isContentOrImage(type)) return
     lastArrivalAt = Date.now()
-    if (isContent(request.resourceType())) lastContentAt = lastArrivalAt
+    if (isContent(type)) lastContentAt = lastArrivalAt
   }
   page.on('request', add)
   page.on('requestfinished', remove)
