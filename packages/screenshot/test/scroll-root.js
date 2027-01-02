@@ -22,13 +22,14 @@ const sections = Array.from(
     }px;left:300px;width:600px;height:400px"></div>`
 ).join('')
 
-const pageWithSidebar = listHeight => `<!doctype html>
+const pageWithSidebar = (listHeight, setup = '') => `<!doctype html>
 <html>
   <body style="margin:0;position:relative;height:${DOCUMENT_HEIGHT}px;background:${STRIPES}">
     <nav style="position:fixed;top:0;left:0;width:227px;height:100vh;overflow-y:auto">
       <div style="height:${listHeight}px">Thumbnails</div>
     </nav>
     ${sections}
+    <script>${setup}</script>
     <script>
       const observer = new IntersectionObserver(entries => {
         for (const { isIntersecting, target } of entries) if (isIntersecting) target.textContent = 'Loaded'
@@ -57,9 +58,9 @@ const documentWithScrollbar = `<!doctype html>
 
 const SIDEBAR_SCROLLED_BEFORE_LOAD_PX = 6000
 
-const pageLoadingAfterItsSidebar = pageWithSidebar(SHORTER_LIST_HEIGHT).replace(
-  '<script>',
-  `<script>
+const pageLoadingAfterItsSidebar = pageWithSidebar(
+  SHORTER_LIST_HEIGHT,
+  `
       const late = [...document.querySelectorAll('.section')]
       document.body.style.height = '0px'
       late.forEach(section => (section.style.display = 'none'))
@@ -69,15 +70,14 @@ const pageLoadingAfterItsSidebar = pageWithSidebar(SHORTER_LIST_HEIGHT).replace(
         document.body.style.height = '${DOCUMENT_HEIGHT}px'
         late.forEach(section => (section.style.display = ''))
       })
-    </script>
-    <script>`
+  `
 )
 
 const DOCUMENT_SCROLLED_BEFORE_GROWTH_PX = 6000
 
-const pageWithSidebarOutgrowingIt = pageWithSidebar(SHORTER_LIST_HEIGHT).replace(
-  '<script>',
-  `<script>
+const pageWithSidebarOutgrowingIt = pageWithSidebar(
+  SHORTER_LIST_HEIGHT,
+  `
       const grow = () => {
         if (window.scrollY < ${DOCUMENT_SCROLLED_BEFORE_GROWTH_PX}) return
         window.removeEventListener('scroll', grow)
@@ -91,13 +91,12 @@ const pageWithSidebarOutgrowingIt = pageWithSidebar(SHORTER_LIST_HEIGHT).replace
         }).observe(last)
       }
       window.addEventListener('scroll', grow)
-    </script>
-    <script>`
+  `
 )
 
-const pageWithScrolledSidebar = pageWithSidebar(TALLER_LIST_HEIGHT).replace(
-  '<script>',
-  `<script>
+const pageWithScrolledSidebar = pageWithSidebar(
+  TALLER_LIST_HEIGHT,
+  `
       const nav = document.querySelector('nav')
       const middle = document.createElement('div')
       middle.style.cssText = 'position:absolute;top:10000px;height:40px;width:100%'
@@ -107,8 +106,7 @@ const pageWithScrolledSidebar = pageWithSidebar(TALLER_LIST_HEIGHT).replace(
       new IntersectionObserver(([{ isIntersecting }]) => {
         if (isIntersecting) window.sawSidebarMiddle = true
       }).observe(middle)
-    </script>
-    <script>`
+  `
 )
 
 const open = async (t, html) => {

@@ -294,8 +294,9 @@ const scrollFullPageToLoadContent = async (
 
         const measure = () => {
           if (!isRootLocked) {
-            if (root && !replacesDocumentScroll(root, minPx)) scrollOn(null)
-            if (!root) scrollOn(findInnerScrollRoot(minPx))
+            if (!root || !replacesDocumentScroll(root, minPx)) {
+              scrollOn(findInnerScrollRoot(minPx))
+            }
           }
           readSize()
         }
