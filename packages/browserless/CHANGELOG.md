@@ -3,6 +3,10 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [17.20.1](https://github.com/microlinkhq/browserless/compare/v17.20.0...v17.20.1) (2027-01-02)
+
+**Note:** Version bump only for package browserless
+
 ## [17.20.0](https://github.com/microlinkhq/browserless/compare/v17.19.2...v17.20.0) (2027-01-01)
 
 ### Features
