@@ -969,25 +969,41 @@ test('every page opens through the newPage of its context', async t => {
 })
 
 test('a call that times out while it waits for its turn opens no page', async t => {
-  const secondOpening = Promise.withResolvers()
   let calls = 0
   const { browser } = createFakeBrowser(t, {
     newPage: () => {
-      if (++calls === 2) secondOpening.resolve()
+      calls++
       return new Promise(() => {})
     }
   })
   const browserless = await browser.createContext()
   browserless.page().catch(() => {})
-  browserless.page().catch(() => {})
 
   await t.throwsAsync(browserless.withPage(() => async () => {}, { timeout: 1500 })(), {
     code: 'EBRWSRTIMEOUT'
   })
-  await secondOpening.promise
-  await setTimeout(1100)
+  await setTimeout(100)
 
-  t.is(calls, 2)
+  t.is(calls, 1)
+})
+
+test('a slow first page keeps the next window waiting while the context is empty', async t => {
+  let inFlight = 0
+  let maxInFlight = 0
+  const { browser } = createFakeBrowser(t, {
+    newPage: async browser => {
+      inFlight++
+      maxInFlight = Math.max(maxInFlight, inFlight)
+      await setTimeout(1500)
+      inFlight--
+      return fakePage(browser)
+    }
+  })
+  const browserless = await browser.createContext()
+
+  await Promise.all([browserless.page(), browserless.page()])
+
+  t.is(maxInFlight, 1)
 })
 
 const createLoggingBrowser = async (t, { failingCall } = {}) => {
@@ -1232,14 +1248,16 @@ test('a call that times out while its page opens releases its context and never 
     { timeout: 2500 }
   )()
 
-  await runFailingCall(browserless)
-  const closedWhileOpening = state.contextsClosed
+  await t.throwsAsync(browserless.withPage(failOnce().call, { timeout: 500 })(), {
+    code: 'EBRWSRTIMEOUT'
+  })
+  t.is(state.contextsClosed, 0)
   await t.throwsAsync(stuck, { code: 'EBRWSRTIMEOUT' })
-  const closedAfterTimeout = state.contextsClosed
   firstPage.resolve()
   await setImmediate()
+  await runFailingCall(browserless)
 
-  t.deepEqual([closedWhileOpening, closedAfterTimeout], [0, 1])
+  t.is(state.contextsClosed, 1)
   t.false(ran)
   t.true(latePage.isClosed())
 })
