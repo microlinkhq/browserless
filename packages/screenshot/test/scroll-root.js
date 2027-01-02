@@ -102,10 +102,16 @@ const pageWithScrolledSidebar = pageWithSidebar(
       middle.style.cssText = 'position:absolute;top:10000px;height:40px;width:100%'
       nav.firstElementChild.style.position = 'relative'
       nav.firstElementChild.appendChild(middle)
+      const first = middle.cloneNode()
+      first.style.top = '100px'
+      nav.firstElementChild.appendChild(first)
       nav.scrollTop = 20000
       new IntersectionObserver(([{ isIntersecting }]) => {
         if (isIntersecting) window.sawSidebarMiddle = true
       }).observe(middle)
+      new IntersectionObserver(([{ isIntersecting }]) => {
+        if (isIntersecting) window.sawSidebarTop = true
+      }).observe(first)
   `
 )
 
@@ -268,8 +274,15 @@ for (const placement of [
 test('a sidebar the page already scrolled is scrolled from its top', async t => {
   const { page } = await open(t, pageWithScrolledSidebar)
 
-  await scrollFullPageToLoadContent(page, TIMEOUT)
+  const seenTopByStep = []
 
+  await scrollFullPageToLoadContent(page, TIMEOUT, {
+    onScrollStep: async () => {
+      seenTopByStep.push(await page.evaluate(() => window.sawSidebarTop === true))
+    }
+  })
+
+  t.true(seenTopByStep[0])
   t.true(await page.evaluate(() => window.sawSidebarMiddle === true))
 })
 

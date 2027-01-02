@@ -268,6 +268,7 @@ const scrollFullPageToLoadContent = async (
         let pageHeight = doc() ? doc().scrollHeight : 0
         let viewport = window.innerHeight
         let currentScrollPosition = 0
+        let isUnrendered = false
         let steps = 0
         let steppingStarted
         const scrollStarted = Date.now()
@@ -290,6 +291,7 @@ const scrollFullPageToLoadContent = async (
           if (root) root.scrollTop = 0
           window.scrollTo(0, root ? window.scrollY + root.getBoundingClientRect().top : 0)
           currentScrollPosition = 0
+          isUnrendered = true
         }
 
         const measure = () => {
@@ -329,12 +331,8 @@ const scrollFullPageToLoadContent = async (
           })
         }
 
-        const scrollNext = () => {
-          measure()
+        const takeStep = () => {
           const step = Math.max(1, Math.floor(viewport * stepViewports))
-          if (currentScrollPosition >= pageHeight || Date.now() - scrollStarted >= scrollBudget) {
-            return finish()
-          }
           if (steps === 0) steppingStarted = Date.now()
           if (root) root.scrollBy(0, step)
           else window.scrollBy(0, step)
@@ -342,6 +340,16 @@ const scrollFullPageToLoadContent = async (
           currentScrollPosition += step
           steps += 1
           after(stepMs, pausesEachStep ? pause : scrollNext)
+        }
+
+        const scrollNext = () => {
+          measure()
+          if (currentScrollPosition >= pageHeight || Date.now() - scrollStarted >= scrollBudget) {
+            return finish()
+          }
+          if (!isUnrendered) return takeStep()
+          isUnrendered = false
+          after(stepMs, takeStep)
         }
 
         measure()
