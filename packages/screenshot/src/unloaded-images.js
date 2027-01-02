@@ -24,7 +24,7 @@ function visitUnloadedImages (
     if (isFirstRound) globalThis.browserlessVisitedImages = new WeakSet()
     const visited = (globalThis.browserlessVisitedImages ??= new WeakSet())
     const images = [...document.images]
-    const fruitlessStops = []
+    const emptyStops = []
     const started = Date.now()
     let fruitlessVisits = 0
     let visits = 0
@@ -61,7 +61,7 @@ function visitUnloadedImages (
       return root.scrollTop + top - originTop + Math.max(0, height - viewport / 2)
     }
 
-    const wasFruitless = stop => fruitlessStops.some(top => Math.abs(top - stop) < viewport / 2)
+    const wasEmpty = stop => emptyStops.some(top => Math.abs(top - stop) < viewport / 2)
 
     const afterFrame = fn => {
       let isDone = false
@@ -87,7 +87,7 @@ function visitUnloadedImages (
         if (visited.has(image) || !isUnloaded(image)) continue
         const element = placeOf(image)
         const stop = stopFor(element)
-        if (stop !== undefined && !wasFruitless(stop)) return { image, element, stop }
+        if (stop !== undefined && !wasEmpty(stop)) return { image, element, stop }
       }
     }
 
@@ -114,12 +114,10 @@ function visitUnloadedImages (
         frames += 1
         if (isUnloaded(image) && frames < visitFrames) return afterFrame(leaveOnceLoaded)
         observer.disconnect()
-        if (!isUnloaded(image) || (isPending(image) && wasShown)) {
-          loaded += 1
-        } else {
-          fruitlessStops.push(stop)
-          if (wasShown) fruitlessVisits += 1
-        }
+        const isRequested = !isUnloaded(image) || (isPending(image) && wasShown)
+        if (isRequested) loaded += 1
+        else if (wasShown) fruitlessVisits += 1
+        if (isUnloaded(image)) emptyStops.push(stop)
         visitNext()
       }
       afterFrame(leaveOnceLoaded)

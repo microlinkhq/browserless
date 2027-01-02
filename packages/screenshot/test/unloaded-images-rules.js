@@ -136,6 +136,18 @@ test.serial('a first round forgets what an earlier load visited', async t => {
   t.is(second.visits, 1)
 })
 
+test.serial('a lazy image still loading is not visited again for its neighbor', async t => {
+  const result = await withBrowserGlobals(visit => visit(), {
+    images: [
+      { top: 2000, loading: 'lazy' },
+      { top: 2100, loading: 'lazy' }
+    ],
+    isShown: true
+  })
+
+  t.deepEqual(result, { visits: 1, loaded: 1, isOutOfTime: false })
+})
+
 const requestsOf = ({ isStillArriving = false, hasContent = false } = {}) => {
   let waits = 0
   return {
