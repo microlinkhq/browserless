@@ -16,6 +16,17 @@ const PORTRAIT_DESKTOP_SCREENS = DESKTOP_SCREENS.map(({ width, height }) => ({
 
 const BROWSER_UI_HEIGHT = 87
 
+const PORTRAIT = { angle: 0, type: 'portraitPrimary' }
+const LANDSCAPE = { angle: 90, type: 'landscapePrimary' }
+
+const toMetricsOverride = viewport => ({
+  mobile: Boolean(viewport.isMobile),
+  width: viewport.width,
+  height: viewport.height,
+  deviceScaleFactor: viewport.deviceScaleFactor ?? 1,
+  screenOrientation: viewport.isLandscape ? LANDSCAPE : PORTRAIT
+})
+
 const findScreen = ({ width, height }) =>
   (height > width ? PORTRAIT_DESKTOP_SCREENS : DESKTOP_SCREENS).find(
     screen => screen.width >= width && screen.height >= height
@@ -37,4 +48,4 @@ const getWindow = (viewport, trackedScreen) => {
   }
 }
 
-module.exports = { getScreen, getWindow }
+module.exports = { getScreen, getWindow, toMetricsOverride }

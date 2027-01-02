@@ -19,7 +19,7 @@ const adblock = require('./adblock')
 const dismiss = require('./dismiss')
 const clickSelector = require('./click')
 const permissions = require('./permissions')
-const { getScreen, getWindow } = require('./screen')
+const { getScreen, getWindow, toMetricsOverride } = require('./screen')
 const trackParsedDocument = require('./parsed-document')
 
 const debug = require('debug-logfmt')('browserless:goto')
@@ -74,9 +74,6 @@ const chromeVersionFor = (page, { deviceUserAgent, ownUserAgent, actionTimeout }
   if (ownUserAgent) return browserVersion(page, Math.round(actionTimeout / 2))
   if (deviceUserAgent) return browserVersion(page)
 }
-
-const PORTRAIT = { angle: 0, type: 'portraitPrimary' }
-const LANDSCAPE = { angle: 90, type: 'landscapePrimary' }
 
 const METRICS_OVERRIDE = 'Emulation.setDeviceMetricsOverride'
 
@@ -182,14 +179,6 @@ const fitWindow = async (page, screen) => {
   const bounds = getWindow(page.viewport(), screen.tracked())
   if (bounds) await client.send('Browser.setWindowBounds', { windowId, bounds })
 }
-
-const toMetricsOverride = viewport => ({
-  mobile: false,
-  width: viewport.width,
-  height: viewport.height,
-  deviceScaleFactor: viewport.deviceScaleFactor ?? 1,
-  screenOrientation: viewport.isLandscape ? LANDSCAPE : PORTRAIT
-})
 
 const castArray = value => [].concat(value).filter(Boolean)
 

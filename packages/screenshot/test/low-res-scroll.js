@@ -200,17 +200,65 @@ test('a page whose scroll is stopped is drawn as it was', async t => {
   t.true(await isDrawnAs(page, before))
 })
 
+const RESIZED = { width: 900, height: 600, deviceScaleFactor: 1 }
+
+const scrollChangingViewport = async (page, viewport) => {
+  let isChanged = false
+  await scrollFullPageToLoadContent(page, TIMEOUT, {
+    lowResScroll: true,
+    onScrollStep: async () => {
+      if (isChanged) return
+      isChanged = true
+      await page.setViewport(viewport)
+    }
+  })
+}
+
+const readInnerSize = () => [window.innerWidth, window.innerHeight]
+
+test('a viewport set while the page is drawn small is kept', async t => {
+  const { page } = await open(t, pageOf(''))
+
+  await scrollChangingViewport(page, RESIZED)
+
+  t.deepEqual(await page.evaluate(readInnerSize), [RESIZED.width, RESIZED.height])
+})
+
+test('a viewport cleared while the page is drawn small stays cleared', async t => {
+  const { page } = await open(t, pageOf(''))
+  await page.setViewport(null)
+  const cleared = await page.evaluate(readInnerSize)
+  await page.setViewport(VIEWPORT)
+
+  await scrollChangingViewport(page, null)
+
+  t.deepEqual(await page.evaluate(readInnerSize), cleared)
+})
+
+test('a page without a viewport is scrolled as it is', async t => {
+  const { page } = await open(t, pageOf(''))
+  await page.setViewport(null)
+  const before = await page.evaluate(readInnerSize)
+
+  const scroll = await scrollFullPageToLoadContent(page, TIMEOUT, { lowResScroll: true })
+
+  t.true(scroll.scrolledPx >= HEIGHT)
+  t.deepEqual(await page.evaluate(readInnerSize), before)
+})
+
 test('the page cannot tell it is drawn small', async t => {
   const html = pageOf(
     '',
-    `const read = () => [innerWidth, innerHeight, outerWidth, outerHeight, screen.width, screen.height,
+    `window.read = () => [innerWidth, innerHeight, outerWidth, outerHeight, screen.width, screen.height,
       devicePixelRatio, visualViewport.width, visualViewport.scale, document.body.getBoundingClientRect().width].join()
-    window.seen = new Set([read()])
+    window.seen = new Set()
     for (const type of ['resize', 'scroll', 'orientationchange', 'visibilitychange']) {
       addEventListener(type, () => { seen.add(read()); if (type !== 'scroll') seen.add(type) })
     }`
   )
   const { page } = await open(t, html)
+  await page.waitForFunction(() => window.outerWidth > 0)
+  await page.evaluate(() => window.seen.add(window.read()))
 
   await scrollFullPageToLoadContent(page, TIMEOUT, { lowResScroll: true })
 
