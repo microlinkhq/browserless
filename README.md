@@ -323,7 +323,7 @@ This method is an implementation detail, normally you don't need to call it.
 
 Closes a browser started in launch mode. In connect mode, it only disconnects and leaves the external browser running, so call `destroyContext()` on each context you created first.
 
-A call whose function has not returned yet rejects with an `AbortError` instead of retrying. An error that would not have been retried reaches the caller unchanged. Afterwards, `.page()` and `.context()` reject with `EBRWSRCONTEXTCONNRESET`.
+A call whose function has not returned yet rejects with an `AbortError` instead of retrying, and its `cause` is the error that ended the attempt. An error that would not have been retried reaches the caller unchanged. Afterwards, `.page()` and `.context()` reject with `EBRWSRCONTEXTCONNRESET`.
 
 Browserless does not listen for signals, so close the browser when your process gets one, and wait for it. Otherwise Chrome can keep running after Node.js ends.
 
@@ -514,7 +514,7 @@ const content = await browserless.html('https://example.com')
 await browserless.destroyContext()
 ```
 
-A call whose function has not returned yet rejects with an `AbortError` instead of retrying in a new context. An error that would not have been retried reaches the caller unchanged. `.destroyContext()` is final: every later call that needs the browser context rejects without opening a new one or a new proxy forwarder. Methods that load a page (`.html()`, `.screenshot()`, `.withPage()`, …) reject with an `AbortError`; `.page()` and `.context()` reject with `EBRWSRCONTEXTCONNRESET`. Call `browser.createContext()` for a new one.
+A call whose function has not returned yet rejects with an `AbortError` instead of retrying in a new context, and its `cause` is the error that ended the attempt. An error that would not have been retried reaches the caller unchanged. `.destroyContext()` is final: every later call that needs the browser context rejects without opening a new one or a new proxy forwarder. Methods that load a page (`.html()`, `.screenshot()`, `.withPage()`, …) reject with an `AbortError`; `.page()` and `.context()` reject with `EBRWSRCONTEXTCONNRESET`. Call `browser.createContext()` for a new one.
 
 The `force` option is deprecated and has no effect: every destroyed context behaves as `force` did.
 

@@ -38,6 +38,14 @@ const isUnresponsiveBrowser = error =>
     error.message.includes('timed out') &&
     error.message.includes('protocolTimeout'))
 
+const withCause = (error, cause) =>
+  Object.defineProperty(error, 'cause', {
+    value: cause,
+    writable: true,
+    enumerable: false,
+    configurable: true
+  })
+
 const WINDOW_TURN_TIMEOUT = 1000
 
 const windowTurns = new WeakMap()
@@ -236,6 +244,11 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
       return page
     }
 
+    const abandonedError = () =>
+      contextDisconnected({
+        message: isClosed ? 'The browser was closed.' : 'The browser context was destroyed.'
+      })
+
     const throwIfAbandoned = () => {
       if (isAbandoned()) throw contextDisconnected()
     }
@@ -301,9 +314,13 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
             if (keepPage && !isRejected) isRetained = true
             else await closePage(page, `${name}:success`)
             return value
-          } catch (error) {
+          } catch (rawError) {
+            const failedOnceAbandoned = isAbandoned()
             await closePage(page, `${name}:error`)
-            if (!isRejected) throw ensureError(error)
+            if (isRejected) return
+            const error = ensureError(rawError)
+            const isContextLost = error.code === 'EBRWSRCONTEXTCONNRESET'
+            throw failedOnceAbandoned && isContextLost ? abandonedError() : error
           } finally {
             if (closePageTimeout) clearTimeout(closePageTimeout)
             if (isRetained) {
@@ -321,7 +338,7 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
               if (error.name === 'AbortError') throw error
               if (isRejected) throw new AbortError()
               if (!isRetryable(error)) throw error
-              if (isAbandoned()) throw new AbortError()
+              if (isAbandoned()) throw withCause(new AbortError(), error)
               const { message, attemptNumber, retriesLeft } = error
               await retire(attemptHold.generation)
               debug('retry', { attemptNumber, retriesLeft, message })

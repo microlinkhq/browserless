@@ -213,6 +213,90 @@ test('a context destroyed mid-call keeps a non-retryable error', async t => {
   })
 })
 
+const DESTROYED = 'EBRWSRCONTEXTCONNRESET, The browser context was destroyed.'
+const CLOSED = 'EBRWSRCONTEXTCONNRESET, The browser was closed.'
+
+const assertAbortedBy = (t, error, causeMessage) => {
+  t.is(error.name, 'AbortError')
+  t.is(error.message, undefined)
+  t.is(error.originalError.message, '')
+  t.deepEqual(Object.keys(error).sort(), ['message', 'name', 'originalError'])
+  t.is(error.cause.message, causeMessage)
+}
+
+const rejectionWhileAbandoned = async (t, run) => {
+  const browserlessFactory = createBrowser()
+  t.teardown(browserlessFactory.close)
+  const browserless = await browserlessFactory.createContext()
+  await browserless.context()
+  return t.throwsAsync(run({ browserless, browserlessFactory }))
+}
+
+for (const [name, abandon, causeMessage] of [
+  ['destroyContext()', destroy, DESTROYED],
+  ['close()', close, CLOSED]
+]) {
+  test(`${name} during an evaluation is the cause of the AbortError`, async t => {
+    const error = await rejectionWhileAbandoned(t, context =>
+      context.browserless.withPage(
+        page => () => Promise.all([page.evaluate(() => new Promise(() => {})), abandon(context)])
+      )()
+    )
+    assertAbortedBy(t, error, causeMessage)
+  })
+
+  test(`${name} before the function returns is the cause of the AbortError`, async t => {
+    const error = await rejectionWhileAbandoned(t, context =>
+      context.browserless.withPage(() => () => abandon(context))()
+    )
+    assertAbortedBy(t, error, causeMessage)
+  })
+
+  test(`${name} before the call is the cause of the AbortError`, async t => {
+    const error = await rejectionWhileAbandoned(t, async context => {
+      await abandon(context)
+      return context.browserless.withPage(() => async () => 'ok')()
+    })
+    assertAbortedBy(t, error, causeMessage)
+  })
+}
+
+test('a context destroyed while a PDF renders is the cause of the AbortError', async t => {
+  const error = await rejectionWhileAbandoned(t, async ({ browserless }) => {
+    const url = await runServer(t, () => browserless.destroyContext())
+    return browserless.pdf(url)
+  })
+  assertAbortedBy(t, error, DESTROYED)
+})
+
+test('the AbortError keeps the protocol error of the attempt as its cause', async t => {
+  const failure = protocolError({ message: 'Printing failed' })
+  const error = await rejectionWhileAbandoned(t, ({ browserless }) =>
+    browserless.withPage(() => async () => {
+      await browserless.destroyContext()
+      throw failure
+    })()
+  )
+  assertAbortedBy(t, error, 'EPROTOCOL, Printing failed')
+  t.is(error.cause, failure)
+})
+
+test('an attempt that failed before destroyContext keeps its own error as the cause', async t => {
+  const failure = contextDisconnected()
+  const error = await rejectionWhileAbandoned(t, ({ browserless }) =>
+    browserless.withPage(page => async () => {
+      const closePage = page.close.bind(page)
+      page.close = async () => {
+        await browserless.destroyContext()
+        return closePage()
+      }
+      throw failure
+    })()
+  )
+  assertAbortedBy(t, error, 'EBRWSRCONTEXTCONNRESET, The browser context is not connected.')
+  t.is(error.cause, failure)
+})
+
 const failFirstAttempt = (beforeFailing = async () => {}) => {
   let attempts = 0
   return () => async () => {

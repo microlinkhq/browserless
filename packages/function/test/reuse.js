@@ -1,7 +1,7 @@
 'use strict'
 
 const { contextDisconnected } = require('@browserless/errors')
-const { getBrowser } = require('@browserless/test')
+const { getBrowser, runServer } = require('@browserless/test')
 const path = require('path')
 const { default: test } = require('ava')
 const { setTimeout: delay } = require('timers/promises')
@@ -692,6 +692,30 @@ for (const [name, stopping] of [
     t.is(calls, 1)
   })
 }
+
+test('a context destroyed while the function runs is the cause of the AbortError', async t => {
+  const context = await browserless.createContext()
+  const url = await runServer(t, ({ req, res }) => {
+    if (req.url === '/running') return context.destroyContext()
+    res.setHeader('content-type', 'text/html')
+    res.end('<title>running</title>')
+  })
+
+  const error = await t.throwsAsync(
+    browserlessFunction(
+      ({ page }) =>
+        page.evaluate(() => {
+          fetch('/running')
+          return new Promise(() => {})
+        }),
+      { getBrowserless: () => ({ createContext: async () => context }), timeout: 120000 }
+    )(url)
+  )
+
+  t.is(error.name, 'AbortError')
+  t.is(error.message, undefined)
+  t.is(error.cause.message, 'EBRWSRCONTEXTCONNRESET, The browser context was destroyed.')
+})
 
 const runListening = async (error, opts) => {
   let calls = 0
