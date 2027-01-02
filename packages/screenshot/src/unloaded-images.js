@@ -25,6 +25,7 @@ function visitUnloadedImages (
     const visited = (globalThis.browserlessVisitedImages ??= new WeakSet())
     const images = [...document.images]
     const fruitlessStops = []
+    const unseen = []
     const started = Date.now()
     let fruitlessVisits = 0
     let visits = 0
@@ -97,16 +98,19 @@ function visitUnloadedImages (
       }
     }
 
-    const retryFromTop = (image, { isObserved }) => {
-      const place = placeFor(image, { isFromTop: true })
-      if (!place) return
-      if (isObserved && place.element.getBoundingClientRect().height <= viewport / 2) return
-      return { ...place, isRetry: true }
+    const nextRetry = () => {
+      while (unseen.length > 0) {
+        const image = unseen.shift()
+        const place = isUnloaded(image) && placeFor(image, { isFromTop: true })
+        if (place) return { ...place, isRetry: true }
+      }
     }
 
-    const visitNext = retry => {
-      if (fruitlessVisits >= maxFruitless + loaded) return finish()
-      const next = retry ?? nextPlace()
+    const isTallerThanItsVisit = element => element.getBoundingClientRect().height > viewport / 2
+
+    const visitNext = () => {
+      const isCapped = fruitlessVisits >= maxFruitless + loaded
+      const next = (!isCapped && nextPlace()) || nextRetry()
       if (!next) return finish()
       if (Date.now() - started >= budget) return finish({ isOutOfTime: true })
       visit(next)
@@ -114,7 +118,6 @@ function visitUnloadedImages (
 
     const visit = ({ image, element, stop, isRetry }) => {
       let frames = 0
-      let retry
       let isObserved = false
       let wasShown = false
       const observer = new window.IntersectionObserver(entries => {
@@ -135,9 +138,9 @@ function visitUnloadedImages (
         } else if (!isRetry) {
           fruitlessStops.push(stop)
           if (wasShown) fruitlessVisits += 1
-          else retry = retryFromTop(image, { isObserved })
+          else if (!isObserved || isTallerThanItsVisit(element)) unseen.push(image)
         }
-        visitNext(retry)
+        visitNext()
       }
       afterFrame(leaveOnceLoaded)
     }

@@ -19,9 +19,11 @@ const imageAt = (
     loading = 'auto',
     loadsOnScroll = false,
     isShownFromTop = false,
-    leavesOnScroll = false
+    leavesOnScroll = false,
+    loadsOnceScrolledTo
   } = {}
 ) => {
+  let hasLoaded = false
   const image = {
     loading,
     currentSrc: '',
@@ -32,7 +34,10 @@ const imageAt = (
     isShownHere: () => isShownFromTop && root.scrollTop === top,
     scrollHeight: 0,
     clientHeight: 0,
-    getAttribute: () => (loadsOnScroll && root.scrollTop === top ? 'loaded.png' : null),
+    getAttribute: () => {
+      hasLoaded ||= root.scrollTop === loadsOnceScrolledTo
+      return hasLoaded || (loadsOnScroll && root.scrollTop === top) ? 'loaded.png' : null
+    },
     getClientRects: () => (leavesOnScroll && root.scrollTop > 0 ? [] : [{}]),
     getBoundingClientRect: () => ({ top: top - root.scrollTop, height })
   }
@@ -48,12 +53,13 @@ const withBrowserGlobals = async (
     clientHeight: 800,
     clientTop: 0,
     scrollTo: ({ top }) => {
+      observed.stops.push(top)
       root.scrollTop = top
     },
     getClientRects: () => [{}],
     getBoundingClientRect: () => ({ top: -root.scrollTop, height: 800 })
   }
-  const observed = { disconnects: 0, frames: 0 }
+  const observed = { disconnects: 0, frames: 0, stops: [] }
   globalThis.document = {
     scrollingElement: root,
     images: images.map(opts => imageAt(root, opts))
@@ -145,6 +151,28 @@ test.serial('tall images that share a place off screen cost two visits between t
   t.is(visits, 2)
 })
 
+test.serial('an image is visited again after the other places', async t => {
+  const images = [{ top: 1000, height: 1000 }, { top: 5000 }]
+
+  const stops = await withBrowserGlobals(
+    async (visit, observed) => {
+      await visit()
+      return observed.stops
+    },
+    { images, isObserved: true }
+  )
+
+  t.deepEqual(stops, [1600, 5000, 1000, 0])
+})
+
+test.serial('an image that loaded before its second visit is not visited again', async t => {
+  const images = [{ top: 1000, height: 1000, loadsOnceScrolledTo: 5000 }, { top: 5000 }]
+
+  const { visits } = await withBrowserGlobals(visit => visit(), { images, isObserved: true })
+
+  t.is(visits, 2)
+})
+
 test.serial('an image as tall as half the viewport is not visited from its top', async t => {
   const images = [{ top: 2000, height: 400 }]
 
@@ -167,6 +195,20 @@ test.serial('a second visit does not keep a neighbor from its first one', async 
   const { visits } = await withBrowserGlobals(visit => visit(), { images, isObserved: true })
 
   t.is(visits, 3)
+})
+
+test.serial('the places that load nothing do not drop a second visit', async t => {
+  const images = [
+    { top: 1000, height: 1000, loadsOnScroll: true },
+    { top: 5000, isShownFromTop: true }
+  ]
+
+  const { loaded } = await withBrowserGlobals(visit => visit({ maxFruitless: 1 }), {
+    images,
+    isObserved: true
+  })
+
+  t.is(loaded, 1)
 })
 
 test.serial('a second visit does not count against the places that load nothing', async t => {
