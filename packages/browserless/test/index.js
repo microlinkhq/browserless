@@ -5,6 +5,8 @@ const { mock } = require('node:test')
 const { request } = require('http')
 const $ = require('tinyspawn')
 const path = require('path')
+const v8 = require('v8')
+const vm = require('vm')
 const { default: test } = require('ava')
 
 const { runServer, createBrowser, getBrowserContext, getBrowser } = require('@browserless/test')
@@ -222,6 +224,8 @@ const assertAbortedBy = (t, error, causeMessage) => {
   t.is(error.originalError.message, '')
   t.deepEqual(Object.keys(error).sort(), ['message', 'name', 'originalError'])
   t.is(error.cause.message, causeMessage)
+  const { value, ...causeDescriptor } = Object.getOwnPropertyDescriptor(error, 'cause')
+  t.deepEqual(causeDescriptor, { writable: true, enumerable: false, configurable: true })
 }
 
 const rejectionWhileAbandoned = async (t, run) => {
@@ -295,6 +299,28 @@ test('an attempt that failed before destroyContext keeps its own error as the ca
   )
   assertAbortedBy(t, error, 'EBRWSRCONTEXTCONNRESET, The browser context is not connected.')
   t.is(error.cause, failure)
+})
+
+const collectGarbage = async isPending => {
+  v8.setFlagsFromString('--expose-gc')
+  const gc = vm.runInNewContext('gc')
+  for (let attempt = 0; attempt < 20 && isPending(); attempt++) {
+    await setImmediate()
+    gc()
+  }
+}
+
+test('holding the AbortError does not keep the destroyed context alive', async t => {
+  let contextRef
+  const error = await rejectionWhileAbandoned(t, ({ browserless }) =>
+    browserless.withPage(page => () => {
+      contextRef = new WeakRef(page.browserContext())
+      return Promise.all([page.evaluate(() => new Promise(() => {})), browserless.destroyContext()])
+    })()
+  )
+  await collectGarbage(() => contextRef.deref())
+  t.is(contextRef.deref(), undefined)
+  t.truthy(error.cause)
 })
 
 const failFirstAttempt = (beforeFailing = async () => {}) => {
