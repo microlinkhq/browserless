@@ -13,4 +13,5 @@ test('after `warmup`, the first run with `auditWorker` loads no Lighthouse modul
   t.true(loadedBeforeRun > 0)
   t.deepEqual(loadedByRun, [])
   t.is(report.audits['document-title'].score, 1)
+  t.is(report.timing.entries.filter(entry => entry.name === 'lh:config').length, 1)
 })

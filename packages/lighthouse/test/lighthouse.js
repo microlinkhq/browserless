@@ -164,6 +164,31 @@ test.serial('a run starts only once the run before it settles', async t => {
   t.deepEqual(events, ['start first', 'end first', 'start second', 'end second'])
 })
 
+const WARMUP_WOULD_HAVE_ENDED_MS = 1000
+
+test.serial('a `warmup` during a run ends only once that run settles', async t => {
+  const events = []
+  const held = deferred()
+  const lighthouse = requireWithScriptedLighthouse('../src/lighthouse', async () => {
+    await held.promise
+    events.push('run')
+    return { lhr: 'report' }
+  })
+  await lighthouse.warmup()
+  const run = lighthouse({
+    url: 'url',
+    config: { settings: { output: 'json' } },
+    page: openPage(),
+    signal: new AbortController().signal
+  })
+  const warmup = lighthouse.warmup().then(() => events.push('warmup'))
+  await new Promise(resolve => setTimeout(resolve, WARMUP_WOULD_HAVE_ENDED_MS))
+  held.resolve()
+  t.is(await run, 'report')
+  await warmup
+  t.deepEqual(events, ['run', 'warmup'])
+})
+
 test.serial('copies of this module sharing one Lighthouse take turns too', async t => {
   const started = []
   const first = deferred()

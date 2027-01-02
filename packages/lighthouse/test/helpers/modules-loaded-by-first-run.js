@@ -24,7 +24,7 @@ const recordLighthouseModules = () => {
   return loaded
 }
 
-module.exports = async (t, { auditWorker, beforeRun = () => {} }) => {
+module.exports = async (t, { auditWorker, beforeRun }) => {
   const loaded = recordLighthouseModules()
   const url = await runServer(t, ({ res }) => {
     res.setHeader('content-type', 'text/html')
