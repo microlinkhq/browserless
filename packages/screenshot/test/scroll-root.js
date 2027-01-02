@@ -73,6 +73,28 @@ const pageLoadingAfterItsSidebar = pageWithSidebar(SHORTER_LIST_HEIGHT).replace(
     <script>`
 )
 
+const DOCUMENT_SCROLLED_BEFORE_GROWTH_PX = 6000
+
+const pageWithSidebarOutgrowingIt = pageWithSidebar(SHORTER_LIST_HEIGHT).replace(
+  '<script>',
+  `<script>
+      const grow = () => {
+        if (window.scrollY < ${DOCUMENT_SCROLLED_BEFORE_GROWTH_PX}) return
+        window.removeEventListener('scroll', grow)
+        const list = document.querySelector('nav div')
+        list.style.cssText = 'position:relative;height:${TALLER_LIST_HEIGHT}px'
+        const last = document.createElement('div')
+        last.style.cssText = 'position:absolute;bottom:0;height:40px;width:100%'
+        list.appendChild(last)
+        new IntersectionObserver(([{ isIntersecting }]) => {
+          if (isIntersecting) window.sawSidebarBottom = true
+        }).observe(last)
+      }
+      window.addEventListener('scroll', grow)
+    </script>
+    <script>`
+)
+
 const open = async (t, html) => {
   const url = await runServer(t, ({ res }) => {
     res.setHeader('content-type', 'text/html')
@@ -171,4 +193,14 @@ test('a locked scroll keeps the sidebar it started on when the document loads la
 
   t.true(scroll.hasOverflow)
   t.is(scroll.pageHeight, SHORTER_LIST_HEIGHT)
+})
+
+test('a sidebar that outgrows the document mid-scroll is scrolled from its own top', async t => {
+  const { page } = await open(t, pageWithSidebarOutgrowingIt)
+
+  const scroll = await scrollFullPageToLoadContent(page, TIMEOUT)
+
+  t.true(scroll.hydrated)
+  t.is(scroll.pageHeight, TALLER_LIST_HEIGHT)
+  t.true(await page.evaluate(() => window.sawSidebarBottom === true))
 })

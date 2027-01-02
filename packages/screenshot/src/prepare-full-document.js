@@ -283,17 +283,17 @@ const scrollFullPageToLoadContent = async (
           }
         }
 
-        const handBackToDocument = () => {
-          root.scrollTop = 0
-          root = null
+        const scrollOn = next => {
+          if (next === root) return
+          if (root) root.scrollTop = 0
+          root = next
           currentScrollPosition = 0
         }
 
         const measure = () => {
-          if (root && !isRootLocked && !replacesDocumentScroll(root, minPx)) handBackToDocument()
-          if (!root && !isRootLocked) {
-            const overflow = findInnerScrollRoot(minPx)
-            if (overflow) root = overflow
+          if (!isRootLocked) {
+            if (root && !replacesDocumentScroll(root, minPx)) scrollOn(null)
+            if (!root) scrollOn(findInnerScrollRoot(minPx))
           }
           readSize()
         }
