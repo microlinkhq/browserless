@@ -49,7 +49,7 @@ function visitUnloadedImages (root, { budget, frameMaxMs, maxFruitless, visitFra
     const movesWithRoot = place => {
       let element = place
       while (element && element !== root && !isScroller(element)) element = element.parentElement
-      return !element || element === root
+      return element === root
     }
 
     const topOf = element => element.getBoundingClientRect().top
@@ -58,8 +58,7 @@ function visitUnloadedImages (root, { budget, frameMaxMs, maxFruitless, visitFra
       if (!element || !movesWithRoot(element)) return
       const { height } = element.getBoundingClientRect()
       const originTop = isDocumentRoot ? 0 : topOf(root)
-      const top = root.scrollTop + topOf(element) - originTop + Math.max(0, height - viewport / 2)
-      return Math.max(0, Math.min(top, root.scrollHeight - root.clientHeight))
+      return root.scrollTop + topOf(element) - originTop + Math.max(0, height - viewport / 2)
     }
 
     const wasFruitless = stop => fruitlessStops.some(top => Math.abs(top - stop) < viewport / 2)
@@ -78,10 +77,8 @@ function visitUnloadedImages (root, { budget, frameMaxMs, maxFruitless, visitFra
     const scrollInstantly = (target, top) => target.scrollTo({ top, behavior: 'instant' })
 
     const finish = ({ isOutOfTime = false } = {}) => {
-      if (visits > 0) {
-        scrollInstantly(root, startTop)
-        if (!isDocumentRoot) scrollInstantly(window, startWindowTop)
-      }
+      scrollInstantly(window, startWindowTop)
+      scrollInstantly(root, startTop)
       resolve({ visits, loaded, isOutOfTime })
     }
 
@@ -107,7 +104,7 @@ function visitUnloadedImages (root, { budget, frameMaxMs, maxFruitless, visitFra
       let frames = 0
       let wasShown = false
       const observer = new window.IntersectionObserver(entries => {
-        wasShown ||= entries.some(({ isIntersecting }) => isIntersecting)
+        wasShown ||= entries.some(({ intersectionRatio }) => intersectionRatio > 0)
       })
       visited.add(image)
       visits += 1
@@ -139,19 +136,19 @@ const isContentOrImage = type => type === 'image' || isContent(type)
 const trackRequests = page => {
   const pending = new Set()
   let lastContentAt = 0
-  let lastAnsweredAt = 0
+  let lastArrivalAt = 0
   const add = request => pending.add(request)
   const remove = request => {
     if (!pending.delete(request) || !isContentOrImage(request.resourceType())) return
-    lastAnsweredAt = Date.now()
-    if (isContent(request.resourceType())) lastContentAt = lastAnsweredAt
+    lastArrivalAt = Date.now()
+    if (isContent(request.resourceType())) lastContentAt = lastArrivalAt
   }
   page.on('request', add)
   page.on('requestfinished', remove)
   page.on('requestfailed', remove)
 
   return {
-    wasAnsweredRecently: () => Date.now() - lastAnsweredAt < STALL_MS,
+    hasRecentArrival: () => Date.now() - lastArrivalAt < STALL_MS,
     waitWhileAnswered: async (isAwaited, timeout) => {
       const started = Date.now()
       const isTimeOver = () => Date.now() - started >= timeout
@@ -191,7 +188,7 @@ const loadUnloadedImages = async ({ requests, remaining, visit }) => {
     isCut ||= value.isOutOfTime
     if (value.loaded === 0) break
     const isStillArriving = await requests.waitWhileAnswered(isContentOrImage, remaining())
-    isCut ||= isStillArriving || (remaining() <= 0 && requests.wasAnsweredRecently())
+    isCut ||= isStillArriving || (remaining() <= 0 && requests.hasRecentArrival())
   }
   return { ...total, isCut }
 }

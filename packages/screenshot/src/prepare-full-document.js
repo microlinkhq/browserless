@@ -64,9 +64,7 @@ const visitImagesFromTheRoot = (page, opts) =>
     page,
     function visitFromTheRoot (minPx, opts) {
       const root =
-        findInnerScrollRoot(minPx) ||
-        document.scrollingElement ||
-        document.documentElement
+        findInnerScrollRoot(minPx) || document.scrollingElement || document.documentElement
       return visitUnloadedImages(root, opts, after)
     },
     OVERFLOW_MIN_PX,
@@ -452,11 +450,19 @@ const tryHydrateScroll = async (
 
 const prepareFullDocument = async (
   page,
-  { goto, timeout, spent = 0, scrolled = false, beforeScroll, onScrollStep, lockScrollRoot } = {}
+  {
+    goto,
+    timeout,
+    spent = 0,
+    scrolled = false,
+    beforeScroll,
+    onScrollStep,
+    lockScrollRoot,
+    requests = trackRequests(page)
+  } = {}
 ) => {
   const scrollTimeout = resolveScrollTimeout(goto, timeout)
   const elapsed = timeSpan()
-  const requests = trackRequests(page)
   let images
 
   try {

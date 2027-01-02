@@ -31,6 +31,7 @@ const HEADER_HEIGHTS = [300, 900]
 const SMALL_IMAGE_PAGES = 6
 const CAROUSEL_SLIDES = 60
 const MAX_CAROUSEL_VISITS = 2
+const CAROUSELS = 4
 const HUNG_LOAD_MS = 3000
 const HUNG_TIMEOUT = 6000
 const STRIPES = 'repeating-linear-gradient(0deg,#c84,#c84 40px,#26c 40px,#26c 80px)'
@@ -149,7 +150,12 @@ const serve = (t, html, { image = '' } = {}, lateMs = () => LATE_MS, { loadMs = 
     setTimeout(() => res.end(html), loadMs)
   })
 
-const prepareAndRead = async (t, url, read, { timeout = TIMEOUT, waitUntil = 'load' } = {}) => {
+const prepareAndRead = async (
+  t,
+  url,
+  read,
+  { timeout = TIMEOUT, waitUntil = 'load', isPageReady } = {}
+) => {
   const browserless = await getBrowserContext(t)
   return browserless.withPage((page, goto) => async () => {
     const duration = timeSpan()
@@ -158,7 +164,8 @@ const prepareAndRead = async (t, url, read, { timeout = TIMEOUT, waitUntil = 'lo
       fullPage: true,
       timeout,
       viewport: VIEWPORT,
-      waitUntil
+      waitUntil,
+      isPageReady
     })
     return { duration: duration(), isContentCut, value: await page.evaluate(read) }
   })()
@@ -173,6 +180,7 @@ const readViewer = () => ({
 })
 
 const EVERY_IMAGE = { loaded: PAGES, top: 0 }
+const EVERY_IMAGE_OF_FEW_PAGES = { loaded: FEW_PAGES, top: 0 }
 
 for (const [name, viewerImage] of Object.entries(VIEWER_IMAGES)) {
   test(`${name} loads when its content arrives after the scroll passed it`, async t => {
@@ -192,7 +200,7 @@ test('content that arrives once the page looked settled is waited for', async t 
   const html = viewer(seenImage, { count: FEW_PAGES })
   const url = await serve(t, html, seenImage, () => AFTER_THE_SETTLE_MS)
 
-  t.deepEqual(await capture(t, url, readViewer), { loaded: FEW_PAGES, top: 0 })
+  t.deepEqual(await capture(t, url, readViewer), EVERY_IMAGE_OF_FEW_PAGES)
 })
 
 test('content that arrives while the first images load is not left out', async t => {
@@ -201,14 +209,14 @@ test('content that arrives while the first images load is not left out', async t
     index === FEW_PAGES - 1 ? AFTER_THE_FIRST_VISITS_MS : LATE_MS
   )
 
-  t.deepEqual(await capture(t, url, readViewer), { loaded: FEW_PAGES, top: 0 })
+  t.deepEqual(await capture(t, url, readViewer), EVERY_IMAGE_OF_FEW_PAGES)
 })
 
 test('content is waited for while answers keep arriving', async t => {
   const html = viewer(seenImage, { count: FEW_PAGES })
   const url = await serve(t, html, seenImage, index => AFTER_THE_SETTLE_MS + index * ONE_BY_ONE_MS)
 
-  t.deepEqual(await capture(t, url, readViewer), { loaded: FEW_PAGES, top: 0 })
+  t.deepEqual(await capture(t, url, readViewer), EVERY_IMAGE_OF_FEW_PAGES)
 })
 
 test('a request that is never answered does not hold the capture until its timeout', async t => {
@@ -222,6 +230,19 @@ test('a request that is never answered does not hold the capture until its timeo
 
   t.is(loaded, FEW_PAGES - 1)
   t.true(duration() < TIMEOUT / 2, `${duration()}ms`)
+})
+
+test('content asked for by the hydrate scroll is waited for', async t => {
+  const html = viewer(seenImage, { count: FEW_PAGES })
+  const url = await serve(t, html, seenImage, () => AFTER_THE_SETTLE_MS * 2)
+  let checks = 0
+
+  const { value } = await prepareAndRead(t, url, readViewer, {
+    waitUntil: 'auto',
+    isPageReady: () => checks++ > 0
+  })
+
+  t.deepEqual(value, EVERY_IMAGE_OF_FEW_PAGES)
 })
 
 for (const waitUntil of ['auto', 'load']) {
@@ -379,12 +400,57 @@ test('slides a scroll cannot bring on screen are not visited one by one', async 
   t.true(visits <= MAX_CAROUSEL_VISITS, `${visits} visits`)
 })
 
-const hiddenSrcset = '<img hidden loading="lazy" srcset="/hidden.png 1x">'
+const HIDDEN_LAZY_SOURCES = {
+  'only a srcset': '<img hidden loading="lazy" srcset="/hidden.png 1x">',
+  'a picture source':
+    '<picture><source srcset="/hidden.png 1x"><img hidden loading="lazy"></picture>'
+}
 
-test('hidden loading="lazy" images with only a srcset are not visited', async t => {
-  const url = await serve(t, imagesPage(hiddenSrcset))
+for (const [name, image] of Object.entries(HIDDEN_LAZY_SOURCES)) {
+  test(`hidden loading="lazy" images with ${name} are not visited`, async t => {
+    const url = await serve(t, imagesPage(image))
+
+    t.is(await capture(t, url, () => window.visits.size), 0)
+  })
+}
+
+test('images that loaded from a srcset are not visited', async t => {
+  const url = await serve(t, imagesPage('<img srcset="/loaded.png 1x" width="600" height="400">'))
 
   t.is(await capture(t, url, () => window.visits.size), 0)
+})
+
+const lowerEndImage = {
+  image: `<div style="position:relative;height:1300px">
+    <img data-src="/PAGE.png" width="900" height="1300"><i style="position:absolute;bottom:0"></i>
+  </div>`,
+  onArrival: `new IntersectionObserver(([{ isIntersecting }]) => {
+    if (isIntersecting) page.querySelector('img').src = page.querySelector('img').dataset.src
+  }).observe(page.querySelector('i'))`
+}
+
+test('a tall image that loads once its lower end is seen loads', async t => {
+  const html = viewer(lowerEndImage, { count: FEW_PAGES })
+  const url = await serve(t, html, lowerEndImage, () => AFTER_THE_SETTLE_MS)
+
+  t.deepEqual(await capture(t, url, readViewer), EVERY_IMAGE_OF_FEW_PAGES)
+})
+
+const carousels = Array.from(
+  { length: CAROUSELS },
+  () => `<div style="display:flex;overflow-x:auto;width:600px;margin-bottom:${PAGE_HEIGHT}px">
+    <div style="min-width:600px"></div><img data-src="/never.png" style="min-width:600px;height:300px">
+  </div>`
+).join('')
+
+test('carousels above do not keep the images below from loading', async t => {
+  const html = viewer(seenImage, { count: FEW_PAGES, menu: carousels })
+  const url = await serve(t, html, seenImage, () => AFTER_THE_SETTLE_MS)
+
+  const readLoaded = () =>
+    [...document.images].filter(({ naturalWidth }) => naturalWidth > 0).length
+
+  t.is(await capture(t, url, readLoaded), FEW_PAGES)
 })
 
 const emptySource = {
@@ -396,7 +462,7 @@ test('an image with an empty src until it is seen loads', async t => {
   const html = viewer(emptySource, { count: FEW_PAGES })
   const url = await serve(t, html, emptySource, () => AFTER_THE_SETTLE_MS)
 
-  t.deepEqual(await capture(t, url, readViewer), { loaded: FEW_PAGES, top: 0 })
+  t.deepEqual(await capture(t, url, readViewer), EVERY_IMAGE_OF_FEW_PAGES)
 })
 
 test('an image that is never answered when the time ends is not content still arriving', async t => {
