@@ -5,6 +5,8 @@ const { mock } = require('node:test')
 const { request } = require('http')
 const $ = require('tinyspawn')
 const path = require('path')
+const v8 = require('v8')
+const vm = require('vm')
 const { default: test } = require('ava')
 
 const { runServer, createBrowser, getBrowserContext, getBrowser } = require('@browserless/test')
@@ -211,6 +213,150 @@ test('a context destroyed mid-call keeps a non-retryable error', async t => {
     attempts: 1,
     outcome: ['Error', 'context reset']
   })
+})
+
+const DESTROYED = 'EBRWSRCONTEXTCONNRESET, The browser context was destroyed.'
+const CLOSED = 'EBRWSRCONTEXTCONNRESET, The browser was closed.'
+
+const assertAbortedBy = (t, error, causeMessage) => {
+  t.is(error.name, 'AbortError')
+  t.is(error.message, undefined)
+  t.is(error.originalError.message, '')
+  t.deepEqual(Object.keys(error).sort(), ['message', 'name', 'originalError'])
+  t.is(error.cause.message, causeMessage)
+  const { value, ...causeDescriptor } = Object.getOwnPropertyDescriptor(error, 'cause')
+  t.deepEqual(causeDescriptor, { writable: true, enumerable: false, configurable: true })
+}
+
+const rejectionWhileAbandoned = async (t, run) => {
+  const browserlessFactory = createBrowser()
+  t.teardown(browserlessFactory.close)
+  const browserless = await browserlessFactory.createContext()
+  await browserless.context()
+  return t.throwsAsync(run({ browserless, browserlessFactory }))
+}
+
+const rejectionThrownAfterDestroy = (t, failure) =>
+  rejectionWhileAbandoned(t, ({ browserless }) =>
+    browserless.withPage(() => async () => {
+      await browserless.destroyContext()
+      throw failure
+    })()
+  )
+
+const beforePageClose = (page, hook) => {
+  const closePage = page.close.bind(page)
+  page.close = async () => {
+    await hook()
+    return closePage()
+  }
+}
+
+for (const [name, abandon, causeMessage] of [
+  ['destroyContext()', destroy, DESTROYED],
+  ['close()', close, CLOSED]
+]) {
+  test(`${name} during an evaluation is the cause of the AbortError`, async t => {
+    const error = await rejectionWhileAbandoned(t, context =>
+      context.browserless.withPage(
+        page => () => Promise.all([page.evaluate(() => new Promise(() => {})), abandon(context)])
+      )()
+    )
+    assertAbortedBy(t, error, causeMessage)
+  })
+
+  test(`${name} before the function returns is the cause of the AbortError`, async t => {
+    const error = await rejectionWhileAbandoned(t, context =>
+      context.browserless.withPage(() => () => abandon(context))()
+    )
+    assertAbortedBy(t, error, causeMessage)
+  })
+
+  test(`${name} before the call is the cause of the AbortError`, async t => {
+    const error = await rejectionWhileAbandoned(t, async context => {
+      await abandon(context)
+      return context.browserless.withPage(() => async () => 'ok')()
+    })
+    assertAbortedBy(t, error, causeMessage)
+  })
+}
+
+test('a context destroyed while a PDF renders is the cause of the AbortError', async t => {
+  const error = await rejectionWhileAbandoned(t, async ({ browserless }) => {
+    const url = await runServer(t, () => browserless.destroyContext())
+    return browserless.pdf(url)
+  })
+  assertAbortedBy(t, error, DESTROYED)
+})
+
+test('the AbortError keeps the protocol error of the attempt as its cause', async t => {
+  const failure = protocolError({ message: 'Printing failed' })
+  const error = await rejectionThrownAfterDestroy(t, failure)
+  assertAbortedBy(t, error, 'EPROTOCOL, Printing failed')
+  t.is(error.cause, failure)
+})
+
+test('an error with a read-only stack is still the cause of the AbortError', async t => {
+  const failure = Object.defineProperty(protocolError({ message: 'Printing failed' }), 'stack', {
+    value: 'read-only'
+  })
+  const error = await rejectionThrownAfterDestroy(t, failure)
+  assertAbortedBy(t, error, 'EPROTOCOL, Printing failed')
+  t.is(error.cause, failure)
+})
+
+test('an attempt that failed before destroyContext keeps its own error as the cause', async t => {
+  const failure = contextDisconnected()
+  const error = await rejectionWhileAbandoned(t, ({ browserless }) =>
+    browserless.withPage(page => async () => {
+      beforePageClose(page, () => browserless.destroyContext())
+      throw failure
+    })()
+  )
+  assertAbortedBy(t, error, 'EBRWSRCONTEXTCONNRESET, The browser context is not connected.')
+  t.is(error.cause, failure)
+})
+
+test('a context lost before the function returns stays the cause of the destroy reason', async t => {
+  const failure = contextDisconnected({ message: 'The target crashed.' })
+  const error = await rejectionThrownAfterDestroy(t, failure)
+  assertAbortedBy(t, error, DESTROYED)
+  t.is(error.cause.cause, failure)
+})
+
+test('close() during the page cleanup does not change the destroy cause', async t => {
+  const failure = contextDisconnected()
+  const error = await rejectionWhileAbandoned(t, ({ browserless, browserlessFactory }) =>
+    browserless.withPage(page => async () => {
+      beforePageClose(page, () => browserlessFactory.close())
+      browserless.destroyContext()
+      throw failure
+    })()
+  )
+  assertAbortedBy(t, error, DESTROYED)
+  t.is(error.cause.cause, failure)
+})
+
+const collectGarbage = async isPending => {
+  v8.setFlagsFromString('--expose-gc')
+  const gc = vm.runInNewContext('gc')
+  for (let attempt = 0; attempt < 20 && isPending(); attempt++) {
+    await setImmediate()
+    gc()
+  }
+}
+
+test('holding the AbortError does not keep the destroyed context alive', async t => {
+  let contextRef
+  const error = await rejectionWhileAbandoned(t, ({ browserless }) =>
+    browserless.withPage(page => () => {
+      contextRef = new WeakRef(page.browserContext())
+      return Promise.all([page.evaluate(() => new Promise(() => {})), browserless.destroyContext()])
+    })()
+  )
+  await collectGarbage(() => contextRef.deref())
+  t.is(contextRef.deref(), undefined)
+  t.truthy(error.cause)
 })
 
 const failFirstAttempt = (beforeFailing = async () => {}) => {
