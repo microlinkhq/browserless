@@ -104,7 +104,7 @@ const buffer = await browserless.screenshot(url, {
 `minDuration` assumes the fastest scroll. A page that works while it is scrolled, such as one that loads and decodes images, makes each step take longer than 50ms, so a page that passed `beforeScroll` can still scroll for most of the time the capture has. `onScrollStep` is called after each step of the scroll, with:
 
 - `height`: the height in pixels being scrolled, measured at that step.
-- `scrolled`: the pixels scrolled so far, never more than `height`.
+- `scrolled`: the pixels scrolled so far, never more than `height`. It starts again from 0 if the scroll [moves to another element](#keeping-the-scroll-on-the-document).
 - `duration`: the time in milliseconds the scroll has taken so far.
 - `remainingDuration`: the time in milliseconds the rest of the scroll takes at the pace measured so far. The pace counts from the first step, so a wait for the scroller to appear is not charged to every step. It never runs past the scroll's timeout, and it is `0` once the scroll reached the end.
 

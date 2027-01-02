@@ -196,12 +196,17 @@ test('a locked scroll keeps the sidebar it started on when the document loads la
   t.is(scroll.pageHeight, SHORTER_LIST_HEIGHT)
 })
 
-test('a sidebar that outgrows the document mid-scroll is scrolled from its own top', async t => {
-  const { page } = await open(t, pageWithSidebarOutgrowingIt)
+for (const position of ['fixed', 'absolute']) {
+  test(`a ${position} sidebar that outgrows the document mid-scroll is scrolled from the top`, async t => {
+    const { page } = await open(
+      t,
+      pageWithSidebarOutgrowingIt.replace('position:fixed', `position:${position}`)
+    )
 
-  const scroll = await scrollFullPageToLoadContent(page, TIMEOUT)
+    const scroll = await scrollFullPageToLoadContent(page, TIMEOUT)
 
-  t.true(scroll.hydrated)
-  t.is(scroll.pageHeight, TALLER_LIST_HEIGHT)
-  t.true(await page.evaluate(() => window.sawSidebarBottom === true))
-})
+    t.true(scroll.hydrated)
+    t.is(scroll.pageHeight, TALLER_LIST_HEIGHT)
+    t.true(await page.evaluate(() => window.sawSidebarBottom === true))
+  })
+}
