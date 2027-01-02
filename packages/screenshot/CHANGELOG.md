@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [17.20.3](https://github.com/microlinkhq/browserless/compare/v17.20.2...v17.20.3) (2027-01-02)
+
+### Bug Fixes
+
+* **screenshot:** scroll the document when its inner scroller is shorter ([#1234](https://github.com/microlinkhq/browserless/issues/1234)) ([eef3980](https://github.com/microlinkhq/browserless/commit/eef3980372cb4046a8e7baf8ab62088dd3b7a79e))
+
 ## [17.20.2](https://github.com/microlinkhq/browserless/compare/v17.20.1...v17.20.2) (2027-01-02)
 
 **Note:** Version bump only for package @browserless/screenshot
