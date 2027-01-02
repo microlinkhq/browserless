@@ -4,9 +4,9 @@ const RAN_OUT = Symbol('brand read ran out of time')
 
 const createRunOut = deadline => {
   let timer
-  const ranOut = new Promise((resolve, reject) => {
+  const ranOut = new Promise(resolve => {
     if (deadline !== Infinity) {
-      timer = setTimeout(reject, Math.max(0, deadline - Date.now()), RAN_OUT)
+      timer = setTimeout(resolve, Math.max(0, deadline - Date.now()), RAN_OUT)
     }
   })
   const check = () => {
@@ -16,6 +16,7 @@ const createRunOut = deadline => {
     check,
     within: async promise => {
       const value = await Promise.race([promise, ranOut])
+      if (value === RAN_OUT) throw RAN_OUT
       check()
       return value
     },
