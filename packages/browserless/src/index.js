@@ -38,7 +38,10 @@ const isUnresponsiveBrowser = error =>
     error.message.includes('timed out') &&
     error.message.includes('protocolTimeout'))
 
-const releaseStackFrames = error => Object.assign(error, { stack: error.stack })
+const releaseStackFrames = error => {
+  Reflect.set(error, 'stack', error.stack)
+  return error
+}
 
 const withCause = (error, cause) =>
   Object.defineProperty(error, 'cause', {

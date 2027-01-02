@@ -285,6 +285,20 @@ test('the AbortError keeps the protocol error of the attempt as its cause', asyn
   t.is(error.cause, failure)
 })
 
+test('an error with a read-only stack is still the cause of the AbortError', async t => {
+  const failure = Object.defineProperty(protocolError({ message: 'Printing failed' }), 'stack', {
+    value: 'read-only'
+  })
+  const error = await rejectionWhileAbandoned(t, ({ browserless }) =>
+    browserless.withPage(() => async () => {
+      await browserless.destroyContext()
+      throw failure
+    })()
+  )
+  assertAbortedBy(t, error, 'EPROTOCOL, Printing failed')
+  t.is(error.cause, failure)
+})
+
 test('an attempt that failed before destroyContext keeps its own error as the cause', async t => {
   const failure = contextDisconnected()
   const error = await rejectionWhileAbandoned(t, ({ browserless }) =>
