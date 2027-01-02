@@ -1,0 +1,96 @@
+'use strict'
+
+const { getBrowserContext, runServer } = require('@browserless/test')
+const { default: test } = require('ava')
+
+const { scrollFullPageToLoadContent } = require('../src/prepare-full-document')
+
+const TIMEOUT = 30000
+const VIEWPORT = { width: 1280, height: 800 }
+const DOCUMENT_HEIGHT = 20000
+const SHORTER_LIST_HEIGHT = 9000
+const TALLER_LIST_HEIGHT = 30000
+const SECTION_EVERY_PX = 2000
+const SECTIONS = Math.floor((DOCUMENT_HEIGHT - 1) / SECTION_EVERY_PX)
+const STRIPES = 'repeating-linear-gradient(0deg,#c84,#c84 40px,#26c 40px,#26c 80px)'
+
+const sections = Array.from(
+  { length: SECTIONS },
+  (_, index) =>
+    `<div class="section" style="position:absolute;top:${
+      (index + 1) * SECTION_EVERY_PX
+    }px;left:300px;width:600px;height:400px"></div>`
+).join('')
+
+const pageWithSidebar = listHeight => `<!doctype html>
+<html>
+  <body style="margin:0;position:relative;height:${DOCUMENT_HEIGHT}px;background:${STRIPES}">
+    <nav style="position:fixed;top:0;left:0;width:227px;height:100vh;overflow-y:auto">
+      <div style="height:${listHeight}px">Thumbnails</div>
+    </nav>
+    ${sections}
+    <script>
+      const observer = new IntersectionObserver(entries => {
+        for (const { isIntersecting, target } of entries) if (isIntersecting) target.textContent = 'Loaded'
+      })
+      for (const section of document.querySelectorAll('.section')) observer.observe(section)
+    </script>
+  </body>
+</html>`
+
+const countLoaded = page =>
+  page.evaluate(
+    () => [...document.querySelectorAll('.section')].filter(node => node.textContent).length
+  )
+
+const open = async (t, listHeight) => {
+  const url = await runServer(t, ({ res }) => {
+    res.setHeader('content-type', 'text/html')
+    res.end(pageWithSidebar(listHeight))
+  })
+  const browserless = await getBrowserContext(t)
+  const page = await browserless.page()
+  t.teardown(() => page.close())
+  await page.setViewport(VIEWPORT)
+  await page.goto(url, { waitUntil: 'load' })
+  return { browserless, page, url }
+}
+
+for (const lockScrollRoot of [false, true]) {
+  test(`a document taller than its sidebar is what scrolls, lockScrollRoot=${lockScrollRoot}`, async t => {
+    const { page } = await open(t, SHORTER_LIST_HEIGHT)
+
+    const scroll = await scrollFullPageToLoadContent(page, TIMEOUT, { lockScrollRoot })
+
+    t.false(scroll.hasOverflow)
+    t.is(scroll.pageHeight, DOCUMENT_HEIGHT)
+    t.is(await countLoaded(page), SECTIONS)
+  })
+}
+
+test('an inner scroller taller than the document is what scrolls', async t => {
+  const { page } = await open(t, TALLER_LIST_HEIGHT)
+
+  const scroll = await scrollFullPageToLoadContent(page, TIMEOUT)
+
+  t.true(scroll.hasOverflow)
+  t.is(scroll.pageHeight, TALLER_LIST_HEIGHT)
+})
+
+test('beforeScroll and onScrollStep are told the height of the document', async t => {
+  const { browserless, url } = await open(t, SHORTER_LIST_HEIGHT)
+  const before = new Set()
+  const steps = new Set()
+
+  await browserless.screenshot(url, {
+    adblock: false,
+    beforeScroll: ({ height }) => before.add(height),
+    fullPage: true,
+    onScrollStep: ({ height }) => steps.add(height),
+    timeout: TIMEOUT,
+    viewport: VIEWPORT
+  })
+
+  t.deepEqual([...before], [DOCUMENT_HEIGHT])
+  t.deepEqual([...steps], [DOCUMENT_HEIGHT])
+})

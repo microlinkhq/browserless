@@ -27,12 +27,22 @@ function findTallestOverflowScroller (minPx) {
   return best
 }
 
+function findScrollerTallerThanDocument (minPx) {
+  const scroller = findTallestOverflowScroller(minPx)
+  const root = document.scrollingElement || document.documentElement
+  return scroller && scroller.scrollHeight > root.scrollHeight ? scroller : null
+}
+
 function after (ms, fn) {
   window.AbortSignal.timeout(ms).addEventListener('abort', fn, { once: true })
 }
 
 const evaluateInPage = (page, fn, ...args) =>
-  evaluateIsolated(page, withPageHelpers([findTallestOverflowScroller, after], fn), ...args)
+  evaluateIsolated(
+    page,
+    withPageHelpers([findTallestOverflowScroller, findScrollerTallerThanDocument, after], fn),
+    ...args
+  )
 
 const waitForOverflowHeight = (page, timeout = OVERFLOW_WAIT_MS) =>
   evaluateInPage(
@@ -43,7 +53,7 @@ const waitForOverflowHeight = (page, timeout = OVERFLOW_WAIT_MS) =>
         let last = 0
         let stable = 0
         const tick = () => {
-          const scroll = findTallestOverflowScroller(minPx)
+          const scroll = findScrollerTallerThanDocument(minPx)
           const height = scroll
             ? scroll.scrollHeight
             : (document.scrollingElement || document.documentElement).scrollHeight
@@ -267,7 +277,7 @@ const scrollFullPageToLoadContent = async (
 
         const measure = () => {
           if (!root && !isRootLocked) {
-            const overflow = findTallestOverflowScroller(minPx)
+            const overflow = findScrollerTallerThanDocument(minPx)
             if (overflow) root = overflow
           }
           readSize()

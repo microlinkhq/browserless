@@ -83,7 +83,7 @@ A WebP image cannot be wider or taller than 16383 pixels, and a JPEG cannot be w
 
 A `fullPage` capture scrolls the whole page, so content that loads on scroll is drawn. On a very tall page that scroll can take most of the time a capture has. `beforeScroll` is called after the page height is measured and before a scroll starts, with:
 
-- `height`: the height in pixels to be scrolled, of the document or of its tallest inner scroller.
+- `height`: the height in pixels to be scrolled: of the document, or of its tallest inner scroller when that one is taller than the document.
 - `minDuration`: the least time in milliseconds a full scroll of that height can take. The scroll moves 95% of the viewport every 50ms, and never runs past its timeout. It holds while the page keeps that size: one that shrinks while it is scrolled can finish sooner.
 
 Throw from it, or return a rejected promise, to stop the capture: it rejects with that error. The capture waits for the function, so keep it quick. Without it, captures behave as before.
@@ -120,6 +120,8 @@ const buffer = await browserless.screenshot(url, {
 ```
 
 ### Keeping the scroll on the document
+
+A `fullPage` capture scrolls one thing: the document, or its tallest inner scroller when that one is taller. A sidebar with its own scroll does not take the place of a longer document next to it.
 
 Until it finds an inner scroller, the `fullPage` scroll looks for one before every step, reading the style of every element on the page. On a page of thousands of elements that scrolls as a whole, that search makes each step take longer than its 50ms wait: on a 14,700-element document it took 6ms a step, and 30ms with the CPU slowed down 4 times.
 
