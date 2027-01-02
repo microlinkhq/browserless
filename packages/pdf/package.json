@@ -36,7 +36,8 @@
   },
   "devDependencies": {
     "@browserless/test": "workspace:*",
-    "ava": "8"
+    "ava": "8",
+    "pdf-parse": "latest"
   },
   "engines": {
     "node": ">= 24"

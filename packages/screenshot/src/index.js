@@ -9,6 +9,7 @@ const { extname } = path
 const pReflect = require('p-reflect').default
 
 const captureWithNavigationRetry = require('./capture-with-navigation-retry')
+const reapplyMediaType = require('./reapply-media-type')
 const isWhiteScreenshot = require('./is-white-screenshot')
 const createSettle = require('./settle')
 const { waitForViewportImages } = require('./viewport-images')
@@ -800,10 +801,12 @@ const createPrepare = goto => {
 
       screenshot = await captureWithNavigationRetry(
         async () => {
+          await reapplyMediaType(page, opts.mediaType)
           const decodableOpts = decodableProbe(page, probeOpts)
           await assertCaptureSize(page, decodableOpts, PROBE_LIMITS, PROBE_PIXELS)
           screenshotScale = captureScale(page, decodableOpts)
           screenshotUrl = page.url()
+          await reapplyMediaType(page, opts.mediaType)
           return takeScreenshot(page, decodableOpts)
         },
         {
@@ -814,6 +817,7 @@ const createPrepare = goto => {
       )
       isWhite = await isWhiteScreenshot(screenshot)
       isReady = await checkPageReady(page, { isPageReady, response, screenshot, isWhite })
+      if (isPageReady !== defaultIsPageReady) await reapplyMediaType(page, opts.mediaType)
 
       if (isReady && pending) isReady = false
 
@@ -851,12 +855,14 @@ const createPrepare = goto => {
       probe = viewportProbe,
       readyTimeout = READY_BUDGETS.step,
       codeScheme,
-      beforeScroll,
-      onScrollStep,
+      beforeScroll: callerBeforeScroll,
+      onScrollStep: callerOnScrollStep,
       lockScrollRoot,
       ...opts
     }
   ) => {
+    const beforeScroll = restoringMediaType(page, opts.mediaType, callerBeforeScroll)
+    const onScrollStep = restoringMediaType(page, opts.mediaType, callerOnScrollStep)
     const stepTimeout = goto.timeouts.postNavigationStep(opts.timeout)
     const duration = timeSpan()
     const themeTimeout = () => Math.max(stepTimeout, goto.timeouts.base(opts.timeout) - duration())
@@ -883,7 +889,7 @@ const createPrepare = goto => {
     }
 
     let prepared = { isReady: false }
-    const settler = createSettle(page)
+    const settler = createSettle(page, opts.mediaType)
     try {
       await goto(page, {
         ...opts,
@@ -937,6 +943,14 @@ const createPrepare = goto => {
     return prepared
   }
 }
+
+const restoringMediaType = (page, mediaType, hook) =>
+  hook &&
+  (async (...args) => {
+    const result = await hook(...args)
+    await reapplyMediaType(page, mediaType)
+    return result
+  })
 
 const dismissDialogs = async (page, fn) => {
   const onDialog = dialog => pReflect(dialog.dismiss())
@@ -1003,8 +1017,10 @@ const createCapture = goto => {
     let keptStage = false
     const run = captureWithNavigationRetry(
       async () => {
+        await reapplyMediaType(page, opts.mediaType)
         if (expand) await pReflect(expandOverflow(page))
         const capture = async takeOpts => {
+          await reapplyMediaType(page, opts.mediaType)
           const taken = await take(takeOpts)
           return taken !== null && typeof taken === 'object' && taken.scale !== undefined
             ? taken
@@ -1028,7 +1044,8 @@ const createCapture = goto => {
           paintOffscreenFrames(page, {
             goto,
             timeout: goto.timeouts.postNavigationStep(opts.timeout),
-            omitBackground: opts.omitBackground
+            omitBackground: opts.omitBackground,
+            mediaType: opts.mediaType
           })
         )
         const snapshots = Array.isArray(painted.value) ? painted.value : []

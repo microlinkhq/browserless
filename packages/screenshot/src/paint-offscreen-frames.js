@@ -4,6 +4,7 @@ const debug = require('debug-logfmt')('browserless:screenshot')
 const sharp = require('sharp')
 
 const captureUnlessNavigated = require('./capture-unless-navigated')
+const reapplyMediaType = require('./reapply-media-type')
 const { evaluateIsolated } = require('./evaluate-isolated')
 const timeSpan = require('./time-span')
 
@@ -235,7 +236,10 @@ const releaseClipSession = async (page, slot, budget = MAX_FRAME_PAINT_MS) => {
     slot.transparent && primary && typeof primary.send === 'function'
       ? primary.send('Emulation.setDefaultBackgroundColorOverride', {}).catch(() => {})
       : undefined
-  const detach = session.detach().catch(() => {})
+  const detach = session
+    .detach()
+    .catch(() => {})
+    .then(() => reapplyMediaType(page, slot.mediaType))
   const cleanup = clear === undefined ? detach : Promise.all([detach, clear])
   await settleWithin(cleanup, budget)
 }
@@ -250,6 +254,8 @@ const captureClip = async (page, clip, omitBackground, slot, cleanupBudget) => {
     await session.send('Emulation.setDefaultBackgroundColorOverride', { color: CLIP_BACKGROUND })
     if (slot.cancelled) return releaseClipSession(page, slot, cleanupBudget())
   }
+  await reapplyMediaType(page, slot.mediaType)
+  if (slot.cancelled) return releaseClipSession(page, slot, cleanupBudget())
   return captureUnlessNavigated(page, session, {
     format: 'png',
     optimizeForSpeed: false,
@@ -259,7 +265,7 @@ const captureClip = async (page, clip, omitBackground, slot, cleanupBudget) => {
   })
 }
 
-const paintFrame = async (page, element, { bounded, omitBackground, cleanupBudget }) => {
+const paintFrame = async (page, element, { bounded, omitBackground, mediaType, cleanupBudget }) => {
   const target = await bounded(() => element.evaluate(readContentBox))
   if (!target || target.width < 1 || target.height < 1) return null
   if (!(await bounded(() => element.evaluate(scrollToFirstRow, target.x, target.y)))) return null
@@ -271,7 +277,13 @@ const paintFrame = async (page, element, { bounded, omitBackground, cleanupBudge
   const clamped = clip && clampClip(clip)
   const visible = clamped && roundClip(clamped)
   if (!visible) return null
-  const slot = { session: undefined, cancelled: false, released: false, transparent: false }
+  const slot = {
+    session: undefined,
+    cancelled: false,
+    released: false,
+    transparent: false,
+    mediaType
+  }
   let attempt
   let image
   try {
@@ -287,7 +299,10 @@ const paintFrame = async (page, element, { bounded, omitBackground, cleanupBudge
   return { image, clip: visible }
 }
 
-const paintOffscreenFrames = async (page, { goto, timeout, omitBackground, clock = timeSpan }) => {
+const paintOffscreenFrames = async (
+  page,
+  { goto, timeout, omitBackground, mediaType, clock = timeSpan }
+) => {
   const duration = clock()
   const budget = Math.min(MAX_PAINT_MS, timeout)
   const restoreTimeout = Math.min(
@@ -326,6 +341,7 @@ const paintOffscreenFrames = async (page, { goto, timeout, omitBackground, clock
       const frame = await paintFrame(page, element, {
         bounded,
         omitBackground,
+        mediaType,
         cleanupBudget: () => Math.max(1, Math.min(restoreTimeout, remaining()))
       })
       if (frame) shots.push({ element, frame })

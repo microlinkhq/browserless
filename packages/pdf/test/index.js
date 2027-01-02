@@ -6,6 +6,7 @@ const { tmpdir } = require('node:os')
 const { join } = require('node:path')
 
 const { runServer, getBrowserContext } = require('@browserless/test')
+const { PDFParse } = require('pdf-parse')
 const { default: test } = require('ava')
 
 const {
@@ -636,4 +637,111 @@ test('a document whose CSP sandbox disables scripts is printed', async t => {
   const buffer = await createPdf({ goto: browserless.goto })(page)(url, { timeout: 15000 })
 
   t.is(Buffer.from(buffer).subarray(0, 5).toString(), '%PDF-')
+})
+
+const VIEWER_TEXT = 'The document the reader asked for.'
+const HEADER_TEXT = 'Always on the page.'
+
+const HIDDEN_WHEN_PRINTED = `<!DOCTYPE html>
+<html>
+<head><style>@media print { .viewer { opacity: 0 } }</style></head>
+<body style="margin:0;font:16px sans-serif">
+  <p>${HEADER_TEXT}</p>
+  <canvas id="canvas" width="1024" height="480"></canvas>
+  <main class="viewer"><p>${VIEWER_TEXT}</p></main>
+  <script>
+    const context = document.getElementById('canvas').getContext('2d')
+    context.fillStyle = '#c00'
+    context.fillRect(0, 0, 1024, 480)
+  </script>
+</body>
+</html>`
+
+const printedText = async buffer => {
+  const parser = new PDFParse({ data: buffer })
+  try {
+    return (await parser.getText()).text
+  } finally {
+    await parser.destroy()
+  }
+}
+
+const viewerPage = async t => {
+  const url = await runServer(t, ({ res }) => {
+    res.setHeader('content-type', 'text/html')
+    res.end(HIDDEN_WHEN_PRINTED)
+  })
+
+  const browserless = await getBrowserContext(t)
+  const page = await browserless.page()
+  t.teardown(() => page.isClosed() || page.close())
+
+  return { url, page, pdf: createPdf({ goto: browserless.goto }) }
+}
+
+test('a pdf with mediaType screen keeps screen styles after the settle probe detaches its session', async t => {
+  const { url, page, pdf } = await viewerPage(t)
+
+  const buffer = await pdf(page)(url, { mediaType: 'screen', timeout: 15000 })
+
+  t.true((await printedText(buffer)).includes(VIEWER_TEXT))
+})
+
+test('pdf.prepare and pdf.render keep mediaType screen after the settle probe detaches its session', async t => {
+  const { url, page, pdf } = await viewerPage(t)
+  const opts = { mediaType: 'screen', timeout: 15000 }
+
+  await pdf.prepare(page, url, opts)
+  const buffer = await pdf.render(page, opts)
+
+  t.true((await printedText(buffer)).includes(VIEWER_TEXT))
+})
+
+test('pdf.render keeps mediaType after the caller detaches a session', async t => {
+  const { url, page, pdf } = await viewerPage(t)
+  const opts = { mediaType: 'screen', timeout: 15000 }
+  await pdf.prepare(page, url, opts)
+  const session = await page.createCDPSession()
+  await session.detach()
+
+  const buffer = await pdf.render(page, opts)
+
+  t.true((await printedText(buffer)).includes(VIEWER_TEXT))
+})
+
+test('a pdf without mediaType still prints with print styles', async t => {
+  const { url, page, pdf } = await viewerPage(t)
+
+  const text = await printedText(await pdf(page)(url, { timeout: 15000 }))
+
+  t.true(text.includes(HEADER_TEXT))
+  t.false(text.includes(VIEWER_TEXT))
+})
+
+test('pdf.render without mediaType keeps the media type already emulated on the page', async t => {
+  const { url, page, pdf } = await viewerPage(t)
+  await page.goto(url)
+  await page.emulateMediaType('screen')
+
+  const buffer = await pdf.render(page)
+
+  t.true((await printedText(buffer)).includes(VIEWER_TEXT))
+})
+
+test('a mediaType Chrome cannot emulate is ignored, as goto ignores it', async t => {
+  const { url, page, pdf } = await viewerPage(t)
+
+  const text = await printedText(await pdf(page)(url, { mediaType: 'tv', timeout: 15000 }))
+
+  t.true(text.includes(HEADER_TEXT))
+  t.false(text.includes(VIEWER_TEXT))
+})
+
+test('rendering a closed page with mediaType rejects as it does without one', async t => {
+  const { page, pdf } = await viewerPage(t)
+  await page.close()
+
+  const { message } = await t.throwsAsync(pdf.render(page))
+
+  await t.throwsAsync(pdf.render(page, { mediaType: 'screen' }), { message })
 })

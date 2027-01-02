@@ -7,6 +7,7 @@ const { setTimeout: delay } = require('node:timers/promises')
 const sharp = require('sharp')
 
 const captureUnlessNavigated = require('./capture-unless-navigated')
+const reapplyMediaType = require('./reapply-media-type')
 const { evaluateIsolated } = require('./evaluate-isolated')
 const { withImageRules } = require('./viewport-images')
 const timeSpan = require('./time-span')
@@ -456,23 +457,22 @@ const canvasDrift = (previous, current) =>
     0
   )
 
-const createCanvasTracker = page => {
-  let cdp
+const createCanvasTracker = (page, mediaType) => {
+  let opening
+  let released
   let previous
   let stableSince = null
   let dropped = false
   return {
     unsettled: async clip => {
       if (!clip || dropped) return false
-      if (!cdp) {
-        const session = await page.createCDPSession()
-        if (dropped) {
-          session.detach().catch(() => {})
-          return false
-        }
-        cdp = session
-      }
-      const current = await readCanvas(page, cdp, clip)
+      opening ||= page.createCDPSession().catch(error => {
+        opening = undefined
+        throw error
+      })
+      const session = await opening
+      if (dropped) return false
+      const current = await readCanvas(page, session, clip)
       if (dropped) return false
       const isBlank = current.every(
         channel => channel.stdev < BLANK_CANVAS_STDEV && channel.mean < BLANK_CANVAS_MEAN
@@ -484,9 +484,15 @@ const createCanvasTracker = page => {
     },
     drop () {
       dropped = true
-      const session = cdp
-      cdp = undefined
-      return session && session.detach().catch(() => {})
+      released ||= opening
+        ?.then(session =>
+          session
+            .detach()
+            .catch(() => {})
+            .then(() => reapplyMediaType(page, mediaType))
+        )
+        .catch(() => {})
+      return released
     }
   }
 }
@@ -544,9 +550,9 @@ const isSettled = (state, symptoms, youngRequests) => {
   return state.sinceMutation >= (sparse ? SPARSE_QUIET_MS : QUIET_MS)
 }
 
-const createSettle = page => {
+const createSettle = (page, mediaType) => {
   const requests = createRequestTracker(page)
-  const canvas = createCanvasTracker(page)
+  const canvas = createCanvasTracker(page, mediaType)
   let previousFading = ''
 
   const inspect = async () => {
@@ -607,7 +613,7 @@ const createSettle = page => {
         disconnect().catch(() => {}),
         STOP_TIMEOUT_MS
       ),
-      canvas.drop()
+      withDeadline(canvas.drop(), STOP_TIMEOUT_MS)
     ])
   }
 
