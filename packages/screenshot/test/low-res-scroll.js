@@ -1,10 +1,14 @@
 'use strict'
 
 const { getBrowserContext, runServer } = require('@browserless/test')
+const createGoto = require('@browserless/goto')
 const { default: test } = require('ava')
 const sharp = require('sharp')
 
-const { scrollFullPageToLoadContent } = require('../src/prepare-full-document')
+const createScreenshot = require('..')
+const { prepareFullDocument, scrollFullPageToLoadContent } = require('../src/prepare-full-document')
+
+const METRICS_OVERRIDE = 'Emulation.setDeviceMetricsOverride'
 
 const TIMEOUT = 60000
 const VIEWPORT = { width: 1280, height: 800, deviceScaleFactor: 2 }
@@ -90,9 +94,21 @@ const LAZY_PAGES = {
 
 const countLoadedSections = () => document.querySelectorAll('[data-loaded]').length
 
-const open = async (t, html, viewport = VIEWPORT) => {
+const trackScales = page => {
+  const client = page._client()
+  const send = client.send.bind(client)
+  const scales = []
+  client.send = (method, params, ...rest) => {
+    if (method === METRICS_OVERRIDE && params.scale !== undefined) scales.push(params.scale)
+    return send(method, params, ...rest)
+  }
+  return scales
+}
+
+const open = async (t, html, viewport = VIEWPORT, { onImageRequest } = {}) => {
   const url = await runServer(t, ({ req, res }) => {
     if (req.url.endsWith('.png')) {
+      onImageRequest?.()
       res.setHeader('content-type', 'image/png')
       return res.end(PIXEL)
     }
@@ -149,8 +165,8 @@ for (const [name, { html, countLoaded = countLoadedSections }] of Object.entries
   })
 }
 
-const drawnWhileScrolling = async (t, opts) => {
-  const { page } = await open(t, pageOf(''))
+const drawnWhileScrolling = async (t, opts, viewport) => {
+  const { page } = await open(t, pageOf(''), viewport)
   let drawn
   await scrollFullPageToLoadContent(page, TIMEOUT, {
     ...opts,
@@ -163,6 +179,12 @@ const drawnWhileScrolling = async (t, opts) => {
 
 test('lowResScroll draws the page small while it scrolls', async t => {
   t.true(await drawnWhileScrolling(t, { lowResScroll: true }))
+})
+
+test('a viewport without a deviceScaleFactor is drawn small while it scrolls', async t => {
+  const viewport = { width: 1280, height: 800 }
+
+  t.true(await drawnWhileScrolling(t, { lowResScroll: true }, viewport))
 })
 
 test('without lowResScroll the page is drawn in full while it scrolls', async t => {
@@ -246,23 +268,77 @@ test('a page without a viewport is scrolled as it is', async t => {
   t.deepEqual(await page.evaluate(readInnerSize), before)
 })
 
-test('the page cannot tell it is drawn small', async t => {
-  const html = pageOf(
-    '',
-    `window.read = () => [innerWidth, innerHeight, outerWidth, outerHeight, screen.width, screen.height,
-      devicePixelRatio, visualViewport.width, visualViewport.scale, document.body.getBoundingClientRect().width].join()
-    window.seen = new Set()
-    for (const type of ['resize', 'scroll', 'orientationchange', 'visibilitychange']) {
-      addEventListener(type, () => { seen.add(read()); if (type !== 'scroll') seen.add(type) })
-    }`
-  )
-  const { page } = await open(t, html)
-  await page.waitForFunction(() => window.outerWidth > 0)
-  await page.evaluate(() => window.seen.add(window.read()))
+const LANDSCAPE_VIEWPORT = { ...MOBILE_VIEWPORT, width: 844, height: 390, isLandscape: true }
 
-  await scrollFullPageToLoadContent(page, TIMEOUT, { lowResScroll: true })
+for (const [device, viewport] of Object.entries({
+  desktop: VIEWPORT,
+  'landscape mobile': LANDSCAPE_VIEWPORT
+})) {
+  test(`a ${device} page cannot tell it is drawn small`, async t => {
+    const html = pageOf(
+      '',
+      `window.read = () => [innerWidth, innerHeight, outerWidth, outerHeight, screen.width, screen.height,
+        screen.orientation.type, devicePixelRatio, visualViewport.width, visualViewport.scale,
+        document.body.getBoundingClientRect().width].join()
+      window.seen = new Set()
+      for (const type of ['resize', 'scroll', 'orientationchange', 'visibilitychange']) {
+        addEventListener(type, () => { seen.add(read()); if (type !== 'scroll') seen.add(type) })
+      }`
+    )
+    const { page } = await open(t, html, viewport)
+    await page.waitForFunction(() => window.outerWidth > 0)
+    await page.evaluate(() => window.seen.add(window.read()))
 
-  t.is(await page.evaluate(() => window.seen.size), 1)
+    await scrollFullPageToLoadContent(page, TIMEOUT, { lowResScroll: true })
+
+    t.is(await page.evaluate(() => window.seen.size), 1)
+  })
+}
+
+test('the second pass over the images is drawn small too', async t => {
+  const requestedAt = []
+  let scales = []
+  const { html } = LAZY_PAGES['loading="lazy" images']
+  const { page } = await open(t, html, VIEWPORT, {
+    onImageRequest: () => requestedAt.push(scales.at(-1))
+  })
+  requestedAt.length = 0
+  scales = trackScales(page)
+
+  await prepareFullDocument(page, {
+    goto: createGoto({}),
+    timeout: TIMEOUT,
+    scrolled: true,
+    lowResScroll: true
+  })
+
+  t.deepEqual(scales, [0.1, 1])
+  t.true(requestedAt.length > 0, 'the second pass is what loads them')
+  t.deepEqual([...new Set(requestedAt)], [0.1])
+})
+
+test('the scroll before a page is ready is drawn small', async t => {
+  const { html } = LAZY_PAGES['an IntersectionObserver']
+  const url = await runServer(t, ({ res }) => {
+    res.setHeader('content-type', 'text/html')
+    res.end(html)
+  })
+  const browserless = await getBrowserContext(t)
+  let checks = 0
+
+  const scales = await browserless.withPage((page, goto) => async () => {
+    const tracked = trackScales(page)
+    await createScreenshot({ goto })(page)(url, {
+      adblock: false,
+      fullPage: true,
+      timeout: TIMEOUT,
+      lowResScroll: true,
+      isPageReady: () => ++checks > 1
+    })
+    return tracked
+  })()
+
+  t.deepEqual(scales, [0.1, 1, 0.1, 1])
 })
 
 test('a full page screenshot is the same with lowResScroll', async t => {
