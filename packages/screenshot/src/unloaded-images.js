@@ -24,7 +24,7 @@ function visitUnloadedImages (
     if (isFirstRound) globalThis.browserlessVisitedImages = new WeakSet()
     const visited = (globalThis.browserlessVisitedImages ??= new WeakSet())
     const images = [...document.images]
-    const emptyStops = []
+    const fruitlessStops = []
     const started = Date.now()
     let fruitlessVisits = 0
     let visits = 0
@@ -61,7 +61,7 @@ function visitUnloadedImages (
       return root.scrollTop + top - originTop + Math.max(0, height - viewport / 2)
     }
 
-    const wasEmpty = stop => emptyStops.some(top => Math.abs(top - stop) < viewport / 2)
+    const wasFruitless = stop => fruitlessStops.some(top => Math.abs(top - stop) < viewport / 2)
 
     const afterFrame = fn => {
       let isDone = false
@@ -87,7 +87,7 @@ function visitUnloadedImages (
         if (visited.has(image) || !isUnloaded(image)) continue
         const element = placeOf(image)
         const stop = stopFor(element)
-        if (stop !== undefined && !wasEmpty(stop)) return { image, element, stop }
+        if (stop !== undefined && !wasFruitless(stop)) return { image, element, stop }
       }
     }
 
@@ -110,17 +110,20 @@ function visitUnloadedImages (
       if (!isDocumentRoot) scrollInstantly(window, window.scrollY + topOf(root))
       scrollInstantly(root, stop)
       observer.observe(element)
-      const leaveOnceLoaded = () => {
+      const isRequested = () => !isUnloaded(image) || (isPending(image) && wasShown)
+      const leaveOnceRequested = () => {
         frames += 1
-        if (isUnloaded(image) && frames < visitFrames) return afterFrame(leaveOnceLoaded)
+        if (!isRequested() && frames < visitFrames) return afterFrame(leaveOnceRequested)
         observer.disconnect()
-        const isRequested = !isUnloaded(image) || (isPending(image) && wasShown)
-        if (isRequested) loaded += 1
-        else if (wasShown) fruitlessVisits += 1
-        if (isUnloaded(image)) emptyStops.push(stop)
+        if (isRequested()) {
+          loaded += 1
+        } else {
+          fruitlessStops.push(stop)
+          if (wasShown) fruitlessVisits += 1
+        }
         visitNext()
       }
-      afterFrame(leaveOnceLoaded)
+      afterFrame(leaveOnceRequested)
     }
 
     visitNext()
@@ -133,10 +136,13 @@ const isContentOrImage = type => type === 'image' || isContent(type)
 const trackRequests = page => {
   const pending = new Set()
   let lastContentAt = 0
+  let lastAnsweredAt = 0
   const add = request => pending.add(request)
   const remove = request => {
     const type = request.resourceType()
-    if (pending.delete(request) && isContent(type)) lastContentAt = Date.now()
+    if (!pending.delete(request) || !isContentOrImage(type)) return
+    lastAnsweredAt = Date.now()
+    if (isContent(type)) lastContentAt = lastAnsweredAt
   }
   page.on('request', add)
   page.on('requestfinished', remove)
@@ -144,20 +150,20 @@ const trackRequests = page => {
 
   return {
     hasContentSince: time => lastContentAt >= time,
+    isArriving: () =>
+      Date.now() - lastAnsweredAt < STALL_MS &&
+      [...pending].some(request => isContentOrImage(request.resourceType())),
     waitWhileAnswered: async (isAwaited, timeout) => {
       const started = Date.now()
       const isTimeOver = () => Date.now() - started >= timeout
       let awaited = [...pending].filter(request => isAwaited(request.resourceType()))
-      let answeredAt = 0
-      const isStalled = () => Date.now() - Math.max(started, answeredAt) >= STALL_MS
-      while (awaited.length > 0 && !isTimeOver() && !isStalled()) {
+      let lastAnswerAt = started
+      while (awaited.length > 0 && !isTimeOver() && Date.now() - lastAnswerAt < STALL_MS) {
         await delay(PENDING_POLL_MS)
         const unanswered = awaited.filter(request => pending.has(request))
-        if (unanswered.length < awaited.length) answeredAt = Date.now()
+        if (unanswered.length < awaited.length) lastAnswerAt = Date.now()
         awaited = unanswered
       }
-      const isArriving = Date.now() - Math.max(lastContentAt, answeredAt) < STALL_MS
-      return awaited.length > 0 && isTimeOver() && isArriving
     },
     stop: () => {
       page.off('request', add)
@@ -169,8 +175,10 @@ const trackRequests = page => {
 
 const loadUnloadedImages = async ({ requests, remaining, visit }) => {
   const total = { visits: 0, loaded: 0 }
-  let isCut = await requests.waitWhileAnswered(isContent, remaining())
+  let isImageUnreached = false
+  await requests.waitWhileAnswered(isContent, remaining())
   while (true) {
+    const visitStartedAt = Date.now()
     const { value } = await pReflect(
       visit({
         budget: Math.max(0, remaining()),
@@ -183,13 +191,12 @@ const loadUnloadedImages = async ({ requests, remaining, visit }) => {
     if (!value) break
     total.visits += value.visits
     total.loaded += value.loaded
-    isCut ||= value.isOutOfTime
+    isImageUnreached ||= value.isOutOfTime
     if (value.visits === 0) break
-    const waitStartedAt = Date.now()
-    const isStillArriving = await requests.waitWhileAnswered(isContentOrImage, remaining())
-    isCut ||= isStillArriving
-    if (value.loaded === 0 && !requests.hasContentSince(waitStartedAt)) break
+    await requests.waitWhileAnswered(isContentOrImage, remaining())
+    if (value.loaded === 0 && !requests.hasContentSince(visitStartedAt)) break
   }
+  const isCut = isImageUnreached || (remaining() <= 0 && requests.isArriving())
   return { ...total, isCut }
 }
 
