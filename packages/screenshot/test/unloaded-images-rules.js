@@ -211,6 +211,33 @@ test.serial('the places that load nothing do not drop a second visit', async t =
   t.is(loaded, 1)
 })
 
+test.serial('no more places are visited once enough of them loaded nothing', async t => {
+  const images = [{ top: 2000 }, { top: 5000 }]
+
+  const { visits } = await withBrowserGlobals(visit => visit({ maxFruitless: 1 }), {
+    images,
+    isShown: true
+  })
+
+  t.is(visits, 1)
+})
+
+test.serial('a second visit that loads nothing leaves the cap where it was', async t => {
+  const images = [
+    { top: 1000, height: 1000, isShownFromTop: true },
+    { top: 3000, height: 1000, loadsOnScroll: true },
+    { top: 6000, isShownFromTop: true },
+    { top: 8000, loadsOnScroll: true }
+  ]
+
+  const { loaded } = await withBrowserGlobals(visit => visit({ maxFruitless: 1 }), {
+    images,
+    isObserved: true
+  })
+
+  t.is(loaded, 2)
+})
+
 test.serial('a second visit does not count against the places that load nothing', async t => {
   const images = [
     { top: 2000, height: 1000, isShownFromTop: true },
