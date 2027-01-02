@@ -95,6 +95,22 @@ const pageWithSidebarOutgrowingIt = pageWithSidebar(SHORTER_LIST_HEIGHT).replace
     <script>`
 )
 
+const pageWithScrolledSidebar = pageWithSidebar(TALLER_LIST_HEIGHT).replace(
+  '<script>',
+  `<script>
+      const nav = document.querySelector('nav')
+      const middle = document.createElement('div')
+      middle.style.cssText = 'position:absolute;top:10000px;height:40px;width:100%'
+      nav.firstElementChild.style.position = 'relative'
+      nav.firstElementChild.appendChild(middle)
+      nav.scrollTop = 20000
+      new IntersectionObserver(([{ isIntersecting }]) => {
+        if (isIntersecting) window.sawSidebarMiddle = true
+      }).observe(middle)
+    </script>
+    <script>`
+)
+
 const open = async (t, html) => {
   const url = await runServer(t, ({ res }) => {
     res.setHeader('content-type', 'text/html')
@@ -210,3 +226,11 @@ for (const position of ['fixed', 'absolute']) {
     t.true(await page.evaluate(() => window.sawSidebarBottom === true))
   })
 }
+
+test('a sidebar the page already scrolled is scrolled from its top', async t => {
+  const { page } = await open(t, pageWithScrolledSidebar)
+
+  await scrollFullPageToLoadContent(page, TIMEOUT)
+
+  t.true(await page.evaluate(() => window.sawSidebarMiddle === true))
+})

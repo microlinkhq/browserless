@@ -288,6 +288,7 @@ const scrollFullPageToLoadContent = async (
           if (root) root.scrollTop = 0
           window.scrollTo(0, 0)
           root = next
+          if (root) root.scrollTop = 0
           currentScrollPosition = 0
         }
 
