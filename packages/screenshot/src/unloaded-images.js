@@ -172,7 +172,6 @@ const trackRequests = page => {
 const loadUnloadedImages = async ({ requests, remaining, visit }) => {
   const total = { visits: 0, loaded: 0 }
   let isCut = await requests.waitWhileAnswered(isContent, remaining())
-  let isFirstRound = true
   while (true) {
     const { value } = await pReflect(
       visit({
@@ -180,11 +179,10 @@ const loadUnloadedImages = async ({ requests, remaining, visit }) => {
         frameMaxMs: FRAME_MAX_MS,
         maxFruitless: MAX_FRUITLESS_VISITS,
         visitFrames: VISIT_FRAMES,
-        isFirstRound
+        isFirstRound: total.visits === 0
       })
     )
     if (!value) break
-    isFirstRound = false
     total.visits += value.visits
     total.loaded += value.loaded
     isCut ||= value.isOutOfTime
