@@ -319,7 +319,6 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
           } catch (rawError) {
             const failedOnceAbandoned = isAbandoned()
             await closePage(page, `${name}:error`)
-            if (isRejected) return
             const error = ensureError(rawError)
             const isContextLost = error.code === 'EBRWSRCONTEXTCONNRESET'
             throw failedOnceAbandoned && isContextLost ? abandonedError() : error
