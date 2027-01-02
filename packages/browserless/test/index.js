@@ -236,6 +236,22 @@ const rejectionWhileAbandoned = async (t, run) => {
   return t.throwsAsync(run({ browserless, browserlessFactory }))
 }
 
+const rejectionThrownAfterDestroy = (t, failure) =>
+  rejectionWhileAbandoned(t, ({ browserless }) =>
+    browserless.withPage(() => async () => {
+      await browserless.destroyContext()
+      throw failure
+    })()
+  )
+
+const beforePageClose = (page, hook) => {
+  const closePage = page.close.bind(page)
+  page.close = async () => {
+    await hook()
+    return closePage()
+  }
+}
+
 for (const [name, abandon, causeMessage] of [
   ['destroyContext()', destroy, DESTROYED],
   ['close()', close, CLOSED]
@@ -275,12 +291,7 @@ test('a context destroyed while a PDF renders is the cause of the AbortError', a
 
 test('the AbortError keeps the protocol error of the attempt as its cause', async t => {
   const failure = protocolError({ message: 'Printing failed' })
-  const error = await rejectionWhileAbandoned(t, ({ browserless }) =>
-    browserless.withPage(() => async () => {
-      await browserless.destroyContext()
-      throw failure
-    })()
-  )
+  const error = await rejectionThrownAfterDestroy(t, failure)
   assertAbortedBy(t, error, 'EPROTOCOL, Printing failed')
   t.is(error.cause, failure)
 })
@@ -289,12 +300,7 @@ test('an error with a read-only stack is still the cause of the AbortError', asy
   const failure = Object.defineProperty(protocolError({ message: 'Printing failed' }), 'stack', {
     value: 'read-only'
   })
-  const error = await rejectionWhileAbandoned(t, ({ browserless }) =>
-    browserless.withPage(() => async () => {
-      await browserless.destroyContext()
-      throw failure
-    })()
-  )
+  const error = await rejectionThrownAfterDestroy(t, failure)
   assertAbortedBy(t, error, 'EPROTOCOL, Printing failed')
   t.is(error.cause, failure)
 })
@@ -303,11 +309,7 @@ test('an attempt that failed before destroyContext keeps its own error as the ca
   const failure = contextDisconnected()
   const error = await rejectionWhileAbandoned(t, ({ browserless }) =>
     browserless.withPage(page => async () => {
-      const closePage = page.close.bind(page)
-      page.close = async () => {
-        await browserless.destroyContext()
-        return closePage()
-      }
+      beforePageClose(page, () => browserless.destroyContext())
       throw failure
     })()
   )
@@ -317,12 +319,7 @@ test('an attempt that failed before destroyContext keeps its own error as the ca
 
 test('a context lost before the function returns stays the cause of the destroy reason', async t => {
   const failure = contextDisconnected({ message: 'The target crashed.' })
-  const error = await rejectionWhileAbandoned(t, ({ browserless }) =>
-    browserless.withPage(() => async () => {
-      await browserless.destroyContext()
-      throw failure
-    })()
-  )
+  const error = await rejectionThrownAfterDestroy(t, failure)
   assertAbortedBy(t, error, DESTROYED)
   t.is(error.cause.cause, failure)
 })
@@ -331,11 +328,7 @@ test('close() during the page cleanup does not change the destroy cause', async 
   const failure = contextDisconnected()
   const error = await rejectionWhileAbandoned(t, ({ browserless, browserlessFactory }) =>
     browserless.withPage(page => async () => {
-      const closePage = page.close.bind(page)
-      page.close = async () => {
-        await browserlessFactory.close()
-        return closePage()
-      }
+      beforePageClose(page, () => browserlessFactory.close())
       browserless.destroyContext()
       throw failure
     })()
