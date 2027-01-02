@@ -83,7 +83,7 @@ A WebP image cannot be wider or taller than 16383 pixels, and a JPEG cannot be w
 
 A `fullPage` capture scrolls the whole page, so content that loads on scroll is drawn. On a very tall page that scroll can take most of the time a capture has. `beforeScroll` is called after the page height is measured and before a scroll starts, with:
 
-- `height`: the height in pixels to be scrolled, of the document or of its tallest inner scroller.
+- `height`: the height in pixels to be scrolled: of the document, or of the inner scroller that is scrolled in its place.
 - `minDuration`: the least time in milliseconds a full scroll of that height can take. The scroll moves 95% of the viewport every 50ms, and never runs past its timeout. It holds while the page keeps that size: one that shrinks while it is scrolled can finish sooner.
 
 Throw from it, or return a rejected promise, to stop the capture: it rejects with that error. The capture waits for the function, so keep it quick. Without it, captures behave as before.
@@ -104,7 +104,7 @@ const buffer = await browserless.screenshot(url, {
 `minDuration` assumes the fastest scroll. A page that works while it is scrolled, such as one that loads and decodes images, makes each step take longer than 50ms, so a page that passed `beforeScroll` can still scroll for most of the time the capture has. `onScrollStep` is called after each step of the scroll, with:
 
 - `height`: the height in pixels being scrolled, measured at that step.
-- `scrolled`: the pixels scrolled so far, never more than `height`.
+- `scrolled`: the pixels scrolled so far, never more than `height`. It starts again from 0 if the scroll [moves to another element](#keeping-the-scroll-on-the-document).
 - `duration`: the time in milliseconds the scroll has taken so far.
 - `remainingDuration`: the time in milliseconds the rest of the scroll takes at the pace measured so far. The pace counts from the first step, so a wait for the scroller to appear is not charged to every step. It never runs past the scroll's timeout, and it is `0` once the scroll reached the end.
 
@@ -120,6 +120,8 @@ const buffer = await browserless.screenshot(url, {
 ```
 
 ### Keeping the scroll on the document
+
+A `fullPage` capture scrolls one thing: the document, or its tallest inner scroller when that one is taller or the document itself barely scrolls (200px or less), as in an app shell. The same rule picks the element that is expanded before the capture. When that answer changes during the scroll, because the document or the inner scroller became longer or the page removed the scroller, the scroll starts again at the top of the one it moves to, unless `lockScrollRoot` is set. A sidebar with its own scroll does not take the place of a longer document next to it.
 
 Until it finds an inner scroller, the `fullPage` scroll looks for one before every step, reading the style of every element on the page. On a page of thousands of elements that scrolls as a whole, that search makes each step take longer than its 50ms wait: on a 14,700-element document it took 6ms a step, and 30ms with the CPU slowed down 4 times.
 

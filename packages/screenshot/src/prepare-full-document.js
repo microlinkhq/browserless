@@ -27,12 +27,30 @@ function findTallestOverflowScroller (minPx) {
   return best
 }
 
+function replacesDocumentScroll (scroller, minPx) {
+  const { scrollHeight } = document.scrollingElement || document.documentElement
+  const isDocumentStill = scrollHeight <= window.innerHeight + minPx
+  return isDocumentStill || scroller.scrollHeight > scrollHeight
+}
+
+function findInnerScrollRoot (minPx) {
+  const scroller = findTallestOverflowScroller(minPx)
+  return scroller && replacesDocumentScroll(scroller, minPx) ? scroller : null
+}
+
 function after (ms, fn) {
   window.AbortSignal.timeout(ms).addEventListener('abort', fn, { once: true })
 }
 
 const evaluateInPage = (page, fn, ...args) =>
-  evaluateIsolated(page, withPageHelpers([findTallestOverflowScroller, after], fn), ...args)
+  evaluateIsolated(
+    page,
+    withPageHelpers(
+      [findTallestOverflowScroller, replacesDocumentScroll, findInnerScrollRoot, after],
+      fn
+    ),
+    ...args
+  )
 
 const waitForOverflowHeight = (page, timeout = OVERFLOW_WAIT_MS) =>
   evaluateInPage(
@@ -43,7 +61,7 @@ const waitForOverflowHeight = (page, timeout = OVERFLOW_WAIT_MS) =>
         let last = 0
         let stable = 0
         const tick = () => {
-          const scroll = findTallestOverflowScroller(minPx)
+          const scroll = findInnerScrollRoot(minPx)
           const height = scroll
             ? scroll.scrollHeight
             : (document.scrollingElement || document.documentElement).scrollHeight
@@ -83,7 +101,7 @@ const expandOverflow = (page, minPx = OVERFLOW_MIN_PX) =>
   evaluateInPage(
     page,
     function expandTallestScroller (minPx) {
-      const scroll = findTallestOverflowScroller(minPx)
+      const scroll = findInnerScrollRoot(minPx)
       if (!scroll) return false
       let el = scroll
       while (el) {
@@ -250,6 +268,7 @@ const scrollFullPageToLoadContent = async (
         let pageHeight = doc() ? doc().scrollHeight : 0
         let viewport = window.innerHeight
         let currentScrollPosition = 0
+        let isUnrendered = false
         let steps = 0
         let steppingStarted
         const scrollStarted = Date.now()
@@ -265,11 +284,19 @@ const scrollFullPageToLoadContent = async (
           }
         }
 
+        const scrollOn = next => {
+          if (next === root) return
+          if (root) root.scrollTop = 0
+          root = next
+          if (root) root.scrollTop = 0
+          window.scrollTo(0, root ? window.scrollY + root.getBoundingClientRect().top : 0)
+          currentScrollPosition = 0
+          isUnrendered = true
+        }
+
         const measure = () => {
-          if (!root && !isRootLocked) {
-            const overflow = findTallestOverflowScroller(minPx)
-            if (overflow) root = overflow
-          }
+          const keepsRoot = root?.isConnected && replacesDocumentScroll(root, minPx)
+          if (!isRootLocked && !keepsRoot) scrollOn(findInnerScrollRoot(minPx))
           readSize()
         }
 
@@ -309,6 +336,10 @@ const scrollFullPageToLoadContent = async (
           const step = Math.max(1, Math.floor(viewport * stepViewports))
           if (currentScrollPosition >= pageHeight || Date.now() - scrollStarted >= scrollBudget) {
             return finish()
+          }
+          if (isUnrendered) {
+            isUnrendered = false
+            return after(stepMs, scrollNext)
           }
           if (steps === 0) steppingStarted = Date.now()
           if (root) root.scrollBy(0, step)
