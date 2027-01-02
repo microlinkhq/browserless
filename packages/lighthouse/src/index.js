@@ -28,3 +28,5 @@ module.exports =
         if (teardown) await runTeardown(teardown)
       }
     }
+
+module.exports.warmup = lighthouse.warmup

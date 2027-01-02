@@ -62,11 +62,16 @@ const graceAfterAbandoned = (page, signal) => {
   return { promise, cancel }
 }
 
-const takeTurn = async (queue, page, signal, run) => {
+const waitTurn = async queue => {
   const previousTurn = queue[LAST_TURN]
   let endTurn
   queue[LAST_TURN] = new Promise(resolve => (endTurn = resolve))
   await previousTurn
+  return endTurn
+}
+
+const takeTurn = async (queue, page, signal, run) => {
+  const endTurn = await waitTurn(queue)
   if (isAbandoned(page, signal)) {
     endTurn()
     throw errors.contextDisconnected()
@@ -110,4 +115,23 @@ module.exports = async ({ url, config, flags, page, signal, auditWorker }) => {
   }
 }
 
+// `initializeConfig` loads every audit and gatherer, and logs a timing entry
+// the next report would carry: it takes a turn, so dropping that entry never
+// clears the marks of a run in flight.
+const warmup = async () => {
+  const [{ initializeConfig }, { default: Log }] = await Promise.all([
+    import('lighthouse/core/config/config.js'),
+    import('lighthouse/core/lib/lighthouse-logger.js'),
+    import('lighthouse/core/index.js')
+  ])
+  const endTurn = await waitTurn(Log)
+  try {
+    await initializeConfig('navigation')
+  } finally {
+    Log.takeTimeEntries()
+    endTurn()
+  }
+}
+
 module.exports.isPerfMarkError = isPerfMarkError
+module.exports.warmup = warmup

@@ -1137,6 +1137,8 @@ const report = await lighthouse(url, {
 
 The preset must be one Lighthouse ships, such as `desktop`, `lr-desktop` or `lr-mobile`. An unknown name rejects with a `TypeError` that lists the valid presets, before a browser is started.
 
+The first run of a process loads Lighthouse on the main thread. Call `await createLighthouse.warmup()` before a server takes traffic to load it earlier. See [`@browserless/lighthouse`](https://github.com/microlinkhq/browserless/tree/master/packages/lighthouse#loading-lighthouse-before-the-first-run).
+
 To compute the report on a [worker thread](https://nodejs.org/api/worker_threads.html) instead of the main one, use `createLighthouse(getBrowserless, { auditWorker: true })`. See [`@browserless/lighthouse`](https://github.com/microlinkhq/browserless/tree/master/packages/lighthouse#keeping-the-main-thread-free).
 
 Additionally, you can setup:
