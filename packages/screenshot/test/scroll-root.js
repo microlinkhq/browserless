@@ -220,16 +220,21 @@ test('a document with its own scrollbar is not taken for an inner scroller', asy
   t.false(scroll.hasOverflow)
 })
 
-test('a document that loads after its sidebar takes the scroll back', async t => {
-  const { page } = await open(t, pageLoadingAfterItsSidebar)
+for (const placement of ['position:fixed;top:0', 'position:absolute;top:3000px']) {
+  test(`a document that loads after its sidebar at ${placement} takes the scroll back`, async t => {
+    const { page } = await open(
+      t,
+      pageLoadingAfterItsSidebar.replace('position:fixed;top:0', placement)
+    )
 
-  const scroll = await scrollFullPageToLoadContent(page, TIMEOUT)
+    const scroll = await scrollFullPageToLoadContent(page, TIMEOUT)
 
-  t.false(scroll.hasOverflow)
-  t.is(scroll.pageHeight, DOCUMENT_HEIGHT)
-  t.is(await countLoaded(page), SECTIONS)
-  t.is(await page.$eval('nav', node => node.scrollTop), 0)
-})
+    t.false(scroll.hasOverflow)
+    t.is(scroll.pageHeight, DOCUMENT_HEIGHT)
+    t.is(await countLoaded(page), SECTIONS)
+    t.is(await page.$eval('nav', node => node.scrollTop), 0)
+  })
+}
 
 test('a locked scroll keeps the sidebar it started on when the document loads late', async t => {
   const { page } = await open(t, pageLoadingAfterItsSidebar)
