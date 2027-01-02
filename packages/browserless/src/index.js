@@ -320,11 +320,11 @@ module.exports = ({ timeout: globalTimeout = 30000, ...launchOpts } = {}) => {
             else await closePage(page, `${name}:success`)
             return value
           } catch (rawError) {
-            const failedOnceAbandoned = isAbandoned()
+            const abandonment = isAbandoned() ? abandonedError() : undefined
             await closePage(page, `${name}:error`)
             const error = ensureError(rawError)
             const isContextLost = error.code === 'EBRWSRCONTEXTCONNRESET'
-            throw failedOnceAbandoned && isContextLost ? abandonedError() : error
+            throw abandonment && isContextLost ? withCause(abandonment, error) : error
           } finally {
             if (closePageTimeout) clearTimeout(closePageTimeout)
             if (isRetained) {

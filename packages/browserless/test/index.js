@@ -315,6 +315,35 @@ test('an attempt that failed before destroyContext keeps its own error as the ca
   t.is(error.cause, failure)
 })
 
+test('a context lost before the function returns stays under the destroy reason', async t => {
+  const failure = contextDisconnected({ message: 'The target crashed.' })
+  const error = await rejectionWhileAbandoned(t, ({ browserless }) =>
+    browserless.withPage(() => async () => {
+      await browserless.destroyContext()
+      throw failure
+    })()
+  )
+  assertAbortedBy(t, error, DESTROYED)
+  t.is(error.cause.cause, failure)
+})
+
+test('close() during the page cleanup does not take over the destroy reason', async t => {
+  const failure = contextDisconnected()
+  const error = await rejectionWhileAbandoned(t, ({ browserless, browserlessFactory }) =>
+    browserless.withPage(page => async () => {
+      const closePage = page.close.bind(page)
+      page.close = async () => {
+        await browserlessFactory.close()
+        return closePage()
+      }
+      browserless.destroyContext()
+      throw failure
+    })()
+  )
+  assertAbortedBy(t, error, DESTROYED)
+  t.is(error.cause.cause, failure)
+})
+
 const collectGarbage = async isPending => {
   v8.setFlagsFromString('--expose-gc')
   const gc = vm.runInNewContext('gc')
