@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [17.21.0](https://github.com/microlinkhq/browserless/compare/v17.20.5...v17.21.0) (2027-01-02)
+
+### Features
+
+* **screenshot:** draw the page small while it scrolls with lowResScroll ([#1240](https://github.com/microlinkhq/browserless/issues/1240)) ([e1da971](https://github.com/microlinkhq/browserless/commit/e1da971bcba134a81398da8bf0883950b3e72147))
+
 ## [17.20.5](https://github.com/microlinkhq/browserless/compare/v17.20.4...v17.20.5) (2027-01-02)
 
 ### Bug Fixes
