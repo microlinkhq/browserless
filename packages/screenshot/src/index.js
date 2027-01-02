@@ -875,7 +875,7 @@ const createPrepare = goto => {
         { ...opts, codeScheme },
         { stepTimeout, themeTimeout }
       )
-      const document =
+      const fullDocument =
         opts.fullPage &&
         (await prepareFullDocument(page, {
           goto,
@@ -886,7 +886,7 @@ const createPrepare = goto => {
           lockScrollRoot
         }))
       debug('prepare', { waitUntil, duration: duration() })
-      return { response, captureOpts, isContentCut: !!document?.isContentCut, isReady: true }
+      return { response, captureOpts, isContentCut: !!fullDocument?.isContentCut, isReady: true }
     }
 
     let prepared = { isReady: false }
