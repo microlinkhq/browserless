@@ -3,7 +3,7 @@
 const { getBrowserContext, runServer } = require('@browserless/test')
 const { default: test } = require('ava')
 
-const { scrollFullPageToLoadContent } = require('../src/prepare-full-document')
+const { prepareFullDocument, scrollFullPageToLoadContent } = require('../src/prepare-full-document')
 
 const TIMEOUT = 30000
 const VIEWPORT = { width: 1280, height: 800 }
@@ -43,22 +43,34 @@ const countLoaded = page =>
     () => [...document.querySelectorAll('.section')].filter(node => node.textContent).length
   )
 
-const open = async (t, listHeight) => {
+const appShell = bodyMargin => `<!doctype html>
+<html>
+  <body style="margin:${bodyMargin}px;height:100vh;overflow:hidden">
+    <div style="height:300px;overflow-y:auto"><div style="height:700px">Messages</div></div>
+  </body>
+</html>`
+
+const documentWithScrollbar = `<!doctype html>
+<html style="overflow-y:scroll">
+  <body style="margin:0;height:${DOCUMENT_HEIGHT}px"></body>
+</html>`
+
+const open = async (t, html) => {
   const url = await runServer(t, ({ res }) => {
     res.setHeader('content-type', 'text/html')
-    res.end(pageWithSidebar(listHeight))
+    res.end(html)
   })
   const browserless = await getBrowserContext(t)
   const page = await browserless.page()
   t.teardown(() => page.close())
   await page.setViewport(VIEWPORT)
   await page.goto(url, { waitUntil: 'load' })
-  return { browserless, page, url }
+  return { browserless, goto: browserless.goto, page, url }
 }
 
 for (const lockScrollRoot of [false, true]) {
   test(`a document taller than its sidebar is what scrolls, lockScrollRoot=${lockScrollRoot}`, async t => {
-    const { page } = await open(t, SHORTER_LIST_HEIGHT)
+    const { page } = await open(t, pageWithSidebar(SHORTER_LIST_HEIGHT))
 
     const scroll = await scrollFullPageToLoadContent(page, TIMEOUT, { lockScrollRoot })
 
@@ -69,7 +81,7 @@ for (const lockScrollRoot of [false, true]) {
 }
 
 test('an inner scroller taller than the document is what scrolls', async t => {
-  const { page } = await open(t, TALLER_LIST_HEIGHT)
+  const { page } = await open(t, pageWithSidebar(TALLER_LIST_HEIGHT))
 
   const scroll = await scrollFullPageToLoadContent(page, TIMEOUT)
 
@@ -78,7 +90,7 @@ test('an inner scroller taller than the document is what scrolls', async t => {
 })
 
 test('beforeScroll and onScrollStep are told the height of the document', async t => {
-  const { browserless, url } = await open(t, SHORTER_LIST_HEIGHT)
+  const { browserless, url } = await open(t, pageWithSidebar(SHORTER_LIST_HEIGHT))
   const before = new Set()
   const steps = new Set()
 
@@ -93,4 +105,31 @@ test('beforeScroll and onScrollStep are told the height of the document', async 
 
   t.deepEqual([...before], [DOCUMENT_HEIGHT])
   t.deepEqual([...steps], [DOCUMENT_HEIGHT])
+})
+
+test('a document longer than its sidebar keeps its height for the capture', async t => {
+  const { goto, page } = await open(t, pageWithSidebar(SHORTER_LIST_HEIGHT))
+
+  const { expanded } = await prepareFullDocument(page, { goto, timeout: TIMEOUT })
+
+  t.false(expanded)
+  t.is(await page.evaluate(() => document.scrollingElement.scrollHeight), DOCUMENT_HEIGHT)
+})
+
+for (const bodyMargin of [0, 8]) {
+  test(`a short scroller is what scrolls in an app shell, body margin ${bodyMargin}px`, async t => {
+    const { page } = await open(t, appShell(bodyMargin))
+
+    const scroll = await scrollFullPageToLoadContent(page, TIMEOUT)
+
+    t.true(scroll.hasOverflow)
+  })
+}
+
+test('a document with its own scrollbar is not taken for an inner scroller', async t => {
+  const { page } = await open(t, documentWithScrollbar)
+
+  const scroll = await scrollFullPageToLoadContent(page, TIMEOUT)
+
+  t.false(scroll.hasOverflow)
 })

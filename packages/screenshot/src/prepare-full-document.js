@@ -27,10 +27,12 @@ function findTallestOverflowScroller (minPx) {
   return best
 }
 
-function findScrollerTallerThanDocument (minPx) {
+function findInnerScrollRoot (minPx) {
   const scroller = findTallestOverflowScroller(minPx)
-  const root = document.scrollingElement || document.documentElement
-  return scroller && scroller.scrollHeight > root.scrollHeight ? scroller : null
+  if (!scroller) return null
+  const { scrollHeight } = document.scrollingElement || document.documentElement
+  const isDocumentStill = scrollHeight <= window.innerHeight + minPx
+  return isDocumentStill || scroller.scrollHeight > scrollHeight ? scroller : null
 }
 
 function after (ms, fn) {
@@ -40,7 +42,7 @@ function after (ms, fn) {
 const evaluateInPage = (page, fn, ...args) =>
   evaluateIsolated(
     page,
-    withPageHelpers([findTallestOverflowScroller, findScrollerTallerThanDocument, after], fn),
+    withPageHelpers([findTallestOverflowScroller, findInnerScrollRoot, after], fn),
     ...args
   )
 
@@ -53,7 +55,7 @@ const waitForOverflowHeight = (page, timeout = OVERFLOW_WAIT_MS) =>
         let last = 0
         let stable = 0
         const tick = () => {
-          const scroll = findScrollerTallerThanDocument(minPx)
+          const scroll = findInnerScrollRoot(minPx)
           const height = scroll
             ? scroll.scrollHeight
             : (document.scrollingElement || document.documentElement).scrollHeight
@@ -93,7 +95,7 @@ const expandOverflow = (page, minPx = OVERFLOW_MIN_PX) =>
   evaluateInPage(
     page,
     function expandTallestScroller (minPx) {
-      const scroll = findTallestOverflowScroller(minPx)
+      const scroll = findInnerScrollRoot(minPx)
       if (!scroll) return false
       let el = scroll
       while (el) {
@@ -277,7 +279,7 @@ const scrollFullPageToLoadContent = async (
 
         const measure = () => {
           if (!root && !isRootLocked) {
-            const overflow = findScrollerTallerThanDocument(minPx)
+            const overflow = findInnerScrollRoot(minPx)
             if (overflow) root = overflow
           }
           readSize()
