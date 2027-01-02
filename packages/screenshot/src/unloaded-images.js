@@ -110,12 +110,11 @@ function visitUnloadedImages (
       if (!isDocumentRoot) scrollInstantly(window, window.scrollY + topOf(root))
       scrollInstantly(root, stop)
       observer.observe(element)
-      const isRequested = () => !isUnloaded(image) || (isPending(image) && wasShown)
-      const leaveOnceRequested = () => {
+      const leaveOnceLoaded = () => {
         frames += 1
-        if (!isRequested() && frames < visitFrames) return afterFrame(leaveOnceRequested)
+        if (isUnloaded(image) && frames < visitFrames) return afterFrame(leaveOnceLoaded)
         observer.disconnect()
-        if (isRequested()) {
+        if (!isUnloaded(image) || (isPending(image) && wasShown)) {
           loaded += 1
         } else {
           fruitlessStops.push(stop)
@@ -123,7 +122,7 @@ function visitUnloadedImages (
         }
         visitNext()
       }
-      afterFrame(leaveOnceRequested)
+      afterFrame(leaveOnceLoaded)
     }
 
     visitNext()

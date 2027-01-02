@@ -150,16 +150,16 @@ test.serial('a lazy image still loading does not hide the placeholder next to it
   t.deepEqual(result, { visits: 2, loaded: 1, isOutOfTime: false })
 })
 
-test.serial('a lazy image the browser asked for is left at once', async t => {
+test.serial('a lazy image still loading is watched for every frame of its visit', async t => {
   const frames = await withBrowserGlobals(
     async (visit, observed) => {
-      await visit({ visitFrames: 50 })
+      await visit({ visitFrames: 5 })
       return observed.frames
     },
     { images: [{ loading: 'lazy' }], frames: true, isShown: true }
   )
 
-  t.is(frames, 1)
+  t.is(frames, 5)
 })
 
 const requestsOf = ({ isArriving = false, hasContent = false } = {}) => ({
