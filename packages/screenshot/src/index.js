@@ -880,6 +880,7 @@ const createPrepare = goto => {
         (await prepareFullDocument(page, {
           goto,
           timeout: opts.timeout,
+          spent: duration(),
           beforeScroll,
           onScrollStep,
           lockScrollRoot
@@ -931,6 +932,7 @@ const createPrepare = goto => {
       const { isContentCut } = await prepareFullDocument(page, {
         goto,
         timeout: opts.timeout,
+        spent: duration(),
         scrolled: prepared.scrolled && !opts.flattenShadowDOM,
         beforeScroll,
         onScrollStep,

@@ -98,12 +98,15 @@ function visitUnloadedImages (root, { budget, frameMaxMs, maxFruitless, visitFra
   })
 }
 
+const isContent = type => CONTENT_TYPES.has(type)
+const isContentOrImage = type => type === 'image' || isContent(type)
+
 const trackRequests = page => {
   const pending = new Set()
-  let lastAnswerAt = 0
+  let lastContentAt = 0
   const add = request => pending.add(request)
   const remove = request => {
-    if (pending.delete(request)) lastAnswerAt = Date.now()
+    if (pending.delete(request) && isContent(request.resourceType())) lastContentAt = Date.now()
   }
   page.on('request', add)
   page.on('requestfinished', remove)
@@ -112,11 +115,16 @@ const trackRequests = page => {
   return {
     waitWhileAnswered: async (isAwaited, timeout) => {
       const started = Date.now()
-      const isWaiting = () => [...pending].some(request => isAwaited(request.resourceType()))
-      const isStalled = () => Date.now() - Math.max(started, lastAnswerAt) >= STALL_MS
-      while (isWaiting() && !isStalled() && Date.now() - started < timeout) {
+      const isTimeOver = () => Date.now() - started >= timeout
+      let awaited = [...pending].filter(request => isAwaited(request.resourceType()))
+      let lastAnswerAt = started
+      while (awaited.length > 0 && !isTimeOver() && Date.now() - lastAnswerAt < STALL_MS) {
         await delay(PENDING_POLL_MS)
+        const unanswered = awaited.filter(request => pending.has(request))
+        if (unanswered.length < awaited.length) lastAnswerAt = Date.now()
+        awaited = unanswered
       }
+      return awaited.length > 0 && isTimeOver() && Date.now() - lastContentAt < STALL_MS
     },
     stop: () => {
       page.off('request', add)
@@ -126,13 +134,9 @@ const trackRequests = page => {
   }
 }
 
-const isContent = type => CONTENT_TYPES.has(type)
-const isContentOrImage = type => type === 'image' || isContent(type)
-
 const loadUnloadedImages = async ({ requests, remaining, visit }) => {
   const total = { visits: 0, loaded: 0 }
-  if (remaining() <= 0) return { ...total, isCut: false }
-  await requests.waitWhileAnswered(isContent, remaining())
+  let isCut = await requests.waitWhileAnswered(isContent, remaining())
   while (remaining() > 0) {
     const { value } = await pReflect(
       visit({
@@ -146,9 +150,10 @@ const loadUnloadedImages = async ({ requests, remaining, visit }) => {
     total.visits += value.visits
     total.loaded += value.loaded
     if (value.loaded === 0) break
-    await requests.waitWhileAnswered(isContentOrImage, remaining())
+    const isStillArriving = await requests.waitWhileAnswered(isContentOrImage, remaining())
+    isCut = isStillArriving || remaining() <= 0
   }
-  return { ...total, isCut: remaining() <= 0 }
+  return { ...total, isCut }
 }
 
 module.exports = { loadUnloadedImages, trackRequests, visitUnloadedImages }

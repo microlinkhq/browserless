@@ -452,7 +452,7 @@ const tryHydrateScroll = async (
 
 const prepareFullDocument = async (
   page,
-  { goto, timeout, scrolled = false, beforeScroll, onScrollStep, lockScrollRoot } = {}
+  { goto, timeout, spent = 0, scrolled = false, beforeScroll, onScrollStep, lockScrollRoot } = {}
 ) => {
   const scrollTimeout = resolveScrollTimeout(goto, timeout)
   const elapsed = timeSpan()
@@ -485,7 +485,7 @@ const prepareFullDocument = async (
 
     images = await loadUnloadedImages({
       requests,
-      remaining: () => scrollTimeout - elapsed(),
+      remaining: () => scrollTimeout - spent - elapsed(),
       visit: opts => visitImagesFromTheRoot(page, opts)
     })
     debug('prepareFullDocument:unloadedImages', { ...images, duration: elapsed() })

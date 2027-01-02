@@ -17,7 +17,13 @@ const AFTER_THE_SETTLE_MS = 2000
 const AFTER_THE_FIRST_VISITS_MS = 4000
 const NEVER_MS = 60000
 const ONE_BY_ONE_MS = 700
-const SHORT_TIMEOUT = 6000
+const SHORT_TIMEOUT = 8000
+const SLOW_LOAD_MS = 3000
+const SLOW_HOST_MS = 1500
+const SLOW_LOAD_PAGES = 14
+const POLL_MS = 500
+const TIGHT_TIMEOUT = 6000
+const TIGHT_LOAD_MS = 3000
 const SLOW_IMAGE_MS = 700
 const DEAD_IMAGES = 60
 const MAX_DEAD_VISITS = 3
@@ -111,10 +117,17 @@ const imagesPage = (image, { sidebar = '' } = {}) => `<!doctype html>
   </body>
 </html>`
 
+const pageThatOnceScrolled = script => `<!doctype html>
+<html>
+  <body style="margin:0;height:${VIEWPORT.height * FEW_PAGES}px;background:${STRIPES}">
+    <script>addEventListener('scroll', () => { ${script} }, { once: true })</script>
+  </body>
+</html>`
+
 const deadPlaceholders = imagesPage(placeholder)
 const brokenImages = imagesPage('<img loading="lazy" src="/broken.jpg" width="600" height="400">')
 
-const serve = (t, html, { image = '' } = {}, lateMs = () => LATE_MS) =>
+const serve = (t, html, { image = '' } = {}, lateMs = () => LATE_MS, { loadMs = 0 } = {}) =>
   runServer(t, ({ req, res }) => {
     if (req.url.endsWith('.png')) {
       res.setHeader('content-type', 'image/png')
@@ -127,12 +140,13 @@ const serve = (t, html, { image = '' } = {}, lateMs = () => LATE_MS) =>
     if (req.url.endsWith('.hanging')) return
     if (req.url.endsWith('.jpg')) return res.writeHead(404).end()
     res.setHeader('content-type', 'text/html')
-    res.end(html)
+    setTimeout(() => res.end(html), loadMs)
   })
 
 const prepareAndRead = async (t, url, read, { timeout = TIMEOUT, waitUntil = 'load' } = {}) => {
   const browserless = await getBrowserContext(t)
   return browserless.withPage((page, goto) => async () => {
+    const duration = timeSpan()
     const { isContentCut } = await createCapture(goto).prepare(page, url, {
       adblock: false,
       fullPage: true,
@@ -140,7 +154,7 @@ const prepareAndRead = async (t, url, read, { timeout = TIMEOUT, waitUntil = 'lo
       viewport: VIEWPORT,
       waitUntil
     })
-    return { isContentCut, value: await page.evaluate(read) }
+    return { duration: duration(), isContentCut, value: await page.evaluate(read) }
   })()
 }
 
@@ -205,19 +219,20 @@ test('a request that is never answered does not hold the capture until its timeo
 })
 
 for (const waitUntil of ['auto', 'load']) {
-  test(`the wait for late content ends at the timeout and says so, waitUntil ${waitUntil}`, async t => {
-    const html = viewer(seenImage)
-    const url = await serve(t, html, seenImage, index => index * ONE_BY_ONE_MS)
-    const duration = timeSpan()
+  test(`a slow load counts in the time late content is waited for, waitUntil ${waitUntil}`, async t => {
+    const html = viewer(seenImage, { count: SLOW_LOAD_PAGES })
+    const url = await serve(t, html, seenImage, index => index * ONE_BY_ONE_MS, {
+      loadMs: SLOW_LOAD_MS
+    })
 
-    const { isContentCut, value } = await prepareAndRead(t, url, readViewer, {
+    const { duration, isContentCut, value } = await prepareAndRead(t, url, readViewer, {
       timeout: SHORT_TIMEOUT,
       waitUntil
     })
 
-    t.true(value.loaded < PAGES, 'content was still arriving')
+    t.true(value.loaded < SLOW_LOAD_PAGES, 'content was still arriving')
     t.true(isContentCut)
-    t.true(duration() < SHORT_TIMEOUT * 2, `${duration()}ms`)
+    t.true(duration < SHORT_TIMEOUT + SLOW_HOST_MS, `${duration}ms`)
   })
 
   test(`content that all loads is not reported as cut, waitUntil ${waitUntil}`, async t => {
@@ -229,6 +244,28 @@ for (const waitUntil of ['auto', 'load']) {
     t.false(isContentCut)
   })
 }
+
+test('a request that is never answered is not content still arriving', async t => {
+  const url = await serve(t, pageThatOnceScrolled("fetch('/never.hanging')"), {}, undefined, {
+    loadMs: TIGHT_LOAD_MS
+  })
+
+  const { isContentCut } = await prepareAndRead(t, url, () => undefined, { timeout: TIGHT_TIMEOUT })
+
+  t.false(isContentCut)
+})
+
+test('a page that polls does not hold the capture', async t => {
+  const poll = `fetch('/never.hanging')
+    setInterval(() => fetch('/page/0'), ${POLL_MS})`
+  const url = await serve(t, pageThatOnceScrolled(poll), {}, () => POLL_MS)
+  const duration = timeSpan()
+
+  const { isContentCut } = await prepareAndRead(t, url, () => undefined)
+
+  t.false(isContentCut)
+  t.true(duration() < TIMEOUT / 2, `${duration()}ms`)
+})
 
 test('images that answer 404 are not visited again', async t => {
   const url = await serve(t, brokenImages)
