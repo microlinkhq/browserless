@@ -109,6 +109,21 @@ const pageWithScrolledSidebar = pageWithSidebar(
   `
 )
 
+const appShellGrowingASecondScroller = `<!doctype html>
+<html>
+  <body style="margin:0;height:100vh;overflow:hidden">
+    <div id="first" style="height:400px;overflow-y:auto"><div style="height:${SHORTER_LIST_HEIGHT}px"></div></div>
+    <script>
+      document.getElementById('first').addEventListener('scroll', () => {
+        const second = document.createElement('div')
+        second.style.cssText = 'height:400px;overflow-y:auto'
+        second.innerHTML = '<div style="height:${TALLER_LIST_HEIGHT}px"></div>'
+        document.body.appendChild(second)
+      }, { once: true })
+    </script>
+  </body>
+</html>`
+
 const open = async (t, html) => {
   const url = await runServer(t, ({ res }) => {
     res.setHeader('content-type', 'text/html')
@@ -231,4 +246,12 @@ test('a sidebar the page already scrolled is scrolled from its top', async t => 
   await scrollFullPageToLoadContent(page, TIMEOUT)
 
   t.true(await page.evaluate(() => window.sawSidebarMiddle === true))
+})
+
+test('the scroll stays on the scroller it found while that one still qualifies', async t => {
+  const { page } = await open(t, appShellGrowingASecondScroller)
+
+  const scroll = await scrollFullPageToLoadContent(page, TIMEOUT)
+
+  t.is(scroll.pageHeight, SHORTER_LIST_HEIGHT)
 })
