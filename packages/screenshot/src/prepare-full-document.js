@@ -6,6 +6,7 @@ const { setTimeout: delay } = require('node:timers/promises')
 
 const { evaluateIsolated, withPageHelpers } = require('./evaluate-isolated')
 const timeSpan = require('./time-span')
+const { loadUnloadedImages, trackRequests, visitUnloadedImages } = require('./unloaded-images')
 
 const SCROLL_STEP_MS = 50
 const SCROLL_STEP_VIEWPORTS = 0.95
@@ -46,10 +47,28 @@ const evaluateInPage = (page, fn, ...args) =>
   evaluateIsolated(
     page,
     withPageHelpers(
-      [findTallestOverflowScroller, replacesDocumentScroll, findInnerScrollRoot, after],
+      [
+        findTallestOverflowScroller,
+        replacesDocumentScroll,
+        findInnerScrollRoot,
+        after,
+        visitUnloadedImages
+      ],
       fn
     ),
     ...args
+  )
+
+const visitImagesFromTheRoot = (page, opts) =>
+  evaluateInPage(
+    page,
+    function visitFromTheRoot (minPx, opts) {
+      const root =
+        findInnerScrollRoot(minPx) || document.scrollingElement || document.documentElement
+      return visitUnloadedImages(root, opts, after)
+    },
+    OVERFLOW_MIN_PX,
+    opts
   )
 
 const waitForOverflowHeight = (page, timeout = OVERFLOW_WAIT_MS) =>
@@ -431,32 +450,53 @@ const tryHydrateScroll = async (
 
 const prepareFullDocument = async (
   page,
-  { goto, timeout, scrolled = false, beforeScroll, onScrollStep, lockScrollRoot } = {}
+  {
+    goto,
+    timeout,
+    spent = 0,
+    scrolled = false,
+    beforeScroll,
+    onScrollStep,
+    lockScrollRoot,
+    requests = trackRequests(page)
+  } = {}
 ) => {
   const scrollTimeout = resolveScrollTimeout(goto, timeout)
   const elapsed = timeSpan()
+  let images
 
-  if (!scrolled) {
-    const overflow = await measureOverflow(page, scrollTimeout)
-    debug('prepareFullDocument:overflowHeight', {
-      height: overflow?.height ?? null,
-      duration: elapsed()
-    })
-    await askBeforeScroll(beforeScroll, overflow, scrollTimeout)
+  try {
+    if (!scrolled) {
+      const overflow = await measureOverflow(page, scrollTimeout)
+      debug('prepareFullDocument:overflowHeight', {
+        height: overflow?.height ?? null,
+        duration: elapsed()
+      })
+      await askBeforeScroll(beforeScroll, overflow, scrollTimeout)
 
-    throwIfStopped(
-      await pReflect(
-        scrollFullPageToLoadContent(page, scrollTimeout, { onScrollStep, lockScrollRoot })
+      throwIfStopped(
+        await pReflect(
+          scrollFullPageToLoadContent(page, scrollTimeout, { onScrollStep, lockScrollRoot })
+        )
       )
-    )
-    debug('prepareFullDocument:scroll', { duration: elapsed() })
-  } else {
-    debug('prepareFullDocument:skipScroll', { duration: elapsed() })
-  }
+      debug('prepareFullDocument:scroll', { duration: elapsed() })
+    } else {
+      debug('prepareFullDocument:skipScroll', { duration: elapsed() })
+    }
 
-  const settleMs = Math.min(SETTLE_MS, Math.max(0, scrollTimeout - elapsed()))
-  if (settleMs > 0) {
-    await pReflect(page.waitForNetworkIdle({ idleTime: 200, concurrency: 2, timeout: settleMs }))
+    const settleMs = Math.min(SETTLE_MS, Math.max(0, scrollTimeout - elapsed()))
+    if (settleMs > 0) {
+      await pReflect(page.waitForNetworkIdle({ idleTime: 200, concurrency: 2, timeout: settleMs }))
+    }
+
+    images = await loadUnloadedImages({
+      requests,
+      remaining: () => scrollTimeout - spent - elapsed(),
+      visit: opts => visitImagesFromTheRoot(page, opts)
+    })
+    debug('prepareFullDocument:unloadedImages', { ...images, duration: elapsed() })
+  } finally {
+    requests.stop()
   }
 
   const locked = await pReflect(evaluateIsolated(page, isScrollLocked, OVERFLOW_MIN_PX))
@@ -471,7 +511,7 @@ const prepareFullDocument = async (
   const expanded = !expandResult.isRejected && expandResult.value
   debug('prepareFullDocument:expandOverflow', { expanded, duration: elapsed() })
 
-  return { expanded, duration: elapsed(), scrolled }
+  return { expanded, duration: elapsed(), scrolled, isContentCut: images.isCut }
 }
 
 module.exports = {

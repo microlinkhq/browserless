@@ -41,6 +41,7 @@ const {
   resolveScrollTimeout,
   tryHydrateScroll
 } = require('./prepare-full-document')
+const { trackRequests } = require('./unloaded-images')
 
 const ELEMENT_CLIP_ATTEMPTS = 2
 
@@ -777,7 +778,8 @@ const createPrepare = goto => {
       stepTimeout,
       beforeScroll,
       onScrollStep,
-      lockScrollRoot
+      lockScrollRoot,
+      onHydrateScroll
     }
   ) => {
     const elapsed = timeSpan()
@@ -826,6 +828,7 @@ const createPrepare = goto => {
       const remaining = timeout - elapsed()
       if (opts.fullPage && !didHydrateAttempt) {
         didHydrateAttempt = true
+        onHydrateScroll()
         const { hydrated, info } = await tryHydrateScroll(page, remaining, {
           beforeScroll,
           onScrollStep,
@@ -875,72 +878,85 @@ const createPrepare = goto => {
         { ...opts, codeScheme },
         { stepTimeout, themeTimeout }
       )
-      if (opts.fullPage) {
-        await prepareFullDocument(page, {
+      const fullDocument =
+        opts.fullPage &&
+        (await prepareFullDocument(page, {
           goto,
           timeout: opts.timeout,
+          spent: duration(),
           beforeScroll,
           onScrollStep,
           lockScrollRoot
-        })
-      }
+        }))
       debug('prepare', { waitUntil, duration: duration() })
-      return { response, captureOpts, isReady: true }
+      return { response, captureOpts, isContentCut: !!fullDocument?.isContentCut, isReady: true }
     }
 
     let prepared = { isReady: false }
-    const settler = createSettle(page, opts.mediaType)
+    let isContentCut = false
+    let requests
     try {
-      await goto(page, {
-        ...opts,
-        url,
-        waitUntil,
-        waitUntilAuto: async (page, { response, timeout } = {}) => {
-          const budget = readyTimeout({ timeout, stepTimeout })
-          const elapsed = timeSpan()
-          const remaining = () => Math.max(stepTimeout, budget - elapsed())
-          await settler.wait({ timeout: budget })
-          const captureOpts = await beforeCapture(
-            page,
-            response,
-            { ...opts, codeScheme },
-            { stepTimeout, themeTimeout }
-          )
-          const ready = await waitForReadyCapture(
-            page,
-            { ...opts, ...captureOpts },
-            {
+      const settler = createSettle(page, opts.mediaType)
+      try {
+        await goto(page, {
+          ...opts,
+          url,
+          waitUntil,
+          waitUntilAuto: async (page, { response, timeout } = {}) => {
+            const budget = readyTimeout({ timeout, stepTimeout })
+            const elapsed = timeSpan()
+            const remaining = () => Math.max(stepTimeout, budget - elapsed())
+            await settler.wait({ timeout: budget })
+            const captureOpts = await beforeCapture(
+              page,
               response,
-              isPageReady,
-              probe,
-              timeout: remaining(),
-              stepTimeout,
-              beforeScroll,
-              onScrollStep,
-              lockScrollRoot
-            }
-          )
-          prepared = { response, captureOpts, ...ready }
-        }
-      })
-    } finally {
-      await settler.stop()
-    }
+              { ...opts, codeScheme },
+              { stepTimeout, themeTimeout }
+            )
+            const ready = await waitForReadyCapture(
+              page,
+              { ...opts, ...captureOpts },
+              {
+                response,
+                isPageReady,
+                probe,
+                timeout: remaining(),
+                stepTimeout,
+                beforeScroll,
+                onScrollStep,
+                lockScrollRoot,
+                onHydrateScroll: () => {
+                  requests = trackRequests(page)
+                }
+              }
+            )
+            prepared = { response, captureOpts, ...ready }
+          }
+        })
+      } finally {
+        await settler.stop()
+      }
 
-    if (opts.fullPage && prepared.isReady) {
-      await prepareFullDocument(page, {
-        goto,
-        timeout: opts.timeout,
-        scrolled: prepared.scrolled && !opts.flattenShadowDOM,
-        beforeScroll,
-        onScrollStep,
-        lockScrollRoot
-      })
+      if (opts.fullPage && prepared.isReady) {
+        const fullDocument = await prepareFullDocument(page, {
+          goto,
+          timeout: opts.timeout,
+          spent: duration(),
+          scrolled: prepared.scrolled && !opts.flattenShadowDOM,
+          beforeScroll,
+          onScrollStep,
+          lockScrollRoot,
+          requests
+        })
+        isContentCut = fullDocument.isContentCut
+      }
+    } finally {
+      requests?.stop()
     }
 
     const { isReady, isWhite, retry } = prepared
     debug('prepare', { waitUntil, isReady, isWhite, retry, duration: duration() })
-    return prepared
+    return { ...prepared, isContentCut }
   }
 }
 

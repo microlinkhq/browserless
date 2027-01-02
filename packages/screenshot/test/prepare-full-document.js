@@ -83,6 +83,8 @@ test('prepareFullDocument returns to the top after consent', async t => {
   }
   const page = {
     evaluate,
+    on: () => {},
+    off: () => {},
     waitForNetworkIdle: async () => {},
     mainFrame: () => ({ isolatedRealm: () => ({ evaluate }) })
   }
@@ -136,6 +138,8 @@ const consentWindow = async scenario => {
     }
   }
   const page = {
+    on: () => {},
+    off: () => {},
     waitForNetworkIdle: async () => {},
     mainFrame: () => ({ isolatedRealm: () => ({ evaluate }) })
   }

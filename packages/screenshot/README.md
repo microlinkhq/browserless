@@ -119,6 +119,14 @@ const buffer = await browserless.screenshot(url, {
 })
 ```
 
+### Images that arrive after the scroll
+
+A `fullPage` scroll moves every 50ms. A page that adds its content while it is scrolled, such as a document viewer, can add an image to a place the scroll already passed, and an image that loads once it is seen is then never asked for.
+
+After the scroll, the capture waits for the scripts and requests the scroll started, goes back to the images still without a source, and waits for what they load. It leaves each image as soon as it has a source, about 35ms each on a 129-page document. A page whose images all loaded is not scrolled again, and a page that is visited is left where its scroll was.
+
+Each wait is for the requests open when it starts, so a page that polls does not extend it. It goes on while they keep being answered, and ends after 2 seconds without an answer. A visit of the page ends after 3 shown places which load nothing, and each image it loads allows one more. Another visit follows while the last one loaded an image or brought a script or request answer. A place the scroll cannot bring on screen, such as a slide of a carousel, is tried once and does not count. Everything ends at seven eighths of `timeout`, counted from the start of the navigation. The capture is then made with what loaded. When content was still arriving at that moment, or an image had not been reached, what `prepare` returns has `isContentCut: true`, so a caller can refuse a page with missing content. Content is still arriving when a script, request or image is pending and one was answered in the last 2 seconds, so a request that never answers is not.
+
 ### Keeping the scroll on the document
 
 A `fullPage` capture scrolls one thing: the document, or its tallest inner scroller when that one is taller or the document itself barely scrolls (200px or less), as in an app shell. The same rule picks the element that is expanded before the capture. When that answer changes during the scroll, because the document or the inner scroller became longer or the page removed the scroller, the scroll starts again at the top of the one it moves to, unless `lockScrollRoot` is set. A sidebar with its own scroll does not take the place of a longer document next to it.
