@@ -1,5 +1,6 @@
 'use strict'
 
+const { setTimeout: delay } = require('node:timers/promises')
 const { mock } = require('node:test')
 const { default: test } = require('ava')
 
@@ -86,4 +87,9 @@ test.serial('a read that ends in time answers its value or its own error', async
   mock.timers.tick(99)
   t.is(await within(Promise.resolve('read')), 'read')
   await t.throwsAsync(within(Promise.reject(new Error('gone'))), { message: 'gone' })
+})
+
+test.serial('a read with no deadline takes as long as it needs', async t => {
+  const { within } = createRunOut(Infinity)
+  t.is(await within(delay(10, 'read')), 'read')
 })
