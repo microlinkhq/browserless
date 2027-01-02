@@ -252,6 +252,20 @@ test.serial('a second visit does not count against the places that load nothing'
   t.is(loaded, 1)
 })
 
+test.serial('a tall image that was shown is not visited again', async t => {
+  const images = [{ top: 2000, height: 1000 }]
+
+  const { visits } = await withBrowserGlobals(visit => visit(), { images, isShown: true })
+
+  t.is(visits, 1)
+})
+
+test.serial('time that ends before a second visit says an image was not reached', async t => {
+  const result = await withBrowserGlobals(visit => visit({ budget: 1 }))
+
+  t.deepEqual(result, { visits: 1, loaded: 0, isOutOfTime: true })
+})
+
 test.serial('a visit with no time left says so when an image was not reached', async t => {
   const result = await withBrowserGlobals(visit => visit({ budget: 0 }))
 
