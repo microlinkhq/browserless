@@ -357,17 +357,13 @@ test('an inner scroller is left where its scroll was after its images are visite
   const html = viewer(seenImage, { count: FEW_PAGES, isInner: true }).replace(
     '</main>',
     `</main><script>
-      let hasScrolled = false
-      let isBackOnTop = false
       addEventListener('scroll', () => {
-        const { scrollTop } = document.querySelector('main')
-        window.lastTop = scrollTop
-        if (scrollTop > 0) hasScrolled = true
-        else isBackOnTop = hasScrolled
+        window.lastTop = document.querySelector('main').scrollTop
       }, true)
       let isTall = false
       document.addEventListener('load', () => {
-        if (!isBackOnTop || isTall) return
+        const loaded = [...document.images].filter(({ naturalWidth }) => naturalWidth > 0)
+        if (loaded.length < ${FEW_PAGES} || isTall) return
         isTall = true
         document.body.insertAdjacentHTML('beforeend', '<div style="height:90000px"></div>')
       }, true)
