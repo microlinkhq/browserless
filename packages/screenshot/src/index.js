@@ -893,6 +893,7 @@ const createPrepare = goto => {
     }
 
     let prepared = { isReady: false }
+    let isContentCut = false
     let requests
     try {
       const settler = createSettle(page, opts.mediaType)
@@ -937,7 +938,7 @@ const createPrepare = goto => {
       }
 
       if (opts.fullPage && prepared.isReady) {
-        const { isContentCut } = await prepareFullDocument(page, {
+        const fullDocument = await prepareFullDocument(page, {
           goto,
           timeout: opts.timeout,
           spent: duration(),
@@ -947,7 +948,7 @@ const createPrepare = goto => {
           lockScrollRoot,
           requests
         })
-        prepared = { ...prepared, isContentCut }
+        isContentCut = fullDocument.isContentCut
       }
     } finally {
       requests?.stop()
@@ -955,7 +956,7 @@ const createPrepare = goto => {
 
     const { isReady, isWhite, retry } = prepared
     debug('prepare', { waitUntil, isReady, isWhite, retry, duration: duration() })
-    return prepared
+    return { ...prepared, isContentCut }
   }
 }
 

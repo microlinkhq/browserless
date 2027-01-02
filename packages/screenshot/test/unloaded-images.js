@@ -530,3 +530,17 @@ for (const [name, opts] of Object.entries(LEAVES_NO_LISTENER)) {
     })()
   })
 }
+
+for (const waitUntil of ['auto', 'load']) {
+  test(`a capture of the viewport reports no content cut, waitUntil ${waitUntil}`, async t => {
+    const url = await serve(t, pageThatOnceScrolled(''))
+    const browserless = await getBrowserContext(t)
+
+    const { isContentCut } = await browserless.withPage(
+      (page, goto) => () =>
+        createCapture(goto).prepare(page, url, { adblock: false, timeout: TIMEOUT, waitUntil })
+    )()
+
+    t.is(isContentCut, false)
+  })
+}
