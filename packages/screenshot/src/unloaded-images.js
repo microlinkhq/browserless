@@ -25,6 +25,7 @@ function visitUnloadedImages (
     const visited = (globalThis.browserlessVisitedImages ??= new WeakSet())
     const images = [...document.images]
     const fruitlessStops = []
+    const unseen = []
     const started = Date.now()
     let fruitlessVisits = 0
     let visits = 0
@@ -54,11 +55,12 @@ function visitUnloadedImages (
 
     const topOf = element => element.getBoundingClientRect().top
 
-    const stopFor = element => {
+    const stopFor = (element, { isFromTop = false } = {}) => {
       if (!element || !movesWithRoot(element)) return
       const { top, height } = element.getBoundingClientRect()
       const originTop = isDocumentRoot ? 0 : topOf(root) + root.clientTop
-      return root.scrollTop + top - originTop + Math.max(0, height - viewport / 2)
+      const hiddenAbove = isFromTop ? 0 : Math.max(0, height - viewport / 2)
+      return root.scrollTop + top - originTop + hiddenAbove
     }
 
     const wasFruitless = stop => fruitlessStops.some(top => Math.abs(top - stop) < viewport / 2)
@@ -81,28 +83,45 @@ function visitUnloadedImages (
       resolve({ visits, loaded, isOutOfTime })
     }
 
+    const placeFor = (image, opts) => {
+      const element = placeOf(image)
+      const stop = stopFor(element, opts)
+      if (stop !== undefined) return { image, element, stop }
+    }
+
     const nextPlace = () => {
       while (index < images.length) {
         const image = images[index++]
         if (visited.has(image) || !isUnloaded(image)) continue
-        const element = placeOf(image)
-        const stop = stopFor(element)
-        if (stop !== undefined && !wasFruitless(stop)) return { image, element, stop }
+        const place = placeFor(image)
+        if (place && !wasFruitless(place.stop)) return place
       }
     }
 
+    const nextRetry = () => {
+      while (unseen.length > 0) {
+        const image = unseen.shift()
+        const place = isUnloaded(image) && placeFor(image, { isFromTop: true })
+        if (place) return { ...place, isRetry: true }
+      }
+    }
+
+    const isTallerThanItsVisit = element => element.getBoundingClientRect().height > viewport / 2
+
     const visitNext = () => {
-      if (fruitlessVisits >= maxFruitless + loaded) return finish()
-      const next = nextPlace()
+      const isCapped = fruitlessVisits >= maxFruitless + loaded
+      const next = (!isCapped && nextPlace()) || nextRetry()
       if (!next) return finish()
       if (Date.now() - started >= budget) return finish({ isOutOfTime: true })
       visit(next)
     }
 
-    const visit = ({ image, element, stop }) => {
+    const visit = ({ image, element, stop, isRetry }) => {
       let frames = 0
+      let isObserved = false
       let wasShown = false
       const observer = new window.IntersectionObserver(entries => {
+        isObserved = true
         wasShown ||= entries.some(({ intersectionRatio }) => intersectionRatio > 0)
       })
       visited.add(image)
@@ -116,9 +135,10 @@ function visitUnloadedImages (
         observer.disconnect()
         if (!isUnloaded(image) || (isPending(image) && wasShown)) {
           loaded += 1
-        } else {
+        } else if (!isRetry) {
           fruitlessStops.push(stop)
           if (wasShown) fruitlessVisits += 1
+          else if (!isObserved || isTallerThanItsVisit(element)) unseen.push(image)
         }
         visitNext()
       }
