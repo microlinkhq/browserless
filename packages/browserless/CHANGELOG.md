@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [17.21.1](https://github.com/microlinkhq/browserless/compare/v17.21.0...v17.21.1) (2027-01-02)
+
+### Bug Fixes
+
+* **goto:** load the ad blocker before the first navigation with warmup ([#1241](https://github.com/microlinkhq/browserless/issues/1241)) ([7521653](https://github.com/microlinkhq/browserless/commit/7521653e305990f570af286ce0e8bbcd46b180a6))
+
 ## [17.21.0](https://github.com/microlinkhq/browserless/compare/v17.20.5...v17.21.0) (2027-01-02)
 
 ### Features
