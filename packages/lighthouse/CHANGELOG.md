@@ -3,6 +3,12 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [17.21.2](https://github.com/microlinkhq/browserless/compare/v17.21.1...v17.21.2) (2027-01-02)
+
+### Bug Fixes
+
+* **lighthouse:** load Lighthouse before the first run with warmup ([#1243](https://github.com/microlinkhq/browserless/issues/1243)) ([743a6fa](https://github.com/microlinkhq/browserless/commit/743a6fa4cf0144dcfbba0a6ca8dddfb1116115ca))
+
 ## [17.21.1](https://github.com/microlinkhq/browserless/compare/v17.21.0...v17.21.1) (2027-01-02)
 
 **Note:** Version bump only for package @browserless/lighthouse
