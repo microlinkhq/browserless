@@ -24,16 +24,16 @@ const recordLighthouseModules = () => {
   return loaded
 }
 
-module.exports = async (t, { auditWorker, beforeRun }) => {
+module.exports = async (t, { auditWorker }) => {
   const loaded = recordLighthouseModules()
   const url = await runServer(t, ({ res }) => {
     res.setHeader('content-type', 'text/html')
     res.end(PAGE)
   })
-  await beforeRun()
-  const loadedBeforeRun = loaded.length
+  await createLighthouse.warmup()
+  const loadedByWarmup = [...loaded]
   const report = await createLighthouse(() => getBrowserContext(t), { auditWorker })(url, {
     onlyAudits: ['document-title']
   })
-  return { report, loadedByRun: loaded.slice(loadedBeforeRun), loadedBeforeRun }
+  return { report, loadedByWarmup, loadedByRun: loaded.slice(loadedByWarmup.length) }
 }
