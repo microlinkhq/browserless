@@ -13,17 +13,27 @@ const request = type => ({ resourceType: () => type })
 
 const imageAt = (
   root,
-  { top = 100, height = 100, loading = 'auto', loadsOnScroll = false } = {}
+  {
+    top = 100,
+    height = 100,
+    loading = 'auto',
+    loadsOnScroll = false,
+    isShownFromTop = false,
+    leavesOnScroll = false
+  } = {}
 ) => {
   const image = {
     loading,
     currentSrc: '',
     complete: false,
-    parentElement: root,
+    get parentElement () {
+      return leavesOnScroll && root.scrollTop > 0 ? null : root
+    },
+    isShownHere: () => isShownFromTop && root.scrollTop === top,
     scrollHeight: 0,
     clientHeight: 0,
     getAttribute: () => (loadsOnScroll && root.scrollTop === top ? 'loaded.png' : null),
-    getClientRects: () => [{}],
+    getClientRects: () => (leavesOnScroll && root.scrollTop > 0 ? [] : [{}]),
     getBoundingClientRect: () => ({ top: top - root.scrollTop, height })
   }
   return image
@@ -31,7 +41,7 @@ const imageAt = (
 
 const withBrowserGlobals = async (
   fn,
-  { images = [{}], frames = false, isShown = false, isObserved = isShown } = {}
+  { images = [{}], isShown = false, isObserved = isShown, frames = isObserved } = {}
 ) => {
   const root = {
     scrollTop: 0,
@@ -61,8 +71,9 @@ const withBrowserGlobals = async (
         this.notify = notify
       }
 
-      observe () {
-        if (isObserved) this.notify([{ intersectionRatio: isShown ? 1 : 0 }])
+      observe (element) {
+        const intersectionRatio = isShown || element.isShownHere() ? 1 : 0
+        if (isObserved) this.notify([{ intersectionRatio }])
       }
 
       disconnect () {
@@ -94,7 +105,7 @@ test.serial('a frame is handled once when it is rendered and also times out', as
       await delay(VISIT_OPTS.frameMaxMs * 5)
       return observed.disconnects
     },
-    { frames: true, isObserved: true }
+    { isObserved: true }
   )
 
   t.is(disconnects, 1)
@@ -128,10 +139,48 @@ test.serial('tall images that share a place off screen cost two visits between t
 
   const { visits } = await withBrowserGlobals(
     visit => loadUnloadedImages({ requests: requestsOf(), remaining: () => 1000, visit }),
-    { images, frames: true, isObserved: true }
+    { images, isObserved: true }
   )
 
   t.is(visits, 2)
+})
+
+test.serial('an image as tall as half the viewport is not visited from its top', async t => {
+  const images = [{ top: 2000, height: 400 }]
+
+  const { visits } = await withBrowserGlobals(visit => visit(), { images, isObserved: true })
+
+  t.is(visits, 1)
+})
+
+test.serial('an image that left the page during its visit is not visited again', async t => {
+  const images = [{ top: 2000, leavesOnScroll: true }]
+
+  const { visits } = await withBrowserGlobals(visit => visit(), { images })
+
+  t.is(visits, 1)
+})
+
+test.serial('a second visit does not keep a neighbor from its first one', async t => {
+  const images = [{ top: 2000, height: 1000 }, { top: 2000 }]
+
+  const { visits } = await withBrowserGlobals(visit => visit(), { images, isObserved: true })
+
+  t.is(visits, 3)
+})
+
+test.serial('a second visit does not count against the places that load nothing', async t => {
+  const images = [
+    { top: 2000, height: 1000, isShownFromTop: true },
+    { top: 5000, loadsOnScroll: true }
+  ]
+
+  const { loaded } = await withBrowserGlobals(visit => visit({ maxFruitless: 1 }), {
+    images,
+    isObserved: true
+  })
+
+  t.is(loaded, 1)
 })
 
 test.serial('a visit with no time left says so when an image was not reached', async t => {

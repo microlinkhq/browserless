@@ -82,20 +82,26 @@ function visitUnloadedImages (
       resolve({ visits, loaded, isOutOfTime })
     }
 
+    const placeFor = (image, opts) => {
+      const element = placeOf(image)
+      const stop = stopFor(element, opts)
+      if (stop !== undefined) return { image, element, stop }
+    }
+
     const nextPlace = () => {
       while (index < images.length) {
         const image = images[index++]
         if (visited.has(image) || !isUnloaded(image)) continue
-        const element = placeOf(image)
-        const stop = stopFor(element)
-        if (stop !== undefined && !wasFruitless(stop)) return { image, element, stop }
+        const place = placeFor(image)
+        if (place && !wasFruitless(place.stop)) return place
       }
     }
 
-    const retryFromTop = ({ image, element }, { isObserved }) => {
-      if (isObserved && element.getBoundingClientRect().height <= viewport / 2) return
-      const stop = stopFor(element, { isFromTop: true })
-      if (stop !== undefined) return { image, element, stop, isRetry: true }
+    const retryFromTop = (image, { isObserved }) => {
+      const place = placeFor(image, { isFromTop: true })
+      if (!place) return
+      if (isObserved && place.element.getBoundingClientRect().height <= viewport / 2) return
+      return { ...place, isRetry: true }
     }
 
     const visitNext = retry => {
@@ -106,8 +112,7 @@ function visitUnloadedImages (
       visit(next)
     }
 
-    const visit = place => {
-      const { image, element, stop, isRetry } = place
+    const visit = ({ image, element, stop, isRetry }) => {
       let frames = 0
       let retry
       let isObserved = false
@@ -127,10 +132,10 @@ function visitUnloadedImages (
         observer.disconnect()
         if (!isUnloaded(image) || (isPending(image) && wasShown)) {
           loaded += 1
-        } else {
+        } else if (!isRetry) {
           fruitlessStops.push(stop)
           if (wasShown) fruitlessVisits += 1
-          else if (!isRetry) retry = retryFromTop(place, { isObserved })
+          else retry = retryFromTop(image, { isObserved })
         }
         visitNext(retry)
       }
