@@ -503,6 +503,20 @@ test('a short paragraph does not set the body over more copy outside links and p
   t.is(scale.body.size, 14)
 })
 
+test('styles outside links are not added up by size, so split copy does not set the body', t => {
+  const { scale } = deriveTypography(
+    raw({
+      textStyles: [
+        [style({ size: 16, lineHeight: 22 }), 494, 407],
+        [style({ size: 14, lineHeight: 20 }), 204, 91],
+        [style({ size: 16, lineHeight: 22, weight: 700 }), 100],
+        [style({ size: 14, lineHeight: 20, weight: 700 }), 97, 50]
+      ]
+    })
+  )
+  t.is(scale.body.size, 14)
+})
+
 test('24px prose outside links can set the body, as a 24px paragraph can', t => {
   const { scale } = deriveTypography(
     raw({
