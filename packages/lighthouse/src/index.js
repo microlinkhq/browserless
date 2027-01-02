@@ -2,6 +2,7 @@
 
 const lighthouse = require('./lighthouse')
 const getConfig = require('./get-config')
+const warmup = require('./warmup')
 
 const runTeardown = async teardown => {
   try {
@@ -28,3 +29,5 @@ module.exports =
         if (teardown) await runTeardown(teardown)
       }
     }
+
+module.exports.warmup = warmup

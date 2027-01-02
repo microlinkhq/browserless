@@ -100,6 +100,20 @@ const lighthouse = createLighthouse(getBrowserless, {
 
 The heap counts garbage that V8 has not collected yet, so leave some room above what an audit needs. When the process runs with a `--max-old-space-size` below `heapLimitMb` plus 1024 MB, the worker is stopped earlier: 1024 MB below that size or at half of it, whichever is higher. With a size of 64 MB, a worker that fills its heap can still abort the process.
 
+### Loading Lighthouse before the first run
+
+Lighthouse is loaded by the first run of the process, in one synchronous block on the main thread, whatever `auditWorker` is. On a server, every other request waits for it. Call `warmup` before the server takes traffic to load it then:
+
+```js
+const createLighthouse = require('@browserless/lighthouse')
+
+await createLighthouse.warmup()
+
+server.listen(3000)
+```
+
+It needs no browser, and loads the same modules a run with the default configuration does.
+
 ### Output formats
 
 ```js
