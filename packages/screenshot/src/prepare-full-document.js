@@ -457,6 +457,7 @@ const prepareFullDocument = async (
   const scrollTimeout = resolveScrollTimeout(goto, timeout)
   const elapsed = timeSpan()
   const requests = trackRequests(page)
+  let images
 
   try {
     if (!scrolled) {
@@ -482,7 +483,7 @@ const prepareFullDocument = async (
       await pReflect(page.waitForNetworkIdle({ idleTime: 200, concurrency: 2, timeout: settleMs }))
     }
 
-    const images = await loadUnloadedImages({
+    images = await loadUnloadedImages({
       requests,
       remaining: () => scrollTimeout - elapsed(),
       visit: opts => visitImagesFromTheRoot(page, opts)
@@ -504,7 +505,7 @@ const prepareFullDocument = async (
   const expanded = !expandResult.isRejected && expandResult.value
   debug('prepareFullDocument:expandOverflow', { expanded, duration: elapsed() })
 
-  return { expanded, duration: elapsed(), scrolled }
+  return { expanded, duration: elapsed(), scrolled, isContentCut: images.isCut }
 }
 
 module.exports = {

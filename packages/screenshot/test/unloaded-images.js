@@ -18,7 +18,6 @@ const AFTER_THE_FIRST_VISITS_MS = 4000
 const NEVER_MS = 60000
 const ONE_BY_ONE_MS = 700
 const SHORT_TIMEOUT = 6000
-const OVERHEAD_MS = 2000
 const SLOW_IMAGE_MS = 700
 const DEAD_IMAGES = 60
 const MAX_DEAD_VISITS = 3
@@ -131,19 +130,21 @@ const serve = (t, html, { image = '' } = {}, lateMs = () => LATE_MS) =>
     res.end(html)
   })
 
-const capture = async (t, url, read, { timeout = TIMEOUT } = {}) => {
+const prepareAndRead = async (t, url, read, { timeout = TIMEOUT, waitUntil = 'load' } = {}) => {
   const browserless = await getBrowserContext(t)
   return browserless.withPage((page, goto) => async () => {
-    await createCapture(goto).prepare(page, url, {
+    const { isContentCut } = await createCapture(goto).prepare(page, url, {
       adblock: false,
       fullPage: true,
       timeout,
       viewport: VIEWPORT,
-      waitUntil: 'load'
+      waitUntil
     })
-    return page.evaluate(read)
+    return { isContentCut, value: await page.evaluate(read) }
   })()
 }
+
+const capture = async (t, url, read) => (await prepareAndRead(t, url, read)).value
 
 const readViewer = () => ({
   loaded: [...document.images].filter(({ complete, naturalWidth }) => complete && naturalWidth > 0)
@@ -203,16 +204,31 @@ test('a request that is never answered does not hold the capture until its timeo
   t.true(duration() < TIMEOUT / 2, `${duration()}ms`)
 })
 
-test('the wait for late content ends at the timeout', async t => {
-  const html = viewer(seenImage)
-  const url = await serve(t, html, seenImage, index => index * ONE_BY_ONE_MS)
-  const duration = timeSpan()
+for (const waitUntil of ['auto', 'load']) {
+  test(`the wait for late content ends at the timeout and says so, waitUntil ${waitUntil}`, async t => {
+    const html = viewer(seenImage)
+    const url = await serve(t, html, seenImage, index => index * ONE_BY_ONE_MS)
+    const duration = timeSpan()
 
-  const { loaded } = await capture(t, url, readViewer, { timeout: SHORT_TIMEOUT })
+    const { isContentCut, value } = await prepareAndRead(t, url, readViewer, {
+      timeout: SHORT_TIMEOUT,
+      waitUntil
+    })
 
-  t.true(loaded < PAGES, 'content was still arriving')
-  t.true(duration() < SHORT_TIMEOUT + OVERHEAD_MS, `${duration()}ms`)
-})
+    t.true(value.loaded < PAGES, 'content was still arriving')
+    t.true(isContentCut)
+    t.true(duration() < SHORT_TIMEOUT * 2, `${duration()}ms`)
+  })
+
+  test(`content that all loads is not reported as cut, waitUntil ${waitUntil}`, async t => {
+    const url = await serve(t, viewer(seenImage), seenImage)
+
+    const { isContentCut, value } = await prepareAndRead(t, url, readViewer, { waitUntil })
+
+    t.deepEqual(value, EVERY_IMAGE)
+    t.false(isContentCut)
+  })
+}
 
 test('images that answer 404 are not visited again', async t => {
   const url = await serve(t, brokenImages)

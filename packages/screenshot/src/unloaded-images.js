@@ -131,6 +131,7 @@ const isContentOrImage = type => type === 'image' || isContent(type)
 
 const loadUnloadedImages = async ({ requests, remaining, visit }) => {
   const total = { visits: 0, loaded: 0 }
+  if (remaining() <= 0) return { ...total, isCut: false }
   await requests.waitWhileAnswered(isContent, remaining())
   while (remaining() > 0) {
     const { value } = await pReflect(
@@ -147,7 +148,7 @@ const loadUnloadedImages = async ({ requests, remaining, visit }) => {
     if (value.loaded === 0) break
     await requests.waitWhileAnswered(isContentOrImage, remaining())
   }
-  return total
+  return { ...total, isCut: remaining() <= 0 }
 }
 
 module.exports = { loadUnloadedImages, trackRequests, visitUnloadedImages }

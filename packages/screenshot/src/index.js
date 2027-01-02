@@ -875,17 +875,17 @@ const createPrepare = goto => {
         { ...opts, codeScheme },
         { stepTimeout, themeTimeout }
       )
-      if (opts.fullPage) {
-        await prepareFullDocument(page, {
+      const document =
+        opts.fullPage &&
+        (await prepareFullDocument(page, {
           goto,
           timeout: opts.timeout,
           beforeScroll,
           onScrollStep,
           lockScrollRoot
-        })
-      }
+        }))
       debug('prepare', { waitUntil, duration: duration() })
-      return { response, captureOpts, isReady: true }
+      return { response, captureOpts, isContentCut: !!document?.isContentCut, isReady: true }
     }
 
     let prepared = { isReady: false }
@@ -928,7 +928,7 @@ const createPrepare = goto => {
     }
 
     if (opts.fullPage && prepared.isReady) {
-      await prepareFullDocument(page, {
+      const { isContentCut } = await prepareFullDocument(page, {
         goto,
         timeout: opts.timeout,
         scrolled: prepared.scrolled && !opts.flattenShadowDOM,
@@ -936,6 +936,7 @@ const createPrepare = goto => {
         onScrollStep,
         lockScrollRoot
       })
+      prepared = { ...prepared, isContentCut }
     }
 
     const { isReady, isWhite, retry } = prepared

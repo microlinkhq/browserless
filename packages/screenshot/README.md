@@ -125,7 +125,7 @@ A `fullPage` scroll moves every 50ms. A page that adds its content while it is s
 
 After the scroll, the capture waits for the scripts and requests the scroll started, goes back to the images still without a source, and waits for what they load. It leaves each image as soon as it has a source, about 35ms each on a 129-page document. A page whose images all loaded is not scrolled again.
 
-Each wait goes on while answers keep arriving, and ends after 2 seconds without one. A page whose first 3 visited places load nothing is not visited further. Everything ends at the time limit of the scroll, seven eighths of `timeout`.
+Each wait goes on while answers keep arriving, and ends after 2 seconds without one. A page whose first 3 visited places load nothing is not visited further. Everything ends at the time limit of the scroll, seven eighths of `timeout`. The capture is then made with what loaded, and what `prepare` returns has `isContentCut: true`, so a caller can refuse a page with missing content.
 
 ### Keeping the scroll on the document
 
