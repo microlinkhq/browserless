@@ -117,7 +117,7 @@ for (const lockScrollRoot of [false, true]) {
     t.false(scroll.hasOverflow)
     t.is(scroll.pageHeight, DOCUMENT_HEIGHT)
     t.is(await countLoaded(page), SECTIONS)
-    t.true(scroll.hydrated)
+    t.true(scroll.scrolledPx >= DOCUMENT_HEIGHT)
   })
 }
 
