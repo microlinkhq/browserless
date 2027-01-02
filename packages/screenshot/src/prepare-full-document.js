@@ -27,12 +27,15 @@ function findTallestOverflowScroller (minPx) {
   return best
 }
 
-function findInnerScrollRoot (minPx) {
-  const scroller = findTallestOverflowScroller(minPx)
-  if (!scroller) return null
+function replacesDocumentScroll (scroller, minPx) {
   const { scrollHeight } = document.scrollingElement || document.documentElement
   const isDocumentStill = scrollHeight <= window.innerHeight + minPx
-  return isDocumentStill || scroller.scrollHeight > scrollHeight ? scroller : null
+  return isDocumentStill || scroller.scrollHeight > scrollHeight
+}
+
+function findInnerScrollRoot (minPx) {
+  const scroller = findTallestOverflowScroller(minPx)
+  return scroller && replacesDocumentScroll(scroller, minPx) ? scroller : null
 }
 
 function after (ms, fn) {
@@ -42,7 +45,10 @@ function after (ms, fn) {
 const evaluateInPage = (page, fn, ...args) =>
   evaluateIsolated(
     page,
-    withPageHelpers([findTallestOverflowScroller, findInnerScrollRoot, after], fn),
+    withPageHelpers(
+      [findTallestOverflowScroller, replacesDocumentScroll, findInnerScrollRoot, after],
+      fn
+    ),
     ...args
   )
 
@@ -277,7 +283,14 @@ const scrollFullPageToLoadContent = async (
           }
         }
 
+        const handBackToDocument = () => {
+          root.scrollTop = 0
+          root = null
+          currentScrollPosition = 0
+        }
+
         const measure = () => {
+          if (root && !isRootLocked && !replacesDocumentScroll(root, minPx)) handBackToDocument()
           if (!root && !isRootLocked) {
             const overflow = findInnerScrollRoot(minPx)
             if (overflow) root = overflow
