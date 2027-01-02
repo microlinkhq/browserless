@@ -207,6 +207,15 @@ await goto(page, { url: 'https://example.com', hideBlockedFrames: true })
 
 The package also ships the filters the engine was built from. When your install resolves an adblocker version that cannot read the prebuilt engine, the first navigation parses those filters instead. That takes about a second, once per process, and downloads nothing.
 
+The engine is loaded by the first navigation of the process, within that navigation's step budget (`timeout` × 2/3 × 1/11, so 576ms for `timeout: 9500`). When the budget runs out first, the navigation goes on, and the ads it requests until the engine is ready are not blocked. Call `goto.warmup()` before the first navigation to rule that out:
+
+```js
+const goto = createGoto({ timeout: 30000 })
+await goto.warmup()
+```
+
+Once the engine is loaded, a step that runs out of budget still blocks: Chrome gets the command that turns interception on before the one that navigates.
+
 Cookie consent handling (opt-out) is included as part of `adblock: true` and powered by [duckduckgo/autoconsent](https://github.com/duckduckgo/autoconsent).
 
 `adblock: true` also dismisses generic announcement dialogs that autoconsent does not cover: ARIA dialogs (`role="dialog"`, `role="alertdialog"`, `aria-modal`, `<dialog open>`) with no consent language and a single acknowledge-style button ("I understand", "Got it", "OK", or an `aria-label="close"` button). Dialogs containing form fields are left untouched unless they expose an explicit close button, and only `<button>` elements are clicked so a dismissal can never navigate. It also covers notification/push opt-in overlays that carry no dialog role, such as the one AliExpress renders over its header: those are clicked only when the copy is about notifications, the overlay sits in a positioned container smaller than the viewport, it holds no form fields and no consent language, and it exposes an explicitly dismissive control ("Not now", "No permitir", "Nicht jetzt", an `aria-label="close"` affordance). The affirmative control ("Allow", "Permitir") is never clicked, and a control inside a link is skipped so a dismissal cannot navigate.

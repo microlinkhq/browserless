@@ -20,6 +20,7 @@
   - [.createContext(options)](#createcontextoptions)
   - [.browser()](#browser)
   - [.respawn()](#respawn)
+  - [.warmup()](#warmup)
   - [.close()](#close)
 - [Built-in](#built-in)
   - [.html(url, options)](#htmlurl-options)
@@ -318,6 +319,20 @@ console.log('Process PID:', await getPID(browser.browser()))
 ```
 
 This method is an implementation detail, normally you don't need to call it.
+
+### .warmup()
+
+Loads the ad blocker and the cookie consent rules before the first navigation needs them. They are loaded once per Node.js process.
+
+```js
+await browser.warmup()
+
+server.listen(3000)
+```
+
+Without it, the first navigation of the process loads them within its own step budget. If that budget runs out first, the navigation goes on, and the ads it requests until the engine is ready are not blocked. Call it before a server takes traffic.
+
+It rejects when the files cannot be read. The next call, or the next navigation, tries again.
 
 ### .close()
 
