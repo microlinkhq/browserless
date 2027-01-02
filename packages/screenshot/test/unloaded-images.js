@@ -395,6 +395,33 @@ test('slides a scroll cannot bring on screen are not visited one by one', async 
   t.true(visits <= MAX_CAROUSEL_VISITS, `${visits} visits`)
 })
 
+const PLACEHOLDER_SOURCES = {
+  'an empty srcset':
+    '<img loading="lazy" srcset="" data-src="/PAGE.png" width="900" height="1300">',
+  'a picture with no source yet': `<picture><source data-srcset="/PAGE.png">
+    <img loading="lazy" data-src="/PAGE.png" width="900" height="1300"></picture>`
+}
+
+for (const [name, image] of Object.entries(PLACEHOLDER_SOURCES)) {
+  test(`a lazy placeholder with ${name} loads once it is seen`, async t => {
+    const placeholderImage = { image, onArrival: "images.observe(page.querySelector('img'))" }
+    const html = viewer(placeholderImage, { count: FEW_PAGES })
+    const url = await serve(t, html, placeholderImage, () => AFTER_THE_SETTLE_MS)
+
+    t.deepEqual(await capture(t, url, readViewer), EVERY_IMAGE_OF_FEW_PAGES)
+  })
+}
+
+test('small images of a scroller with a thick top border all load', async t => {
+  const html = viewer(smallImage, { count: SMALL_IMAGE_PAGES, isInner: true }).replace(
+    '<main style="height:100vh;',
+    '<main style="border-top:300px solid;height:400px;'
+  )
+  const url = await serve(t, html, smallImage)
+
+  t.deepEqual(await capture(t, url, readViewer), { loaded: SMALL_IMAGE_PAGES, top: 0 })
+})
+
 const HIDDEN_LAZY_SOURCES = {
   'only a srcset': '<img hidden loading="lazy" srcset="/hidden.png 1x">',
   'a picture source':

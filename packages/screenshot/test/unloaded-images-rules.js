@@ -7,7 +7,6 @@ const { setTimeout: delay } = require('node:timers/promises')
 const { loadUnloadedImages, trackRequests, visitUnloadedImages } = require('../src/unloaded-images')
 
 const VISIT_OPTS = { budget: 10000, frameMaxMs: 10, maxFruitless: 3, visitFrames: 2 }
-const STALLED_MS = 2100
 
 const request = type => ({ resourceType: () => type })
 
@@ -19,7 +18,6 @@ const imageAt = (root, { top = 100, loading = 'auto', loadsOnScroll = false } = 
     parentElement: root,
     scrollHeight: 0,
     clientHeight: 0,
-    matches: () => loading === 'lazy',
     getAttribute: () => (loadsOnScroll && root.scrollTop === top ? 'loaded.png' : null),
     getClientRects: () => [{}],
     getBoundingClientRect: () => ({ top: top - root.scrollTop, height: 100 })
@@ -31,6 +29,7 @@ const withBrowserGlobals = async (fn, { images = [{}], frames = false, isShown =
   const root = {
     scrollTop: 0,
     clientHeight: 800,
+    clientTop: 0,
     scrollTo: ({ top }) => {
       root.scrollTop = top
     },
@@ -128,59 +127,133 @@ test.serial('a lazy image the scroll does not show is not counted as loaded', as
   t.is(result.loaded, 0)
 })
 
-const requestsOf = ({ isStillArriving = false, hasRecentArrival = false } = {}) => {
+test.serial('a first round forgets what an earlier load visited', async t => {
+  const second = await withBrowserGlobals(async visit => {
+    await visit({ isFirstRound: true })
+    return visit({ isFirstRound: true })
+  })
+
+  t.is(second.visits, 1)
+})
+
+const requestsOf = ({ isStillArriving = false, hasContent = false } = {}) => {
   let waits = 0
   return {
     waitWhileAnswered: async () => (waits++ === 0 ? false : isStillArriving),
-    hasRecentArrival: () => hasRecentArrival
+    hasContentSince: () => hasContent
   }
 }
 
-const roundsOf = (...values) => {
-  let round = 0
-  return async () => values[round++] ?? { visits: 0, loaded: 0, isOutOfTime: false }
-}
-
-const remainingOf = (...values) => {
-  let call = 0
-  return () => values[Math.min(call++, values.length - 1)]
-}
-
+const NOTHING = { visits: 0, loaded: 0, isOutOfTime: false }
 const ONE_LOADED = { visits: 1, loaded: 1, isOutOfTime: false }
+const ONE_FRUITLESS = { visits: 1, loaded: 0, isOutOfTime: false }
 
-test('a round that ran out of time with images left is cut, even when nothing loaded', async t => {
+const roundsOf = (values, calls = []) => {
+  return async opts => {
+    calls.push(opts)
+    return values[calls.length - 1] ?? NOTHING
+  }
+}
+
+test('a round that ran out of time with images left is cut, even when nothing was visited', async t => {
   const { isCut } = await loadUnloadedImages({
     requests: requestsOf(),
-    remaining: () => 1000,
-    visit: roundsOf({ visits: 1, loaded: 0, isOutOfTime: true })
+    remaining: () => 0,
+    visit: roundsOf([{ ...NOTHING, isOutOfTime: true }])
   })
 
   t.true(isCut)
 })
 
-test('time that ends right after content arrived is cut', async t => {
+test('time that ends after everything was visited and answered is not cut', async t => {
   const { isCut } = await loadUnloadedImages({
-    requests: requestsOf({ hasRecentArrival: true }),
-    remaining: remainingOf(1000, 1000, 1000, 0),
-    visit: roundsOf(ONE_LOADED)
+    requests: requestsOf({ hasContent: true }),
+    remaining: () => 0,
+    visit: roundsOf([ONE_LOADED])
   })
 
-  t.true(isCut)
+  t.false(isCut)
+})
+
+test('images are looked for once more when the time is over', async t => {
+  const calls = []
+
+  await loadUnloadedImages({
+    requests: requestsOf(),
+    remaining: () => -1,
+    visit: roundsOf([], calls)
+  })
+
+  t.deepEqual(
+    calls.map(({ budget }) => budget),
+    [0]
+  )
 })
 
 test('a cut seen in one round stays when the next round is quiet', async t => {
   const { isCut } = await loadUnloadedImages({
     requests: requestsOf(),
     remaining: () => 1000,
-    visit: roundsOf({ visits: 1, loaded: 1, isOutOfTime: true }, ONE_LOADED)
+    visit: roundsOf([{ ...ONE_LOADED, isOutOfTime: true }, ONE_LOADED])
   })
 
   t.true(isCut)
 })
 
-test('only answers of content and images count as an arrival', async t => {
+const ROUNDS = {
+  'a round that loads nothing and brings no content is the last': {
+    values: [ONE_FRUITLESS, ONE_LOADED],
+    rounds: 1
+  },
+  'a round that loads nothing is followed when its visits brought content': {
+    values: [ONE_FRUITLESS],
+    hasContent: true,
+    rounds: 2
+  },
+  'a round with no visit is the last, whatever content arrived': {
+    values: [NOTHING, ONE_LOADED],
+    hasContent: true,
+    rounds: 1
+  }
+}
+
+for (const [name, { values, hasContent, rounds }] of Object.entries(ROUNDS)) {
+  test(name, async t => {
+    const calls = []
+
+    await loadUnloadedImages({
+      requests: requestsOf({ hasContent }),
+      remaining: () => 1000,
+      visit: roundsOf(values, calls)
+    })
+
+    t.deepEqual(
+      calls.map(({ isFirstRound }) => isFirstRound),
+      [true, false].slice(0, rounds)
+    )
+  })
+}
+
+test('a visit that rejects is the last round', async t => {
+  let calls = 0
+
+  const { isCut } = await loadUnloadedImages({
+    requests: requestsOf(),
+    remaining: () => 1000,
+    visit: async () => {
+      calls += 1
+      throw new Error('navigated')
+    }
+  })
+
+  t.is(calls, 1)
+  t.false(isCut)
+})
+
+test('only answers of fetches, XHRs and scripts count as content', t => {
   const page = new EventEmitter()
   const requests = trackRequests(page)
+  const started = Date.now()
   const answer = type => {
     const sent = request(type)
     page.emit('request', sent)
@@ -188,12 +261,12 @@ test('only answers of content and images count as an arrival', async t => {
   }
 
   answer('stylesheet')
-  t.false(requests.hasRecentArrival())
   answer('image')
-  t.true(requests.hasRecentArrival())
+  t.false(requests.hasContentSince(started))
+  answer('xhr')
+  t.true(requests.hasContentSince(started))
+  t.false(requests.hasContentSince(Date.now() + 1))
 
-  await delay(STALLED_MS)
-  t.false(requests.hasRecentArrival())
   requests.stop()
   t.is(page.listenerCount('request'), 0)
   t.is(page.listenerCount('requestfinished'), 0)
@@ -224,7 +297,7 @@ test('time that ends with nothing left to wait for is not cut by the wait', asyn
   requests.stop()
 })
 
-test('an answered image does not make a silent request count as content', async t => {
+test('an answer that is not awaited does not make a silent request count as content', async t => {
   const page = new EventEmitter()
   const requests = trackRequests(page)
   const image = request('image')
@@ -232,54 +305,29 @@ test('an answered image does not make a silent request count as content', async 
   page.emit('request', image)
   setTimeout(() => page.emit('requestfinished', image), 20)
 
-  t.false(await requests.waitWhileAnswered(() => true, 100))
+  t.false(await requests.waitWhileAnswered(type => type === 'fetch', 100))
   requests.stop()
 })
 
-const countedVisit = (result, calls) => async () => {
-  calls.count += 1
-  return result()
-}
-
-const ROUNDS_WITH_NOTHING_MORE = {
-  'a round that loads nothing': {
-    result: () => ({ visits: 1, loaded: 0, isOutOfTime: false }),
-    remaining: remainingOf(...Array(12).fill(1000), 0),
-    visits: 1
-  },
-  'a visit that rejects': {
-    result: () => Promise.reject(new Error('navigated')),
-    remaining: remainingOf(1000),
-    visits: 1
-  },
-  'no time left': {
-    result: () => ONE_LOADED,
-    remaining: remainingOf(0),
-    visits: 0
-  }
-}
-
-for (const [name, { result, remaining, visits }] of Object.entries(ROUNDS_WITH_NOTHING_MORE)) {
-  test(`${name} is the last round`, async t => {
-    const calls = { count: 0 }
-
-    const { isCut } = await loadUnloadedImages({
-      requests: requestsOf(),
-      remaining,
-      visit: countedVisit(result, calls)
-    })
-
-    t.is(calls.count, visits)
-    t.false(isCut)
-  })
-}
-
-test('the answer of a request that was not tracked is not an arrival', t => {
+test('images still being answered when the time ends are content arriving', async t => {
   const page = new EventEmitter()
   const requests = trackRequests(page)
+  const first = request('image')
+  page.emit('request', first)
+  page.emit('request', request('image'))
+  setTimeout(() => page.emit('requestfinished', first), 20)
+
+  t.true(await requests.waitWhileAnswered(() => true, 100))
+  requests.stop()
+})
+
+test('the answer of a request that was not tracked is not content', t => {
+  const page = new EventEmitter()
+  const requests = trackRequests(page)
+  const started = Date.now()
 
   page.emit('requestfinished', request('fetch'))
 
-  t.false(requests.hasRecentArrival())
+  t.false(requests.hasContentSince(started))
   requests.stop()
 })
