@@ -198,8 +198,8 @@ const scrollBudgetOf = timeout => {
 
 const scrollStepOf = viewport => Math.max(1, Math.floor(viewport * SCROLL_STEP_VIEWPORTS))
 
-const minScrollDuration = ({ height, viewport }, timeout) =>
-  Math.min(scrollBudgetOf(timeout), Math.ceil(height / scrollStepOf(viewport)) * SCROLL_STEP_MS)
+const minScrollDuration = ({ height, viewport }, timeout, scrollStepMs = SCROLL_STEP_MS) =>
+  Math.min(scrollBudgetOf(timeout), Math.ceil(height / scrollStepOf(viewport)) * scrollStepMs)
 
 const remainingScrollDuration = (
   { pageHeight, scrolledPx, viewport, steps, duration, steppingDuration },
@@ -257,7 +257,11 @@ const followScrollSteps = async (page, scroll, scrollBudget, onScrollStep) => {
   return scroll
 }
 
-const scrollThroughPage = async (page, timeout, { onScrollStep, lockScrollRoot = false }) => {
+const scrollThroughPage = async (
+  page,
+  timeout,
+  { onScrollStep, lockScrollRoot = false, scrollStepMs = SCROLL_STEP_MS }
+) => {
   const { preQuiet, postQuiet } = quietWindows(timeout)
   const scrollBudget = scrollBudgetOf(timeout)
   const duration = timeSpan()
@@ -380,7 +384,7 @@ const scrollThroughPage = async (page, timeout, { onScrollStep, lockScrollRoot =
       })
     },
     scrollBudget,
-    SCROLL_STEP_MS,
+    scrollStepMs,
     SCROLL_STEP_VIEWPORTS,
     OVERFLOW_MIN_PX,
     lockScrollRoot,
@@ -421,11 +425,11 @@ const measureOverflow = async (page, scrollTimeout) => {
   return value
 }
 
-const askBeforeScroll = async (beforeScroll, overflow, scrollTimeout) => {
+const askBeforeScroll = async (overflow, scrollTimeout, { beforeScroll, scrollStepMs }) => {
   if (!beforeScroll || !(overflow?.height > 0)) return
   await beforeScroll({
     height: overflow.height,
-    minDuration: minScrollDuration(overflow, scrollTimeout)
+    minDuration: minScrollDuration(overflow, scrollTimeout, scrollStepMs)
   })
 }
 
@@ -438,7 +442,7 @@ const tryHydrateScroll = async (
   const hydrateTimeout = Math.min(remaining / 2, HYDRATE_MAX_SCROLL_MS)
   if (beforeScroll) {
     const overflow = await measureOverflow(page, hydrateTimeout)
-    await askBeforeScroll(beforeScroll, overflow, scrollTimeout)
+    await askBeforeScroll(overflow, scrollTimeout, { beforeScroll, ...scrollOpts })
   }
   const hydrate = throwIfStopped(
     await pReflect(scrollFullPageToLoadContent(page, hydrateTimeout, scrollOpts))
@@ -491,7 +495,7 @@ const loadContent = async (
         height: overflow?.height ?? null,
         duration: elapsed()
       })
-      await askBeforeScroll(beforeScroll, overflow, scrollTimeout)
+      await askBeforeScroll(overflow, scrollTimeout, { beforeScroll, ...scrollOpts })
     }
     return await atScrollResolution(page, lowResScroll, scrollAndVisit)
   } finally {

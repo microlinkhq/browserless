@@ -780,6 +780,7 @@ const createPrepare = goto => {
       onScrollStep,
       lockScrollRoot,
       lowResScroll,
+      scrollStepMs,
       onHydrateScroll
     }
   ) => {
@@ -835,6 +836,7 @@ const createPrepare = goto => {
           onScrollStep,
           lockScrollRoot,
           lowResScroll,
+          scrollStepMs,
           scrollTimeout: resolveScrollTimeout(goto, opts.timeout)
         })
         scrolled = hydrated
@@ -864,6 +866,7 @@ const createPrepare = goto => {
       onScrollStep: callerOnScrollStep,
       lockScrollRoot,
       lowResScroll,
+      scrollStepMs,
       ...opts
     }
   ) => {
@@ -890,7 +893,8 @@ const createPrepare = goto => {
           beforeScroll,
           onScrollStep,
           lockScrollRoot,
-          lowResScroll
+          lowResScroll,
+          scrollStepMs
         }))
       debug('prepare', { waitUntil, duration: duration() })
       return { response, captureOpts, isContentCut: !!fullDocument?.isContentCut, isReady: true }
@@ -930,6 +934,7 @@ const createPrepare = goto => {
                 onScrollStep,
                 lockScrollRoot,
                 lowResScroll,
+                scrollStepMs,
                 onHydrateScroll: () => {
                   requests = trackRequests(page)
                 }
@@ -952,6 +957,7 @@ const createPrepare = goto => {
           onScrollStep,
           lockScrollRoot,
           lowResScroll,
+          scrollStepMs,
           requests
         })
         isContentCut = fullDocument.isContentCut
